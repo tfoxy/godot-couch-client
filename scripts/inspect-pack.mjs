@@ -16,6 +16,7 @@ for (const entry of listing.files) {
 assert(listing.files.some((entry) => entry.path === "demo/entry.tscn.remap"));
 assert(listing.files.some((entry) => entry.path === "demo/recording.rs8"));
 assert(
-  listing.files.some((entry) => entry.path === "demo/receiver/receiver.gd"),
+  !listing.files.some((entry) => entry.path.split("/").includes("receiver")),
+  "demo pack contains a receiver directory",
 );
 console.log(JSON.stringify(listing, null, 2));

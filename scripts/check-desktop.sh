@@ -20,7 +20,10 @@ mkdir -p "$OUT"
 if [[ "$only_bad" = 0 ]]; then
   require_adapter librs_core_ext.so build-rs-core-ext.sh
   command -v gamescopectl >/dev/null || { echo 'gamescopectl is required for the window screenshot' >&2; exit 1; }
-  rm -f "$OUT/desktop-summary.json"
+  rm -f "$OUT/desktop-summary.json" "$OUT/desktop-replay.png"
+  sha="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sha256"])' < "$BUILD/client-pack/manifest.json")"
+  mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$BUILD/client-pack/$sha.pck" \
+    "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
 fi
 source "$RS/scripts/lib/quiet.sh"
 source "$RS/scripts/lib/gamescope.sh"
@@ -84,7 +87,8 @@ mkdir -p "$OUT/oracle"
 oracle_project="$BUILD/desktop-oracle"
 rm -rf "$oracle_project"
 mkdir -p "$oracle_project"
-ln -s "$RS"/receiver/{project.godot,main.tscn,*.gd,ext} "$oracle_project/"
+cp "$RS"/receiver/{project.godot,main.tscn,*.gd} "$oracle_project/"
+ln -s "$RS/receiver/ext" "$oracle_project/ext"
 oracle_data="$OUT/oracle/user-data"
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$oracle_data" \
   timeout 300 "$EDITOR" --headless --path "$oracle_project" --import > "$OUT/oracle-import.log" 2>&1
@@ -101,7 +105,7 @@ gs_start 640 360 "$OUT/display"
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$oracle_project" "$OUT/oracle.log" --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
   "--rs-env=RS_RECEIVER_RECORDING=$RS/protocol/golden-8/inline.rs8" \
   "--rs-env=RS_RECEIVER_OUT=$OUT/oracle/applied.json" \
-  --rs-env=RS_RECEIVER_STATE_SEQS=6
+  --rs-env=RS_RECEIVER_STATE_SEQS=6 --rs-env=RS_RECEIVER_SHOT_SEQS=6
 wait "$GS_LAST_GODOT_PID"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/desktop.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
@@ -150,6 +154,11 @@ cache_file="$(find "$OUT/user-data" -name pack.pck -print -quit)"
 printf 'corrupt' > "$cache_file"
 run_headless "$OUT/cache-recovery.log" "$OUT/user-data" "--rs-env=RS_RECEIVER_OUT=$OUT/recovered/applied.json"
 stop_server
+env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$OUT/pixel-user-data" \
+  timeout 60 "$EDITOR" --headless --path "$BUILD/shell" \
+  --script "$REPO/tests/check_desktop_pixels.gd" -- "$OUT" > "$OUT/pixels.log" 2>&1 ||
+  { cat "$OUT/pixels.log" >&2; exit 1; }
+grep -F '[shell-desktop] exact RGB matches:' "$OUT/pixels.log"
 python3 - "$OUT" <<'PY'
 import hashlib, json, re, struct, sys
 from pathlib import Path
