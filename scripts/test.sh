@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run the tooling self-tests. Continue after a failure so the log lists every suite's result.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+tests=(
+  test-install-agent-config.sh
+  test-claude-guard.sh
+  test-commit-msg-hook.sh
+  test-pre-commit-hook.sh
+  test-pre-push-hook.sh
+  test-check-public-tree.sh
+  test-worktree-tools.py
+  test-gen-dsh-config.py
+  test-agents-override-hooks.sh
+)
+
+failures=0
+for test_script in "${tests[@]}"; do
+  printf '\n== %s ==\n' "$test_script"
+  if ! "./$test_script"; then
+    printf 'FAIL  %s\n' "$test_script" >&2
+    failures=$((failures + 1))
+  fi
+done
+printf '\nTooling suites: %s passed, %s failed\n' "$((${#tests[@]} - failures))" "$failures"
+[ "$failures" -eq 0 ]

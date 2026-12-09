@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Check staged content for whitespace errors and conflict markers on main.
+set -euo pipefail
+branch="${COMMIT_HOOK_BRANCH:-$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo HEAD)}"
+[ "$branch" = main ] || exit 0
+
+git diff --cached --check

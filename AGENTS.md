@@ -26,6 +26,10 @@ Use mise-managed tools from the repo root: `mise exec -- godot --version`. Heavy
 `scripts/heavy.sh`. Rendered checks run headless or in a private headless gamescope session, never on the
 user's desktop.
 
+- Run `scripts/install-agent-config.sh` after cloning and in every new worktree.
+- Run `scripts/create-worktree.sh <name>` from the main checkout to create a configured worktree.
+- Run `scripts/test.sh` for the tooling self-tests.
+
 ## Commits
 
 Follow `docs/commit-and-release.md`: Conventional Commits, one commit per coherent change on `main`. Push branches
