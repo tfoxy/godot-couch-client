@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Shared paths for entry points that use the Scenewire checkout.
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-SCENEWIRE="${COUCHCLIENT_SCENEWIRE_ROOT:-$REPO/../godot-scenewire}"
+# The default sibling is resolved from the main checkout, so a linked worktree (which may live under
+# .worktrees/ without the shared links create-worktree.sh adds) finds the same Scenewire checkout.
+if [[ -z "${COUCHCLIENT_SCENEWIRE_ROOT:-}" ]]; then
+  MAIN_CHECKOUT="$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+  MAIN_CHECKOUT="${MAIN_CHECKOUT%/.git}"
+  [[ -n "$MAIN_CHECKOUT" && -d "$MAIN_CHECKOUT" ]] || MAIN_CHECKOUT="$REPO"
+fi
+SCENEWIRE="${COUCHCLIENT_SCENEWIRE_ROOT:-$MAIN_CHECKOUT/../godot-scenewire}"
 if [[ ! -d "$SCENEWIRE/render-stream" ]]; then
   printf 'Scenewire checkout missing at %s. Set COUCHCLIENT_SCENEWIRE_ROOT.\n' "$SCENEWIRE" >&2
   exit 1
