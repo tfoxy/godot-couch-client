@@ -15,6 +15,7 @@ tests=(
   test-agents-override-hooks.sh
   test-core-api.sh
   test-signed-packs.sh
+  ../tests/run_host_network.sh
 )
 
 failures=0

@@ -1,0 +1,125 @@
+extends RefCounted
+## Most recently used host origins for the shell's hosts screen.
+
+const JsonDocument = preload("json_document.gd")
+const HostOrigin = preload("host_origin.gd")
+const PATH: String = "user://hosts.json"
+const TEMP_PATH: String = PATH + ".tmp"
+const BACKUP_PATH: String = PATH + ".bak"
+const MAX_ENTRIES: int = 20
+
+var _entries: Array[Dictionary] = []
+
+
+func _init() -> void:
+	_entries = _load()
+
+
+func list() -> Array[Dictionary]:
+	return _entries.duplicate(true)
+
+
+func remember(origin: String, host_name: String) -> void:
+	var normalized: String = HostOrigin.normalize(origin)
+	if normalized.is_empty():
+		return
+	var entries: Array[Dictionary] = _entries.duplicate()
+	_remove_origin(entries, normalized)
+	entries.push_front({
+		"origin": normalized, "name": host_name, "last_used_unix": int(Time.get_unix_time_from_system()),
+	})
+	if entries.size() > MAX_ENTRIES:
+		entries.pop_back()
+	_save(entries)
+
+
+func forget(origin: String) -> void:
+	var normalized: String = HostOrigin.normalize(origin)
+	var entries: Array[Dictionary] = _entries.duplicate()
+	if _remove_origin(entries, normalized):
+		_save(entries)
+
+
+func _remove_origin(entries: Array[Dictionary], origin: String) -> bool:
+	for index: int in entries.size():
+		if entries[index].origin == origin:
+			entries.remove_at(index)
+			return true
+	return false
+
+
+func _load() -> Array[Dictionary]:
+	var file: FileAccess = FileAccess.open(PATH, FileAccess.READ)
+	if file == null and FileAccess.get_open_error() == ERR_FILE_NOT_FOUND:
+		# Windows can be interrupted after removing the old destination.
+		file = FileAccess.open(BACKUP_PATH, FileAccess.READ)
+		if file == null and FileAccess.get_open_error() == ERR_FILE_NOT_FOUND:
+			return []
+	if file != null:
+		var length: int = file.get_length()
+		var bytes: PackedByteArray = file.get_buffer(length)
+		var data: Variant = JsonDocument.parse(bytes) if bytes.size() == length else null
+		if data is Array:
+			var entries: Array[Dictionary] = []
+			var seen: Dictionary[String, bool] = {}
+			for entry: Variant in data:
+				var origin: String = _origin_from_entry(entry)
+				if origin.is_empty() or seen.has(origin) or entries.size() == MAX_ENTRIES:
+					break
+				seen[origin] = true
+				entries.append({
+					"origin": origin, "name": entry.name, "last_used_unix": int(entry.last_used_unix),
+				})
+			if entries.size() == data.size():
+				return entries
+	print("[saved hosts] cannot read hosts.json, starting with an empty list")
+	return []
+
+
+func _origin_from_entry(entry: Variant) -> String:
+	if not entry is Dictionary or not entry.get("origin") is String or not entry.get("name") is String:
+		return ""
+	var used: Variant = entry.get("last_used_unix")
+	if not used is float or not is_finite(used) or used != floorf(used) \
+			or used < 0 or used >= 9223372036854775808.0:
+		return ""
+	return HostOrigin.normalize(entry.origin)
+
+
+func _save(entries: Array[Dictionary]) -> void:
+	var error: Error = _write_entries(entries)
+	if error == OK:
+		_entries = entries
+	else:
+		print("[saved hosts] cannot write hosts.json (%d)" % error)
+
+
+func _write_entries(entries: Array[Dictionary]) -> Error:
+	var payload: PackedByteArray = (JsonDocument.stringify(entries) + "\n").to_utf8_buffer()
+	var file: FileAccess = FileAccess.open(TEMP_PATH, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	var written: bool = file.store_buffer(payload)
+	file.flush()
+	var error: Error = file.get_error()
+	file.close()
+	if not written and error == OK:
+		error = ERR_FILE_CANT_WRITE
+	if error == OK:
+		# A buffered write can report success even when the final flush is short.
+		file = FileAccess.open(TEMP_PATH, FileAccess.READ)
+		if file == null or file.get_length() != payload.size() or file.get_buffer(payload.size()) != payload:
+			error = ERR_FILE_CANT_WRITE
+		if file != null:
+			file.close()
+	if error == OK and OS.has_feature("windows") and FileAccess.file_exists(PATH):
+		# Godot 4.5.1 removes an existing Windows destination before a move.
+		# Move it to a recovery path first to preserve it across interruptions.
+		error = DirAccess.rename_absolute(PATH, BACKUP_PATH)
+	if error == OK:
+		error = DirAccess.rename_absolute(TEMP_PATH, PATH)
+	if error != OK:
+		DirAccess.remove_absolute(TEMP_PATH)
+	elif FileAccess.file_exists(BACKUP_PATH):
+		DirAccess.remove_absolute(BACKUP_PATH)
+	return error
