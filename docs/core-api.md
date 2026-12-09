@@ -1,0 +1,47 @@
+# Couch Client coreApi 1
+
+The shell instantiates the pack manifest's entry scene and calls `entry._shell_init(api)`
+before adding the entry to the tree. The entry may configure and attach children in
+`_shell_init`. Godot calls their `_ready` methods after the shell adds the entry. An entry
+without `_shell_init` is refused, and the shell exits with code 1.
+
+Access the session API and view by their members, without type annotations that depend on
+shell scripts. References to `res://shell/` paths, `RsConfig`, or shell global script
+classes are unsupported and may break without notice.
+
+## Session API
+
+The shell passes a `RefCounted` with these members.
+
+| Member | Meaning |
+| --- | --- |
+| `core_api: int` | API version, currently 1. |
+| `shell_version: String` | Installed shell version. |
+| `host_origin: String` | The selected host origin. During development, use `--host-origin=` after Godot's `--`. Defaults to `http://127.0.0.1:13337`. |
+| `player_name: String` | The selected player name. During development, use `--player-name=` after Godot's `--`. Defaults to `Native client`. |
+| `config(key: String, fallback: String = "") -> String` | Reads a developer override, then returns the fallback if unset. |
+| `settings: Dictionary` | Resolved pack settings. Empty until the settings UI is available. |
+| `safe_area() -> Rect2i` | The display's safe area in main-window coordinates. |
+| `set_keep_screen_on(on: bool)` | Sets whether the screen stays awake. |
+| `leave(reason: String)` | Ends the session. The shell logs the reason and exits with code 0. |
+| `log(text: String)` | Prints a line prefixed with `[pack] `. |
+| `data_dir(name: String) -> String` | Creates and returns an absolute, writable path under `user://pack-data/<packId>/<name>`. A missing manifest pack ID defaults to `demo`. The name must be a single segment matching `^[a-z0-9][a-z0-9_-]{0,31}$`. An invalid name or a directory error is logged and returns `""`. |
+| `create_render_stream_view(options: Dictionary) -> Node` | Creates a view. The pack adds it to the tree. Options must have `RS_RECEIVER_*` keys and string values. An invalid option is logged and returns `null`. |
+
+Developer configuration uses the first nonempty value in this order. The process environment
+comes first, then `--rs-env=KEY=VALUE` after Godot's `--`. For duplicate arguments the last
+value wins. `config()` uses its fallback next. A view uses the options provided to
+`create_render_stream_view()` as its defaults.
+
+## Render stream view
+
+| Member | Meaning |
+| --- | --- |
+| `fit_presentation: bool` | Set before adding the view to fit the host presentation inside the window. |
+| `live_client() -> RefCounted` | Returns the receiver's live client. Set its `origin: String`, connect to `tapped(screen_pos: Vector2, item: int, game_pos: Vector2)`, and call `connect_descriptor(descriptor: Dictionary) -> Error` before adding the view. |
+| `first_frame` | Emitted once, at the first acknowledgment with stage `submitted`. |
+| `finished(code: int)` | Emitted when the receiver finishes. The pack can respond to this signal to end the session. |
+| `debug_state_json() -> String` | The receiver's resolved state as JSON for tests and digests. Returns `""` before the applier exists. |
+
+The view redacts the live token from its log lines. Its final state remains available after
+`finished` until the view exits the tree, where it disposes the applier.

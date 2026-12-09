@@ -21,22 +21,18 @@ rm -f "$OUT/shell.exe" "$OUT/shell.pck" "$OUT/rs_core_ext.dll" "$OUT/build.json"
 # Isolated staging leaves the Android build and its served packs untouched.
 python3 - "$REPO" "$RS" "$OUT" "$template" <<'PY'
 from pathlib import Path
-import shutil, sys
+import shutil, subprocess, sys
 repo, rs, out, template = map(Path, sys.argv[1:])
 for name in ['shell', 'pack']:
     shutil.rmtree(out / name, ignore_errors=True)
     (out / name).mkdir()
-for name in ['project.godot', 'shell.gd', 'shell.tscn', 'export_presets.cfg']:
-    shutil.copy2(repo / 'shell' / name, out / 'shell' / name)
+subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
+                str(rs / 'receiver'), str(out / 'shell')], check=True)
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-receiver = out / 'pack/demo/receiver'
-receiver.mkdir()
-for path in sorted((rs / 'receiver').glob('*.gd')):
-    shutil.copy2(path, receiver / path.name)
 shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/demo/recording.rs8')
 ext = out / 'shell/ext'
 (ext / 'build/windows/x86_64').mkdir(parents=True)
@@ -89,6 +85,7 @@ metadata = {
     'template': str(template), 'template_sha256': digest(template),
     'shell_sha256': digest(out / 'shell.exe'), 'pck_sha256': digest(out / 'shell.pck'),
     'adapter_sha256': digest(out / 'rs_core_ext.dll'),
+    'receiver_sources': json.loads((out / 'receiver-sources.json').read_text()),
     'renderer': 'forward_plus', 'driver': 'vulkan', 'fullscreen': 'borderless',
     # The official archive contains the D3D12-enabled engine, but no Agility DLLs.
     # The unscored driver switch uses that same engine; Windows validation is separate.

@@ -13,6 +13,7 @@ tests=(
   test-worktree-tools.py
   test-gen-dsh-config.py
   test-agents-override-hooks.sh
+  test-core-api.sh
 )
 
 failures=0

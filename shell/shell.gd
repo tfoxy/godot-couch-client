@@ -1,6 +1,8 @@
 extends Node
 ## A generic script-pack loader. Native libraries belong to the installed shell.
 
+const ShellApi = preload("res://shell/api/shell_api.gd")
+
 var _http: HTTPRequest
 
 
@@ -52,7 +54,6 @@ func _ready() -> void:
 		file.store_buffer(bytes)
 		file.close()
 	print("[shell] sha256 verified: %s" % sha)
-	# Replacing files lets Godot refresh the global script class cache carried by this pack.
 	if not ProjectSettings.load_resource_pack(path):
 		_refuse("load_resource_pack failed")
 		return
@@ -61,8 +62,15 @@ func _ready() -> void:
 	if scene == null or not scene.can_instantiate():
 		_refuse("entry scene unavailable")
 		return
+	var instance: Node = scene.instantiate()
+	if not instance.has_method("_shell_init"):
+		instance.free()
+		_refuse("entry scene must implement _shell_init(api)")
+		return
+	var api: RefCounted = ShellApi.new(get_tree(), str(manifest.get("packId", "demo")))
+	instance.call("_shell_init", api)
 	print("[shell] verified pack version=%s sha256=%s" % [str(manifest["packVersion"]), sha])
-	add_child(scene.instantiate())
+	add_child(instance)
 
 
 func _fetch(url: String) -> Dictionary:

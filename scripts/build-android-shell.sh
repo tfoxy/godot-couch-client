@@ -27,22 +27,16 @@ rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
 # Recreate only staging trees, leaving evidence and already-served content-addressed packs intact.
 python3 - "$REPO" "$RS" "$OUT" <<'PY'
 from pathlib import Path
-import hashlib, json, shutil, sys
+import shutil, subprocess, sys
 repo, rs, out = map(Path, sys.argv[1:])
 for tree in ['shell', 'pack']:
     if (out / tree).exists():
         shutil.rmtree(out / tree)
     (out / tree).mkdir()
-for name in ['project.godot', 'shell.gd', 'shell.tscn', 'export_presets.cfg']:
-    shutil.copy2(repo / 'shell' / name, out / 'shell' / name)
+subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
+                str(rs / 'receiver'), str(out / 'shell')], check=True)
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-receiver = out / 'pack/demo/receiver'
-receiver.mkdir()
-copies = {}
-for path in sorted((rs / 'receiver').glob('*.gd')):
-    shutil.copy2(path, receiver / path.name)
-    copies[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
 shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/demo/recording.rs8')
 ext = out / 'shell/ext'
 (ext / 'build/android/arm64').mkdir(parents=True)
@@ -55,7 +49,6 @@ descriptor = (rs / 'receiver/ext/rs_core.gdextension').read_text()
 ) + '\n')
 for name in ['librs_core_ext.so', 'android/arm64/librs_core_ext.so']:
     shutil.copy2(rs / 'receiver/ext/build' / name, ext / 'build' / name)
-(out / 'receiver-sources.json').write_text(json.dumps(copies, indent=2) + '\n')
 PY
 run_editor() {
   local project="$1" log="$2"
@@ -121,6 +114,7 @@ with zipfile.ZipFile(template) as original, zipfile.ZipFile(apk) as exported:
     assert exported.read(engine) == engine_bytes, 'packaged Godot engine differs from template'
 metadata = {
     'mode': sys.argv[4], 'template': str(template),
+    'receiver_sources': json.loads(report.with_name('receiver-sources.json').read_text()),
     'template_sha256': hashlib.sha256(template.read_bytes()).hexdigest(),
     'apk_sha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
     'engine_sha256': hashlib.sha256(engine_bytes).hexdigest(),
@@ -135,8 +129,8 @@ if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
 fi
 # Check actual packaged bytes, rather than just the filename.
 unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
-# The desktop editor binary runs the game with runtime loading from the pack, matching
-# the receiver's normal .gdignore path. The Android APK has its own exported descriptor.
+# The desktop editor binary loads the native adapter on demand, like the receiver's
+# .gdignore path. The Android APK has its own exported descriptor.
 cp "$RS/receiver/ext/rs_core.gdextension" "$OUT/shell/ext/rs_core.gdextension"
 rm -f "$OUT/shell/.godot/extension_list.cfg"
 echo "android shell: $OUT/shell.apk"
