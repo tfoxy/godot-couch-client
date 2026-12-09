@@ -6,6 +6,7 @@ const PATH: String = "user://settings.json"
 const MAX_NAME_LENGTH: int = 32
 
 var player_name: String
+var keep_screen_on: bool = true
 var _default_name: String
 
 
@@ -17,8 +18,11 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 	if file == null:
 		return
 	var data: Variant = JsonDocument.parse(file.get_buffer(file.get_length()))
-	if data is Dictionary and data.get("player_name") is String:
-		player_name = normalize(data["player_name"])
+	if data is Dictionary:
+		if data.get("player_name") is String:
+			player_name = normalize(data["player_name"])
+		if data.get("keep_screen_on") is bool:
+			keep_screen_on = data["keep_screen_on"]
 
 
 func normalize(value: String) -> String:
@@ -30,20 +34,21 @@ func save_name(value: String) -> Error:
 	var name: String = normalize(value)
 	if name == player_name:
 		return OK
-	var temporary: String = PATH + ".tmp-" + Crypto.new().generate_random_bytes(16).hex_encode()
-	var file: FileAccess = FileAccess.open(temporary, FileAccess.WRITE)
-	if file == null:
-		return FileAccess.get_open_error()
-	var contents: String = JsonDocument.stringify({"player_name": name}) + "\n"
-	var written: bool = file.store_string(contents)
-	file.close()
-	var result: Error = ERR_FILE_CANT_WRITE
-	if written and FileAccess.get_file_as_string(temporary) == contents:
-		result = AtomicFile.replace(temporary, PATH)
+	return _save(name, keep_screen_on)
+
+
+func save_keep_screen_on(on: bool) -> Error:
+	if on == keep_screen_on:
+		return OK
+	return _save(player_name, on)
+
+
+func _save(name: String, on: bool) -> Error:
+	var contents: String = JsonDocument.stringify({"player_name": name, "keep_screen_on": on}) + "\n"
+	var result: Error = AtomicFile.write(PATH, contents.to_utf8_buffer())
 	if result == OK:
 		player_name = name
-	else:
-		DirAccess.remove_absolute(temporary)
+		keep_screen_on = on
 	return result
 
 

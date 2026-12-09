@@ -3,6 +3,8 @@ extends Node
 
 const ShellApi = preload("res://shell/api/shell_api.gd")
 const Manifest = preload("res://shell/packs/manifest.gd")
+const PackIndex = preload("res://shell/packs/pack_index.gd")
+const PackSettings = preload("res://shell/storage/pack_settings.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
 const TrustStore = preload("res://shell/trust/trust_store.gd")
 const ApprovePublisher = preload("res://shell/ui/approve_publisher.gd")
@@ -12,6 +14,8 @@ const HostOrigin = preload("res://shell/net/host_origin.gd")
 const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const HostsScreen = preload("res://shell/ui/hosts_screen.gd")
+const PacksScreen = preload("res://shell/ui/packs_screen.gd")
+const PackSettingsScreen = preload("res://shell/ui/pack_settings_screen.gd")
 const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 
 enum State { HOSTS, CONNECTING, APPROVE, RUNNING }
@@ -21,6 +25,8 @@ signal state_changed(state: State)
 static var _mounted_sha: String = ""
 
 var _state: State = State.HOSTS
+var _pack_index: PackIndex = PackIndex.new()
+var _set_keep_screen_on: Callable = DisplayServer.screen_set_keep_on
 var _settings: PlayerSettings = PlayerSettings.new()
 var _saved_hosts: SavedHosts = SavedHosts.new()
 var _arguments: Dictionary
@@ -28,6 +34,8 @@ var _http: HTTPRequest
 var _entry: Node
 
 @onready var _hosts: HostsScreen = $HostsScreen
+@onready var _packs: PacksScreen = $PacksScreen
+@onready var _pack_settings: PackSettingsScreen = $PackSettingsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
 @onready var _leave_dialog: ConfirmationDialog = $LeaveSession
 
@@ -36,6 +44,14 @@ func _ready() -> void:
 	_hosts.settings = _settings
 	_hosts.saved_hosts = _saved_hosts
 	_hosts.host_selected.connect(_connect_host)
+	_hosts.packs_requested.connect(_show_packs)
+	_packs.pack_index = _pack_index
+	_packs.closed.connect(_close_packs)
+	_packs.settings_requested.connect(_show_pack_settings)
+	_pack_settings.closed.connect(_close_pack_settings)
+	var prune_result: Error = _pack_index.prune(_mounted_sha)
+	if prune_result != OK:
+		print("[shell] could not clean up cached packs: " + error_string(prune_result))
 	_connecting.cancelled.connect(_cancel_connection)
 	_leave_dialog.confirmed.connect(_leave_by_user)
 	_arguments = launch_options(OS.get_cmdline_user_args(), OS.is_debug_build())
@@ -143,7 +159,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 	var sha: String = manifest["sha256"]
 	var pack_id: String = manifest["packId"]
 	var size: int = int(manifest["size"])
-	var path := "user://packs/%s/%s/pack.pck" % [pack_id, sha]
+	var path: String = PackIndex.pack_dir(pack_id, sha).path_join("pack.pck")
 	var bytes: PackedByteArray = _read_cached_pack(path, sha, size)
 	var download: bool = bytes.is_empty()
 	if download:
@@ -168,7 +184,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 	if not _mounted_sha.is_empty() and sha != _mounted_sha:
 		_relaunch(origin)
 		return
-	_mount(path, manifest, origin, host_name)
+	_mount(path, manifest, signed_manifest["inner_bytes"], origin, host_name)
 
 
 func _ask_publisher(publisher: Dictionary, fingerprint: String, origin: String, auto_approve: bool) -> bool:
@@ -227,13 +243,16 @@ func _write_cached_pack(path: String, bytes: PackedByteArray) -> bool:
 	return false
 
 
-func _mount(path: String, manifest: Dictionary, origin: String, host_name: String) -> void:
+func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, origin: String, host_name: String) -> void:
 	if _mounted_sha.is_empty():
 		if not ProjectSettings.load_resource_pack(path, false):
 			_refuse("load_resource_pack failed")
 			return
 		_mounted_sha = manifest["sha256"]
 		print("[shell] load_resource_pack succeeded: %s" % path)
+	var index_result: Error = _pack_index.record_mount(manifest, inner_bytes)
+	if index_result != OK:
+		print("[shell] could not update pack index: " + error_string(index_result))
 	var scene := load(manifest["entry"]) as PackedScene
 	if scene == null or not scene.can_instantiate():
 		_refuse("entry scene unavailable")
@@ -244,7 +263,9 @@ func _mount(path: String, manifest: Dictionary, origin: String, host_name: Strin
 		_refuse("entry scene must implement _shell_init(api)")
 		return
 	var player_name: String = _arguments.get("player_name", _settings.player_name)
-	var api := ShellApi.new(manifest["packId"], origin, player_name)
+	var api := ShellApi.new(manifest["packId"], origin, player_name, _set_keep_screen_on)
+	api.settings = PackSettings.load_values(manifest["packId"], manifest["settings"])
+	api.set_keep_screen_on(_settings.keep_screen_on)
 	api.left.connect(_leave_session.bind(instance), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 	instance.call("_shell_init", api)
 	print("[shell] verified pack version=%s sha256=%s" % [manifest["packVersion"], manifest["sha256"]])
@@ -299,8 +320,30 @@ func _cancel_connection() -> void:
 
 func _show_hosts(reason: String) -> void:
 	_finish_connection()
+	_set_keep_screen_on.call(false)
 	_hosts.present(reason)
 	_set_state(State.HOSTS)
+
+
+func _show_packs() -> void:
+	_hosts.dismiss()
+	_packs.mounted_sha = _mounted_sha
+	_packs.present()
+
+
+func _close_packs() -> void:
+	_packs.hide()
+	_hosts.present("")
+
+
+func _show_pack_settings(manifest: Dictionary) -> void:
+	_packs.hide()
+	_pack_settings.present(manifest)
+
+
+func _close_pack_settings() -> void:
+	_pack_settings.hide()
+	_packs.present()
 
 
 func _refuse(reason: String) -> void:
@@ -323,8 +366,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST and _state == State.RUNNING:
+	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
+		return
+	if _state == State.RUNNING:
 		_confirm_leave()
+	elif is_node_ready() and _pack_settings.visible:
+		_close_pack_settings()
+	elif is_node_ready() and _packs.visible:
+		_close_packs()
 
 
 func _confirm_leave() -> void:

@@ -1,6 +1,7 @@
 extends Control
 
 signal host_selected(origin: String, host_name: String)
+signal packs_requested
 
 const Discovery = preload("res://shell/net/discovery.gd")
 const HostOrigin = preload("res://shell/net/host_origin.gd")
@@ -14,6 +15,7 @@ var settings: PlayerSettings
 var _discovery: Discovery = Discovery.new()
 var _nearby_rows: Dictionary[String, Control] = {}
 
+@onready var _keep_screen_on: CheckButton = %KeepScreenOn
 @onready var _area: Control = $SafeArea
 @onready var _status: Label = %Status
 @onready var _nearby: VBoxContainer = %Nearby
@@ -30,6 +32,8 @@ func _ready() -> void:
 	_player_name.text_submitted.connect(func(_value: String) -> void: _player_name.release_focus())
 	_address.text_submitted.connect(func(_value: String) -> void: _connect_address())
 	%Connect.pressed.connect(_connect_address)
+	%Packs.pressed.connect(_open_packs)
+	_keep_screen_on.toggled.connect(_save_keep_screen_on)
 	resized.connect(_fit)
 	_fit()
 
@@ -48,6 +52,7 @@ func present(reason: String) -> void:
 	_fit()
 	_status.text = ScreenLayout.display_text(reason)
 	_player_name.text = settings.player_name
+	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
 	_discovery.start()
 
@@ -159,3 +164,14 @@ func _save_name() -> void:
 		_status.text = "Could not save your name."
 		return
 	_player_name.text = settings.player_name
+
+
+func _open_packs() -> void:
+	_save_name()
+	packs_requested.emit()
+
+
+func _save_keep_screen_on(on: bool) -> void:
+	if settings.save_keep_screen_on(on) != OK:
+		_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
+		_status.text = "Could not save the screen setting."

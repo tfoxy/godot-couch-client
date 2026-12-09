@@ -1,0 +1,87 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://shell/ui/packs_screen.gd" id="1"]
+
+[node name="PacksScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.055, 0.075, 0.11, 1)
+
+[node name="SafeArea" type="Control" parent="."]
+
+[node name="Margin" type="MarginContainer" parent="SafeArea"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 16
+
+[node name="Body" type="VBoxContainer" parent="SafeArea/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="SafeArea/Margin/Body"]
+layout_mode = 2
+
+[node name="Heading" type="Label" parent="SafeArea/Margin/Body/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 30
+text = "Packs"
+
+[node name="Back" type="Button" parent="SafeArea/Margin/Body/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(80, 44)
+layout_mode = 2
+text = "Back"
+
+[node name="Status" type="Label" parent="SafeArea/Margin/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.65, 0.83, 0.94, 1)
+
+[node name="Scroll" type="ScrollContainer" parent="SafeArea/Margin/Body"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Sections" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="CachedHeading" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Cached packs"
+
+[node name="Cached" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TrustedHeading" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Trusted publishers"
+
+[node name="Trusted" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8

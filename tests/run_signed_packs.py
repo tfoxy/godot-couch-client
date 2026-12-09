@@ -25,6 +25,12 @@ def signed_envelope(inner, key, public_key):
     return {"format": 2, "manifest": b64(raw), "signature": b64(signature), "publicKeyPem": public_key}
 
 
+def settings_cases(vectors):
+    for name, schema in json.loads((vectors / "settings.json").read_text()).items():
+        reason = "" if name == "valid" else "invalid manifest settings"
+        yield f"settings-{name}", schema, reason
+
+
 def write_envelope_cases(vectors, scratch):
     envelope = json.loads((vectors / "manifest.json").read_text())
     inner = json.loads(base64.b64decode(envelope["manifest"]))
@@ -67,6 +73,8 @@ def write_envelope_cases(vectors, scratch):
     signed("fractional-size", {"size": 1.5}, "invalid pack size")
     signed("non-string-protocol", {"renderStream": [1]}, "invalid renderStream array")
     add("rsa-2048", signed_envelope(inner, *extra_keys[2048]), "publisher key must be RSA with at least 3072 bits")
+    for name, schema, reason in settings_cases(vectors):
+        signed(name, {"settings": schema}, reason)
     return cases, extra_keys[2048][0]
 
 
@@ -114,11 +122,11 @@ def main():
         checks[name] = bool(ok)
         print(("PASS  " if ok else "FAIL  ") + name + (f": {details}" if not ok else ""))
 
-    def sign(name, case, private_key=key):
+    def sign(name, case, private_key=key, field_json=fields):
         out = scratch / name
         result = subprocess.run([
             sys.executable, repo / "tools/sign-pack.py", "--pck", fixtures / (case + ".pck"),
-            "--fields", fields, "--key", private_key, "--out", out,
+            "--fields", field_json, "--key", private_key, "--out", out,
         ], capture_output=True, text=True)
         (scratch / f"python-{name}.log").write_text(result.stdout + result.stderr)
         return result, out
@@ -141,6 +149,12 @@ def main():
     result, out = sign("tool-rsa-2048", "valid", small_key)
     check("signer refuses RSA-2048", result.returncode == 1 and "at least 3072 bits" in result.stderr and not out.exists(),
           result.stdout + result.stderr)
+    for name, schema, reason in settings_cases(vectors):
+        result, out = sign(name, "valid", field_json=json.dumps(json.loads(fields) | {"settings": schema}))
+        ok = (result.returncode == 1 and reason in result.stderr and not out.exists()) if reason else (
+            result.returncode == 0 and (out / "manifest.json").is_file()
+        )
+        check("signer " + name, ok, (result.stdout + result.stderr).strip())
     print(f"Python signed pack cases: {sum(checks.values())} passed, {len(checks) - sum(checks.values())} failed, 0 skipped")
 
     project = scratch / "project"

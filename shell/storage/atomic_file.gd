@@ -2,6 +2,25 @@ extends RefCounted
 ## Replace a file with a complete temporary file in the same directory.
 
 
+static func write(path: String, contents: PackedByteArray) -> Error:
+	var error: Error = DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if error != OK:
+		return error
+	var temporary: String = path + ".tmp-" + Crypto.new().generate_random_bytes(16).hex_encode()
+	var file: FileAccess = FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	var written: bool = file.store_buffer(contents)
+	file.close()
+	# A buffered write can report success before close discovers a short write.
+	error = ERR_FILE_CANT_WRITE
+	if written and FileAccess.get_file_as_bytes(temporary) == contents:
+		error = replace(temporary, path)
+	if error != OK:
+		DirAccess.remove_absolute(temporary)
+	return error
+
+
 static func replace(temporary: String, destination: String) -> Error:
 	if OS.get_name() != "Windows":
 		return DirAccess.rename_absolute(temporary, destination)

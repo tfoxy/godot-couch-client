@@ -21,6 +21,8 @@ func _test() -> void:
 	var origin: String = args[0].trim_prefix("--test-origin=")
 	var shell := ShellScene.instantiate() as Shell
 	var states: Array[Shell.State] = []
+	var keep_on: Array[bool] = []
+	shell._set_keep_screen_on = func(on: bool) -> void: keep_on.append(on)
 	shell.state_changed.connect(func(state: Shell.State) -> void: states.append(state))
 	root.add_child(shell)
 	var hosts: Control = shell.get_node("HostsScreen")
@@ -51,6 +53,11 @@ func _test() -> void:
 	var api: RefCounted = first.get_meta("api")
 	_check(api.host_origin == origin and api.player_name == "Living room player"
 		and PlayerSettings.new().player_name == api.player_name, "session receives the chosen origin and saved name")
+	_check(api.settings == {"music": true}, "session receives resolved pack defaults")
+	_check(not keep_on.is_empty() and keep_on.back() == true, "the screen stays on by default during a session")
+	api.set_keep_screen_on(false)
+	_check(keep_on.back() == false, "the pack can switch keep-awake off during a session")
+	api.set_keep_screen_on(true)
 	_check(shell._saved_hosts.list().size() == 1 and shell._saved_hosts.list()[0].origin == origin,
 		"successful session remembers the host")
 	paused = true
@@ -61,6 +68,19 @@ func _test() -> void:
 		and not first.is_inside_tree(), "api.leave frees the entry and shows the reason on hosts")
 	_check(not paused and connect_button.can_process(), "api.leave while paused restores hosts input")
 	paused = false
+	_check(keep_on.back() == false, "leaving restores the screen timeout")
+	var open_packs: Button = hosts.get_node("%Packs")
+	open_packs.pressed.emit()
+	var packs: Control = shell.get_node("PacksScreen")
+	_check(packs.visible and not hosts.visible and not hosts._discovery.is_processing(),
+		"Packs opens from Hosts and stops discovery")
+	var back: Button = packs.get_node("%Back")
+	back.pressed.emit()
+	var keep_toggle: CheckButton = hosts.get_node("%KeepScreenOn")
+	keep_toggle.button_pressed = false
+	var settings := PlayerSettings.new()
+	_check(not settings.keep_screen_on and settings.player_name == "Living room player",
+		"the Hosts toggle saves the screen preference alongside the player name")
 
 	var saved: VBoxContainer = hosts.get_node("%Saved")
 	var row: HBoxContainer = saved.get_child(-1) as HBoxContainer
@@ -73,6 +93,7 @@ func _test() -> void:
 	state = await shell.state_changed
 	_check(state == Shell.State.RUNNING and is_instance_valid(shell._entry) and shell._entry != first
 		and not OS.is_restart_on_exit_set(), "connecting to the same SHA instantiates a new entry in this process")
+	_check(keep_on.back() == false, "a new session applies the saved screen preference")
 	var leave_dialog: ConfirmationDialog = shell.get_node("LeaveSession")
 	var escape := InputEventKey.new()
 	escape.keycode = KEY_ESCAPE

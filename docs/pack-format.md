@@ -26,7 +26,7 @@ The inner manifest is UTF-8 JSON with exactly these keys.
 | `entry` | A `.tscn` resource path under `res://packs/<packId>/`. Use ordinary path segments with forward slashes. |
 | `coreApi` | An object with integer `min` and `max` keys and `min` ≤ `max`. The range must include the shell's current [core API version](core-api.md). |
 | `renderStream` | An array of strings. |
-| `settings` | An array. Validation of individual items is reserved for a later version of the shell. |
+| `settings` | An array of up to 32 setting definitions. See [Pack settings](#pack-settings). |
 | `publisher` | An object with `id` matching `^[a-z0-9][a-z0-9-]{0,63}$` and a `name` string of 1–64 characters. |
 
 Use standard padded base64 for the byte strings. Sign the **exact** inner manifest bytes
@@ -37,6 +37,32 @@ The shell responds with `This host needs a newer app` for an unsupported manifes
 The shell caps the HTTP response at the declared size and verifies the digest before
 mounting. Cached PCKs live at `user://packs/<packId>/<sha256>/pack.pck` and are hashed
 again before use.
+
+After mounting, the shell saves the verified inner manifest bytes as `manifest.json` alongside the PCK.
+The pack index at `user://packs/index.json` records each cache entry's version, publisher, size and
+last use. At startup, the shell removes cached packs unused for 30 days, sparing the mounted pack.
+
+## Pack settings
+
+Every item is an object with exactly the common fields and any additional fields for its type.
+
+| Field | Value |
+| --- | --- |
+| `key` | A unique string matching `^[a-z][a-z0-9_]{0,31}$`. |
+| `type` | `bool`, `enum` or `range`. |
+| `label` | A display string of 1–64 characters. |
+| `default` | A valid value of the declared type. |
+
+- A `bool` has a JSON boolean value and no additional fields.
+- An `enum` adds `options`, an array of 1–16 objects with exactly `value` and `label`.
+  Each `value` is a unique string of 1–32 characters and each `label` is a string of 1–64
+  characters. The default is one of the option values.
+- A `range` adds the finite numbers `min`, `max` and `step`. Its minimum is less than its
+  maximum, its step is positive, and `(max - min) / step` is at most 1000. Values are numbers
+  within the bounds at whole steps from `min`. Decimal step comparisons allow for floating-point rounding.
+
+The shell displays labels as single-line text using the approval screen's sanitization. Pack setting
+labels have no translation keys in this version. An invalid schema refuses the manifest.
 
 ## Trust
 

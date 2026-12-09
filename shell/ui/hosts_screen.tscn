@@ -83,6 +83,22 @@ custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="Options" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+layout_mode = 2
+
+[node name="KeepScreenOn" type="CheckButton" parent="SafeArea/Margin/Body/Scroll/Sections/Options"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Keep screen on"
+
+[node name="Packs" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Options"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(80, 44)
+layout_mode = 2
+text = "Packs"
+
 [node name="Nearby" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
 layout_mode = 2

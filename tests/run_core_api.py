@@ -58,7 +58,10 @@ def main():
                    "shell/packs/manifest.gd", "shell/packs/pck_check.gd",
                    "tests/make_entry_pack.gd", "tests/approve_publisher_test.gd",
                    "tests/assert_hosts_screen.gd", "tests/shell_options_test.gd",
-                   "tests/session_flow_test.gd"):
+                   "tests/session_flow_test.gd", "tests/pack_management_test.gd",
+                   "shell/packs/pack_index.gd", "shell/storage/pack_settings.gd",
+                   "shell/storage/player_settings.gd", "shell/ui/hosts_screen.gd",
+                   "shell/ui/packs_screen.gd", "shell/ui/pack_settings_screen.gd"):
         require_ok(run(Path(script).stem + "-parse.log", "--check-only", "-s", "res://" + script))
     api = run(
         "api.log", "-s", "res://tests/shell_api_test.gd", "--",
@@ -70,6 +73,9 @@ def main():
     options = run("options.log", "-s", "res://tests/shell_options_test.gd")
     print(options.stdout, end="")
     require_ok(options)
+    management = run("pack-management.log", "-s", "res://tests/pack_management_test.gd")
+    print(management.stdout, end="")
+    require_ok(management)
 
     vectors = repo / "docs/vectors"
     key = vectors / "test-only-key.pem"
@@ -118,7 +124,7 @@ def main():
             if not line.startswith("pack server: "):
                 sys.exit("fixture pack server failed to start")
             base = line.removeprefix("pack server: ").strip()
-            passed = sum(line.startswith("PASS  ") for line in (api.stdout + options.stdout).splitlines())
+            passed = sum(line.startswith("PASS  ") for line in (api.stdout + options.stdout + management.stdout).splitlines())
             for name, scene, trust, mounted, reason in cases:
                 # Isolate HTTP tests from the previous case's cache.
                 env["XDG_DATA_HOME"] = str(scratch / (name + "-data"))
@@ -164,6 +170,7 @@ def main():
                 require_ok(network)
                 passed += "PASS  hosts screen: HTTP failed:" in network.stdout
             env["XDG_DATA_HOME"] = str(scratch / "session-flow-data")
+            fields["settings"] = [{"key": "music", "type": "bool", "label": "Music", "default": True}]
             publish_fixture("pack_with_init.tscn")
             session = run(
                 "session-flow.log", "-s", "res://tests/session_flow_test.gd", "--",
@@ -213,7 +220,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + 17 + 19 + 3 + 1 + len(cases) + sum(approval_cases.values())
+    total = 4 + 17 + 26 + 3 + 1 + 33 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 

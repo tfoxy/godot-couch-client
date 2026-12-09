@@ -13,11 +13,14 @@ var host_origin: String
 var player_name: String
 var settings: Dictionary = {}
 
+var _keep_screen_on: Callable
 var _pack_id: String
 var _developer_args: Dictionary[String, String]
 
 
-func _init(pack_id: String, origin: String, name: String) -> void:
+func _init(pack_id: String, origin: String, name: String,
+		keep_screen_on: Callable = DisplayServer.screen_set_keep_on) -> void:
+	_keep_screen_on = keep_screen_on
 	_pack_id = pack_id
 	host_origin = origin
 	player_name = name
@@ -39,7 +42,7 @@ func safe_area() -> Rect2i:
 
 
 func set_keep_screen_on(on: bool) -> void:
-	DisplayServer.screen_set_keep_on(on)
+	_keep_screen_on.call(on)
 
 
 func leave(reason: String) -> void:

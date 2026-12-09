@@ -99,6 +99,76 @@ def integer_value(value):
     return type(value) is int or (type(value) is float and isfinite(value) and value.is_integer())
 
 
+def setting_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return isfinite(value)
+    except OverflowError:
+        return False
+
+
+def range_ticks(value, start, step):
+    # Match Godot, which reads JSON numbers as doubles.
+    value, start, step = map(float, (value, start, step))
+    offset = value - start
+    return offset / step if isfinite(offset) else value / step - start / step
+
+
+def valid_setting_range(item):
+    minimum, maximum, step, default = (item[key] for key in ("min", "max", "step", "default"))
+    if not all(map(setting_number, (minimum, maximum, step, default))):
+        return False
+    minimum, maximum, step, default = map(float, (minimum, maximum, step, default))
+    if minimum >= maximum or step <= 0 or not minimum <= default <= maximum:
+        return False
+    # Allow floating-point error from decimal steps such as 0.1 + 0.2.
+    tolerance = 1e-9
+    if range_ticks(maximum, minimum, step) > 1000 + tolerance:
+        return False
+    ticks = range_ticks(default, minimum, step)
+    return isfinite(ticks) and abs(ticks - round(ticks)) <= tolerance
+
+
+def valid_setting_enum(item):
+    options = item["options"]
+    if not isinstance(options, list) or not 1 <= len(options) <= 16:
+        return False
+    values = set()
+    for option in options:
+        if (not isinstance(option, dict) or option.keys() != {"value", "label"}
+                or not isinstance(option["value"], str) or not 1 <= len(option["value"]) <= 32
+                or not short_string(option["label"]) or option["value"] in values):
+            return False
+        values.add(option["value"])
+    return isinstance(item["default"], str) and item["default"] in values
+
+
+def valid_settings(schema):
+    if not isinstance(schema, list) or len(schema) > 32:
+        return False
+    common = {"key", "type", "label", "default"}
+    seen = set()
+    for item in schema:
+        if (not isinstance(item, dict) or not common <= item.keys()
+                or not matches(item["key"], r"[a-z][a-z0-9_]{0,31}")
+                or item["key"] in seen or not short_string(item["label"])):
+            return False
+        setting_type = item["type"]
+        if setting_type == "bool":
+            valid = item.keys() == common and isinstance(item["default"], bool)
+        elif setting_type == "enum":
+            valid = item.keys() == common | {"options"} and valid_setting_enum(item)
+        elif setting_type == "range":
+            valid = item.keys() == common | {"min", "max", "step"} and valid_setting_range(item)
+        else:
+            valid = False
+        if not valid:
+            return False
+        seen.add(item["key"])
+    return True
+
+
 def validate_fields(fields):
     if not isinstance(fields, dict) or fields.keys() != FIELD_KEYS:
         raise ValueError("invalid manifest fields")
@@ -114,10 +184,10 @@ def validate_fields(fields):
     if (not isinstance(api, dict) or api.keys() != {"min", "max"}
             or not all(map(integer_value, api.values())) or api["min"] > api["max"]):
         raise ValueError("invalid coreApi range")
-    if not isinstance(fields["renderStream"], list) or not isinstance(fields["settings"], list):
-        raise ValueError("invalid renderStream or settings array")
-    if not all(isinstance(protocol, str) for protocol in fields["renderStream"]):
+    if not isinstance(fields["renderStream"], list) or not all(isinstance(protocol, str) for protocol in fields["renderStream"]):
         raise ValueError("invalid renderStream array")
+    if not valid_settings(fields["settings"]):
+        raise ValueError("invalid manifest settings")
     publisher = fields["publisher"]
     if (not isinstance(publisher, dict) or publisher.keys() != {"id", "name"}
             or not matches(publisher["id"], r"[a-z0-9][a-z0-9-]{0,63}")

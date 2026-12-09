@@ -20,9 +20,9 @@ The shell passes a `RefCounted` with these members.
 | `host_origin: String` | The origin selected on the hosts screen or passed as `--connect=<origin>` after Godot's `--`. In debug builds, `--host-origin=<origin>` can select the host when `--connect` is absent, and `--pack-base=<url>` can serve the pack separately. |
 | `player_name: String` | The name saved in `user://settings.json`. The default is the device model, or `Couch player` for an empty or generic model name. Names are trimmed and limited to 32 characters. In debug builds, `--player-name=<name>` overrides the name for the session while leaving the saved setting unchanged. |
 | `config(key: String, fallback: String = "") -> String` | Reads a developer override, then returns the fallback if unset. |
-| `settings: Dictionary` | Resolved pack settings. Empty until the settings UI is available. |
+| `settings: Dictionary` | Pack settings resolved against the manifest at session start. |
 | `safe_area() -> Rect2i` | The display's safe area in main-window coordinates. |
-| `set_keep_screen_on(on: bool)` | Sets whether the screen stays awake. |
+| `set_keep_screen_on(on: bool)` | Sets whether the screen stays awake for the session. The host screen preference defaults to on and the shell restores the display timeout on return to Hosts. |
 | `leave(reason: String)` | Ends the session. The shell removes the pack entry and shows the reason on the hosts screen. |
 | `log(text: String)` | Prints a line prefixed with `[pack] `. |
 | `data_dir(name: String) -> String` | Creates and returns an absolute, writable path under `user://pack-data/<packId>/<name>`. The name must be a single segment matching `^[a-z0-9][a-z0-9_-]{0,31}$`. An invalid name or a directory error is logged and returns `""`. |
@@ -32,6 +32,11 @@ Developer configuration uses the first nonempty value in this order. The process
 comes first, then `--rs-env=KEY=VALUE` after Godot's `--`. For duplicate arguments the last
 value wins. `config()` uses its fallback next. A view uses the options provided to
 `create_render_stream_view()` as its defaults.
+
+The shell saves settings atomically in `user://pack-settings/<packId>.json`. Keys removed from
+the manifest and values that fail the current schema are silently discarded when resolving settings.
+Missing values take their manifest defaults. Changes made in the settings screen take effect
+at the next session start. This API version has no live-change signal.
 
 ## Render stream view
 

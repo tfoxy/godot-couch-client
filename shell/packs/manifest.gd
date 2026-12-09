@@ -1,6 +1,7 @@
 extends RefCounted
 ## Validates the signed envelope without deciding which publishers to trust.
 
+const SettingsSchema = preload("res://shell/packs/settings_schema.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
 
 const FORMAT: int = 2
@@ -48,7 +49,7 @@ static func verify(envelope_bytes: PackedByteArray, core_api: int) -> Dictionary
 	var error: String = _validate_inner(inner, core_api)
 	if not error.is_empty():
 		return {"error": error}
-	return {"manifest": inner, "fingerprint": sha256(der).hex_encode()}
+	return {"manifest": inner, "inner_bytes": inner_bytes, "fingerprint": sha256(der).hex_encode()}
 
 
 static func _validate_inner(inner: Dictionary, core_api: int) -> String:
@@ -72,11 +73,13 @@ static func _validate_inner(inner: Dictionary, core_api: int) -> String:
 		return "invalid coreApi range"
 	if api["min"] > core_api or api["max"] < core_api:
 		return "unsupported coreApi range"
-	if not inner["renderStream"] is Array or not inner["settings"] is Array:
-		return "invalid renderStream or settings array"
+	if not inner["renderStream"] is Array:
+		return "invalid renderStream array"
 	for protocol: Variant in inner["renderStream"]:
 		if not protocol is String:
 			return "invalid renderStream array"
+	if not SettingsSchema.valid(inner["settings"]):
+		return "invalid manifest settings"
 	var publisher: Variant = inner["publisher"]
 	if not publisher is Dictionary or not _has_keys(publisher, ["id", "name"]) \
 			or not _matches(publisher["id"], "[a-z0-9][a-z0-9-]{0,63}") \
