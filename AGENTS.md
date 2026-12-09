@@ -29,6 +29,7 @@ user's desktop.
 - Run `scripts/install-agent-config.sh` after cloning and in every new worktree.
 - Run `scripts/create-worktree.sh <name>` from the main checkout to create a configured worktree.
 - Run `scripts/test.sh` for the tooling self-tests.
+- See [shell/README.md](shell/README.md) for shell build and check commands.
 
 ## Commits
 
