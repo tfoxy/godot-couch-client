@@ -1,0 +1,27 @@
+.agents/
+.worktrees/
+.local/
+.claude/
+# Generated Codex CLI config (no trailing slash: an older tool can leave a stray `.codex` file).
+.codex
+/AGENTS.override.md
+/.AGENTS.override.*
+.dsh/
+# MCP config carries local filesystem paths.
+/.mcp.json
+# Private companion checkout (or a worktree's link to it) and the root files linked in from it.
+/private
+/.codex-orchestration.toml
+/.cold-archive.toml
+.vscode/
+.godot/
+__pycache__/
+*.import
+*.uid
+build/
+artifacts/
+# Signing credentials never belong in the public tree.
+*.keystore
+*.jks
+*.pem
+!docs/vectors/**/*.pem

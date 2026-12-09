@@ -1,0 +1,4 @@
+[tools]
+godot = "4.5.1"
+python = "3.12"
+node = "24.12.0"
