@@ -50,7 +50,10 @@ fetches or mounts a pack. It applies these rules in order.
 3. A locally approved publisher ID is accepted with its approved fingerprint. With a
    different key the shell refuses with `Publisher key changed since you approved it`.
    Remove the approval to allow a new key to be approved.
-4. An unknown publisher needs first-use approval.
+4. An unknown publisher needs first-use approval. The shell displays the publisher
+   name, ID, key fingerprint and host origin before it downloads or mounts the pack.
+   Choose Approve to save the approval and continue. Cancel refuses the pack with
+   `publisher not approved`.
 
 The built-in resources ship with the app and both start empty. The pin file has shape
 `{"publishers": {"<id>": {"name": "<name>", "fingerprints": ["<hex>"]}}}`.
@@ -66,7 +69,9 @@ the file when it saves the next approval.
 
 The Godot editor and debug exports accept `--trust-fingerprint=<hex>` after Godot's
 `--`. This in-memory approval applies to any otherwise unknown publisher with that
-fingerprint. Release exports ignore the argument.
+fingerprint. Desktop tests can pass `--auto-approve-for-test` to select Approve on
+the first-use screen. This saves an approval just as pressing the button would.
+Release exports ignore both arguments.
 
 ## PCK resources
 

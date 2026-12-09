@@ -5,6 +5,8 @@ const ShellApi = preload("res://shell/api/shell_api.gd")
 const Manifest = preload("res://shell/packs/manifest.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
 const TrustStore = preload("res://shell/trust/trust_store.gd")
+const ApprovePublisher = preload("res://shell/ui/approve_publisher.gd")
+const APPROVE_PUBLISHER_SCENE = preload("res://shell/ui/approve_publisher.tscn")
 
 static var _pack_mounted: bool = false
 
@@ -19,9 +21,12 @@ func _ready() -> void:
 	_http.timeout = 30.0
 	add_child(_http)
 	var base := "http://127.0.0.1:8765"
+	var auto_approve: bool = false
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--pack-base="):
 			base = arg.trim_prefix("--pack-base=").trim_suffix("/")
+		elif OS.is_debug_build() and arg == "--auto-approve-for-test":
+			auto_approve = true
 	var response: Dictionary = await _fetch(base + "/client-pack/manifest.json")
 	if response.is_empty():
 		return
@@ -34,13 +39,22 @@ func _ready() -> void:
 	var fingerprint: String = signed_manifest["fingerprint"]
 	var trust_store := TrustStore.new()
 	var trust: Dictionary = trust_store.decide(publisher["id"], publisher["name"], fingerprint)
-	match trust["verdict"]:
-		"refuse":
-			_refuse(trust["reason"])
+	if trust["verdict"] == "ask":
+		var origin: String = _host_origin(base)
+		var approved: bool = await _ask_publisher(publisher, fingerprint, origin, auto_approve)
+		if not approved:
+			_refuse("publisher not approved")
 			return
-		"ask":
-			_refuse("unknown publisher (approval UI pending)")
+		# An approval in another launch may have changed trust while the prompt was open.
+		trust_store = TrustStore.new()
+		trust = trust_store.decide(publisher["id"], publisher["name"], fingerprint)
+		if trust["verdict"] == "ask" \
+				and trust_store.approve(publisher["id"], publisher["name"], fingerprint, origin) != OK:
+			_refuse("cannot save publisher approval")
 			return
+	if trust["verdict"] == "refuse":
+		_refuse(trust["reason"])
+		return
 
 	var sha: String = manifest["sha256"]
 	var pack_id: String = manifest["packId"]
@@ -68,6 +82,29 @@ func _ready() -> void:
 		return
 	print("[shell] sha256 verified: %s" % sha)
 	_mount(path, manifest)
+
+
+func _ask_publisher(publisher: Dictionary, fingerprint: String, origin: String, auto_approve: bool) -> bool:
+	var screen := APPROVE_PUBLISHER_SCENE.instantiate() as ApprovePublisher
+	add_child(screen)
+	screen.show_publisher(publisher["id"], publisher["name"], fingerprint, origin)
+	print("[shell] awaiting publisher approval: " + publisher["id"])
+	if auto_approve:
+		if DisplayServer.window_can_draw():
+			RenderingServer.frame_post_draw.connect(screen.approve_for_test, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+		else:
+			screen.approve_for_test.call_deferred()
+	var approved: bool = await screen.decided
+	screen.queue_free()
+	return approved
+
+
+func _host_origin(base: String) -> String:
+	# HTTPRequest has already accepted the URL. Keep the scheme and authority,
+	# dropping any path prefix or credentials from the approval display and file.
+	var authority_start: int = base.find("://") + 3
+	var authority: String = base.substr(authority_start).get_slice("/", 0)
+	return (base.left(authority_start) + authority.substr(authority.rfind("@") + 1)).to_lower()
 
 
 func _read_cached_pack(path: String, sha: String, size: int) -> PackedByteArray:

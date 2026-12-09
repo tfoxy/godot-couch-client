@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -54,7 +55,7 @@ def main():
     for script in ("shell.gd", "shell/api/shell_api.gd",
                    "shell/render_stream/render_stream_view.gd", "tests/shell_api_test.gd",
                    "shell/packs/manifest.gd", "shell/packs/pck_check.gd",
-                   "tests/make_entry_pack.gd"):
+                   "tests/make_entry_pack.gd", "tests/approve_publisher_test.gd"):
         require_ok(run(Path(script).stem + "-parse.log", "--check-only", "-s", "res://" + script))
     api = run(
         "api.log", "-s", "res://tests/shell_api_test.gd", "--",
@@ -83,10 +84,10 @@ def main():
         envelope["format"] = outer_format
         (packs / "manifest.json").write_text(json.dumps(envelope))
 
+    approval_cases = {"cancel": 6, "approve": 7, "conflict": 8}
     cases = [
         ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
         ("wrong-arity", "pack_wrong_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
-        ("untrusted-key", "pack_without_init.tscn", False, False, "unknown publisher (approval UI pending)"),
         ("oversize-body", "pack_without_init.tscn", True, False, "pack body exceeds manifest size"),
         ("string-format", "pack_without_init.tscn", False, False, "This host needs a newer app"),
     ]
@@ -120,9 +121,33 @@ def main():
                 )
                 print(("PASS" if ok else "FAIL") + "  shell refuses " + name)
                 passed += ok
+            fields["publisher"]["name"] = "Test\npublisher"
+            publish_fixture("pack_with_init.tscn")
+            grouped_key = " ".join(fingerprint[pos:pos + 4] for pos in range(0, 32, 4)) + "\n"
+            grouped_key += " ".join(fingerprint[pos:pos + 4] for pos in range(32, 64, 4))
+            for action, count in approval_cases.items():
+                env["XDG_DATA_HOME"] = str(scratch / (action + "-data"))
+                result = run(
+                    action + ".log", "-s", "res://tests/approve_publisher_test.gd", "--",
+                    "--pack-base=" + base, grouped_key, "--" + action,
+                )
+                print(result.stdout, end="")
+                run_ok = result.returncode == 0 and not re.search(
+                    r"^(?:SCRIPT ERROR:|ERROR:|WARNING:)", result.stdout, re.M
+                )
+                if action == "cancel":
+                    run_ok &= "[shell] refused: publisher not approved" in result.stdout
+                    run_ok &= "Fixture entry ran pack code" not in result.stdout
+                elif action == "conflict":
+                    run_ok &= "[shell] refused: Publisher key changed since you approved it" in result.stdout
+                    run_ok &= "[shell] downloading pack" not in result.stdout
+                    run_ok &= "Fixture entry ran pack code" not in result.stdout
+                else:
+                    run_ok &= "Fixture entry ran pack code" in result.stdout
+                passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + len(cases)
+    total = 4 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 

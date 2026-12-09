@@ -70,7 +70,7 @@ run_headless() {
   shift 2
   env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$data" \
     timeout 60 "$EDITOR" --headless --path "$BUILD/shell" -- \
-    "--pack-base=$base" "$trust" --pack-quit "$@" > "$log" 2>&1
+    "--pack-base=$base" --pack-quit "$@" > "$log" 2>&1
 }
 run_refusal() {
   local name="$1" reason="$2" pack_gets="$3"
@@ -78,7 +78,7 @@ run_refusal() {
   local rc=0
   rm -rf "$OUT/$name-user-data"
   start_server "$OUT/$name-server.log" "$@"
-  run_headless "$OUT/$name.log" "$OUT/$name-user-data" || rc=$?
+  run_headless "$OUT/$name.log" "$OUT/$name-user-data" "$trust" || rc=$?
   stop_server
   [[ "$rc" = 1 ]] || { echo "$name: expected exit 1, got $rc" >&2; cat "$OUT/$name.log"; return 1; }
   grep -Fx "[shell] refused: $reason" "$OUT/$name.log"
@@ -94,7 +94,7 @@ run_refusal bad-sha 'sha256 mismatch; pack not loaded' 1 --bad-sha
 if [[ "$only_bad" = 1 ]]; then echo '[shell-desktop] bad-sha passed'; exit 0; fi
 run_refusal tampered-manifest 'invalid manifest signature' 0 --fixture tampered-manifest
 run_refusal out-of-prefix 'PCK path is not allowed: res://outside.txt' 1 --fixture out-of-prefix
-rm -rf "$OUT/user-data" "$OUT/oracle"
+rm -rf "$OUT/user-data" "$OUT/approval-user-data" "$OUT/oracle"
 mkdir -p "$OUT/oracle"
 # Import the oracle's script classes locally while reading the receiver from Scenewire.
 oracle_project="$BUILD/desktop-oracle"
@@ -134,7 +134,15 @@ done
 # The process is alive while replay frames are presented; prove display ownership before it exits.
 gs_verify_display_ownership "$GS_DISPLAY" "$GS_PID" "$GS_SID" "$godot_pid" "$OUT/display-ownership.json"
 wait "$godot_pid"
+GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/approval-user-data" "WAYLAND_SOCKET=-1")
+gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/first-approval.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
+  "--pack-base=$base" --auto-approve-for-test --pack-quit \
+  "--rs-env=RS_RECEIVER_OUT=$OUT/first-approval/applied.json"
+wait "$GS_LAST_GODOT_PID"
+run_headless "$OUT/approved-relaunch.log" "$OUT/approval-user-data" \
+  "--rs-env=RS_RECEIVER_OUT=$OUT/approved-relaunch/applied.json"
 gs_teardown "$OUT/display"
+GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 # A different window aspect must not change the receiver's logical viewport or digest.
 rm -f "$OUT/desktop-letterbox.png" "$OUT/desktop-letterbox-viewport.png"
 gs_start 960 600 "$OUT/display-letterbox"
@@ -160,19 +168,19 @@ done
 [[ -s "$OUT/desktop-letterbox.png" ]]
 wait "$GS_LAST_GODOT_PID"
 gs_teardown "$OUT/display-letterbox"
-run_headless "$OUT/cache.log" "$OUT/user-data" "--rs-env=RS_RECEIVER_OUT=$OUT/cached/applied.json"
+run_headless "$OUT/cache.log" "$OUT/user-data" "$trust" "--rs-env=RS_RECEIVER_OUT=$OUT/cached/applied.json"
 # Corrupted on-disk cache must be hashed again, then replaced with a verified download.
 cache_file="$(find "$OUT/user-data" -name pack.pck -print -quit)"
 [[ -n "$cache_file" ]]
 printf 'corrupt' > "$cache_file"
-run_headless "$OUT/cache-recovery.log" "$OUT/user-data" "--rs-env=RS_RECEIVER_OUT=$OUT/recovered/applied.json"
+run_headless "$OUT/cache-recovery.log" "$OUT/user-data" "$trust" "--rs-env=RS_RECEIVER_OUT=$OUT/recovered/applied.json"
 stop_server
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$OUT/pixel-user-data" \
   timeout 60 "$EDITOR" --headless --path "$BUILD/shell" \
   --script "$REPO/tests/check_desktop_pixels.gd" -- "$OUT" > "$OUT/pixels.log" 2>&1 ||
   { cat "$OUT/pixels.log" >&2; exit 1; }
 grep -F '[shell-desktop] exact RGB matches:' "$OUT/pixels.log"
-python3 - "$OUT" <<'PY'
+python3 - "$OUT" "$base" "${trust#--trust-fingerprint=}" <<'PY'
 import hashlib, json, re, struct, sys
 from pathlib import Path
 out = Path(sys.argv[1])
@@ -182,29 +190,41 @@ expected = hashlib.sha256(state[:-1]).hexdigest()
 oracle_text = (out / 'oracle.log').read_text()
 assert 'SCRIPT ERROR:' not in oracle_text, oracle_text
 oracle_errors = re.findall(r'^ERROR:.*', oracle_text, re.M)
-for name in ['desktop', 'letterbox', 'cache', 'cache-recovery']:
+rendered = ['desktop', 'letterbox', 'first-approval']
+for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch']:
     text = (out / (name + '.log')).read_text()
     assert 'SCRIPT ERROR:' not in text, text
-    if name in ['desktop', 'letterbox']:
+    if name in rendered:
         assert re.search(r'Vulkan .* - Forward Mobile - ', text), text
     errors = re.findall(r'^ERROR:.*', text, re.M)
-    assert errors == (oracle_errors if name in ['desktop', 'letterbox'] else []), (name, errors, oracle_errors)
+    assert errors == (oracle_errors if name in rendered else []), (name, errors, oracle_errors)
     found = re.findall(r'\[pack-demo\] digest=([0-9a-f]{64}) records=(\d+)', text)
     assert found == [(expected, '17')], (name, found, expected)
-for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered']:
+for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch']:
     report = json.loads((out / name / 'applied.json').read_text())
     assert report['status'] == 'ok', (name, report.get('failure'))
     assert len(report['transactions']) == 6, name
-# The cache leg made no pack GET; the recovery leg made exactly one more.
+# The initial replay, first-use approval and cache recovery each downloaded once.
 gets = re.findall(r'GET /client-pack/[0-9a-f]{64}\.pck ', (out / 'server.log').read_text())
-assert len(gets) == 2, gets
+assert len(gets) == 3, gets
+first = (out / 'first-approval.log').read_text()
+shown = '[shell] awaiting publisher approval: demo'
+mounted = '[shell] load_resource_pack succeeded:'
+assert first.index(shown) < first.index('[shell] downloading pack') < first.index(mounted) < first.index('[pack-demo]'), first
+repeat = (out / 'approved-relaunch.log').read_text()
+assert shown not in repeat and '[shell] cache hit' in repeat and mounted in repeat, repeat
+assert '[shell] cache hit' in (out / 'cache.log').read_text()
+trust_files = list((out / 'approval-user-data').rglob('trust.json'))
+assert len(trust_files) == 1, trust_files
+approval = json.loads(trust_files[0].read_text())['publishers']['demo']
+assert approval['origin'] == sys.argv[2] and approval['fingerprint'] == sys.argv[3], approval
 assert 'cached pack sha256 mismatch; downloading again' in (out / 'cache-recovery.log').read_text()
 assert (out / 'desktop-replay.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
 letterbox = json.loads((out / 'letterbox/applied.json').read_text())['viewport']
 assert letterbox['size'] == [640, 360] and letterbox['size_check'] == 'ok', letterbox
 assert letterbox['window_size'] == [960, 600], letterbox
 assert struct.unpack('>II', (out / 'desktop-letterbox.png').read_bytes()[16:24]) == (960, 600)
-summary = {'passed': 8, 'failed': 0, 'skipped': 0, 'legs': ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay', 'letterbox', 'cache', 'cache-recovery'], 'digest': expected, 'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors}
+summary = {'passed': 9, 'failed': 0, 'skipped': 0, 'legs': ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay', 'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch'], 'digest': expected, 'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors}
 (out / 'desktop-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print('[shell-desktop] 8/8 passed: digest=' + expected + ' records=17 transactions=6')
+print('[shell-desktop] 9/9 passed: digest=' + expected + ' records=17 transactions=6')
 PY

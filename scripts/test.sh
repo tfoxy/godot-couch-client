@@ -17,6 +17,7 @@ tests=(
   test-signed-packs.sh
   ../tests/run_host_network.sh
   test-trust.sh
+  test-stage-shell.py
 )
 
 failures=0
