@@ -10,10 +10,15 @@ import sys
 def main():
     source = Path(__file__).resolve().parents[1] / "shell"
     receiver, project = map(Path, sys.argv[1:])
+    for path in sorted((source / "trust").glob("*.json")):
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise SystemExit(f"Invalid shell trust resource {path.name}: {exc}") from exc
     project.mkdir(parents=True, exist_ok=True)
     for name in ("project.godot", "shell.gd", "shell.tscn", "export_presets.cfg"):
         shutil.copy2(source / name, project / name)
-    for name in ("api", "packs", "render_stream"):
+    for name in ("api", "packs", "render_stream", "trust"):
         shutil.copytree(
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),

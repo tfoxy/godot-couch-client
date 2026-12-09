@@ -16,6 +16,7 @@ tests=(
   test-core-api.sh
   test-signed-packs.sh
   ../tests/run_host_network.sh
+  test-trust.sh
 )
 
 failures=0

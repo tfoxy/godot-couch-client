@@ -4,7 +4,7 @@ extends Node
 const ShellApi = preload("res://shell/api/shell_api.gd")
 const Manifest = preload("res://shell/packs/manifest.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
-const BUILTIN_FINGERPRINTS: Array[String] = []
+const TrustStore = preload("res://shell/trust/trust_store.gd")
 
 static var _pack_mounted: bool = false
 
@@ -19,12 +19,9 @@ func _ready() -> void:
 	_http.timeout = 30.0
 	add_child(_http)
 	var base := "http://127.0.0.1:8765"
-	var development_fingerprint := ""
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--pack-base="):
 			base = arg.trim_prefix("--pack-base=").trim_suffix("/")
-		elif OS.is_debug_build() and arg.begins_with("--trust-fingerprint="):
-			development_fingerprint = arg.trim_prefix("--trust-fingerprint=")
 	var response: Dictionary = await _fetch(base + "/client-pack/manifest.json")
 	if response.is_empty():
 		return
@@ -32,12 +29,19 @@ func _ready() -> void:
 	if signed_manifest.has("error") or not signed_manifest.has_all(["manifest", "fingerprint"]):
 		_refuse(signed_manifest.get("error", "invalid signed manifest"))
 		return
-	var fingerprint: String = signed_manifest["fingerprint"]
-	if fingerprint not in BUILTIN_FINGERPRINTS and fingerprint != development_fingerprint:
-		_refuse("untrusted publisher fingerprint: " + fingerprint)
-		return
-
 	var manifest: Dictionary = signed_manifest["manifest"]
+	var publisher: Dictionary = manifest["publisher"]
+	var fingerprint: String = signed_manifest["fingerprint"]
+	var trust_store := TrustStore.new()
+	var trust: Dictionary = trust_store.decide(publisher["id"], publisher["name"], fingerprint)
+	match trust["verdict"]:
+		"refuse":
+			_refuse(trust["reason"])
+			return
+		"ask":
+			_refuse("unknown publisher (approval UI pending)")
+			return
+
 	var sha: String = manifest["sha256"]
 	var pack_id: String = manifest["packId"]
 	var size: int = int(manifest["size"])

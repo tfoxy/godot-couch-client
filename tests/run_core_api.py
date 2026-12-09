@@ -86,7 +86,7 @@ def main():
     cases = [
         ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
         ("wrong-arity", "pack_wrong_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
-        ("untrusted-key", "pack_without_init.tscn", False, False, "untrusted publisher fingerprint: " + fingerprint),
+        ("untrusted-key", "pack_without_init.tscn", False, False, "unknown publisher (approval UI pending)"),
         ("oversize-body", "pack_without_init.tscn", True, False, "pack body exceeds manifest size"),
         ("string-format", "pack_without_init.tscn", False, False, "This host needs a newer app"),
     ]

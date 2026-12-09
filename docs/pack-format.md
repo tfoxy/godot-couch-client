@@ -34,12 +34,39 @@ with RSA PKCS#1 v1.5 and SHA-256 using a key of at least 3072 bits. The fingerpr
 the lowercase hex SHA-256 of the DER SubjectPublicKeyInfo carried in the public PEM.
 The shell responds with `This host needs a newer app` for an unsupported manifest format.
 
-The shell requires a trusted fingerprint. The built-in list is currently empty. Development
-runs in the Godot editor or a debug export can pass `--trust-fingerprint=<hex>` after
-Godot's `--`. The shell checks `OS.is_debug_build()` so export release templates ignore
-this argument. The shell caps the HTTP response at the declared size and verifies the
-digest before mounting. Cached PCKs live at `user://packs/<packId>/<sha256>/pack.pck`
-and are hashed again before use.
+The shell caps the HTTP response at the declared size and verifies the digest before
+mounting. Cached PCKs live at `user://packs/<packId>/<sha256>/pack.pck` and are hashed
+again before use.
+
+## Trust
+
+The shell checks publisher trust after it verifies the signed manifest and before it
+fetches or mounts a pack. It applies these rules in order.
+
+1. A fingerprint in `shell/trust/revoked.json` is refused with
+   `This publisher's key was revoked`.
+2. A publisher ID in `shell/trust/pinned.json` is accepted with any of its pinned
+   fingerprints. With a different key the shell refuses with `Publisher key does not match`.
+3. A locally approved publisher ID is accepted with its approved fingerprint. With a
+   different key the shell refuses with `Publisher key changed since you approved it`.
+   Remove the approval to allow a new key to be approved.
+4. An unknown publisher needs first-use approval.
+
+The built-in resources ship with the app and both start empty. The pin file has shape
+`{"publishers": {"<id>": {"name": "<name>", "fingerprints": ["<hex>"]}}}`.
+The revocation file has shape `{"fingerprints": ["<hex>"]}`. Fingerprints are 64
+lowercase hexadecimal digits. The shell build requires valid trust resources.
+
+Local approvals are stored in `user://trust.json` as
+`{"version": 1, "publishers": {"<id>": {"name": "<name>", "fingerprint": "<hex>", "approved_unix": 0, "origin": "<origin>"}}}`.
+Each entry records the host origin at the time of approval. Trust applies to the
+publisher ID and key across origins. The shell replaces the file atomically. If the
+file is corrupt, the shell logs one line, loads an empty approval list, and replaces
+the file when it saves the next approval.
+
+The Godot editor and debug exports accept `--trust-fingerprint=<hex>` after Godot's
+`--`. This in-memory approval applies to any otherwise unknown publisher with that
+fingerprint. Release exports ignore the argument.
 
 ## PCK resources
 
