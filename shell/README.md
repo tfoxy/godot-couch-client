@@ -1,6 +1,7 @@
 # Couch Client shell
 
-The shell loads a demo script pack over HTTP and mounts it after checking its SHA-256 digest.
+The shell loads a demo script pack over HTTP and mounts it after checking its signed manifest,
+SHA-256 digest, and PCK directory. See the [pack format](../docs/pack-format.md).
 The pack sources live in [pack-demo](../pack-demo/). The builds stage the receiver and its native
 adapters from the sibling `godot-scenewire` checkout. Set `COUCHCLIENT_SCENEWIRE_ROOT` to use a
 different checkout.
@@ -20,12 +21,13 @@ scripts/check-desktop.sh
 ```
 
 The build writes `build/shell.apk` and `build/client-pack/manifest.json`. Pass `--debug` to export a
-debug APK. The desktop check uses private headless gamescope and writes its verdict to
+debug APK. The demo is signed with the public test key. The desktop check passes its fingerprint
+to the development editor, uses private headless gamescope, and writes its verdict to
 `artifacts/shell/desktop-summary.json`. Pass `--bad-sha-only` for the headless hash rejection check.
 To serve the demo pack separately, run `scripts/serve-pack.py`.
 
-After the desktop check passes, run `scripts/check-device.sh` with `ANDROID_SERIAL` set to a leased
-device. The device check writes its verdict to `artifacts/shell/device-summary.json`.
+The release shell has an empty publisher list and ignores the development fingerprint argument.
+The Android demo replay through `scripts/check-device.sh` requires publisher trust support.
 
 ## Windows export
 

@@ -37,7 +37,7 @@ subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
                 str(rs / 'receiver'), str(out / 'shell')], check=True)
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/demo/recording.rs8')
+shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/packs/demo/recording.rs8')
 ext = out / 'shell/ext'
 (ext / 'build/android/arm64').mkdir(parents=True)
 # The adapter is used at runtime, not inside the editor. An Android-only descriptor
@@ -65,13 +65,10 @@ mkdir -p "$OUT/client-pack"
 # The existing PCK directory reader also proves no native code sneaked into the pack.
 mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
 sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
-mv "$OUT/demo.pck" "$OUT/client-pack/$sha.pck"
-python3 - "$OUT/client-pack/manifest.json" "$sha" <<'PY'
-import json, sys
-with open(sys.argv[1], 'w') as f:
-    json.dump({'packVersion': 'demo-1', 'sha256': sys.argv[2], 'entry': 'res://demo/entry.tscn'}, f, indent=2)
-    f.write('\n')
-PY
+python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
+  --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
+  --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
+rm "$OUT/demo.pck"
 run_editor "$OUT/shell" shell-import.log --import
 # Godot's standard signing environment overrides never enter the tracked preset or logs.
 # For local release builds, copy the editor's debug signing settings into the staged preset.

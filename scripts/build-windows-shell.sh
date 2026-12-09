@@ -33,7 +33,7 @@ presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/demo/recording.rs8')
+shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/packs/demo/recording.rs8')
 ext = out / 'shell/ext'
 (ext / 'build/windows/x86_64').mkdir(parents=True)
 # A Windows-only descriptor avoids loading the runtime adapter into the Linux
@@ -58,14 +58,10 @@ run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
 mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
 sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
-mkdir -p "$OUT/client-pack"
-mv "$OUT/demo.pck" "$OUT/client-pack/$sha.pck"
-python3 - "$OUT/client-pack/manifest.json" "$sha" <<'PY'
-import json, sys
-with open(sys.argv[1], 'w') as f:
-    json.dump({'packVersion': 'demo-1', 'sha256': sys.argv[2], 'entry': 'res://demo/entry.tscn'}, f, indent=2)
-    f.write('\n')
-PY
+python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
+  --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
+  --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
+rm "$OUT/demo.pck"
 run_editor "$OUT/shell" shell-import.log --import
 run_editor "$OUT/shell" windows-export.log --export-release 'Windows Desktop' "$OUT/shell.exe"
 mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/shell-files.json"

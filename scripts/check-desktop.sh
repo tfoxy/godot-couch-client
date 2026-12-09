@@ -17,11 +17,12 @@ EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
   exit 1
 }
 mkdir -p "$OUT"
+trust="--trust-fingerprint=$(cat "$REPO/docs/vectors/fingerprint.txt")"
 if [[ "$only_bad" = 0 ]]; then
   require_adapter librs_core_ext.so build-rs-core-ext.sh
   command -v gamescopectl >/dev/null || { echo 'gamescopectl is required for the window screenshot' >&2; exit 1; }
   rm -f "$OUT/desktop-summary.json" "$OUT/desktop-replay.png"
-  sha="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sha256"])' < "$BUILD/client-pack/manifest.json")"
+  sha="$(python3 -c 'import base64, json, sys; print(json.loads(base64.b64decode(json.load(sys.stdin)["manifest"]))["sha256"])' < "$BUILD/client-pack/manifest.json")"
   mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$BUILD/client-pack/$sha.pck" \
     "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
 fi
@@ -69,18 +70,30 @@ run_headless() {
   shift 2
   env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$data" \
     timeout 60 "$EDITOR" --headless --path "$BUILD/shell" -- \
-    "--pack-base=$base" --pack-quit "$@" > "$log" 2>&1
+    "--pack-base=$base" "$trust" --pack-quit "$@" > "$log" 2>&1
 }
-# A real body must arrive under the incorrect manifest hash: a 404 would not test verification.
-rm -rf "$OUT/bad-user-data"
-start_server "$OUT/bad-server.log" --bad-sha
-bad_rc=0
-run_headless "$OUT/bad-sha.log" "$OUT/bad-user-data" || bad_rc=$?
-[[ "$bad_rc" = 1 ]] || { echo "bad-sha: expected exit 1, got $bad_rc" >&2; exit 1; }
-grep -F '[shell] refused: sha256 mismatch; pack not loaded' "$OUT/bad-sha.log"
-if grep -E '\[pack-demo\]|\[shell\] verified pack|SCRIPT ERROR:' "$OUT/bad-sha.log"; then exit 1; fi
-stop_server
+run_refusal() {
+  local name="$1" reason="$2" pack_gets="$3"
+  shift 3
+  local rc=0
+  rm -rf "$OUT/$name-user-data"
+  start_server "$OUT/$name-server.log" "$@"
+  run_headless "$OUT/$name.log" "$OUT/$name-user-data" || rc=$?
+  stop_server
+  [[ "$rc" = 1 ]] || { echo "$name: expected exit 1, got $rc" >&2; cat "$OUT/$name.log"; return 1; }
+  grep -Fx "[shell] refused: $reason" "$OUT/$name.log"
+  if grep -E '\[pack-demo\]|\[shell\] (load_resource_pack succeeded|verified pack)|SCRIPT ERROR:' "$OUT/$name.log"; then
+    return 1
+  fi
+  local count
+  count="$(grep -Ec 'GET /client-pack/[0-9a-f]{64}\.pck HTTP/.*" 200 ' "$OUT/$name-server.log" || true)"
+  [[ "$count" = "$pack_gets" ]] || { cat "$OUT/$name-server.log"; return 1; }
+}
+# Requiring an HTTP 200 pack response keeps the hash and directory legs from passing on a 404.
+run_refusal bad-sha 'sha256 mismatch; pack not loaded' 1 --bad-sha
 if [[ "$only_bad" = 1 ]]; then echo '[shell-desktop] bad-sha passed'; exit 0; fi
+run_refusal tampered-manifest 'invalid manifest signature' 0 --fixture tampered-manifest
+run_refusal out-of-prefix 'PCK path is not allowed: res://outside.txt' 1 --fixture out-of-prefix
 rm -rf "$OUT/user-data" "$OUT/oracle"
 mkdir -p "$OUT/oracle"
 # Import the oracle's script classes locally while reading the receiver from Scenewire.
@@ -109,7 +122,7 @@ gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$oracle_project" "$OUT/oracle.log" --re
 wait "$GS_LAST_GODOT_PID"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/desktop.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
-  "--pack-base=$base" "--pack-shot=$OUT/desktop-replay.png" --pack-quit \
+  "--pack-base=$base" "$trust" "--pack-shot=$OUT/desktop-replay.png" --pack-quit \
   "--rs-env=RS_RECEIVER_OUT=$OUT/pack/applied.json"
 godot_pid="$GS_LAST_GODOT_PID"
 for attempt in {1..100}; do
@@ -126,7 +139,7 @@ gs_teardown "$OUT/display"
 rm -f "$OUT/desktop-letterbox.png" "$OUT/desktop-letterbox-viewport.png"
 gs_start 960 600 "$OUT/display-letterbox"
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/letterbox.log" --rendering-method mobile --rendering-driver vulkan --resolution 960x600 --max-fps 60 --quit-after 1800 -- \
-  "--pack-base=$base" "--pack-shot=$OUT/desktop-letterbox-viewport.png" \
+  "--pack-base=$base" "$trust" "--pack-shot=$OUT/desktop-letterbox-viewport.png" \
   "--rs-env=RS_RECEIVER_OUT=$OUT/letterbox/applied.json"
 # Window stretch bars are outside the viewport texture. Capture the compositor's
 # actual output after replay, using only the socket announced by this private runner.
@@ -191,7 +204,7 @@ letterbox = json.loads((out / 'letterbox/applied.json').read_text())['viewport']
 assert letterbox['size'] == [640, 360] and letterbox['size_check'] == 'ok', letterbox
 assert letterbox['window_size'] == [960, 600], letterbox
 assert struct.unpack('>II', (out / 'desktop-letterbox.png').read_bytes()[16:24]) == (960, 600)
-summary = {'passed': 6, 'failed': 0, 'skipped': 0, 'legs': ['bad-sha', 'receiver-oracle', 'desktop-replay', 'letterbox', 'cache', 'cache-recovery'], 'digest': expected, 'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors}
+summary = {'passed': 8, 'failed': 0, 'skipped': 0, 'legs': ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay', 'letterbox', 'cache', 'cache-recovery'], 'digest': expected, 'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors}
 (out / 'desktop-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print('[shell-desktop] 6/6 passed: digest=' + expected + ' records=17 transactions=6')
+print('[shell-desktop] 8/8 passed: digest=' + expected + ' records=17 transactions=6')
 PY

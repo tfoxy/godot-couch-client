@@ -27,5 +27,5 @@ const extensionList = Buffer.from(
 ).toString("utf8");
 assert(extensionList.includes("res://ext/rs_core.gdextension"), extensionList);
 assert(!listing.files.some((entry) => /\.(dll|so|wasm)$/i.test(entry.path)));
-assert(!listing.files.some((entry) => entry.path.startsWith("demo/")));
+assert(!listing.files.some((entry) => entry.path.startsWith("packs/demo/")));
 console.log(JSON.stringify(listing, null, 2));
