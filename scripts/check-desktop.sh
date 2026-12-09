@@ -21,7 +21,7 @@ trust="--trust-fingerprint=$(cat "$REPO/docs/vectors/fingerprint.txt")"
 if [[ "$only_bad" = 0 ]]; then
   require_adapter librs_core_ext.so build-rs-core-ext.sh
   command -v gamescopectl >/dev/null || { echo 'gamescopectl is required for the window screenshot' >&2; exit 1; }
-  rm -f "$OUT/desktop-summary.json" "$OUT/desktop-replay.png"
+  rm -f "$OUT/desktop-summary.json" "$OUT/desktop-replay.png" "$OUT/desktop-hosts.png"
   sha="$(python3 -c 'import base64, json, sys; print(json.loads(base64.b64decode(json.load(sys.stdin)["manifest"]))["sha256"])' < "$BUILD/client-pack/manifest.json")"
   mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$BUILD/client-pack/$sha.pck" \
     "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
@@ -70,7 +70,7 @@ run_headless() {
   shift 2
   env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$data" \
     timeout 60 "$EDITOR" --headless --path "$BUILD/shell" -- \
-    "--pack-base=$base" --pack-quit "$@" > "$log" 2>&1
+    "--connect=$base" --pack-quit "$@" > "$log" 2>&1
 }
 run_refusal() {
   local name="$1" reason="$2" pack_gets="$3"
@@ -78,9 +78,12 @@ run_refusal() {
   local rc=0
   rm -rf "$OUT/$name-user-data"
   start_server "$OUT/$name-server.log" "$@"
-  run_headless "$OUT/$name.log" "$OUT/$name-user-data" "$trust" || rc=$?
+  env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$OUT/$name-user-data" \
+    timeout 60 "$EDITOR" --headless --path "$BUILD/shell" --script "$REPO/tests/assert_hosts_screen.gd" -- \
+    "--connect=$base" "$trust" "--expect-hosts-status=$reason" > "$OUT/$name.log" 2>&1 || rc=$?
   stop_server
-  [[ "$rc" = 1 ]] || { echo "$name: expected exit 1, got $rc" >&2; cat "$OUT/$name.log"; return 1; }
+  [[ "$rc" = 0 ]] || { echo "$name: hosts screen check exited $rc" >&2; cat "$OUT/$name.log"; return 1; }
+  grep -Fx "PASS  hosts screen: $reason" "$OUT/$name.log"
   grep -Fx "[shell] refused: $reason" "$OUT/$name.log"
   if grep -E '\[pack-demo\]|\[shell\] (load_resource_pack succeeded|verified pack)|SCRIPT ERROR:' "$OUT/$name.log"; then
     return 1
@@ -122,7 +125,7 @@ gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$oracle_project" "$OUT/oracle.log" --re
 wait "$GS_LAST_GODOT_PID"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/desktop.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
-  "--pack-base=$base" "$trust" "--pack-shot=$OUT/desktop-replay.png" --pack-quit \
+  "--connect=$base" "$trust" "--pack-shot=$OUT/desktop-replay.png" --pack-quit \
   "--rs-env=RS_RECEIVER_OUT=$OUT/pack/applied.json"
 godot_pid="$GS_LAST_GODOT_PID"
 for attempt in {1..100}; do
@@ -136,18 +139,26 @@ gs_verify_display_ownership "$GS_DISPLAY" "$GS_PID" "$GS_SID" "$godot_pid" "$OUT
 wait "$godot_pid"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/approval-user-data" "WAYLAND_SOCKET=-1")
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/first-approval.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
-  "--pack-base=$base" --auto-approve-for-test --pack-quit \
+  "--connect=$base" --auto-approve-for-test --pack-quit \
   "--rs-env=RS_RECEIVER_OUT=$OUT/first-approval/applied.json"
 wait "$GS_LAST_GODOT_PID"
 run_headless "$OUT/approved-relaunch.log" "$OUT/approval-user-data" \
   "--rs-env=RS_RECEIVER_OUT=$OUT/approved-relaunch/applied.json"
+GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
+gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/desktop-hosts.log" \
+  --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 \
+  --script "$REPO/tests/assert_hosts_screen.gd" -- \
+  "--connect=$base" "$trust" --leave-after-replay "--expect-hosts-status=replay finished" \
+  "--hosts-shot=$OUT/desktop-hosts.png" "--rs-env=RS_RECEIVER_OUT=$OUT/hosts-replay/applied.json"
+wait "$GS_LAST_GODOT_PID" || { cat "$OUT/desktop-hosts.log" >&2; exit 1; }
+grep -Fx 'PASS  hosts screen: replay finished' "$OUT/desktop-hosts.log"
 gs_teardown "$OUT/display"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 # A different window aspect must not change the receiver's logical viewport or digest.
 rm -f "$OUT/desktop-letterbox.png" "$OUT/desktop-letterbox-viewport.png"
 gs_start 960 600 "$OUT/display-letterbox"
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/letterbox.log" --rendering-method mobile --rendering-driver vulkan --resolution 960x600 --max-fps 60 --quit-after 1800 -- \
-  "--pack-base=$base" "$trust" "--pack-shot=$OUT/desktop-letterbox-viewport.png" \
+  "--connect=$base" "$trust" "--pack-shot=$OUT/desktop-letterbox-viewport.png" \
   "--rs-env=RS_RECEIVER_OUT=$OUT/letterbox/applied.json"
 # Window stretch bars are outside the viewport texture. Capture the compositor's
 # actual output after replay, using only the socket announced by this private runner.
@@ -190,7 +201,7 @@ expected = hashlib.sha256(state[:-1]).hexdigest()
 oracle_text = (out / 'oracle.log').read_text()
 assert 'SCRIPT ERROR:' not in oracle_text, oracle_text
 oracle_errors = re.findall(r'^ERROR:.*', oracle_text, re.M)
-rendered = ['desktop', 'letterbox', 'first-approval']
+rendered = ['desktop', 'letterbox', 'first-approval', 'desktop-hosts']
 for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch']:
     text = (out / (name + '.log')).read_text()
     assert 'SCRIPT ERROR:' not in text, text
@@ -200,7 +211,7 @@ for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch']:
     assert errors == (oracle_errors if name in rendered else []), (name, errors, oracle_errors)
     found = re.findall(r'\[pack-demo\] digest=([0-9a-f]{64}) records=(\d+)', text)
     assert found == [(expected, '17')], (name, found, expected)
-for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch']:
+for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch', 'hosts-replay']:
     report = json.loads((out / name / 'applied.json').read_text())
     assert report['status'] == 'ok', (name, report.get('failure'))
     assert len(report['transactions']) == 6, name
@@ -224,7 +235,16 @@ letterbox = json.loads((out / 'letterbox/applied.json').read_text())['viewport']
 assert letterbox['size'] == [640, 360] and letterbox['size_check'] == 'ok', letterbox
 assert letterbox['window_size'] == [960, 600], letterbox
 assert struct.unpack('>II', (out / 'desktop-letterbox.png').read_bytes()[16:24]) == (960, 600)
-summary = {'passed': 9, 'failed': 0, 'skipped': 0, 'legs': ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay', 'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch'], 'digest': expected, 'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors}
+hosts_shot = out / 'desktop-hosts.png'
+assert hosts_shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+assert struct.unpack('>II', hosts_shot.read_bytes()[16:24]) == (640, 360)
+hosts_log = (out / 'desktop-hosts.log').read_text()
+assert hosts_log.index('[pack] leaving: replay finished') < hosts_log.index('PASS  hosts screen: replay finished')
+legs = ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay',
+        'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch', 'return-to-hosts']
+summary = {'passed': len(legs), 'failed': 0, 'skipped': 0, 'legs': legs, 'digest': expected,
+           'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors,
+           'hosts_screenshot': hosts_shot.name}
 (out / 'desktop-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print('[shell-desktop] 9/9 passed: digest=' + expected + ' records=17 transactions=6')
+print('[shell-desktop] 10/10 passed: digest=' + expected + ' records=17 transactions=6')
 PY

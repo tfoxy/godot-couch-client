@@ -9,6 +9,7 @@ OUT="$REPO/artifacts/shell"
 # A failed screenshot must not reuse evidence left by an earlier leg.
 rm -f "$OUT/device-summary.json" "$OUT/device/device-replay.png"
 server_pid=""
+device_adb="${ADB:-adb}"
 start="$EPOCHREALTIME"
 cleanup() {
   if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
@@ -22,7 +23,8 @@ start_server() {
   python3 "$REPO/scripts/serve-pack.py" --port 8765 "$@" > "$log" 2>&1 &
   server_pid=$!
   for attempt in {1..100}; do
-    if grep -q '^pack server: ' "$log"; then return; fi
+    server_origin="$(sed -n 's/^pack server: //p' "$log")"
+    [[ -n "$server_origin" ]] && return
     kill -0 "$server_pid" 2>/dev/null || { cat "$log"; return 1; }
     sleep 0.1
   done
@@ -34,18 +36,22 @@ stop_server() {
   wait "$server_pid" 2>/dev/null || true
   server_pid=""
 }
+run_leg() {
+  ADB="$REPO/scripts/device-launch-args.sh" COUCHCLIENT_DEVICE_ADB="$device_adb" \
+    COUCHCLIENT_DEVICE_ORIGIN="$server_origin" "$SCENEWIRE/scripts/phone-leg.sh" run "$@"
+}
 start_server "$OUT/device-server.log"
-"$SCENEWIRE/scripts/phone-leg.sh" run --pkg dev.gsw.shellspike --apk "$REPO/build/shell.apk" \
+run_leg --pkg dev.gsw.shellspike --apk "$REPO/build/shell.apk" \
   --clear-data --reverse tcp:8765 --seconds 60 --shot 20:device-replay.png \
   --until-log '\[pack-demo\] digest=' --out "$OUT/device"
 stop_server
 start_server "$OUT/device-bad-server.log" --bad-sha
-"$SCENEWIRE/scripts/phone-leg.sh" run --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
+run_leg --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
   --until-log '\[shell\] refused: sha256 mismatch; pack not loaded' --out "$OUT/device-bad-sha"
 stop_server
 # Preserve the successful leg's cache; the bad-sha leg must not replace it.
 start_server "$OUT/device-cache-server.log"
-"$SCENEWIRE/scripts/phone-leg.sh" run --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
+run_leg --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
   --until-log '\[pack-demo\] digest=' --out "$OUT/device-cache"
 stop_server
 python3 - "$OUT" "$start" "$EPOCHREALTIME" <<'PY'

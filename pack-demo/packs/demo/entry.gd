@@ -1,10 +1,12 @@
 extends Node
 ## Replay the bundled recording using the shell's coreApi.
 
+var _api: RefCounted
 var _view: Node
 
 
 func _shell_init(api: RefCounted) -> void:
+	_api = api
 	var replay_dir: String = api.call("data_dir", "replay")
 	if replay_dir.is_empty():
 		return
@@ -56,5 +58,7 @@ func _on_finished(code: int) -> void:
 			if get_tree().root.get_texture().get_image().save_png(path) != OK:
 				get_tree().quit(1)
 				return
-	if "--pack-quit" in args:
+	if "--leave-after-replay" in args:
+		_api.call("leave", "replay finished")
+	elif "--pack-quit" in args:
 		get_tree().quit(0)

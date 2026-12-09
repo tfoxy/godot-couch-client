@@ -33,7 +33,8 @@ scripts/check-desktop.sh
 The build writes `build/shell.apk` and `build/client-pack/manifest.json`. Pass `--debug` to export a
 debug APK. The demo is signed with the public test key. The desktop check passes its fingerprint
 to the development editor, uses private headless gamescope, and writes its verdict to
-`artifacts/shell/desktop-summary.json`. Pass `--bad-sha-only` for the headless hash rejection check.
+`artifacts/shell/desktop-summary.json`. It takes a screenshot at `artifacts/shell/desktop-hosts.png`
+after the replay returns to the hosts screen. Pass `--bad-sha-only` for the headless hash rejection check.
 To serve the demo pack separately, run `scripts/serve-pack.py`.
 
 The release shell has an empty publisher list and ignores the development fingerprint argument.
