@@ -1,0 +1,139 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://shell/ui/hosts_screen.gd" id="1"]
+
+[node name="HostsScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.055, 0.075, 0.11, 1)
+
+[node name="SafeArea" type="Control" parent="."]
+
+[node name="Margin" type="MarginContainer" parent="SafeArea"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 16
+
+[node name="Body" type="VBoxContainer" parent="SafeArea/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Heading" type="Label" parent="SafeArea/Margin/Body"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "Hosts"
+
+[node name="StatusLine" type="Control" parent="SafeArea/Margin/Body"]
+clip_contents = true
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+
+[node name="Status" type="Label" parent="SafeArea/Margin/Body/StatusLine"]
+unique_name_in_owner = true
+auto_translate_mode = 2
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -24.0
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.65, 0.83, 0.94, 1)
+text_overrun_behavior = 3
+
+[node name="Scroll" type="ScrollContainer" parent="SafeArea/Margin/Body"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="Sections" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="Player" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Prompt" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Player"]
+layout_mode = 2
+text = "Your name"
+
+[node name="PlayerName" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Player"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Nearby" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Title" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Nearby"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "On this network"
+
+[node name="NoNearby" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Nearby"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.78, 0.86, 1)
+text = "No hosts found yet"
+
+[node name="Saved" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Title" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Saved"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Saved"
+
+[node name="NoSaved" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Saved"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.78, 0.86, 1)
+text = "No saved hosts"
+
+[node name="Manual" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Manual"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Enter address"
+
+[node name="Entry" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Manual"]
+layout_mode = 2
+
+[node name="Address" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Manual/Entry"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "host or host:port"
+virtual_keyboard_type = 7
+
+[node name="Connect" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Manual/Entry"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 44)
+layout_mode = 2
+text = "Connect"

@@ -8,26 +8,108 @@ const TrustStore = preload("res://shell/trust/trust_store.gd")
 const ApprovePublisher = preload("res://shell/ui/approve_publisher.gd")
 const APPROVE_PUBLISHER_SCENE = preload("res://shell/ui/approve_publisher.tscn")
 
-static var _pack_mounted: bool = false
+const HostOrigin = preload("res://shell/net/host_origin.gd")
+const SavedHosts = preload("res://shell/net/saved_hosts.gd")
+const PlayerSettings = preload("res://shell/storage/player_settings.gd")
+const HostsScreen = preload("res://shell/ui/hosts_screen.gd")
+const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 
+enum State { HOSTS, CONNECTING, APPROVE, RUNNING }
+
+signal state_changed(state: State)
+
+static var _mounted_sha: String = ""
+
+var _state: State = State.HOSTS
+var _settings: PlayerSettings = PlayerSettings.new()
+var _saved_hosts: SavedHosts = SavedHosts.new()
+var _arguments: Dictionary
 var _http: HTTPRequest
+var _entry: Node
+
+@onready var _hosts: HostsScreen = $HostsScreen
+@onready var _connecting: ConnectingView = $ConnectingView
+@onready var _leave_dialog: ConfirmationDialog = $LeaveSession
 
 
 func _ready() -> void:
-	if _pack_mounted:
-		_refuse("a pack is already mounted")
+	_hosts.settings = _settings
+	_hosts.saved_hosts = _saved_hosts
+	_hosts.host_selected.connect(_connect_host)
+	_connecting.cancelled.connect(_cancel_connection)
+	_leave_dialog.confirmed.connect(_leave_by_user)
+	_arguments = launch_options(OS.get_cmdline_user_args(), OS.is_debug_build())
+	var origin: String = _arguments.origin
+	if origin.is_empty():
+		_show_hosts("Invalid host origin" if _arguments.has_origin else "")
+	else:
+		var host_name: String = origin
+		for host: Dictionary in _saved_hosts.list():
+			if host.origin == origin and not host.name.is_empty():
+				host_name = host.name
+				break
+		_connect_host(origin, host_name)
+
+
+static func launch_options(args: PackedStringArray, debug_build: bool) -> Dictionary:
+	var options: Dictionary = {"origin": "", "has_origin": false, "pack_base": "", "auto_approve": false}
+	var host_override: String = ""
+	for arg: String in args:
+		if arg.begins_with("--connect="):
+			options.origin = HostOrigin.normalize(arg.trim_prefix("--connect="))
+			options.has_origin = true
+		elif debug_build and arg.begins_with("--pack-base="):
+			options.pack_base = arg.trim_prefix("--pack-base=").trim_suffix("/")
+		elif debug_build and arg.begins_with("--host-origin="):
+			host_override = arg.trim_prefix("--host-origin=")
+		elif debug_build and arg.begins_with("--player-name="):
+			options.player_name = PlayerSettings.trim_name(arg.trim_prefix("--player-name="))
+		elif debug_build and arg == "--auto-approve-for-test":
+			options.auto_approve = true
+	if not options.has_origin and not host_override.is_empty():
+		options.origin = HostOrigin.normalize(host_override)
+		options.has_origin = true
+	elif not options.has_origin and not options.pack_base.is_empty():
+		options.origin = HostOrigin.normalize(_origin_from_base(options.pack_base))
+		if options.origin.is_empty():
+			options.origin = "http://127.0.0.1:13337"
+		options.has_origin = true
+	return options
+
+
+static func restart_arguments(
+		engine_args: PackedStringArray, user_args: PackedStringArray, origin: String,
+		headless: bool) -> PackedStringArray:
+	var args: PackedStringArray = []
+	for arg: String in engine_args:
+		if not _is_connect_argument(arg):
+			args.append(arg)
+	if headless and not args.has("--headless"):
+		args.append("--headless")
+	args.append("--")
+	for arg: String in user_args:
+		if not _is_connect_argument(arg):
+			args.append(arg)
+	args.append("--connect=" + origin)
+	return args
+
+
+static func _is_connect_argument(arg: String) -> bool:
+	return arg == "--connect" or arg.begins_with("--connect=")
+
+
+func _connect_host(origin: String, host_name: String) -> void:
+	if _state != State.HOSTS:
 		return
-	_http = HTTPRequest.new()
-	_http.timeout = 30.0
-	add_child(_http)
-	var base := "http://127.0.0.1:8765"
-	var auto_approve: bool = false
-	for arg: String in OS.get_cmdline_user_args():
-		if arg.begins_with("--pack-base="):
-			base = arg.trim_prefix("--pack-base=").trim_suffix("/")
-		elif OS.is_debug_build() and arg == "--auto-approve-for-test":
-			auto_approve = true
-	var response: Dictionary = await _fetch(base + "/client-pack/manifest.json")
+	_hosts.dismiss()
+	_connecting.present(host_name)
+	var http := HTTPRequest.new()
+	http.timeout = 30.0
+	add_child(http)
+	_http = http
+	_set_state(State.CONNECTING)
+	var base: String = _arguments.pack_base if not _arguments.pack_base.is_empty() else origin
+	var response: Dictionary = await _fetch(http, base + "/client-pack/manifest.json")
 	if response.is_empty():
 		return
 	var signed_manifest: Dictionary = Manifest.verify(response["body"], ShellApi.CORE_API)
@@ -40,10 +122,9 @@ func _ready() -> void:
 	var trust_store := TrustStore.new()
 	var trust: Dictionary = trust_store.decide(publisher["id"], publisher["name"], fingerprint)
 	if trust["verdict"] == "ask":
-		var origin: String = _host_origin(base)
-		var approved: bool = await _ask_publisher(publisher, fingerprint, origin, auto_approve)
+		var approved: bool = await _ask_publisher(publisher, fingerprint, origin, _arguments.auto_approve)
 		if not approved:
-			_refuse("publisher not approved")
+			_refuse("Publisher not approved")
 			return
 		# An approval in another launch may have changed trust while the prompt was open.
 		trust_store = TrustStore.new()
@@ -55,6 +136,9 @@ func _ready() -> void:
 	if trust["verdict"] == "refuse":
 		_refuse(trust["reason"])
 		return
+	if _state == State.APPROVE:
+		_connecting.present(host_name)
+		_set_state(State.CONNECTING)
 
 	var sha: String = manifest["sha256"]
 	var pack_id: String = manifest["packId"]
@@ -64,8 +148,8 @@ func _ready() -> void:
 	var download: bool = bytes.is_empty()
 	if download:
 		print("[shell] downloading pack sha256=%s" % sha)
-		_http.body_size_limit = size
-		response = await _fetch(base + "/client-pack/" + sha + ".pck")
+		http.body_size_limit = size
+		response = await _fetch(http, base + "/client-pack/" + sha + ".pck")
 		if response.is_empty():
 			return
 		bytes = response["body"]
@@ -81,14 +165,19 @@ func _ready() -> void:
 		_refuse("cannot write pack cache")
 		return
 	print("[shell] sha256 verified: %s" % sha)
-	_mount(path, manifest)
+	if not _mounted_sha.is_empty() and sha != _mounted_sha:
+		_relaunch(origin)
+		return
+	_mount(path, manifest, origin, host_name)
 
 
 func _ask_publisher(publisher: Dictionary, fingerprint: String, origin: String, auto_approve: bool) -> bool:
 	var screen := APPROVE_PUBLISHER_SCENE.instantiate() as ApprovePublisher
+	_connecting.hide()
 	add_child(screen)
 	screen.show_publisher(publisher["id"], publisher["name"], fingerprint, origin)
 	print("[shell] awaiting publisher approval: " + publisher["id"])
+	_set_state(State.APPROVE)
 	if auto_approve:
 		if DisplayServer.window_can_draw():
 			RenderingServer.frame_post_draw.connect(screen.approve_for_test, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
@@ -99,10 +188,12 @@ func _ask_publisher(publisher: Dictionary, fingerprint: String, origin: String, 
 	return approved
 
 
-func _host_origin(base: String) -> String:
-	# HTTPRequest has already accepted the URL. Keep the scheme and authority,
-	# dropping any path prefix or credentials from the approval display and file.
-	var authority_start: int = base.find("://") + 3
+static func _origin_from_base(base: String) -> String:
+	# A debug pack base used without a host argument can also name the host.
+	var scheme_end: int = base.find("://")
+	if scheme_end < 0:
+		return ""
+	var authority_start: int = scheme_end + 3
 	var authority: String = base.substr(authority_start).get_slice("/", 0)
 	return (base.left(authority_start) + authority.substr(authority.rfind("@") + 1)).to_lower()
 
@@ -136,15 +227,13 @@ func _write_cached_pack(path: String, bytes: PackedByteArray) -> bool:
 	return false
 
 
-func _mount(path: String, manifest: Dictionary) -> void:
-	if _pack_mounted:
-		_refuse("a pack is already mounted")
-		return
-	if not ProjectSettings.load_resource_pack(path, false):
-		_refuse("load_resource_pack failed")
-		return
-	_pack_mounted = true
-	print("[shell] load_resource_pack succeeded: %s" % path)
+func _mount(path: String, manifest: Dictionary, origin: String, host_name: String) -> void:
+	if _mounted_sha.is_empty():
+		if not ProjectSettings.load_resource_pack(path, false):
+			_refuse("load_resource_pack failed")
+			return
+		_mounted_sha = manifest["sha256"]
+		print("[shell] load_resource_pack succeeded: %s" % path)
 	var scene := load(manifest["entry"]) as PackedScene
 	if scene == null or not scene.can_instantiate():
 		_refuse("entry scene unavailable")
@@ -154,18 +243,29 @@ func _mount(path: String, manifest: Dictionary) -> void:
 		instance.free()
 		_refuse("entry scene must implement _shell_init(api)")
 		return
-	var api: RefCounted = ShellApi.new(get_tree(), manifest["packId"])
+	var player_name: String = _arguments.get("player_name", _settings.player_name)
+	var api := ShellApi.new(manifest["packId"], origin, player_name)
+	api.left.connect(_leave_session.bind(instance), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 	instance.call("_shell_init", api)
 	print("[shell] verified pack version=%s sha256=%s" % [manifest["packVersion"], manifest["sha256"]])
+	_finish_connection()
+	_entry = instance
+	instance.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(instance)
+	_saved_hosts.remember(origin, host_name)
+	_set_state(State.RUNNING)
 
 
-func _fetch(url: String) -> Dictionary:
-	var error := _http.request(url)
+func _fetch(http: HTTPRequest, url: String) -> Dictionary:
+	if http != _http:
+		return {}
+	var error: Error = http.request(url)
 	if error != OK:
 		_refuse("HTTP request failed: " + error_string(error))
 		return {}
-	var result: Array = await _http.request_completed
+	var result: Array = await http.request_completed
+	if http != _http:
+		return {}
 	if result[0] == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
 		_refuse("pack body exceeds manifest size")
 		return {}
@@ -175,6 +275,75 @@ func _fetch(url: String) -> Dictionary:
 	return {"body": result[3]}
 
 
+func _set_state(state: State) -> void:
+	_state = state
+	state_changed.emit(state)
+
+
+func _finish_connection() -> void:
+	if _http != null:
+		_http.queue_free()
+		_http = null
+	_connecting.hide()
+
+
+func _cancel_connection() -> void:
+	if _state != State.CONNECTING or _http == null:
+		return
+	var request: HTTPRequest = _http
+	request.cancel_request()
+	_show_hosts("Connection cancelled")
+	# HTTPRequest does not emit on cancellation. Resume the pending fetch so it can exit.
+	request.request_completed.emit(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
+
+
+func _show_hosts(reason: String) -> void:
+	_finish_connection()
+	_hosts.present(reason)
+	_set_state(State.HOSTS)
+
+
 func _refuse(reason: String) -> void:
 	print("[shell] refused: " + reason)
-	get_tree().quit(1)
+	_show_hosts(reason)
+
+
+func _relaunch(origin: String) -> void:
+	var headless: bool = DisplayServer.get_name() == "headless"
+	OS.set_restart_on_exit(true, restart_arguments(
+		OS.get_cmdline_args(), OS.get_cmdline_user_args(), origin, headless))
+	get_tree().quit(0)
+
+
+func _input(event: InputEvent) -> void:
+	if _state == State.RUNNING and event is InputEventKey and event.pressed and not event.echo \
+			and event.keycode == KEY_ESCAPE and not OS.has_feature("mobile"):
+		get_viewport().set_input_as_handled()
+		_confirm_leave()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and _state == State.RUNNING:
+		_confirm_leave()
+
+
+func _confirm_leave() -> void:
+	if not _leave_dialog.visible:
+		_leave_dialog.popup_centered()
+		_leave_dialog.get_cancel_button().grab_focus()
+
+
+func _leave_by_user() -> void:
+	print("[pack] leaving: left by user")
+	_leave_session("left by user", _entry)
+
+
+func _leave_session(reason: String, entry: Node) -> void:
+	if _state != State.RUNNING or _entry != entry:
+		return
+	_leave_dialog.hide()
+	_entry = null
+	remove_child(entry)
+	entry.queue_free()
+	get_tree().paused = false
+	_show_hosts(reason)

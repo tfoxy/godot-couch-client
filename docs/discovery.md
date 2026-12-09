@@ -1,5 +1,10 @@
 # Host discovery and saved hosts
 
+The shell discovers hosts while the hosts screen is visible. Successful sessions add hosts
+to the Saved list. Use Forget to remove an entry or Enter address to connect by host name
+or IP address. Typed hosts are limited to 253 characters, and ports to five digits.
+The default port is 13337. Put brackets around a typed IPv6 address.
+
 ## Discovery protocol v1
 
 The client sends one UDP datagram per target every second from an ephemeral port with broadcast enabled.

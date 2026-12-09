@@ -6,7 +6,7 @@ var _failures: int = 0
 
 
 func _initialize() -> void:
-	var api: RefCounted = ShellApi.new(self, "test-pack")
+	var api: RefCounted = ShellApi.new("test-pack", "http://127.0.0.1:13337", "Test player")
 	var config_ok: bool = api.call("config", "COUCHCLIENT_TEST_BOTH", "fallback") == "env"
 	config_ok = api.call("config", "COUCHCLIENT_TEST_ARG", "fallback") == "two=2" and config_ok
 	config_ok = api.call("config", "COUCHCLIENT_TEST_UNSET", "fallback") == "fallback" and config_ok

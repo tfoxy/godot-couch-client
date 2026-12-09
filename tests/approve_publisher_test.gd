@@ -1,6 +1,7 @@
 extends SceneTree
 
-const Shell = preload("res://shell.tscn")
+const ShellScene = preload("res://shell.tscn")
+const Shell = preload("res://shell.gd")
 const TrustStore = preload("res://shell/trust/trust_store.gd")
 const OTHER_KEY: String = "%064d" % 9
 const PACK_ENTRY: String = "res://packs/vector/entry.tscn"
@@ -16,14 +17,15 @@ func _initialize() -> void:
 func _test() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	var conflict: bool = "--conflict" in args
-	var approve: bool = "--approve" in args or conflict
-	var origin: String = args[0].trim_prefix("--pack-base=")
+	var save_fails: bool = "--save-fails" in args
+	var approve: bool = "--approve" in args or conflict or save_fails
+	var origin: String = args[0].trim_prefix("--connect=")
 	var fingerprint: String = args[1]
-	var shell: Node = Shell.instantiate()
+	var shell := ShellScene.instantiate() as Shell
 	root.add_child(shell)
-	var child: Node = await shell.child_entered_tree
-	var screen := child as Control
-	if screen == null or screen.name != "ApprovePublisher":
+	var state: Shell.State = await shell.state_changed
+	var screen := shell.get_node_or_null("ApprovePublisher") as Control
+	if state != Shell.State.APPROVE or screen == null:
 		_check("approval screen is the next shell child", false)
 		_finish()
 		return
@@ -50,6 +52,8 @@ func _test() -> void:
 	if conflict:
 		_check("save a different key while the prompt is open",
 			TrustStore.new().approve("test", "Earlier publisher", OTHER_KEY, origin) == OK)
+	if save_fails:
+		DirAccess.make_dir_absolute("user://trust.json")
 	var decisions: Array[bool] = []
 	screen.connect("decided", func(approved: bool) -> void: decisions.append(approved))
 	if approve:
@@ -63,11 +67,19 @@ func _test() -> void:
 		release.pressed = false
 		root.push_input(release)
 	_check("button emits the selected decision", decisions == [approve])
+	var status: Label = shell.get_node("HostsScreen").get_node("%Status")
 	if conflict:
+		_check("changed publisher key returns to hosts with the reason", shell._state == Shell.State.HOSTS
+			and status.is_visible_in_tree() and status.text == "Publisher key changed since you approved it")
 		var entries: Array[Dictionary] = TrustStore.new().approvals()
 		_check("stale approval preserves the key saved by the other launch",
 			entries.size() == 1 and entries[0]["fingerprint"] == OTHER_KEY)
 		_check("stale approval leaves pack untouched", not ResourceLoader.exists(PACK_ENTRY)
+			and not DirAccess.dir_exists_absolute("user://packs"))
+	elif save_fails:
+		_check("failed approval write returns to hosts with the reason", shell._state == Shell.State.HOSTS
+			and status.is_visible_in_tree() and status.text == "cannot save publisher approval")
+		_check("failed approval write leaves pack untouched", not ResourceLoader.exists(PACK_ENTRY)
 			and not DirAccess.dir_exists_absolute("user://packs"))
 	elif approve:
 		var approvals := TrustStore.new()
@@ -77,10 +89,12 @@ func _test() -> void:
 			and entries[0]["name"] == "Test\npublisher"
 			and entries[0]["fingerprint"] == fingerprint.replace(" ", "").replace("\n", "")
 			and entries[0]["origin"] == origin)
-		var entry: Node = await shell.child_entered_tree
-		_check("pack script runs only after approval was written",
-			entry.name == "ApprovedEntry" and entry.get_meta("saw_approval", false) == true)
+		state = await shell.state_changed
+		_check("pack script runs only after approval was written", state == Shell.State.RUNNING
+			and shell._entry.name == "ApprovedEntry" and shell._entry.get_meta("saw_approval", false) == true)
 	else:
+		_check("Cancel returns to hosts with the reason", shell._state == Shell.State.HOSTS
+			and status.is_visible_in_tree() and status.text == "Publisher not approved")
 		_check("Cancel leaves approvals and pack untouched", not FileAccess.file_exists("user://trust.json")
 			and not ResourceLoader.exists(PACK_ENTRY) and not DirAccess.dir_exists_absolute("user://packs"))
 	_finish()

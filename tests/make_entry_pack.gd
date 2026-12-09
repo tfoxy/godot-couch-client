@@ -11,4 +11,7 @@ func _initialize() -> void:
 	if packer.add_file("res://packs/vector/entry.tscn", args[1]) != OK:
 		quit(1)
 		return
+	if "--out-of-prefix" in args and packer.add_file("res://outside.txt", args[1]) != OK:
+		quit(1)
+		return
 	quit(0 if packer.flush() == OK else 1)

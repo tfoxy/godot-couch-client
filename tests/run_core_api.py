@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -55,7 +56,9 @@ def main():
     for script in ("shell.gd", "shell/api/shell_api.gd",
                    "shell/render_stream/render_stream_view.gd", "tests/shell_api_test.gd",
                    "shell/packs/manifest.gd", "shell/packs/pck_check.gd",
-                   "tests/make_entry_pack.gd", "tests/approve_publisher_test.gd"):
+                   "tests/make_entry_pack.gd", "tests/approve_publisher_test.gd",
+                   "tests/assert_hosts_screen.gd", "tests/shell_options_test.gd",
+                   "tests/session_flow_test.gd"):
         require_ok(run(Path(script).stem + "-parse.log", "--check-only", "-s", "res://" + script))
     api = run(
         "api.log", "-s", "res://tests/shell_api_test.gd", "--",
@@ -64,6 +67,9 @@ def main():
         "--rs-env=COUCHCLIENT_TEST_ARG=two=2",
     )
     print(api.stdout, end="")
+    options = run("options.log", "-s", "res://tests/shell_options_test.gd")
+    print(options.stdout, end="")
+    require_ok(options)
 
     vectors = repo / "docs/vectors"
     key = vectors / "test-only-key.pem"
@@ -74,22 +80,33 @@ def main():
     packs = scratch / "client-pack"
     packs.mkdir()
 
-    def publish_fixture(scene, *, undersize=False, outer_format=2):
-        require_ok(run("make-pack.log", "-s", "res://tests/make_entry_pack.gd", "--", pack, "res://tests/" + scene))
+    def publish_fixture(scene, *, undersize=False, outer_format=2, bad_engine=False, missing_entry=False,
+                        bad_sha=False, out_of_prefix=False):
+        args = ["--out-of-prefix"] if out_of_prefix else []
+        require_ok(run("make-pack.log", "-s", "res://tests/make_entry_pack.gd", "--", pack, "res://tests/" + scene, *args))
         data = pack.read_bytes()
-        sha = hashlib.sha256(data).hexdigest()
+        if bad_engine:
+            data = data[:8] + bytes([100, 0, 0, 0]) + data[12:]
+        sha = "0" * 64 if bad_sha else hashlib.sha256(data).hexdigest()
         (packs / (sha + ".pck")).write_bytes(data)
         manifest = {"format": 2, **fields, "sha256": sha, "size": len(data) - int(undersize)}
+        if missing_entry:
+            manifest["entry"] = "res://packs/vector/missing.tscn"
         envelope = signed_envelope(manifest, key, public_key)
         envelope["format"] = outer_format
         (packs / "manifest.json").write_text(json.dumps(envelope))
 
-    approval_cases = {"cancel": 6, "approve": 7, "conflict": 8}
+    approval_cases = {"cancel": 7, "approve": 7, "conflict": 9, "save-fails": 7}
     cases = [
         ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
         ("wrong-arity", "pack_wrong_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
         ("oversize-body", "pack_without_init.tscn", True, False, "pack body exceeds manifest size"),
+        ("bad-sha", "pack_with_init.tscn", True, False, "sha256 mismatch; pack not loaded"),
+        ("out-of-prefix", "pack_with_init.tscn", True, False, "PCK path is not allowed: res://outside.txt"),
         ("string-format", "pack_without_init.tscn", False, False, "This host needs a newer app"),
+        ("cache-write", "pack_with_init.tscn", True, False, "cannot write pack cache"),
+        ("load-resource-pack", "pack_with_init.tscn", True, False, "load_resource_pack failed"),
+        ("entry-unavailable", "pack_with_init.tscn", True, True, "entry scene unavailable"),
     ]
     publish_fixture(cases[0][1])
     with (scratch / "server.log").open("w") as server_log, subprocess.Popen(
@@ -101,18 +118,32 @@ def main():
             if not line.startswith("pack server: "):
                 sys.exit("fixture pack server failed to start")
             base = line.removeprefix("pack server: ").strip()
-            passed = sum(line.startswith("PASS  ") for line in api.stdout.splitlines())
+            passed = sum(line.startswith("PASS  ") for line in (api.stdout + options.stdout).splitlines())
             for name, scene, trust, mounted, reason in cases:
                 # Isolate HTTP tests from the previous case's cache.
                 env["XDG_DATA_HOME"] = str(scratch / (name + "-data"))
+                if name == "cache-write":
+                    user_dir = Path(env["XDG_DATA_HOME"]) / "godot/app_userdata/Couch Client"
+                    user_dir.mkdir(parents=True)
+                    (user_dir / "packs").touch()
                 publish_fixture(
                     scene, undersize=name == "oversize-body", outer_format="2" if name == "string-format" else 2,
+                    bad_engine=name == "load-resource-pack", missing_entry=name == "entry-unavailable",
+                    bad_sha=name == "bad-sha", out_of_prefix=name == "out-of-prefix",
                 )
                 args = ["--trust-fingerprint=" + fingerprint] if trust else []
-                result = run(name + ".log", "--", "--pack-base=" + base, *args)
+                launch = ["--connect=" + base]
+                if name == "wrong-arity":
+                    # The offline consumer still selects a separate host and pack server.
+                    launch = ["--pack-base=" + base, "--host-origin=http://offline:13337"]
+                result = run(
+                    name + ".log", "-s", "res://tests/assert_hosts_screen.gd", "--",
+                    *launch, "--expect-hosts-status=" + reason, *args,
+                )
                 print(result.stdout, end="")
                 ok = (
-                    result.returncode == 1
+                    result.returncode == 0
+                    and "PASS  hosts screen: " + reason in result.stdout
                     and ("[shell] load_resource_pack succeeded:" in result.stdout) == mounted
                     and "[shell] refused: " + reason in result.stdout
                     and "Fixture entry ran pack code" not in result.stdout
@@ -121,6 +152,37 @@ def main():
                 )
                 print(("PASS" if ok else "FAIL") + "  shell refuses " + name)
                 passed += ok
+            with socket.socket() as reserved:
+                reserved.bind(("127.0.0.1", 0))
+                port = reserved.getsockname()[1]
+                env["XDG_DATA_HOME"] = str(scratch / "network-error-data")
+                network = run(
+                    "network-error.log", "-s", "res://tests/assert_hosts_screen.gd", "--",
+                    f"--connect=http://127.0.0.1:{port}", "--expect-network-error",
+                )
+                print(network.stdout, end="")
+                require_ok(network)
+                passed += "PASS  hosts screen: HTTP failed:" in network.stdout
+            env["XDG_DATA_HOME"] = str(scratch / "session-flow-data")
+            publish_fixture("pack_with_init.tscn")
+            session = run(
+                "session-flow.log", "-s", "res://tests/session_flow_test.gd", "--",
+                "--test-origin=" + base, "--trust-fingerprint=" + fingerprint,
+            )
+            print(session.stdout, end="")
+            require_ok(session)
+            if session.stdout.count("[shell] load_resource_pack succeeded:") != 1:
+                sys.exit("same-SHA sessions should mount exactly once")
+            passed += sum(line.startswith("PASS  ") for line in session.stdout.splitlines())
+            env["XDG_DATA_HOME"] = str(scratch / "debug-name-data")
+            debug_name = run(
+                "debug-name.log", "-s", "res://tests/session_flow_test.gd", "--",
+                "--test-debug-name", "--pack-base=" + base, "--host-origin=http://offline:13337",
+                "--trust-fingerprint=" + fingerprint, "--player-name= Offline player ",
+            )
+            print(debug_name.stdout, end="")
+            require_ok(debug_name)
+            passed += sum(line.startswith("PASS  ") for line in debug_name.stdout.splitlines())
             fields["publisher"]["name"] = "Test\npublisher"
             publish_fixture("pack_with_init.tscn")
             grouped_key = " ".join(fingerprint[pos:pos + 4] for pos in range(0, 32, 4)) + "\n"
@@ -129,17 +191,21 @@ def main():
                 env["XDG_DATA_HOME"] = str(scratch / (action + "-data"))
                 result = run(
                     action + ".log", "-s", "res://tests/approve_publisher_test.gd", "--",
-                    "--pack-base=" + base, grouped_key, "--" + action,
+                    "--connect=" + base, grouped_key, "--" + action,
                 )
                 print(result.stdout, end="")
                 run_ok = result.returncode == 0 and not re.search(
                     r"^(?:SCRIPT ERROR:|ERROR:|WARNING:)", result.stdout, re.M
                 )
                 if action == "cancel":
-                    run_ok &= "[shell] refused: publisher not approved" in result.stdout
+                    run_ok &= "[shell] refused: Publisher not approved" in result.stdout
                     run_ok &= "Fixture entry ran pack code" not in result.stdout
                 elif action == "conflict":
                     run_ok &= "[shell] refused: Publisher key changed since you approved it" in result.stdout
+                    run_ok &= "[shell] downloading pack" not in result.stdout
+                    run_ok &= "Fixture entry ran pack code" not in result.stdout
+                elif action == "save-fails":
+                    run_ok &= "[shell] refused: cannot save publisher approval" in result.stdout
                     run_ok &= "[shell] downloading pack" not in result.stdout
                     run_ok &= "Fixture entry ran pack code" not in result.stdout
                 else:
@@ -147,7 +213,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + len(cases) + sum(approval_cases.values())
+    total = 4 + 17 + 19 + 3 + 1 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 

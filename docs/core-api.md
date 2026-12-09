@@ -3,7 +3,7 @@
 The shell instantiates the pack manifest's entry scene and calls `entry._shell_init(api)`
 before adding the entry to the tree. The entry may configure and attach children in
 `_shell_init`. Godot calls their `_ready` methods after the shell adds the entry. An entry
-without a one-argument `_shell_init` is refused, and the shell exits with code 1.
+without a one-argument `_shell_init` is refused, and the shell returns to the hosts screen with the reason.
 
 Access the session API and view by their members, without type annotations that depend on
 shell scripts. References to `res://shell/` paths, `RsConfig`, or shell global script
@@ -17,13 +17,13 @@ The shell passes a `RefCounted` with these members.
 | --- | --- |
 | `core_api: int` | API version, currently 1. |
 | `shell_version: String` | Installed shell version. |
-| `host_origin: String` | The selected host origin. During development, use `--host-origin=` after Godot's `--`. Defaults to `http://127.0.0.1:13337`. |
-| `player_name: String` | The selected player name. During development, use `--player-name=` after Godot's `--`. Defaults to `Native client`. |
+| `host_origin: String` | The origin selected on the hosts screen or passed as `--connect=<origin>` after Godot's `--`. In debug builds, `--host-origin=<origin>` can select the host when `--connect` is absent, and `--pack-base=<url>` can serve the pack separately. |
+| `player_name: String` | The name saved in `user://settings.json`. The default is the device model, or `Couch player` for an empty or generic model name. Names are trimmed and limited to 32 characters. In debug builds, `--player-name=<name>` overrides the name for the session while leaving the saved setting unchanged. |
 | `config(key: String, fallback: String = "") -> String` | Reads a developer override, then returns the fallback if unset. |
 | `settings: Dictionary` | Resolved pack settings. Empty until the settings UI is available. |
 | `safe_area() -> Rect2i` | The display's safe area in main-window coordinates. |
 | `set_keep_screen_on(on: bool)` | Sets whether the screen stays awake. |
-| `leave(reason: String)` | Ends the session. The shell logs the reason and exits with code 0. |
+| `leave(reason: String)` | Ends the session. The shell removes the pack entry and shows the reason on the hosts screen. |
 | `log(text: String)` | Prints a line prefixed with `[pack] `. |
 | `data_dir(name: String) -> String` | Creates and returns an absolute, writable path under `user://pack-data/<packId>/<name>`. The name must be a single segment matching `^[a-z0-9][a-z0-9_-]{0,31}$`. An invalid name or a directory error is logged and returns `""`. |
 | `create_render_stream_view(options: Dictionary) -> Node` | Creates a view. The pack adds it to the tree. Options must have `RS_RECEIVER_*` keys and string values. An invalid option is logged and returns `null`. |

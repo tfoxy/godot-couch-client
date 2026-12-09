@@ -3,7 +3,8 @@
 [sub_resource type="GDScript" id="GDScript_approved"]
 script/source = "extends Node
 
-func _shell_init(_api: RefCounted) -> void:
+func _shell_init(api: RefCounted) -> void:
+	set_meta(\"api\", api)
 	set_meta(\"saw_approval\", FileAccess.file_exists(\"user://trust.json\"))
 	print(\"Fixture entry ran pack code\")
 "

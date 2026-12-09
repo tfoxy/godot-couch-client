@@ -1,10 +1,20 @@
 # Couch Client shell
 
-The shell loads a demo script pack over HTTP and mounts it after checking its signed manifest,
-SHA-256 digest, and PCK directory. See the [pack format](../docs/pack-format.md).
+The shell opens on a hosts screen. Select a discovered or saved host, or enter a host address.
+The shell mounts the host's client pack after checking its signed manifest, SHA-256 digest, and
+PCK directory. See the [pack format](../docs/pack-format.md).
 The pack sources live in [pack-demo](../pack-demo/). The builds stage the receiver and its native
 adapters from the sibling `godot-scenewire` checkout. Set `COUCHCLIENT_SCENEWIRE_ROOT` to use a
 different checkout.
+
+Use `-- --connect=http://host:13337` to start a connection directly. In debug builds,
+`--host-origin=<origin>` can select the host when `--connect` is absent, and `--pack-base=<url>`
+can fetch the pack from a separate server. `--player-name=<name>` sets the session name in debug
+builds while leaving the saved name unchanged. The hosts screen shows the reason when a connection
+or session ends. During a session, press Escape on desktop or Back on Android to open the leave
+confirmation. The shell restarts to switch to a pack with a different SHA-256 digest.
+The restart preserves headless mode. Godot consumes flags such as `--rendering-driver` and
+`--resolution`, so those flags are unavailable to the restarted process.
 
 Run the commands below from the repository root. Use non-mono Godot 4.5.1.
 

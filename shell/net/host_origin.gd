@@ -19,6 +19,18 @@ static func normalize(origin: String) -> String:
 	return origin.trim_suffix("/")
 
 
+static func from_address(address: String) -> String:
+	var authority: String = address.strip_edges()
+	var port_start: int = authority.rfind(":")
+	if authority.begins_with("[") and port_start < authority.rfind("]"):
+		port_start = -1
+	var host: String = authority if port_start < 0 else authority.left(port_start)
+	var port: String = "13337" if port_start < 0 else authority.substr(port_start + 1)
+	if host.trim_prefix("[").trim_suffix("]").length() > 253 or port.length() > 5:
+		return ""
+	return normalize("http://%s:%s" % [host, port])
+
+
 static func _valid_ipv6(host: String) -> bool:
 	var compressed: int = host.find("::")
 	if compressed != host.rfind("::") or host.contains(":::"):

@@ -2,9 +2,7 @@ extends Control
 
 signal decided(approved: bool)
 
-var _unsafe_name_characters := RegEx.create_from_string(
-	r"[\x{0000}-\x{001f}\x{007f}-\x{009f}\x{2028}\x{2029}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]"
-)
+const ScreenLayout = preload("screen_layout.gd")
 
 @onready var _safe_area: Control = $SafeArea
 @onready var _margin: MarginContainer = $SafeArea/Margin
@@ -32,8 +30,8 @@ func _notification(what: int) -> void:
 
 func show_publisher(publisher_id: String, publisher_name: String, fingerprint: String, origin: String) -> void:
 	_publisher_id.text = publisher_id
-	_publisher_name.text = _unsafe_name_characters.sub(publisher_name, " ", true)
-	_origin.text = origin
+	_publisher_name.text = ScreenLayout.display_text(publisher_name)
+	_origin.text = ScreenLayout.display_text(origin)
 	var lines: PackedStringArray = []
 	for start: int in [0, 32]:
 		var groups: PackedStringArray = []
@@ -49,13 +47,7 @@ func approve_for_test() -> void:
 
 
 func _layout_safe_area() -> void:
-	var available := Rect2(Vector2.ZERO, size)
-	var display_area := Rect2(DisplayServer.get_display_safe_area())
-	if display_area.has_area():
-		display_area.position -= Vector2(DisplayServer.window_get_position())
-		var safe: Rect2 = get_viewport().get_final_transform().affine_inverse() * display_area
-		if available.intersects(safe):
-			available = available.intersection(safe)
+	var available: Rect2 = ScreenLayout.safe_rect(self)
 	if not available.has_area():
 		return
 	# Fit the complete details and actions inside the safe rectangle.
