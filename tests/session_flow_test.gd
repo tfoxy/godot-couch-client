@@ -14,6 +14,10 @@ func _initialize() -> void:
 
 func _test() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if "--test-lifecycle" in args:
+		await _test_lifecycle(args[0].trim_prefix("--test-origin="))
+		_finish()
+		return
 	if "--test-debug-name" in args:
 		await _test_debug_name()
 		_finish()
@@ -123,6 +127,59 @@ func _test() -> void:
 		Shell.State.CONNECTING, Shell.State.RUNNING, Shell.State.HOSTS,
 	], "host selection, cancellation and session endings emit the expected transitions")
 	_finish()
+
+
+func _test_lifecycle(origin: String) -> void:
+	var shell := ShellScene.instantiate() as Shell
+	var states: Array[Shell.State] = []
+	var keep_on: Array[bool] = []
+	shell._set_keep_screen_on = func(on: bool) -> void: keep_on.append(on)
+	shell.state_changed.connect(func(state: Shell.State) -> void: states.append(state))
+	root.add_child(shell)
+	var hosts: Control = shell.get_node("HostsScreen")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await process_frame
+	_check(states == [Shell.State.HOSTS] and hosts.visible and hosts._discovery.is_processing(),
+		"resume without a session leaves Hosts and discovery alone")
+
+	hosts.host_selected.emit(origin, "Lifecycle fixture host")
+	var state: Shell.State = await shell.state_changed
+	_check(state == Shell.State.RUNNING and is_instance_valid(shell._entry), "lifecycle fixture starts a session")
+	if shell._entry == null:
+		return
+	var first_id: int = shell._entry.get_instance_id()
+	paused = true
+	# SceneTree propagates application notifications from the root on Android.
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var released: bool = shell._entry == null and not is_instance_id_valid(first_id)
+	_check(released, "application pause frees the running pack entry synchronously")
+	_check(not paused and not hosts.visible and not hosts._discovery.is_processing() and keep_on.back() == false,
+		"application pause restores display timeout without opening Hosts")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	if not released:
+		_check(false, "resume starts Connecting directly")
+		_check(false, "resume creates a new same-SHA session for the original origin without relaunching")
+		return
+	state = await shell.state_changed
+	_check(state == Shell.State.CONNECTING and not hosts.visible,
+		"resume starts Connecting directly")
+	state = await shell.state_changed
+	var entry: Node = shell._entry
+	var api: RefCounted = entry.get_meta("api") if entry != null else null
+	_check(state == Shell.State.RUNNING and entry != null and entry.get_instance_id() != first_id
+		and api.host_origin == origin and not OS.is_restart_on_exit_set(),
+		"resume creates a new same-SHA session for the original origin without relaunching")
+	_check(keep_on.back() == true, "the resumed session reapplies keep-awake")
+	if api == null:
+		return
+	api.leave("lifecycle fixture finished")
+	await shell.state_changed
+	var transition_count: int = states.size()
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await process_frame
+	_check(shell._state == Shell.State.HOSTS and states.size() == transition_count,
+		"resume after leaving a session stays on Hosts")
 
 
 func _test_debug_name() -> void:

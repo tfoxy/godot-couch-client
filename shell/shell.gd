@@ -18,7 +18,7 @@ const PacksScreen = preload("res://shell/ui/packs_screen.gd")
 const PackSettingsScreen = preload("res://shell/ui/pack_settings_screen.gd")
 const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 
-enum State { HOSTS, CONNECTING, APPROVE, RUNNING }
+enum State { HOSTS, CONNECTING, APPROVE, RUNNING, SUSPENDED }
 
 signal state_changed(state: State)
 
@@ -32,7 +32,11 @@ var _saved_hosts: SavedHosts = SavedHosts.new()
 var _arguments: Dictionary
 var _http: HTTPRequest
 var _entry: Node
+var _session_origin: String
+var _session_host_name: String
+var _resume_requested: bool
 
+@onready var _session: Node = $Session
 @onready var _hosts: HostsScreen = $HostsScreen
 @onready var _packs: PacksScreen = $PacksScreen
 @onready var _pack_settings: PackSettingsScreen = $PackSettingsScreen
@@ -115,7 +119,7 @@ static func _is_connect_argument(arg: String) -> bool:
 
 
 func _connect_host(origin: String, host_name: String) -> void:
-	if _state != State.HOSTS:
+	if _state not in [State.HOSTS, State.SUSPENDED]:
 		return
 	_hosts.dismiss()
 	_connecting.present(host_name)
@@ -271,8 +275,10 @@ func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, or
 	print("[shell] verified pack version=%s sha256=%s" % [manifest["packVersion"], manifest["sha256"]])
 	_finish_connection()
 	_entry = instance
+	_session_origin = origin
+	_session_host_name = host_name
 	instance.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(instance)
+	_session.add_child(instance)
 	_saved_hosts.remember(origin, host_name)
 	_set_state(State.RUNNING)
 
@@ -320,6 +326,8 @@ func _cancel_connection() -> void:
 
 func _show_hosts(reason: String) -> void:
 	_finish_connection()
+	_session_origin = ""
+	_session_host_name = ""
 	_set_keep_screen_on.call(false)
 	_hosts.present(reason)
 	_set_state(State.HOSTS)
@@ -366,14 +374,35 @@ func _input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
-		return
-	if _state == State.RUNNING:
-		_confirm_leave()
-	elif is_node_ready() and _pack_settings.visible:
-		_close_pack_settings()
-	elif is_node_ready() and _packs.visible:
-		_close_packs()
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED:
+			_resume_requested = false
+			if _state == State.RUNNING:
+				_suspend_session()
+		NOTIFICATION_APPLICATION_RESUMED:
+			if _state == State.SUSPENDED and not _resume_requested:
+				_resume_requested = true
+				_resume_session.call_deferred()
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if _state == State.RUNNING:
+				_confirm_leave()
+			elif is_node_ready() and _pack_settings.visible:
+				_close_pack_settings()
+			elif is_node_ready() and _packs.visible:
+				_close_packs()
+
+
+func _suspend_session() -> void:
+	var entry: Node = _detach_entry()
+	entry.free()
+	_set_keep_screen_on.call(false)
+	_set_state(State.SUSPENDED)
+
+
+func _resume_session() -> void:
+	if _state == State.SUSPENDED and _resume_requested:
+		_resume_requested = false
+		_connect_host(_session_origin, _session_host_name)
 
 
 func _confirm_leave() -> void:
@@ -390,9 +419,16 @@ func _leave_by_user() -> void:
 func _leave_session(reason: String, entry: Node) -> void:
 	if _state != State.RUNNING or _entry != entry:
 		return
-	_leave_dialog.hide()
-	_entry = null
-	remove_child(entry)
-	entry.queue_free()
-	get_tree().paused = false
+	_detach_entry().queue_free()
 	_show_hosts(reason)
+
+
+func _detach_entry() -> Node:
+	_leave_dialog.hide()
+	var entry: Node = _entry
+	_entry = null
+	# Godot blocks changes to the shell's children while propagating application
+	# notifications. The session node can release its entry during the pause.
+	_session.remove_child(entry)
+	get_tree().paused = false
+	return entry

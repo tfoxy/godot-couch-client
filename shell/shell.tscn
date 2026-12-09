@@ -23,6 +23,8 @@ visible = false
 [node name="PackSettingsScreen" parent="." instance=ExtResource("5")]
 visible = false
 
+[node name="Session" type="Node" parent="."]
+
 [node name="LeaveSession" type="ConfirmationDialog" parent="."]
 borderless = true
 size = Vector2i(300, 132)

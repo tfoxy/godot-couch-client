@@ -9,6 +9,10 @@ Access the session API and view by their members, without type annotations that 
 shell scripts. References to `res://shell/` paths, `RsConfig`, or shell global script
 classes are unsupported and may break without notice.
 
+Packs must end sessions through `api.leave(reason)` and must never call `get_tree().quit()`.
+The demo pack's test-only `--pack-quit` path is the sole exception and returns an exit
+code to the acceptance runner.
+
 ## Session API
 
 The shell passes a `RefCounted` with these members.
@@ -37,6 +41,10 @@ The shell saves settings atomically in `user://pack-settings/<packId>.json`. Key
 the manifest and values that fail the current schema are silently discarded when resolving settings.
 Missing values take their manifest defaults. Changes made in the settings screen take effect
 at the next session start. This API version has no live-change signal.
+
+On Android, the shell frees the session entry when the app goes to the background. It
+reconnects to the same host when the app returns and creates a new entry if the pack is
+still current.
 
 ## Render stream view
 

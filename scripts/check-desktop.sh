@@ -185,6 +185,11 @@ cache_file="$(find "$OUT/user-data" -name pack.pck -print -quit)"
 [[ -n "$cache_file" ]]
 printf 'corrupt' > "$cache_file"
 run_headless "$OUT/cache-recovery.log" "$OUT/user-data" "$trust" "--rs-env=RS_RECEIVER_OUT=$OUT/recovered/applied.json"
+# The default was exercised by cache.log. Save an override and use the same cached pack.
+settings_dir="$OUT/user-data/godot/app_userdata/Couch Client/pack-settings"
+mkdir -p "$settings_dir"
+printf '%s\n' '{"show_digest":false}' > "$settings_dir/demo.json"
+run_headless "$OUT/pack-settings.log" "$OUT/user-data" "$trust" "--rs-env=RS_RECEIVER_OUT=$OUT/pack-settings/applied.json"
 stop_server
 env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$OUT/pixel-user-data" \
   timeout 60 "$EDITOR" --headless --path "$BUILD/shell" \
@@ -202,7 +207,7 @@ oracle_text = (out / 'oracle.log').read_text()
 assert 'SCRIPT ERROR:' not in oracle_text, oracle_text
 oracle_errors = re.findall(r'^ERROR:.*', oracle_text, re.M)
 rendered = ['desktop', 'letterbox', 'first-approval', 'desktop-hosts']
-for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch']:
+for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch', 'pack-settings']:
     text = (out / (name + '.log')).read_text()
     assert 'SCRIPT ERROR:' not in text, text
     if name in rendered:
@@ -210,8 +215,11 @@ for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch']:
     errors = re.findall(r'^ERROR:.*', text, re.M)
     assert errors == (oracle_errors if name in rendered else []), (name, errors, oracle_errors)
     found = re.findall(r'\[pack-demo\] digest=([0-9a-f]{64}) records=(\d+)', text)
-    assert found == [(expected, '17')], (name, found, expected)
-for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch', 'hosts-replay']:
+    override = name == 'pack-settings'
+    assert found == ([] if override else [(expected, '17')]), (name, found, expected)
+    resolved = re.findall(r'^\[pack-demo\] show_digest=(.+)$', text, re.M)
+    assert resolved == ['false' if override else 'true'], (name, resolved)
+for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch', 'hosts-replay', 'pack-settings']:
     report = json.loads((out / name / 'applied.json').read_text())
     assert report['status'] == 'ok', (name, report.get('failure'))
     assert len(report['transactions']) == 6, name
@@ -241,10 +249,10 @@ assert struct.unpack('>II', hosts_shot.read_bytes()[16:24]) == (640, 360)
 hosts_log = (out / 'desktop-hosts.log').read_text()
 assert hosts_log.index('[pack] leaving: replay finished') < hosts_log.index('PASS  hosts screen: replay finished')
 legs = ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay',
-        'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch', 'return-to-hosts']
+        'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch', 'return-to-hosts', 'pack-settings']
 summary = {'passed': len(legs), 'failed': 0, 'skipped': 0, 'legs': legs, 'digest': expected,
            'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors,
-           'hosts_screenshot': hosts_shot.name}
+           'hosts_screenshot': hosts_shot.name, 'show_digest': {'default': True, 'saved': False}}
 (out / 'desktop-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print('[shell-desktop] 10/10 passed: digest=' + expected + ' records=17 transactions=6')
+print(f'[shell-desktop] {len(legs)}/{len(legs)} passed: digest={expected} records=17 transactions=6')
 PY

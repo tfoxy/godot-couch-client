@@ -181,6 +181,16 @@ def main():
             if session.stdout.count("[shell] load_resource_pack succeeded:") != 1:
                 sys.exit("same-SHA sessions should mount exactly once")
             passed += sum(line.startswith("PASS  ") for line in session.stdout.splitlines())
+            env["XDG_DATA_HOME"] = str(scratch / "lifecycle-data")
+            lifecycle = run(
+                "lifecycle.log", "-s", "res://tests/session_flow_test.gd", "--",
+                "--test-origin=" + base, "--test-lifecycle", "--trust-fingerprint=" + fingerprint,
+            )
+            print(lifecycle.stdout, end="")
+            require_ok(lifecycle)
+            if lifecycle.stdout.count("[shell] load_resource_pack succeeded:") != 1:
+                sys.exit("same-SHA resume should mount exactly once")
+            passed += sum(line.startswith("PASS  ") for line in lifecycle.stdout.splitlines())
             env["XDG_DATA_HOME"] = str(scratch / "debug-name-data")
             debug_name = run(
                 "debug-name.log", "-s", "res://tests/session_flow_test.gd", "--",
@@ -220,7 +230,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + 17 + 26 + 3 + 1 + 33 + len(cases) + sum(approval_cases.values())
+    total = 4 + 17 + 26 + 8 + 3 + 1 + 33 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 
