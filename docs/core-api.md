@@ -3,7 +3,7 @@
 The shell instantiates the pack manifest's entry scene and calls `entry._shell_init(api)`
 before adding the entry to the tree. The entry may configure and attach children in
 `_shell_init`. Godot calls their `_ready` methods after the shell adds the entry. An entry
-without `_shell_init` is refused, and the shell exits with code 1.
+without a one-argument `_shell_init` is refused, and the shell exits with code 1.
 
 Access the session API and view by their members, without type annotations that depend on
 shell scripts. References to `res://shell/` paths, `RsConfig`, or shell global script
@@ -25,7 +25,7 @@ The shell passes a `RefCounted` with these members.
 | `set_keep_screen_on(on: bool)` | Sets whether the screen stays awake. |
 | `leave(reason: String)` | Ends the session. The shell logs the reason and exits with code 0. |
 | `log(text: String)` | Prints a line prefixed with `[pack] `. |
-| `data_dir(name: String) -> String` | Creates and returns an absolute, writable path under `user://pack-data/<packId>/<name>`. A missing manifest pack ID defaults to `demo`. The name must be a single segment matching `^[a-z0-9][a-z0-9_-]{0,31}$`. An invalid name or a directory error is logged and returns `""`. |
+| `data_dir(name: String) -> String` | Creates and returns an absolute, writable path under `user://pack-data/<packId>/<name>`. The name must be a single segment matching `^[a-z0-9][a-z0-9_-]{0,31}$`. An invalid name or a directory error is logged and returns `""`. |
 | `create_render_stream_view(options: Dictionary) -> Node` | Creates a view. The pack adds it to the tree. Options must have `RS_RECEIVER_*` keys and string values. An invalid option is logged and returns `null`. |
 
 Developer configuration uses the first nonempty value in this order. The process environment

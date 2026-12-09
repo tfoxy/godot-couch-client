@@ -14,6 +14,7 @@ tests=(
   test-gen-dsh-config.py
   test-agents-override-hooks.sh
   test-core-api.sh
+  test-signed-packs.sh
 )
 
 failures=0

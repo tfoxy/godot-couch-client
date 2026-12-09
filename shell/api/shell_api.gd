@@ -3,7 +3,9 @@ extends RefCounted
 
 const RenderStreamView = preload("res://shell/render_stream/render_stream_view.gd")
 
-var core_api: int = 1
+const CORE_API: int = 1
+
+var core_api: int = CORE_API
 var shell_version: String = ProjectSettings.get_setting("application/config/version")
 var host_origin: String = "http://127.0.0.1:13337"
 var player_name: String = "Native client"

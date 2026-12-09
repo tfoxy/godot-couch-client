@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+from run_signed_packs import signed_envelope
+
 
 def main():
     repo, receiver, scratch = map(Path, sys.argv[1:])
@@ -31,10 +33,15 @@ def main():
     godot = [editor, "--headless", "--path", project]
 
     def run(log, *args):
-        result = subprocess.run(
-            [*godot, *args], env=env, cwd=repo, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
-        )
+        command = [*godot, *args]
+        try:
+            result = subprocess.run(
+                command, env=env, cwd=repo, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+            )
+        except subprocess.TimeoutExpired as error:
+            output = os.fsdecode(error.stdout or "")
+            result = subprocess.CompletedProcess(command, 124, output + "\nGodot timed out after 60 s\n")
         (scratch / log).write_text(result.stdout)
         return result
 
@@ -46,7 +53,8 @@ def main():
     require_ok(run("import.log", "--import"))
     for script in ("shell.gd", "shell/api/shell_api.gd",
                    "shell/render_stream/render_stream_view.gd", "tests/shell_api_test.gd",
-                   "tests/pack_without_init.gd"):
+                   "shell/packs/manifest.gd", "shell/packs/pck_check.gd",
+                   "tests/make_entry_pack.gd"):
         require_ok(run(Path(script).stem + "-parse.log", "--check-only", "-s", "res://" + script))
     api = run(
         "api.log", "-s", "res://tests/shell_api_test.gd", "--",
@@ -56,39 +64,67 @@ def main():
     )
     print(api.stdout, end="")
 
+    vectors = repo / "docs/vectors"
+    key = vectors / "test-only-key.pem"
+    public_key = (vectors / "test-only-key.pub.pem").read_text()
+    fingerprint = (vectors / "fingerprint.txt").read_text().strip()
+    fields = json.loads((vectors / "fields.json").read_text())
     pack = scratch / "fixture.pck"
-    require_ok(run("make-pack.log", "-s", "res://tests/pack_without_init.gd", "--", pack))
-    sha = hashlib.sha256(pack.read_bytes()).hexdigest()
     packs = scratch / "client-pack"
     packs.mkdir()
-    pack.rename(packs / (sha + ".pck"))
-    (packs / "manifest.json").write_text(json.dumps({
-        "packVersion": "test", "sha256": sha, "entry": "res://fixture/entry.tscn",
-    }))
-    with subprocess.Popen(
+
+    def publish_fixture(scene, *, undersize=False, outer_format=2):
+        require_ok(run("make-pack.log", "-s", "res://tests/make_entry_pack.gd", "--", pack, "res://tests/" + scene))
+        data = pack.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        (packs / (sha + ".pck")).write_bytes(data)
+        manifest = {"format": 2, **fields, "sha256": sha, "size": len(data) - int(undersize)}
+        envelope = signed_envelope(manifest, key, public_key)
+        envelope["format"] = outer_format
+        (packs / "manifest.json").write_text(json.dumps(envelope))
+
+    cases = [
+        ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
+        ("wrong-arity", "pack_wrong_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
+        ("untrusted-key", "pack_without_init.tscn", False, False, "untrusted publisher fingerprint: " + fingerprint),
+        ("oversize-body", "pack_without_init.tscn", True, False, "pack body exceeds manifest size"),
+        ("string-format", "pack_without_init.tscn", False, False, "This host needs a newer app"),
+    ]
+    publish_fixture(cases[0][1])
+    with (scratch / "server.log").open("w") as server_log, subprocess.Popen(
         [sys.executable, repo / "scripts/serve-pack.py", "--directory", scratch, "--port", "0"],
-        stdout=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE, stderr=server_log, text=True,
     ) as server:
         try:
             line = server.stdout.readline()
             if not line.startswith("pack server: "):
                 sys.exit("fixture pack server failed to start")
             base = line.removeprefix("pack server: ").strip()
-            refused = run("refused.log", "--", "--pack-base=" + base)
+            passed = sum(line.startswith("PASS  ") for line in api.stdout.splitlines())
+            for name, scene, trust, mounted, reason in cases:
+                # Isolate HTTP tests from the previous case's cache.
+                env["XDG_DATA_HOME"] = str(scratch / (name + "-data"))
+                publish_fixture(
+                    scene, undersize=name == "oversize-body", outer_format="2" if name == "string-format" else 2,
+                )
+                args = ["--trust-fingerprint=" + fingerprint] if trust else []
+                result = run(name + ".log", "--", "--pack-base=" + base, *args)
+                print(result.stdout, end="")
+                ok = (
+                    result.returncode == 1
+                    and ("[shell] load_resource_pack succeeded:" in result.stdout) == mounted
+                    and "[shell] refused: " + reason in result.stdout
+                    and "Fixture entry ran pack code" not in result.stdout
+                    and "Fixture entry entered the tree" not in result.stdout
+                    and "SCRIPT ERROR:" not in result.stdout
+                )
+                print(("PASS" if ok else "FAIL") + "  shell refuses " + name)
+                passed += ok
         finally:
             server.terminate()
-    print(refused.stdout, end="")
-    refused_ok = (
-        refused.returncode == 1
-        and "[shell] load_resource_pack succeeded:" in refused.stdout
-        and "[shell] refused: entry scene must implement _shell_init(api)" in refused.stdout
-        and "Fixture entry entered the tree" not in refused.stdout
-        and "SCRIPT ERROR:" not in refused.stdout
-    )
-    print(("PASS" if refused_ok else "FAIL") + "  shell refuses a mounted entry without _shell_init")
-    passed = sum(line.startswith("PASS  ") for line in api.stdout.splitlines()) + refused_ok
-    print(f"Core API cases: {passed} passed, {5 - passed} failed, 0 skipped")
-    return int(api.returncode != 0 or passed != 5)
+    total = 4 + len(cases)
+    print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
+    return int(api.returncode != 0 or passed != total)
 
 
 if __name__ == "__main__":

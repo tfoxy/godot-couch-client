@@ -13,7 +13,7 @@ def main():
     project.mkdir(parents=True, exist_ok=True)
     for name in ("project.godot", "shell.gd", "shell.tscn", "export_presets.cfg"):
         shutil.copy2(source / name, project / name)
-    for name in ("api", "render_stream"):
+    for name in ("api", "packs", "render_stream"):
         shutil.copytree(
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),

@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="GDScript_wrong_arity"]
+script/source = "extends Node
+
+func _shell_init() -> void:
+	print(\"Fixture entry ran pack code\")
+
+func _ready() -> void:
+	print(\"Fixture entry entered the tree\")
+	get_tree().quit(0)
+"
+
+[node name="WrongHookArity" type="Node"]
+script = SubResource("GDScript_wrong_arity")

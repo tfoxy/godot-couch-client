@@ -1,0 +1,10 @@
+{
+  "game": "Example",
+  "packId": "vector",
+  "packVersion": "1.0.0",
+  "entry": "res://packs/vector/entry.tscn",
+  "coreApi": {"min": 1, "max": 1},
+  "renderStream": [],
+  "settings": [],
+  "publisher": {"id": "test", "name": "Test publisher"}
+}
