@@ -16,6 +16,7 @@
 #   Claude Code reads   .claude/agents/*.md, .claude/skills/*, .claude/settings*.json, /.mcp.json
 #   Codex CLI reads     .codex/agents/*.toml, .codex/config.toml, .codex/hooks.json, .agents/skills/*
 #   DeepSeek Harness    .dsh/profile.patch.yml (via scripts/dsh) and .agents/skills/*
+#   .agents/ layout     .agents/{rules/*.md,agents/*.md,skills.json,plugins/repo-mcp/*,hooks.json}
 #   project rules      AGENTS.md (CLAUDE.md is a symlink to it); Codex and DSH prefer AGENTS.override.md
 #   git reads           scripts/githooks/commit-msg and .gitmessage, wired through git config
 #
@@ -316,6 +317,13 @@ else
   echo "    (skipped: scripts/gen-dsh-config.py is not present in this worktree)"
 fi
 
+echo "==> .agents config"
+if [ -f "$REPO/scripts/gen-agents-dir.py" ]; then
+  python3 "$REPO/scripts/gen-agents-dir.py" "$REPO" "$PRIVATE_MAIN" "${EXTRA_SKILLS[@]}"
+else
+  echo "    (skipped: scripts/gen-agents-dir.py is not present in this worktree)"
+fi
+
 echo "==> hook (Codex)"
 HOOKS="$REPO/.codex/hooks.json"
 # Codex can load the main checkout's hooks in a worktree. Keep each hook tied to the
@@ -463,6 +471,10 @@ else
     [ -n "$cmd" ] || continue
     echo "      $cmd"
   done <<< "$MCP_CMDS"
+fi
+
+if [ "$DO_USER" = 1 ] && [ -f "$REPO/scripts/gen-agents-dir.py" ]; then
+  python3 "$REPO/scripts/gen-agents-dir.py" --mirror-user "$HOME"
 fi
 
 cat <<EOF
