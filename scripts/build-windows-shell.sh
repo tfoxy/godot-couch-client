@@ -33,7 +33,7 @@ presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/packs/demo/recording.rs8')
+shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
 ext = out / 'shell/ext'
 (ext / 'build/windows/x86_64').mkdir(parents=True)
 # A Windows-only descriptor avoids loading the runtime adapter into the Linux

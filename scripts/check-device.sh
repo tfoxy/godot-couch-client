@@ -59,6 +59,7 @@ import json, re, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 expected = json.loads((out / 'desktop-summary.json').read_text())['digest']
+records = 8
 for name in ['device', 'device-cache']:
     text = (out / name / 'logcat-app.txt').read_text()
     for marker in ['[shell] sha256 verified:', '[shell] load_resource_pack succeeded:',
@@ -66,7 +67,7 @@ for name in ['device', 'device-cache']:
         assert marker in text, (name, marker)
     assert 'SCRIPT ERROR:' not in text, text
     found = re.findall(r'\[pack-demo\] digest=([0-9a-f]{64}) records=(\d+)', text)
-    assert found == [(expected, '17')], (name, found, expected)
+    assert found == [(expected, str(records))], (name, found, expected)
     assert ('[shell] cache hit sha256=' if name == 'device-cache' else '[shell] downloading pack sha256=') in text
 bad = (out / 'device-bad-sha/logcat-app.txt').read_text()
 assert '[shell] refused: sha256 mismatch; pack not loaded' in bad, bad
@@ -78,8 +79,8 @@ for name, count in [('device', 1), ('device-bad', 1), ('device-cache', 0)]:
     assert len(gets) == count, (name, gets)
 assert (out / 'device/device-replay.png').read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
 summary = {'passed': 3, 'failed': 0, 'skipped': 0, 'legs': ['download', 'bad-sha', 'cache'],
-           'digest': expected, 'records': 17, 'wall_s': float(sys.argv[3]) - float(sys.argv[2]),
+           'digest': expected, 'records': records, 'wall_s': float(sys.argv[3]) - float(sys.argv[2]),
            'lock_wait_s': None, 'lock_note': 'phone-leg.sh serializes legs but does not report wait time'}
 (out / 'device-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print('[shell-device] 3/3 passed: digest=' + expected + ' records=17')
+print(f'[shell-device] 3/3 passed: digest={expected} records={records}')
 PY

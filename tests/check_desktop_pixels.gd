@@ -4,7 +4,7 @@ extends SceneTree
 
 func _initialize() -> void:
 	var directory: String = OS.get_cmdline_user_args()[0]
-	var oracle: Image = _load_rgb(directory.path_join("oracle/shots/seq-6.png"))
+	var oracle: Image = _load_rgb(directory.path_join("oracle/shots/seq-1.png"))
 	var replay: Image = _load_rgb(directory.path_join("desktop-replay.png"))
 	var window: Image = _load_rgb(directory.path_join("desktop-letterbox.png"))
 	var viewport: Image = _load_rgb(directory.path_join("desktop-letterbox-viewport.png"))

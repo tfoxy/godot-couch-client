@@ -14,7 +14,7 @@ for (const entry of listing.files) {
   assert(!magic.subarray(0, 2).equals(Buffer.from("MZ")), entry.path);
 }
 assert(listing.files.some((entry) => entry.path === "packs/demo/entry.tscn.remap"));
-assert(listing.files.some((entry) => entry.path === "packs/demo/recording.rs8"));
+assert(listing.files.some((entry) => entry.path === "packs/demo/recording.rs24"));
 assert(
   !listing.files.some((entry) => entry.path.split("/").includes("receiver")),
   "demo pack contains a receiver directory",

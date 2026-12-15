@@ -37,7 +37,7 @@ subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
                 str(rs / 'receiver'), str(out / 'shell')], check=True)
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-shutil.copy2(rs / 'protocol/golden-8/inline.rs8', out / 'pack/packs/demo/recording.rs8')
+shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
 ext = out / 'shell/ext'
 (ext / 'build/android/arm64').mkdir(parents=True)
 # The adapter is used at runtime, not inside the editor. An Android-only descriptor

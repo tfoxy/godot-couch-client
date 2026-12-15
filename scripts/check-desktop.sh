@@ -119,9 +119,9 @@ GS_GODOT_ENV=("XDG_DATA_HOME=$oracle_data" "WAYLAND_SOCKET=-1")
 start_server "$OUT/server.log"
 gs_start 640 360 "$OUT/display"
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$oracle_project" "$OUT/oracle.log" --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
-  "--rs-env=RS_RECEIVER_RECORDING=$RS/protocol/golden-8/inline.rs8" \
+  "--rs-env=RS_RECEIVER_RECORDING=$RS/protocol/golden-24/inline.rs24" \
   "--rs-env=RS_RECEIVER_OUT=$OUT/oracle/applied.json" \
-  --rs-env=RS_RECEIVER_STATE_SEQS=6 --rs-env=RS_RECEIVER_SHOT_SEQS=6
+  --rs-env=RS_RECEIVER_STATE_SEQS=1 --rs-env=RS_RECEIVER_SHOT_SEQS=1
 wait "$GS_LAST_GODOT_PID"
 GS_GODOT_ENV=("XDG_DATA_HOME=$OUT/user-data" "WAYLAND_SOCKET=-1")
 gs_launch_godot "$GS_DISPLAY" "$EDITOR" "$BUILD/shell" "$OUT/desktop.log" --rendering-method mobile --rendering-driver vulkan --resolution 640x360 --max-fps 60 --quit-after 1800 -- \
@@ -200,9 +200,11 @@ python3 - "$OUT" "$base" "${trust#--trust-fingerprint=}" <<'PY'
 import hashlib, json, re, struct, sys
 from pathlib import Path
 out = Path(sys.argv[1])
-state = (out / 'oracle/state/seq-6.json').read_bytes()
+state = (out / 'oracle/state/seq-1.json').read_bytes()
 assert state.endswith(b'\n')
 expected = hashlib.sha256(state[:-1]).hexdigest()
+protocol = 'render-stream/24'
+records = 8
 oracle_text = (out / 'oracle.log').read_text()
 assert 'SCRIPT ERROR:' not in oracle_text, oracle_text
 oracle_errors = re.findall(r'^ERROR:.*', oracle_text, re.M)
@@ -216,13 +218,14 @@ for name in [*rendered, 'cache', 'cache-recovery', 'approved-relaunch', 'pack-se
     assert errors == (oracle_errors if name in rendered else []), (name, errors, oracle_errors)
     found = re.findall(r'\[pack-demo\] digest=([0-9a-f]{64}) records=(\d+)', text)
     override = name == 'pack-settings'
-    assert found == ([] if override else [(expected, '17')]), (name, found, expected)
+    assert found == ([] if override else [(expected, str(records))]), (name, found, expected)
     resolved = re.findall(r'^\[pack-demo\] show_digest=(.+)$', text, re.M)
     assert resolved == ['false' if override else 'true'], (name, resolved)
 for name in ['oracle', 'pack', 'letterbox', 'cached', 'recovered', 'first-approval', 'approved-relaunch', 'hosts-replay', 'pack-settings']:
     report = json.loads((out / name / 'applied.json').read_text())
     assert report['status'] == 'ok', (name, report.get('failure'))
-    assert len(report['transactions']) == 6, name
+    assert report['receiver']['protocol'] == protocol, name
+    assert [transaction['seq'] for transaction in report['transactions']] == [1], name
 # The initial replay, first-use approval and cache recovery each downloaded once.
 gets = re.findall(r'GET /client-pack/[0-9a-f]{64}\.pck ', (out / 'server.log').read_text())
 assert len(gets) == 3, gets
@@ -251,8 +254,8 @@ assert hosts_log.index('[pack] leaving: replay finished') < hosts_log.index('PAS
 legs = ['bad-sha', 'tampered-manifest', 'out-of-prefix', 'receiver-oracle', 'desktop-replay',
         'letterbox', 'cache', 'cache-recovery', 'first-use-approval-and-relaunch', 'return-to-hosts', 'pack-settings']
 summary = {'passed': len(legs), 'failed': 0, 'skipped': 0, 'legs': legs, 'digest': expected,
-           'records': 17, 'transactions': 6, 'rendered_errors': oracle_errors,
+           'protocol': protocol, 'records': records, 'transactions': 1, 'rendered_errors': oracle_errors,
            'hosts_screenshot': hosts_shot.name, 'show_digest': {'default': True, 'saved': False}}
 (out / 'desktop-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
-print(f'[shell-desktop] {len(legs)}/{len(legs)} passed: digest={expected} records=17 transactions=6')
+print(f'[shell-desktop] {len(legs)}/{len(legs)} passed: {protocol} digest={expected} records={records} transactions=1')
 PY

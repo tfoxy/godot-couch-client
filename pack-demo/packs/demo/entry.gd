@@ -16,7 +16,7 @@ func _shell_init(api: RefCounted) -> void:
 	if replay_dir.is_empty():
 		return
 	_view = api.call("create_render_stream_view", {
-		"RS_RECEIVER_RECORDING": "res://packs/demo/recording.rs8",
+		"RS_RECEIVER_RECORDING": "res://packs/demo/recording.rs24",
 		"RS_RECEIVER_OUT": replay_dir.path_join("applied.json"),
 		"RS_RECEIVER_MODE": "file",
 	})
