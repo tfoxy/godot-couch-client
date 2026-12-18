@@ -63,7 +63,7 @@ run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
 mkdir -p "$OUT/client-pack"
 # The existing PCK directory reader also proves no native code sneaked into the pack.
-mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
+mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
 sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
 python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
   --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \

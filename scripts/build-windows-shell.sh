@@ -58,7 +58,7 @@ run_editor() {
 }
 run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
-mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
+mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
 sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
 python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
   --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
@@ -66,7 +66,7 @@ python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
 rm "$OUT/demo.pck"
 run_editor "$OUT/shell" shell-import.log --import
 run_editor "$OUT/shell" windows-export.log --export-release 'Windows Desktop' "$OUT/shell.exe"
-mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" "$RS/scripts/lib/godot-pck.ts" > "$OUT/shell-files.json"
+mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" > "$OUT/shell-files.json"
 run_editor "$OUT/shell" windows-settings.log --main-pack "$OUT/shell.pck" \
   --script "$REPO/shell/check-windows-settings.gd"
 cmp "$OUT/rs_core_ext.dll" "$RS/receiver/ext/build/windows/x86_64/rs_core_ext.dll"

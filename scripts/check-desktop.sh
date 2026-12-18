@@ -23,8 +23,7 @@ if [[ "$only_bad" = 0 ]]; then
   command -v gamescopectl >/dev/null || { echo 'gamescopectl is required for the window screenshot' >&2; exit 1; }
   rm -f "$OUT/desktop-summary.json" "$OUT/desktop-replay.png" "$OUT/desktop-hosts.png"
   sha="$(python3 -c 'import base64, json, sys; print(json.loads(base64.b64decode(json.load(sys.stdin)["manifest"]))["sha256"])' < "$BUILD/client-pack/manifest.json")"
-  mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$BUILD/client-pack/$sha.pck" \
-    "$RS/scripts/lib/godot-pck.ts" > "$OUT/pack-files.json"
+  mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$BUILD/client-pack/$sha.pck" > "$OUT/pack-files.json"
 fi
 source "$RS/scripts/lib/quiet.sh"
 source "$RS/scripts/lib/gamescope.sh"

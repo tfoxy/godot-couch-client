@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { listPck, pckEntryBytes } from "./lib/godot-pck.ts";
 
-const { listPck, pckEntryBytes } = await import(pathToFileURL(process.argv[3]));
 const bytes = fs.readFileSync(process.argv[2]);
 const listing = listPck(bytes);
 const files = new Map(listing.files.map((entry) => [entry.path, entry]));
