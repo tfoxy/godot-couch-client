@@ -14,3 +14,7 @@ the Godot Foundation.
 
 Couch Client is released under the [Apache License, Version 2.0](LICENSE). Redistributions must keep the
 [NOTICE](NOTICE) file.
+
+Shell builds carry these files under `legal/`, together with Scenewire's `LICENSE` and `NOTICE`, the
+Godot Engine's license and third-party notices, and the third-party licenses of the native receiver
+adapter.

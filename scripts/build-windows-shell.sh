@@ -5,6 +5,7 @@ ulimit -c 0
 [[ $# = 0 ]] || { echo "usage: $0" >&2; exit 2; }
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter windows/x86_64/rs_core_ext.dll build-rs-core-ext-windows.sh
+require_adapter windows/x86_64/THIRD_PARTY_LICENSES.txt build-rs-core-ext-windows.sh
 if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != windows-shell ]]; then
   COUCHCLIENT_HEAVY_WRAPPED=windows-shell COUCHCLIENT_SCENEWIRE_ROOT="$SCENEWIRE" \
     exec "$REPO/scripts/heavy.sh" windows-shell -- "$REPO/scripts/build-windows-shell.sh"
@@ -28,8 +29,6 @@ for name in ['shell', 'pack', 'legal']:
     (out / name).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
                 str(rs / 'receiver'), str(out / 'shell')], check=True)
-# The license and notice files also sit beside shell.exe, where a reader of the folder finds them.
-shutil.copytree(out / 'shell/legal', out / 'legal', dirs_exist_ok=True)
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
@@ -46,6 +45,9 @@ descriptor = (rs / 'receiver/ext/rs_core.gdextension').read_text()
 ) + '\n')
 shutil.copy2(rs / 'receiver/ext/build/windows/x86_64/rs_core_ext.dll',
              ext / 'build/windows/x86_64/rs_core_ext.dll')
+(out / 'shell/legal/rs_core_ext').mkdir()
+shutil.copy2(rs / 'receiver/ext/build/windows/x86_64/THIRD_PARTY_LICENSES.txt',
+             out / 'shell/legal/rs_core_ext/THIRD_PARTY_LICENSES.txt')
 PY
 run_editor() {
   local project="$1" log="$2"
@@ -56,6 +58,9 @@ run_editor() {
   fi
   if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script' "$OUT/$log"; then return 1; fi
 }
+run_editor "$OUT/shell" godot-notices.log --script "$REPO/scripts/godot-notices.gd" -- "$OUT/shell/legal/godot"
+# The licence and notice files also sit beside shell.exe, where a reader of the folder finds them.
+cp -R "$OUT/shell/legal/." "$OUT/legal/"
 run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
 mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
@@ -70,7 +75,7 @@ mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" > "
 run_editor "$OUT/shell" windows-settings.log --main-pack "$OUT/shell.pck" \
   --script "$REPO/shell/check-windows-settings.gd"
 cmp "$OUT/rs_core_ext.dll" "$RS/receiver/ext/build/windows/x86_64/rs_core_ext.dll"
-for legal in LICENSE NOTICE scenewire/LICENSE scenewire/NOTICE; do cmp "$OUT/legal/$legal" "$OUT/shell/legal/$legal"; done
+for legal in "${LEGAL_FILES[@]}"; do cmp "$OUT/legal/$legal" "$OUT/shell/legal/$legal"; done
 python3 - "$OUT" "$template" "$version" <<'PY'
 from pathlib import Path
 import hashlib, json, sys

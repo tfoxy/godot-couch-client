@@ -12,6 +12,7 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 require_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
+require_adapter android/arm64/THIRD_PARTY_LICENSES.txt build-rs-core-ext-android.sh
 if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell ]]; then
   COUCHCLIENT_HEAVY_WRAPPED=android-shell COUCHCLIENT_SCENEWIRE_ROOT="$SCENEWIRE" \
     exec "$REPO/scripts/heavy.sh" android-shell -- "$REPO/scripts/build-android-shell.sh" "$@"
@@ -49,6 +50,9 @@ descriptor = (rs / 'receiver/ext/rs_core.gdextension').read_text()
 ) + '\n')
 for name in ['librs_core_ext.so', 'android/arm64/librs_core_ext.so']:
     shutil.copy2(rs / 'receiver/ext/build' / name, ext / 'build' / name)
+(out / 'shell/legal/rs_core_ext').mkdir()
+shutil.copy2(rs / 'receiver/ext/build/android/arm64/THIRD_PARTY_LICENSES.txt',
+             out / 'shell/legal/rs_core_ext/THIRD_PARTY_LICENSES.txt')
 PY
 run_editor() {
   local project="$1" log="$2"
@@ -59,6 +63,7 @@ run_editor() {
   fi
   if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script' "$OUT/$log"; then return 1; fi
 }
+run_editor "$OUT/shell" godot-notices.log --script "$REPO/scripts/godot-notices.gd" -- "$OUT/shell/legal/godot"
 run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
 mkdir -p "$OUT/client-pack"
@@ -126,7 +131,7 @@ if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
 fi
 # Check actual packaged bytes, rather than just the filename.
 unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
-for legal in LICENSE NOTICE scenewire/LICENSE scenewire/NOTICE; do
+for legal in "${LEGAL_FILES[@]}"; do
   unzip -p "$OUT/shell.apk" "assets/legal/$legal" | cmp - "$OUT/shell/legal/$legal"
 done
 # The desktop editor binary loads the native adapter on demand, like the receiver's

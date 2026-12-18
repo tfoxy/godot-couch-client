@@ -14,6 +14,9 @@ for (const path of [
   "legal/NOTICE",
   "legal/scenewire/LICENSE",
   "legal/scenewire/NOTICE",
+  "legal/godot/LICENSE",
+  "legal/godot/COPYRIGHT",
+  "legal/rs_core_ext/THIRD_PARTY_LICENSES.txt",
 ]) {
   assert(files.has(path), `missing shell resource: ${path}`);
 }
