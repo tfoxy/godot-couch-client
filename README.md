@@ -9,3 +9,8 @@ Status: pre-release. The first target is a sideloaded Android APK.
 
 "Godot" is used to describe what the client works with. This project is not affiliated with or endorsed by
 the Godot Foundation.
+
+## License
+
+Couch Client is released under the [Apache License, Version 2.0](LICENSE). Redistributions must keep the
+[NOTICE](NOTICE) file.
