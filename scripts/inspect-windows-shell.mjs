@@ -11,6 +11,10 @@ for (const path of [
   "shell.gd",
   "ext/rs_core.gdextension",
   ".godot/extension_list.cfg",
+  "legal/LICENSE",
+  "legal/NOTICE",
+  "legal/scenewire/LICENSE",
+  "legal/scenewire/NOTICE",
 ]) {
   assert(files.has(path), `missing shell resource: ${path}`);
 }

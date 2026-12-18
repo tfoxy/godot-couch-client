@@ -126,6 +126,9 @@ if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
 fi
 # Check actual packaged bytes, rather than just the filename.
 unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
+for legal in LICENSE NOTICE scenewire/LICENSE scenewire/NOTICE; do
+  unzip -p "$OUT/shell.apk" "assets/legal/$legal" | cmp - "$OUT/shell/legal/$legal"
+done
 # The desktop editor binary loads the native adapter on demand, like the receiver's
 # .gdignore path. The Android APK has its own exported descriptor.
 cp "$RS/receiver/ext/rs_core.gdextension" "$OUT/shell/ext/rs_core.gdextension"

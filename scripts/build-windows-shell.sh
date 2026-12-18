@@ -23,11 +23,13 @@ python3 - "$REPO" "$RS" "$OUT" "$template" <<'PY'
 from pathlib import Path
 import shutil, subprocess, sys
 repo, rs, out, template = map(Path, sys.argv[1:])
-for name in ['shell', 'pack']:
+for name in ['shell', 'pack', 'legal']:
     shutil.rmtree(out / name, ignore_errors=True)
     (out / name).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
                 str(rs / 'receiver'), str(out / 'shell')], check=True)
+# The license and notice files also sit beside shell.exe, where a reader of the folder finds them.
+shutil.copytree(out / 'shell/legal', out / 'legal', dirs_exist_ok=True)
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
@@ -68,6 +70,7 @@ mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" "$R
 run_editor "$OUT/shell" windows-settings.log --main-pack "$OUT/shell.pck" \
   --script "$REPO/shell/check-windows-settings.gd"
 cmp "$OUT/rs_core_ext.dll" "$RS/receiver/ext/build/windows/x86_64/rs_core_ext.dll"
+for legal in LICENSE NOTICE scenewire/LICENSE scenewire/NOTICE; do cmp "$OUT/legal/$legal" "$OUT/shell/legal/$legal"; done
 python3 - "$OUT" "$template" "$version" <<'PY'
 from pathlib import Path
 import hashlib, json, sys

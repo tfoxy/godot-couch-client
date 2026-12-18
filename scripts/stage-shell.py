@@ -34,6 +34,17 @@ def require_trust_resource(path, key, validate):
         raise SystemExit(f"Invalid shell trust resource {path.name}: invalid {key} schema")
 
 
+def stage_legal(sources, target):
+    """Copy each LICENSE and NOTICE that covers the shell's code into the staged project."""
+    for folder, root in sources:
+        for name in ("LICENSE", "NOTICE"):
+            path = root / name
+            if not path.is_file():
+                raise SystemExit(f"Missing {path}: shell builds must ship it")
+            (target / folder).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target / folder / name)
+
+
 def main():
     source = Path(__file__).resolve().parents[1] / "shell"
     receiver, project = map(Path, sys.argv[1:])
@@ -41,6 +52,8 @@ def main():
     require_trust_resource(source / "trust/pinned.json", "publishers", valid_publishers)
     require_trust_resource(source / "trust/revoked.json", "fingerprints", valid_fingerprints)
     project.mkdir(parents=True, exist_ok=True)
+    # Exported through the presets' include filter; receiver is <scenewire>/render-stream/receiver.
+    stage_legal([("", source.parent), ("scenewire", receiver.resolve().parents[1])], project / "legal")
     for name in ("project.godot", "shell.gd", "shell.tscn", "export_presets.cfg"):
         shutil.copy2(source / name, project / name)
     for name in ("api", "net", "packs", "render_stream", "storage", "trust", "ui"):
