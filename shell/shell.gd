@@ -431,7 +431,7 @@ func _confirm_leave() -> void:
 
 func _leave_by_user() -> void:
 	print("[pack] leaving: left by user")
-	_leave_session("left by user", _entry)
+	_leave_session("You left the session.", _entry)
 
 
 func _leave_session(reason: String, entry: Node) -> void:

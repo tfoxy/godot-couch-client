@@ -114,7 +114,7 @@ func _test() -> void:
 	_check(leave_dialog.visible, "Android back requests the leave confirmation")
 	_check(leave_dialog.get_ok_button().can_process(), "Leave can receive input while paused")
 	leave_dialog.get_ok_button().pressed.emit()
-	_check(shell._state == Shell.State.HOSTS and status.is_visible_in_tree() and status.text == "left by user",
+	_check(shell._state == Shell.State.HOSTS and status.is_visible_in_tree() and status.text == "You left the session.",
 		"Leave returns to hosts with the user reason")
 	_check(not paused and connect_button.can_process(), "Leave while paused restores hosts input")
 	row = saved.get_child(-1)
