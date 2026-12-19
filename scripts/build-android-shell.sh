@@ -194,9 +194,11 @@ APKSIGNER="$(ls -1d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail 
 [[ -n "$APKSIGNER" && -x "$APKSIGNER" ]] ||
   { echo "no apksigner under the export's Android SDK: '$SDK/build-tools'" >&2; exit 1; }
 PATH="$JDK/bin:$PATH" JAVA_HOME="$JDK" "$APKSIGNER" verify --print-certs "$OUT/shell.apk" > "$OUT/apk-certs.txt"
-# apksigner labels the first signer "Signer:", "Signer #1" or "Signer (minSdkVersion=…)" depending on
-# its version and the signing scheme; take the first SHA-256 line either way.
-cert="$(sed -n -E 's/^Signer( #1| \([^)]*\))?:? certificate SHA-256 digest: //p' "$OUT/apk-certs.txt" | head -n 1)"
+# apksigner labels the first signer "Signer #1", "Signer:", "V3.0 Signer:" or
+# "Signer (minSdkVersion=…)" depending on its version and the signing schemes; take the first
+# SHA-256 line in any of those forms.
+cert="$(sed -n -E 's/^(V[0-9.]+ )?Signer( #1| \([^)]*\))?:? certificate SHA-256 digest: //p' \
+  "$OUT/apk-certs.txt" | head -n 1)"
 if [[ ! "$cert" =~ ^[0-9a-f]{64}$ ]]; then
   echo 'apksigner reported no signer certificate; its output:' >&2
   cat "$OUT/apk-certs.txt" >&2
