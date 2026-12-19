@@ -1,0 +1,81 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://shell/ui/leave_dialog.gd" id="1"]
+
+[sub_resource type="StyleBoxFlat" id="Panel"]
+bg_color = Color(0.055, 0.075, 0.11, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.25, 0.32, 0.42, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+content_margin_left = 24.0
+content_margin_top = 20.0
+content_margin_right = 24.0
+content_margin_bottom = 20.0
+
+[node name="LeaveSession" type="CanvasLayer"]
+layer = 128
+visible = false
+script = ExtResource("1")
+
+[node name="Screen" type="Control" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="Screen"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0, 0, 0, 0.6)
+
+[node name="SafeArea" type="Control" parent="Screen"]
+mouse_filter = 2
+
+[node name="Center" type="CenterContainer" parent="Screen/SafeArea"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="Panel" type="PanelContainer" parent="Screen/SafeArea/Center"]
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("Panel")
+
+[node name="Body" type="VBoxContainer" parent="Screen/SafeArea/Center/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Message" type="Label" parent="Screen/SafeArea/Center/Panel/Body"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "Leave this session?"
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="Screen/SafeArea/Center/Panel/Body"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Stay" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Stay"
+
+[node name="Leave" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Leave"

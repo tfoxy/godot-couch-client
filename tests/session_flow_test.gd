@@ -98,7 +98,7 @@ func _test() -> void:
 	_check(state == Shell.State.RUNNING and is_instance_valid(shell._entry) and shell._entry != first
 		and not OS.is_restart_on_exit_set(), "connecting to the same SHA instantiates a new entry in this process")
 	_check(keep_on.back() == false, "a new session applies the saved screen preference")
-	var leave_dialog: ConfirmationDialog = shell.get_node("LeaveSession")
+	var leave_dialog: CanvasLayer = shell.get_node("LeaveSession")
 	var escape := InputEventKey.new()
 	escape.keycode = KEY_ESCAPE
 	escape.pressed = true

@@ -15,6 +15,7 @@ const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const HostsScreen = preload("res://shell/ui/hosts_screen.gd")
 const PacksScreen = preload("res://shell/ui/packs_screen.gd")
+const LeaveDialog = preload("res://shell/ui/leave_dialog.gd")
 const PackSettingsScreen = preload("res://shell/ui/pack_settings_screen.gd")
 const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 
@@ -41,7 +42,7 @@ var _resume_requested: bool
 @onready var _packs: PacksScreen = $PacksScreen
 @onready var _pack_settings: PackSettingsScreen = $PackSettingsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
-@onready var _leave_dialog: ConfirmationDialog = $LeaveSession
+@onready var _leave_dialog: LeaveDialog = $LeaveSession
 
 
 func _ready() -> void:
@@ -406,9 +407,10 @@ func _resume_session() -> void:
 
 
 func _confirm_leave() -> void:
-	if not _leave_dialog.visible:
+	if _leave_dialog.visible:
+		_leave_dialog.hide()
+	else:
 		_leave_dialog.popup_centered()
-		_leave_dialog.get_cancel_button().grab_focus()
 
 
 func _leave_by_user() -> void:

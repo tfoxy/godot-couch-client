@@ -87,6 +87,9 @@ func _add_range(item: Dictionary) -> void:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	var number: Label = _label(String.num_scientific(_values[key]))
+	# The value must stay readable; only the setting's label gives way when the row is narrow.
+	number.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(number)
 	var slider := HSlider.new()
 	# Use integer slider steps so the control can represent any supported numeric scale.

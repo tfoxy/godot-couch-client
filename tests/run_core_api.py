@@ -61,7 +61,8 @@ def main():
                    "tests/session_flow_test.gd", "tests/pack_management_test.gd",
                    "shell/packs/pack_index.gd", "shell/storage/pack_settings.gd",
                    "shell/storage/player_settings.gd", "shell/ui/hosts_screen.gd",
-                   "shell/ui/packs_screen.gd", "shell/ui/pack_settings_screen.gd"):
+                   "shell/ui/packs_screen.gd", "shell/ui/pack_settings_screen.gd",
+                   "shell/ui/leave_dialog.gd"):
         require_ok(run(Path(script).stem + "-parse.log", "--check-only", "-s", "res://" + script))
     api = run(
         "api.log", "-s", "res://tests/shell_api_test.gd", "--",
@@ -230,7 +231,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + 17 + 26 + 8 + 3 + 1 + 33 + len(cases) + sum(approval_cases.values())
+    total = 4 + 17 + 26 + 8 + 3 + 1 + 34 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 

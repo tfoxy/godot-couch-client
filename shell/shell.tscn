@@ -1,4 +1,4 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://shell.gd" id="1"]
 [ext_resource type="PackedScene" path="res://shell/ui/hosts_screen.tscn" id="2"]
@@ -6,6 +6,7 @@
 
 [ext_resource type="PackedScene" path="res://shell/ui/packs_screen.tscn" id="4"]
 [ext_resource type="PackedScene" path="res://shell/ui/pack_settings_screen.tscn" id="5"]
+[ext_resource type="PackedScene" path="res://shell/ui/leave_dialog.tscn" id="6"]
 
 [node name="Shell" type="Node"]
 process_mode = 3
@@ -25,10 +26,4 @@ visible = false
 
 [node name="Session" type="Node" parent="."]
 
-[node name="LeaveSession" type="ConfirmationDialog" parent="."]
-borderless = true
-size = Vector2i(300, 132)
-exclusive = true
-ok_button_text = "Leave"
-dialog_text = "Leave this session?"
-cancel_button_text = "Stay"
+[node name="LeaveSession" parent="." instance=ExtResource("6")]

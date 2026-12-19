@@ -76,6 +76,8 @@ func _test_values() -> void:
 	var range_row: HBoxContainer = fields.get_child(3)
 	var range_value: Label = range_row.get_child(1)
 	_check(range_value.text == "0.1", "settings screen shows the selected range value")
+	_check(range_value.get_minimum_size().x > 0.0,
+		"the range value keeps its width beside an expanding label")
 	var reset: Button = screen.get_node("%Reset")
 	reset.pressed.emit()
 	_check(PackSettings.load_values("vector", SCHEMA) == DEFAULTS,
