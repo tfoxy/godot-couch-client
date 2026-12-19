@@ -6,17 +6,23 @@ signal settings_requested(manifest: Dictionary)
 const PackIndex = preload("res://shell/packs/pack_index.gd")
 const TrustStore = preload("res://shell/trust/trust_store.gd")
 const ScreenLayout = preload("screen_layout.gd")
+const ConfirmDialog = preload("confirm_dialog.gd")
 
 var pack_index: PackIndex
 var mounted_sha: String
+var _pending_publisher_id: String
 
 @onready var _cached: VBoxContainer = %Cached
 @onready var _trusted: VBoxContainer = %Trusted
 @onready var _status: Label = %Status
+@onready var _forget_dialog: ConfirmDialog = $ForgetPublisher
 
 
 func _ready() -> void:
 	%Back.pressed.connect(func() -> void: closed.emit())
+	_forget_dialog.confirmed.connect(_forget)
+	_forget_dialog.cancelled.connect(func() -> void: _pending_publisher_id = "")
+	visibility_changed.connect(_on_visibility_changed)
 	resized.connect(_fit)
 	_fit()
 
@@ -28,10 +34,22 @@ func _notification(what: int) -> void:
 
 
 func present() -> void:
+	dismiss_prompt()
 	show()
 	_fit()
 	_status.text = ""
 	_refresh()
+
+
+func dismiss_prompt() -> bool:
+	_pending_publisher_id = ""
+	return _forget_dialog.dismiss()
+
+
+func _on_visibility_changed() -> void:
+	# The confirmation's CanvasLayer stays visible when its parent Control is hidden.
+	if not is_visible_in_tree():
+		dismiss_prompt()
 
 
 func _fit() -> void:
@@ -64,7 +82,7 @@ func _refresh() -> void:
 		var label: Label = _label("%s (%s)" % [approval["name"], approval["id"]])
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(label)
-		row.add_child(_button("Forget", _forget.bind(approval["id"])))
+		row.add_child(_button("Forget", _ask_forget.bind(approval["id"], label.text)))
 
 
 func _open_settings(pack_id: String) -> void:
@@ -87,7 +105,17 @@ func _remove(pack_id: String, sha: String) -> void:
 		_refresh()
 
 
-func _forget(publisher_id: String) -> void:
+func _ask_forget(publisher_id: String, subject: String) -> void:
+	_pending_publisher_id = publisher_id
+	_forget_dialog.subject = subject
+	_forget_dialog.popup_centered()
+
+
+func _forget() -> void:
+	var publisher_id: String = _pending_publisher_id
+	_pending_publisher_id = ""
+	if publisher_id.is_empty():
+		return
 	if TrustStore.new().forget(publisher_id) != OK:
 		_status.text = "Could not forget publisher."
 	else:

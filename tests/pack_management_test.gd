@@ -37,7 +37,8 @@ func _initialize() -> void:
 func _run() -> void:
 	_test_values()
 	_test_offset_ranges()
-	_test_pack_index_and_screen()
+	await _test_pack_index_and_screen()
+	await _test_forget_layout()
 	print("Pack management cases: %d passed, %d failed, 0 skipped" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -144,7 +145,7 @@ func _test_pack_index_and_screen() -> void:
 	_clock += 1
 	_cache(index, "vector", SHA_B, "2.0")
 	var seed := TrustStore.new()
-	_check(seed.approve("first", "First publisher", SHA_A, "http://first") == OK, "writes the first approval fixture")
+	_check(seed.approve("first", "First\npublisher", SHA_A, "http://first") == OK, "writes the first approval fixture")
 	var screen := PACKS_SCENE.instantiate() as PacksScreen
 	screen.pack_index = index
 	screen.mounted_sha = SHA_A
@@ -172,14 +173,102 @@ func _test_pack_index_and_screen() -> void:
 		and index.list_packs().size() == 1, "Remove deletes the unmounted cache directory and its index entry")
 
 	var trusted: VBoxContainer = screen.get_node("%Trusted")
-	_check(TrustStore.new().approve("second", "Second publisher", SHA_B, "http://second") == OK,
-		"writes another approval while the screen is open")
+	var before: Array[Dictionary] = TrustStore.new().approvals()
 	var forget: Button = trusted.get_child(0).get_child(1)
 	forget.pressed.emit()
+	_check(TrustStore.new().approvals() == before, "pressing Forget keeps the publisher approvals")
+	var prompt: CanvasLayer = screen.get_node_or_null("ForgetPublisher")
+	_check(prompt != null and prompt.visible, "pressing Forget opens the publisher confirmation")
+	if prompt == null:
+		screen.queue_free()
+		return
+	await process_frame
+	await process_frame
+	var message: Label = prompt.get_node("%Message")
+	var subject: Label = prompt.get_node("%Subject")
+	_check(message.text == "Forget this publisher? Its packs will ask for approval again."
+		and message.get_visible_line_count() > 0, "the confirmation message has visible text")
+	_check(subject.visible and subject.text == "First publisher (first)",
+		"the confirmation subject displays the sanitized publisher name and id")
+	var cancel: Button = prompt.get_cancel_button()
+	var ok: Button = prompt.get_ok_button()
+	_check(cancel.text == "Cancel" and ok.text == "Forget" and cancel.has_focus(),
+		"the confirmation shows Cancel and Forget with Cancel focused")
+	cancel.pressed.emit()
+	_check(not prompt.visible and TrustStore.new().approvals() == before, "Cancel keeps the approval")
+
+	forget.pressed.emit()
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	_check(not prompt.visible and TrustStore.new().approvals() == before, "Escape keeps the approval")
+
+	forget.pressed.emit()
+	screen.hide()
+	_check(not prompt.visible, "hiding Packs hides its publisher confirmation")
+	ok.pressed.emit()
+	_check(TrustStore.new().approvals() == before, "a hidden publisher confirmation cannot forget an approval")
+	screen.present()
+	forget = trusted.get_child(0).get_child(1)
+	forget.pressed.emit()
+	screen.present()
+	ok.pressed.emit()
+	_check(not prompt.visible and TrustStore.new().approvals() == before,
+		"presenting Packs clears the old confirmation")
+
+	forget = trusted.get_child(0).get_child(1)
+	forget.pressed.emit()
+	_check(TrustStore.new().approve("second", "Second publisher", SHA_B, "http://second") == OK,
+		"writes another approval while the confirmation is open")
+	ok.pressed.emit()
+	_check(not prompt.visible, "confirming Forget hides the prompt")
 	var remaining: Array[Dictionary] = TrustStore.new().approvals()
 	_check(remaining.size() == 1 and remaining[0]["id"] == "second",
-		"Forget uses a fresh trust store and retains approvals written since the screen opened")
+		"confirmed Forget uses a fresh trust store and retains approvals written since the screen opened")
 	screen.queue_free()
+
+
+func _test_forget_layout() -> void:
+	var publisher_name: String = "W".repeat(64)
+	var publisher_id: String = "w".repeat(64)
+	_check(TrustStore.new().approve(publisher_id, publisher_name, SHA_C, "http://long") == OK,
+		"writes the maximum length publisher fixture")
+	for window_size: Vector2i in [Vector2i(640, 360), Vector2i(1080, 2400)]:
+		var viewport := SubViewport.new()
+		viewport.size = window_size
+		root.add_child(viewport)
+		var screen := PACKS_SCENE.instantiate() as PacksScreen
+		screen.pack_index = PackIndex.new()
+		viewport.add_child(screen)
+		screen.present()
+		var trusted: VBoxContainer = screen.get_node("%Trusted")
+		var forget: Button = trusted.get_child(-1).get_child(1)
+		forget.pressed.emit()
+		var prompt: CanvasLayer = screen.get_node_or_null("ForgetPublisher")
+		if prompt == null:
+			_check(false, "publisher confirmation is missing at %s px" % window_size)
+			viewport.free()
+			return
+		await process_frame
+		await process_frame
+		var panel: Control = prompt.get_node("%Panel")
+		var message: Label = prompt.get_node("%Message")
+		var subject: Label = prompt.get_node("%Subject")
+		var bounds := Rect2(Vector2.ZERO, Vector2(window_size)).grow(0.01)
+		var fits: bool = prompt.visible
+		for control: Control in [panel, prompt.get_ok_button(), prompt.get_cancel_button()]:
+			fits = fits and bounds.encloses(control.get_global_transform() * Rect2(Vector2.ZERO, control.size))
+		_check(fits, "publisher confirmation panel and buttons fit %s px" % window_size)
+		var subject_width: float = subject.get_theme_font("font").get_string_size(subject.text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, subject.get_theme_font_size("font_size")).x
+		_check(message.get_visible_line_count() > 0 and subject.get_visible_line_count() == 1
+			and subject.text == "%s (%s)" % [publisher_name, publisher_id]
+			and subject_width > subject.size.x
+			and subject.autowrap_mode == TextServer.AUTOWRAP_OFF
+			and subject.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
+			"publisher confirmation message and ellipsized subject fit %s px" % window_size)
+		viewport.free()
 
 
 func _make_pack(pack_id: String, sha: String) -> void:

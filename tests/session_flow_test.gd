@@ -3,6 +3,7 @@ extends SceneTree
 const ShellScene = preload("res://shell.tscn")
 const Shell = preload("res://shell.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
+const TrustStore = preload("res://shell/trust/trust_store.gd")
 
 var _passed: int = 0
 var _failed: int = 0
@@ -73,13 +74,24 @@ func _test() -> void:
 	_check(not paused and connect_button.can_process(), "api.leave while paused restores hosts input")
 	paused = false
 	_check(keep_on.back() == false, "leaving restores the screen timeout")
+	_check(TrustStore.new().approve("another-publisher", "Another publisher", "a".repeat(64), origin) == OK,
+		"writes a publisher approval for the back routing fixture")
 	var open_packs: Button = hosts.get_node("%Packs")
 	open_packs.pressed.emit()
 	var packs: Control = shell.get_node("PacksScreen")
 	_check(packs.visible and not hosts.visible and not hosts._discovery.is_processing(),
 		"Packs opens from Hosts and stops discovery")
-	var back: Button = packs.get_node("%Back")
-	back.pressed.emit()
+	var trusted: VBoxContainer = packs.get_node("%Trusted")
+	var forget_publisher: Button = trusted.get_child(0).get_child(1)
+	var approvals: Array[Dictionary] = TrustStore.new().approvals()
+	forget_publisher.pressed.emit()
+	var prompt: CanvasLayer = packs.get_node_or_null("ForgetPublisher")
+	_check(prompt != null and prompt.visible, "Packs shows the publisher confirmation before Android back")
+	shell.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_check(prompt != null and not prompt.visible and packs.visible and TrustStore.new().approvals() == approvals,
+		"Android back dismisses publisher confirmation and keeps Packs open and the approval")
+	shell.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_check(not packs.visible and hosts.visible, "a second Android back returns to Hosts")
 	var keep_toggle: CheckButton = hosts.get_node("%KeepScreenOn")
 	keep_toggle.button_pressed = false
 	var settings := PlayerSettings.new()

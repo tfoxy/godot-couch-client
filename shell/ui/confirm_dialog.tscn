@@ -1,6 +1,6 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://shell/ui/leave_dialog.gd" id="1"]
+[ext_resource type="Script" path="res://shell/ui/confirm_dialog.gd" id="1"]
 
 [sub_resource type="StyleBoxFlat" id="Panel"]
 bg_color = Color(0.055, 0.075, 0.11, 1)
@@ -18,7 +18,7 @@ content_margin_top = 20.0
 content_margin_right = 24.0
 content_margin_bottom = 20.0
 
-[node name="LeaveSession" type="CanvasLayer"]
+[node name="ConfirmDialog" type="CanvasLayer"]
 layer = 128
 visible = false
 script = ExtResource("1")
@@ -48,7 +48,8 @@ anchor_bottom = 1.0
 mouse_filter = 2
 
 [node name="Panel" type="PanelContainer" parent="Screen/SafeArea/Center"]
-custom_minimum_size = Vector2(300, 0)
+unique_name_in_owner = true
+custom_minimum_size = Vector2(360, 0)
 layout_mode = 2
 theme_override_styles/panel = SubResource("Panel")
 
@@ -57,25 +58,32 @@ layout_mode = 2
 theme_override_constants/separation = 18
 
 [node name="Message" type="Label" parent="Screen/SafeArea/Center/Panel/Body"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
-text = "Leave this session?"
 horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Subject" type="Label" parent="Screen/SafeArea/Center/Panel/Body"]
+unique_name_in_owner = true
+visible = false
+auto_translate_mode = 2
+layout_mode = 2
+horizontal_alignment = 1
+text_overrun_behavior = 3
 
 [node name="Buttons" type="HBoxContainer" parent="Screen/SafeArea/Center/Panel/Body"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="Stay" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
+[node name="Cancel" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Stay"
 
-[node name="Leave" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
+[node name="OK" type="Button" parent="Screen/SafeArea/Center/Panel/Body/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Leave"

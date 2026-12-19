@@ -15,7 +15,7 @@ const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const HostsScreen = preload("res://shell/ui/hosts_screen.gd")
 const PacksScreen = preload("res://shell/ui/packs_screen.gd")
-const LeaveDialog = preload("res://shell/ui/leave_dialog.gd")
+const ConfirmDialog = preload("res://shell/ui/confirm_dialog.gd")
 const PackSettingsScreen = preload("res://shell/ui/pack_settings_screen.gd")
 const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 
@@ -42,7 +42,7 @@ var _resume_requested: bool
 @onready var _packs: PacksScreen = $PacksScreen
 @onready var _pack_settings: PackSettingsScreen = $PackSettingsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
-@onready var _leave_dialog: LeaveDialog = $LeaveSession
+@onready var _leave_dialog: ConfirmDialog = $LeaveSession
 
 
 func _ready() -> void:
@@ -406,7 +406,8 @@ func _notification(what: int) -> void:
 			elif is_node_ready() and _pack_settings.visible:
 				_close_pack_settings()
 			elif is_node_ready() and _packs.visible:
-				_close_packs()
+				if not _packs.dismiss_prompt():
+					_close_packs()
 
 
 func _suspend_session() -> void:

@@ -1,43 +1,65 @@
 extends CanvasLayer
 
-## Asks whether to leave the running session. A CanvasLayer keeps the prompt above a pack's stream and
+## Asks for confirmation. A CanvasLayer keeps the prompt above a pack's stream and
 ## out of the canvas transform a pack may adopt; the panel scales like the shell's screens.
 
 signal confirmed
+signal cancelled
 
 const ScreenLayout = preload("screen_layout.gd")
+
+@export var message: String
+@export var cancel_text: String = "Cancel"
+@export var ok_text: String = "OK"
+
+var subject: String
 
 @onready var _screen: Control = $Screen
 
 
 func _ready() -> void:
-	%Stay.pressed.connect(hide)
-	%Leave.pressed.connect(_confirm)
+	%Cancel.pressed.connect(dismiss)
+	%OK.pressed.connect(_confirm)
 	_screen.resized.connect(_fit)
 	visibility_changed.connect(_fit)
 
 
 func popup_centered() -> void:
+	%Message.text = message
+	%Subject.text = subject
+	%Subject.visible = not subject.is_empty()
+	%Cancel.text = cancel_text
+	%OK.text = ok_text
 	show()
 	_fit()
-	%Stay.grab_focus()
+	%Cancel.grab_focus()
 
 
 func get_ok_button() -> Button:
-	return %Leave
+	return %OK
 
 
 func get_cancel_button() -> Button:
-	return %Stay
+	return %Cancel
+
+
+func dismiss() -> bool:
+	if not visible:
+		return false
+	hide()
+	cancelled.emit()
+	return true
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if visible and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		hide()
+		dismiss()
 
 
 func _confirm() -> void:
+	if not visible:
+		return
 	hide()
 	confirmed.emit()
 

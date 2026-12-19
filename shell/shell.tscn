@@ -6,7 +6,7 @@
 
 [ext_resource type="PackedScene" path="res://shell/ui/packs_screen.tscn" id="4"]
 [ext_resource type="PackedScene" path="res://shell/ui/pack_settings_screen.tscn" id="5"]
-[ext_resource type="PackedScene" path="res://shell/ui/leave_dialog.tscn" id="6"]
+[ext_resource type="PackedScene" path="res://shell/ui/confirm_dialog.tscn" id="6"]
 
 [node name="Shell" type="Node"]
 process_mode = 3
@@ -27,3 +27,6 @@ visible = false
 [node name="Session" type="Node" parent="."]
 
 [node name="LeaveSession" parent="." instance=ExtResource("6")]
+message = "Leave this session?"
+cancel_text = "Stay"
+ok_text = "Leave"

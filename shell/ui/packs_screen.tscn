@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://shell/ui/packs_screen.gd" id="1"]
+[ext_resource type="PackedScene" path="res://shell/ui/confirm_dialog.tscn" id="2"]
 
 [node name="PacksScreen" type="Control"]
 layout_mode = 3
@@ -85,3 +86,7 @@ text = "Trusted publishers"
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
+
+[node name="ForgetPublisher" parent="." instance=ExtResource("2")]
+message = "Forget this publisher? Its packs will ask for approval again."
+ok_text = "Forget"
