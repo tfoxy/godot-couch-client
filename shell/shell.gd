@@ -298,9 +298,25 @@ func _fetch(http: HTTPRequest, url: String) -> Dictionary:
 		_refuse("pack body exceeds manifest size")
 		return {}
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] != 200:
-		_refuse("HTTP failed: result=%s status=%s url=%s" % [result[0], result[1], url])
+		print("[shell] HTTP failed: result=%s status=%s url=%s" % [result[0], result[1], url])
+		_refuse(fetch_error_text(result[0], result[1]))
 		return {}
 	return {"body": result[3]}
+
+
+## Plain words for the hosts screen; the log line keeps the raw result, status and URL.
+static func fetch_error_text(result: int, status: int) -> String:
+	match result:
+		HTTPRequest.RESULT_SUCCESS:
+			return "The host answered with an error (HTTP %d)" % status
+		HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE, \
+				HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE:
+			return "Could not reach the host"
+		HTTPRequest.RESULT_TIMEOUT:
+			return "The host did not answer in time"
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
+			return "Could not make a secure connection to the host"
+	return "Could not download from the host"
 
 
 func _set_state(state: State) -> void:

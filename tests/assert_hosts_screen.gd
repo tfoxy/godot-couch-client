@@ -26,7 +26,7 @@ func _test() -> void:
 	var status: Label = shell.get_node("HostsScreen").get_node("%Status")
 	var matches: bool = status.text == expected
 	if "--expect-network-error" in args:
-		matches = status.text.begins_with("HTTP failed:")
+		matches = status.text == "Could not reach the host"
 	if state != Shell.State.HOSTS or not status.is_visible_in_tree() or not matches:
 		print("FAIL  expected hosts screen with %s, got %s" % [expected, status.text])
 		quit(1)

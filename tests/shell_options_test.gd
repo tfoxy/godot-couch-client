@@ -26,6 +26,10 @@ func _initialize() -> void:
 		and Shell.launch_options(["--player-name= " + "X".repeat(40) + " "], true).get("player_name") == "X".repeat(32),
 		"debug player-name override is trimmed and capped")
 	_check(not release.has("player_name"), "release ignores the debug player-name override")
+	_check(Shell.fetch_error_text(HTTPRequest.RESULT_TIMEOUT, 0) == "The host did not answer in time",
+		"a fetch timeout reads as plain words")
+	_check(Shell.fetch_error_text(HTTPRequest.RESULT_SUCCESS, 404) == "The host answered with an error (HTTP 404)",
+		"an HTTP error status reads as plain words")
 	_check(Shell.launch_options(args, true).origin == host, "--connect selects the host on a debug relaunch")
 	_check(Shell.restart_arguments(
 		PackedStringArray(["--rendering-method", "mobile", "--connect=http://first:1234"]),

@@ -169,7 +169,8 @@ def main():
                 )
                 print(network.stdout, end="")
                 require_ok(network)
-                passed += "PASS  hosts screen: HTTP failed:" in network.stdout
+                passed += ("PASS  hosts screen: Could not reach the host" in network.stdout
+                           and "[shell] HTTP failed: result=" in network.stdout)
             env["XDG_DATA_HOME"] = str(scratch / "session-flow-data")
             fields["settings"] = [{"key": "music", "type": "bool", "label": "Music", "default": True}]
             publish_fixture("pack_with_init.tscn")
@@ -231,7 +232,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + 17 + 26 + 8 + 3 + 1 + 34 + len(cases) + sum(approval_cases.values())
+    total = 4 + 19 + 26 + 8 + 3 + 1 + 34 + len(cases) + sum(approval_cases.values())
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 
