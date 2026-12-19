@@ -41,17 +41,17 @@ run_leg() {
     COUCHCLIENT_DEVICE_ORIGIN="$server_origin" "$SCENEWIRE/scripts/phone-leg.sh" run "$@"
 }
 start_server "$OUT/device-server.log"
-run_leg --pkg dev.gsw.shellspike --apk "$REPO/build/shell.apk" \
+run_leg --pkg io.github.tfoxy.couchclient --apk "$REPO/build/shell.apk" \
   --clear-data --reverse tcp:8765 --seconds 60 --shot 20:device-replay.png \
   --until-log '\[pack-demo\] digest=' --out "$OUT/device"
 stop_server
 start_server "$OUT/device-bad-server.log" --bad-sha
-run_leg --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
+run_leg --pkg io.github.tfoxy.couchclient --reverse tcp:8765 --seconds 60 \
   --until-log '\[shell\] refused: sha256 mismatch; pack not loaded' --out "$OUT/device-bad-sha"
 stop_server
 # Preserve the successful leg's cache; the bad-sha leg must not replace it.
 start_server "$OUT/device-cache-server.log"
-run_leg --pkg dev.gsw.shellspike --reverse tcp:8765 --seconds 60 \
+run_leg --pkg io.github.tfoxy.couchclient --reverse tcp:8765 --seconds 60 \
   --until-log '\[pack-demo\] digest=' --out "$OUT/device-cache"
 stop_server
 python3 - "$OUT" "$start" "$EPOCHREALTIME" <<'PY'

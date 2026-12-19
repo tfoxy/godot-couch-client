@@ -81,7 +81,8 @@ fetches or mounts a pack. It applies these rules in order.
    Choose Approve to save the approval and continue. Cancel refuses the pack with
    `publisher not approved`.
 
-The built-in resources ship with the app and both start empty. The pin file has shape
+The built-in resources ship with the app. The pin file lists the `couch-coop` publisher and the
+revocation file starts empty. The pin file has shape
 `{"publishers": {"<id>": {"name": "<name>", "fingerprints": ["<hex>"]}}}`.
 The revocation file has shape `{"fingerprints": ["<hex>"]}`. Fingerprints are 64
 lowercase hexadecimal digits. The shell build requires valid trust resources.

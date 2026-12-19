@@ -9,6 +9,8 @@ const PUBLISHER: String = "Example Publishing"
 const ORIGIN: String = "http://127.0.0.1:8765"
 const PATH: String = "user://trust.json"
 const INVALID_LISTS: String = "invalid built-in publisher trust lists"
+const RELEASE_ID: String = "couch-coop"
+const RELEASE_KEY: String = "0b0f60b95894a082d7cdacaa496e74bc192c4a053c1fce1cd95fb66b2d9f4218"
 
 var _passed: int = 0
 var _failed: int = 0
@@ -18,6 +20,12 @@ func _initialize() -> void:
 	var builtin := TrustStore.new()
 	_check("committed trust lists have valid schemas",
 		builtin.decide("trust-test-unknown", PUBLISHER, KEY)["reason"] != INVALID_LISTS)
+	_check("built-in pin accepts the release publisher key without asking",
+		_decision(builtin, RELEASE_ID, RELEASE_KEY, "accept"))
+	_check("built-in pin refuses the release publisher with another key",
+		_decision(builtin, RELEASE_ID, KEY, "refuse", "Publisher key does not match"))
+	_check("an unpinned similar ID still needs first-use approval",
+		_decision(builtin, "couch-coop-dev", RELEASE_KEY, "ask"))
 
 	var pins := _json({"publishers": {
 		"pinned": {"name": PUBLISHER, "fingerprints": [KEY, REVOKED]},

@@ -37,7 +37,7 @@ to the development editor, uses private headless gamescope, and writes its verdi
 after the replay returns to the hosts screen. Pass `--bad-sha-only` for the headless hash rejection check.
 To serve the demo pack separately, run `scripts/serve-pack.py`.
 
-The release shell has an empty publisher list and ignores the development fingerprint argument.
+The release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
 The Android demo replay through `scripts/check-device.sh` requires publisher trust support.
 
 ## Windows export
