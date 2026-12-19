@@ -37,6 +37,13 @@ to the development editor, uses private headless gamescope, and writes its verdi
 after the replay returns to the hosts screen. Pass `--bad-sha-only` for the headless hash rejection check.
 To serve the demo pack separately, run `scripts/serve-pack.py`.
 
+The APK carries a debug-stripped copy of the Android adapter. `build/build.json` records the digests
+of both copies, the version name and code, the package id and the signer certificate. The header of
+`scripts/build-android-shell.sh` lists the environment overrides: the editor binary, the version and
+the expected release certificate. Without the release keystore variables, a release build signs with
+the editor's debug keystore. Tagged releases are built in CI, as `docs/commit-and-release.md`
+describes.
+
 The release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
 The Android demo replay through `scripts/check-device.sh` requires publisher trust support.
 

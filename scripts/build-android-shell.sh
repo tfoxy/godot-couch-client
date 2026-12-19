@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # Build the non-mono Android shell and a native-code-free downloadable script pack.
+#
+# Environment (all optional):
+#   COUCHCLIENT_GODOT          Godot 4.5.1 non-mono editor binary (default: the mise-managed one).
+#   COUCHCLIENT_VERSION_NAME   versionName stamped into the staged preset (default 0.0.0-dev+<commit>).
+#   COUCHCLIENT_VERSION_CODE   versionCode stamped into the staged preset (default 1).
+#   COUCHCLIENT_EXPECTED_CERT_SHA256
+#                              Release signer certificate SHA-256 the APK must carry. Required in CI.
+#   GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD
+#                              Godot's release signing overrides. Without them a local release build
+#                              signs with the editor's debug keystore.
 set -euo pipefail
 ulimit -c 0
 mode=release
+args=("$@")
 case "${1:-}" in
   --debug) mode=debug; shift ;;
   "") ;;
@@ -13,29 +24,56 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 require_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
 require_adapter android/arm64/THIRD_PARTY_LICENSES.txt build-rs-core-ext-android.sh
-if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell ]]; then
+# CI runners have no machine-wide admission queue and run one build per job: run directly there.
+if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell && "${CI:-}" != true ]]; then
   COUCHCLIENT_HEAVY_WRAPPED=android-shell COUCHCLIENT_SCENEWIRE_ROOT="$SCENEWIRE" \
-    exec "$REPO/scripts/heavy.sh" android-shell -- "$REPO/scripts/build-android-shell.sh" "$@"
+    exec "$REPO/scripts/heavy.sh" android-shell -- "$REPO/scripts/build-android-shell.sh" "${args[@]}"
 fi
 OUT="$REPO/build"
 cd "$REPO"
-EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+if [[ -n "${COUCHCLIENT_GODOT:-}" ]]; then
+  EDITOR="$COUCHCLIENT_GODOT"
+else
+  EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+fi
+if command -v mise > /dev/null 2>&1; then NODE=(mise exec -- node); else NODE=(node); fi
+NDK="${ANDROID_NDK_HOME:-$HOME/.local/android-sdk/ndk/27.2.12479018}"
+NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+llvm_tool() {
+  if [[ -x "$NDK_BIN/$1" ]]; then echo "$NDK_BIN/$1"
+  elif command -v "$1" > /dev/null 2>&1; then command -v "$1"
+  else echo "missing $1: install the Android NDK or put $1 on PATH" >&2; return 1
+  fi
+}
+STRIP="$(llvm_tool llvm-strip)"
+READELF="$(llvm_tool llvm-readelf)"
+VERSION_NAME="${COUCHCLIENT_VERSION_NAME:-0.0.0-dev+$(git -C "$REPO" rev-parse --short HEAD)}"
+VERSION_CODE="${COUCHCLIENT_VERSION_CODE:-1}"
+# Android accepts version codes from 1 to 2100000000.
+[[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE <= 2100000000 )) ||
+  { echo "invalid version code: $VERSION_CODE" >&2; exit 1; }
+[[ "$VERSION_NAME" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "invalid version name: $VERSION_NAME" >&2; exit 1; }
+if [[ "$mode" = release && "${CI:-}" = true && -z "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
+  echo 'COUCHCLIENT_EXPECTED_CERT_SHA256 is required for CI release builds' >&2; exit 1
+fi
 [[ "$("$EDITOR" --version)" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
 bash "$REPO/scripts/fetch-android-template.sh"
 mkdir -p "$OUT"
 rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
-  "$OUT/shell-import.log" "$OUT/android-export.log" "$OUT/build.json" "$OUT/signing-config.log"
+  "$OUT/shell-import.log" "$OUT/android-export.log" "$OUT/build.json" "$OUT/export-config.log" \
+  "$OUT/apk-certs.txt" "$OUT/export-tools.txt"
 # Recreate only staging trees, leaving evidence and already-served content-addressed packs intact.
-python3 - "$REPO" "$RS" "$OUT" <<'PY'
+PACKAGE="$(python3 - "$REPO" "$RS" "$OUT" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
 from pathlib import Path
-import shutil, subprocess, sys
-repo, rs, out = map(Path, sys.argv[1:])
+import re, shutil, subprocess, sys
+repo, rs, out = map(Path, sys.argv[1:4])
+version_name, version_code = sys.argv[4:6]
 for tree in ['shell', 'pack']:
     if (out / tree).exists():
         shutil.rmtree(out / tree)
     (out / tree).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
-                str(rs / 'receiver'), str(out / 'shell')], check=True)
+                str(rs / 'receiver'), str(out / 'shell')], check=True, stdout=sys.stderr)
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
 shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
@@ -53,7 +91,35 @@ for name in ['librs_core_ext.so', 'android/arm64/librs_core_ext.so']:
 (out / 'shell/legal/rs_core_ext').mkdir()
 shutil.copy2(rs / 'receiver/ext/build/android/arm64/THIRD_PARTY_LICENSES.txt',
              out / 'shell/legal/rs_core_ext/THIRD_PARTY_LICENSES.txt')
+# Stamp the version into the staged copies only; the tracked preset and project stay at 0.0.0.
+def stamp(path, section, key, value):
+    lines = path.read_text().splitlines()
+    start = lines.index(f'[{section}]') + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith('[')), len(lines))
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    entry = f'{key}={value}'
+    found = [i for i in range(start, end) if lines[i].startswith(key + '=')]
+    if found:
+        lines[found[0]] = entry
+    else:
+        lines.insert(end, entry)
+    path.write_text('\n'.join(lines) + '\n')
+preset = out / 'shell/export_presets.cfg'
+stamp(preset, 'preset.0.options', 'version/code', version_code)
+stamp(preset, 'preset.0.options', 'version/name', f'"{version_name}"')
+stamp(out / 'shell/project.godot', 'application', 'config/version', f'"{version_name}"')
+package = re.search(r'^package/unique_name="([^"]+)"$', preset.read_text(), re.M)
+print(package.group(1))
 PY
+)"
+ADAPTER="$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
+STAGED_ADAPTER="$OUT/shell/ext/build/android/arm64/librs_core_ext.so"
+# The adapter is built with debug info for symbolication; the APK ships a debug-stripped copy.
+"$STRIP" --strip-debug "$STAGED_ADAPTER"
+if "$READELF" -S --wide "$STAGED_ADAPTER" | grep -F '.debug_'; then
+  echo 'stripped adapter still has debug sections' >&2; exit 1
+fi
 run_editor() {
   local project="$1" log="$2"
   shift 2
@@ -68,17 +134,26 @@ run_editor "$OUT/pack" pack-import.log --import
 run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
 mkdir -p "$OUT/client-pack"
 # The existing PCK directory reader also proves no native code sneaked into the pack.
-mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
+"${NODE[@]}" "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
 sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
 python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
   --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
   --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
 rm "$OUT/demo.pck"
 run_editor "$OUT/shell" shell-import.log --import
-# Godot's standard signing environment overrides never enter the tracked preset or logs.
-# For local release builds, copy the editor's debug signing settings into the staged preset.
+# One editor run reads the JDK and Android SDK the export uses. Godot takes them from its editor
+# settings, which default to JAVA_HOME and ANDROID_HOME, so apksigner below checks the APK with the
+# same tools. Godot's standard signing environment overrides never enter the tracked preset or logs.
+# For local release builds without them, the run also copies the editor's debug signing settings into
+# the staged preset.
+configure_signing=0
 if [[ "$mode" = release && -z "${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-}" ]]; then
-  cat > "$OUT/configure-signing.gd" <<'GDSIGN'
+  configure_signing=1
+elif [[ "$mode" = release ]]; then
+  : "${GODOT_ANDROID_KEYSTORE_RELEASE_USER:?set the release keystore alias}"
+  : "${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:?set the release keystore password}"
+fi
+cat > "$OUT/configure-export.gd" <<'GDCONFIG'
 extends SceneTree
 
 func _init() -> void:
@@ -86,6 +161,16 @@ func _init() -> void:
 
 func _configure() -> void:
 	var settings: EditorSettings = EditorInterface.get_editor_settings()
+	var tools := FileAccess.open(OS.get_environment("COUCHCLIENT_EXPORT_TOOLS"), FileAccess.WRITE)
+	if tools == null:
+		quit(1)
+		return
+	tools.store_line(str(settings.get_setting("export/android/java_sdk_path")))
+	tools.store_line(str(settings.get_setting("export/android/android_sdk_path")))
+	tools.close()
+	if OS.get_environment("COUCHCLIENT_CONFIGURE_SIGNING") != "1":
+		quit(0)
+		return
 	var preset := ConfigFile.new()
 	if preset.load("res://export_presets.cfg") != OK:
 		quit(1)
@@ -96,20 +181,34 @@ func _configure() -> void:
 			value = str(settings.get_setting("export/android/debug_keystore" + str(entry[2])))
 		preset.set_value("preset.0.options", "keystore/release" + str(entry[0]), value)
 	quit(0 if preset.save("res://export_presets.cfg") == OK else 1)
-GDSIGN
-  run_editor "$OUT/shell" signing-config.log --editor --script "$OUT/configure-signing.gd"
-  rm "$OUT/configure-signing.gd"
-elif [[ "$mode" = release ]]; then
-  : "${GODOT_ANDROID_KEYSTORE_RELEASE_USER:?set the release keystore alias}"
-  : "${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:?set the release keystore password}"
-fi
+GDCONFIG
+COUCHCLIENT_EXPORT_TOOLS="$OUT/export-tools.txt" COUCHCLIENT_CONFIGURE_SIGNING="$configure_signing" \
+  run_editor "$OUT/shell" export-config.log --editor --script "$OUT/configure-export.gd"
+rm "$OUT/configure-export.gd"
+{ read -r JDK; read -r SDK; } < "$OUT/export-tools.txt"
 run_editor "$OUT/shell" android-export.log "--export-$mode" Android "$OUT/shell.apk"
+# Every build verifies the signature with the export's tools; a release certificate, when expected,
+# must have signed the APK.
+APKSIGNER="$(ls -1d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+[[ -n "$JDK" && -x "$JDK/bin/java" ]] || { echo "no java under the export's JDK path: '$JDK'" >&2; exit 1; }
+[[ -n "$APKSIGNER" && -x "$APKSIGNER" ]] ||
+  { echo "no apksigner under the export's Android SDK: '$SDK/build-tools'" >&2; exit 1; }
+PATH="$JDK/bin:$PATH" JAVA_HOME="$JDK" "$APKSIGNER" verify --print-certs "$OUT/shell.apk" > "$OUT/apk-certs.txt"
+cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$OUT/apk-certs.txt")"
+[[ "$cert" =~ ^[0-9a-f]{64}$ ]] || { echo 'apksigner reported no signer certificate' >&2; exit 1; }
+if [[ -n "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
+  expected="$(tr 'A-F' 'a-f' <<< "${COUCHCLIENT_EXPECTED_CERT_SHA256//:/}")"
+  [[ "$cert" = "$expected" ]] ||
+    { echo "APK signer certificate $cert is not the expected release certificate" >&2; exit 1; }
+fi
 # Verify the selected engine template, as well as the native adapter below.
 template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.5.1.stable}/android_$mode.apk"
-python3 - "$template" "$OUT/shell.apk" "$OUT/build.json" "$mode" <<'PYMETA'
+python3 - "$template" "$OUT/shell.apk" "$OUT/build.json" "$mode" "$ADAPTER" "$STAGED_ADAPTER" \
+  "$VERSION_NAME" "$VERSION_CODE" "$PACKAGE" "$cert" <<'PYMETA'
 from pathlib import Path
 import hashlib, json, sys, zipfile
 template, apk, report = map(Path, sys.argv[1:4])
+adapter, stripped = map(Path, sys.argv[5:7])
 engine = 'lib/arm64-v8a/libgodot_android.so'
 with zipfile.ZipFile(template) as original, zipfile.ZipFile(apk) as exported:
     engine_bytes = original.read(engine)
@@ -120,6 +219,10 @@ metadata = {
     'template_sha256': hashlib.sha256(template.read_bytes()).hexdigest(),
     'apk_sha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
     'engine_sha256': hashlib.sha256(engine_bytes).hexdigest(),
+    'adapter_sha256': hashlib.sha256(adapter.read_bytes()).hexdigest(),
+    'adapter_stripped_sha256': hashlib.sha256(stripped.read_bytes()).hexdigest(),
+    'version_name': sys.argv[7], 'version_code': int(sys.argv[8]), 'package': sys.argv[9],
+    'signer_cert_sha256': sys.argv[10] or None,
 }
 report.write_text(json.dumps(metadata, indent=2) + '\n')
 print(json.dumps(metadata, indent=2))
@@ -129,8 +232,8 @@ grep -Fx 'lib/arm64-v8a/librs_core_ext.so' "$OUT/apk-files.txt"
 if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
   echo 'APK includes an unexpected ABI' >&2; exit 1
 fi
-# Check actual packaged bytes, rather than just the filename.
-unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
+# Check actual packaged bytes, rather than just the filename: the APK carries the stripped copy.
+unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$STAGED_ADAPTER"
 for legal in "${LEGAL_FILES[@]}"; do
   unzip -p "$OUT/shell.apk" "assets/legal/$legal" | cmp - "$OUT/shell/legal/$legal"
 done

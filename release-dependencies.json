@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "godot-scenewire": {
+      "repository": "https://github.com/tfoxy/godot-scenewire.git",
+      "commit": "71f8bf50a27354a11fb9fc089f42ceca5a7161e1"
+    }
+  }
+}

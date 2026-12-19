@@ -18,6 +18,7 @@ tests=(
   ../tests/run_host_network.sh
   test-trust.sh
   test-stage-shell.py
+  test-release-version.sh
 )
 
 failures=0

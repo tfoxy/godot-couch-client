@@ -75,3 +75,34 @@ companion.
    key is configured.
 
 Branch pushes, tag creation, and tag pushes require an explicit request.
+
+## Release builds
+
+Only a tag creates a release. Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which:
+
+1. refuses the tag when `scripts/changelog-section.sh X.Y.Z` finds no notes;
+2. builds the receiver adapters from the Scenewire commit pinned in `release-dependencies.json`;
+3. exports the arm64 APK with the official Godot 4.5.1 editor and templates, with a debug-stripped
+   copy of the adapter, signed with the release keystore;
+4. checks that the release certificate signed it;
+5. refuses to replace an existing release;
+6. attests the APK and publishes a GitHub Release with `couch-client-X.Y.Z-arm64.apk`, `build.json` and
+   `SHA256SUMS`, using the changelog section as the notes.
+
+Only plain `vX.Y.Z` tags release, with minor and patch below 1000, from `v0.0.1` to `v2100.0.0`
+(Android's version code range). Commits on `main` never release.
+
+Run the workflow by hand (`workflow_dispatch`) to prove the pipeline without releasing. It runs the same
+build as a development build and uploads the same three files as a workflow artifact.
+
+`scripts/release-version.sh` computes the Android version:
+
+| Build | `versionName` | `versionCode` |
+| --- | --- | --- |
+| Tag `vX.Y.Z` | `X.Y.Z` | `X * 1000000 + Y * 1000 + Z` |
+| Manual dispatch | `0.0.0-dev+<commit prefix>` | the workflow run number |
+| Local build | `0.0.0-dev+<commit>` | `1` |
+
+The version is stamped into the staged preset only. The tracked `shell/export_presets.cfg` and
+`shell/project.godot` stay at `0.0.0`. To build against a newer Scenewire, update the commit in
+`release-dependencies.json` to one on Scenewire's `main`.
