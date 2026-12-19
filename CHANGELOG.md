@@ -6,11 +6,22 @@ does not release.
 
 ## Unreleased
 
+## [0.1.0] - 2026-12-19
+
+The first release of Couch Client, the native app for couch co-op sessions: an Android arm64 APK
+that finds a host on the local network and plays through the pack the host serves.
+
 ### Added
-- The native client finds couch hosts on the local network and keeps saved hosts.
-- The shell verifies signed format 2 manifests and checks pack paths before loading code.
-- The shell asks before trusting a new pack publisher and refuses changed or revoked keys.
-- Client packs use the shell-owned render-stream receiver through coreApi 1.
-- The native client opens on a hosts screen and returns to it when a session ends.
-- The native client manages cached packs, pack settings and trusted publishers.
-- The native client reconnects to its host after returning from the background.
+- Finds couch hosts on the local network and keeps saved hosts.
+- Opens on a hosts screen and returns to it when a session ends, saying why in plain words.
+- Verifies signed format 2 pack manifests and checks pack paths before loading any pack code.
+- Trusts the Couch Co-op publisher out of the box, asks before trusting any other pack publisher,
+  and refuses changed or revoked publisher keys.
+- Client packs use the app's render-stream receiver through coreApi 1.
+- Manages cached packs, pack settings and trusted publishers, and asks before forgetting a
+  publisher.
+- Asks before leaving a session, in a prompt that is readable on phones.
+- Reconnects to the host after returning from the background, and keeps the screen awake during a
+  session.
+- Installs as `io.github.tfoxy.couchclient`, named Couch Client.
+- Licensed under Apache-2.0; builds ship the license and the Godot and native adapter notices.
