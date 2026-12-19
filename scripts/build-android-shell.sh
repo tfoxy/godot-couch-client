@@ -194,8 +194,16 @@ APKSIGNER="$(ls -1d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail 
 [[ -n "$APKSIGNER" && -x "$APKSIGNER" ]] ||
   { echo "no apksigner under the export's Android SDK: '$SDK/build-tools'" >&2; exit 1; }
 PATH="$JDK/bin:$PATH" JAVA_HOME="$JDK" "$APKSIGNER" verify --print-certs "$OUT/shell.apk" > "$OUT/apk-certs.txt"
-cert="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$OUT/apk-certs.txt")"
-[[ "$cert" =~ ^[0-9a-f]{64}$ ]] || { echo 'apksigner reported no signer certificate' >&2; exit 1; }
+# apksigner names the first signer "Signer #1", or "Signer (minSdkVersion=…)" when signers differ by
+# SDK range; take the first SHA-256 line either way.
+cert="$(sed -n -E 's/^Signer( #1| \([^)]*\)) certificate SHA-256 digest: //p' "$OUT/apk-certs.txt" | head -n 1)"
+if [[ ! "$cert" =~ ^[0-9a-f]{64}$ ]]; then
+  echo 'apksigner reported no signer certificate; its output:' >&2
+  cat "$OUT/apk-certs.txt" >&2
+  echo 'signing lines from the export log:' >&2
+  grep -iE 'sign|keystore|error|warn' "$OUT/android-export.log" | tail -n 30 >&2 || true
+  exit 1
+fi
 if [[ -n "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
   expected="$(tr 'A-F' 'a-f' <<< "${COUCHCLIENT_EXPECTED_CERT_SHA256//:/}")"
   [[ "$cert" = "$expected" ]] ||
