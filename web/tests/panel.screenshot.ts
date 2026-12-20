@@ -30,7 +30,10 @@ async function capture(page: Page, info: TestInfo, name: string) {
 
 async function openPanel(page: Page, scenario = 'good') {
   await page.goto(`${origin}/?metrics=${scenario}`)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  await expect(settings).toBeVisible()
+  await expect(page.locator('.stats-pill')).toHaveCount(0)
+  await settings.click()
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.stats-strip .metric-reading').nth(1)).toContainText(scenario === 'bad-network' ? '132 ms' : '18 ms')
@@ -81,6 +84,7 @@ test('panel layout and touch targets', async ({ page }, info) => {
     })
     expect(offsets[0]).toBeCloseTo(offsets[1], 1)
   }
+  await expect(page.locator('.stats-strip [data-metric="fps"] .metric-reading')).toContainText('of 30')
   await capture(page, info, 'panel')
 })
 
@@ -137,9 +141,14 @@ async function enablePill(page: Page, scenario: string) {
 }
 
 test('opt-in stats pill on the game', async ({ page }, info) => {
-  await page.goto(origin)
-  await expect(page.locator('.stats-pill')).toHaveCount(0)
+  const requests: string[] = []
+  page.on('request', request => {
+    if (request.resourceType() === 'fetch' && new URL(request.url()).pathname.endsWith('couch_client_core_wasm_bg.wasm')) {
+      requests.push(request.url())
+    }
+  })
   const pill = await enablePill(page, 'good')
+  expect(requests).toHaveLength(1)
   const box = (await pill.boundingBox())!
   const settingsBox = (await page.getByRole('button', { name: 'Settings', exact: true }).boundingBox())!
   expect(box.height).toBeGreaterThanOrEqual(44)

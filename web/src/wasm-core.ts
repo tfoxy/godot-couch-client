@@ -1,0 +1,160 @@
+import type { Core } from '../core'
+import type {
+  CoreAdapter, CoreEvents, CoreListener, HealthHints, MetricsListener, Settings,
+  SettingsManifest, SettingsResult, SettingsState,
+} from './core-api'
+import type { MetricsScenario } from './fixture-metrics'
+import { MetricsFeed } from './metrics'
+import { WasmSession } from './wasm-session'
+
+type SessionState = SettingsState & { effective: Settings }
+
+export class WasmCoreAdapter implements CoreAdapter {
+  readonly core_api = 2 as const
+  readonly shell_version = '0.1.0'
+  readonly host_origin = ''
+  readonly player_name = 'Couch player'
+  private readonly events = new EventTarget()
+  private readonly session: WasmSession
+  private state: SessionState
+  private readonly metrics: MetricsFeed
+  private disposed = false
+  private wakeLock: WakeLockSentinel | null = null
+  private wakeLockPending = false
+  private keepScreenOn = false
+
+  constructor(
+    core: Core,
+    readonly settings_manifest: SettingsManifest,
+    saved: Readonly<Record<string, unknown>> = {},
+    private readonly onLeave: (reason: string) => void = () => {},
+    scenario?: MetricsScenario,
+  ) {
+    this.session = new WasmSession(core)
+    try {
+      const { settings, presets } = settings_manifest
+      this.state = this.session.require<SessionState>('settings_start', {
+        format: 3, platform: 'web', settings, presets, saved,
+      })
+      this.metrics = new MetricsFeed(this.session, run => this.emit('metrics_changed', run), () => {
+        const rate = this.state.effective.refresh_rate
+        return typeof rate === 'number' && rate > 0 ? rate : null
+      }, scenario)
+    } catch (error) {
+      this.session.free()
+      throw error
+    }
+  }
+
+  get settings(): Settings { return { ...this.state.effective } }
+
+  settings_state(): SettingsState {
+    const { saved, visible_keys, preset_ids } = this.state
+    return { saved: { ...saved }, visible_keys: [...visible_keys], preset_ids: [...preset_ids] }
+  }
+
+  change_settings(patch: Settings, confirm_host = false): SettingsResult {
+    return this.edit('change', { patch, confirm_host })
+  }
+
+  apply_preset(id: string, confirm_host = false): SettingsResult {
+    return this.edit('apply_preset', { id, confirm_host })
+  }
+
+  private edit(method: 'change' | 'apply_preset', input: object): SettingsResult {
+    const result = this.session.call<SettingsResult>(method, input)
+    if ('error' in result) return { ok: false, error: result.error }
+    if (!result.ok) return result
+    const previous = this.state.saved
+    this.state = this.session.require<SessionState>('settings_state', {})
+    if (Object.keys(previous).some(key => previous[key] !== this.state.saved[key])) {
+      const { live, reconnect, session } = result
+      this.emit('settings_changed', { live, reconnect, session })
+    }
+    return result
+  }
+
+  begin_reconnect(): Settings {
+    const { reconnect } = this.session.require<{ reconnect: Settings }>('begin_reconnect', {})
+    this.state = this.session.require<SessionState>('settings_state', {})
+    return reconnect
+  }
+
+  private emit<K extends keyof CoreEvents>(type: K, detail: CoreEvents[K]): void {
+    this.events.dispatchEvent(new CustomEvent(type, { detail }))
+  }
+
+  addEventListener<K extends keyof CoreEvents>(type: K, listener: CoreListener<K>): void {
+    this.events.addEventListener(type, listener as EventListener)
+  }
+
+  removeEventListener<K extends keyof CoreEvents>(type: K, listener: CoreListener<K>): void {
+    this.events.removeEventListener(type, listener as EventListener)
+  }
+
+  config(_key: string, fallback = ''): string { return fallback }
+  safe_area(): DOMRectReadOnly { return new DOMRectReadOnly(0, 0, window.innerWidth, window.innerHeight) }
+  private onVisibilityChange = (): void => {
+    if (this.keepScreenOn && document.visibilityState === 'visible') this.set_keep_screen_on(true)
+  }
+
+  set_keep_screen_on(on: boolean): void {
+    this.keepScreenOn = on
+    if (!on) {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange)
+      void this.wakeLock?.release().catch(() => {})
+      this.wakeLock = null
+      return
+    }
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+    if (!navigator.wakeLock || document.visibilityState !== 'visible' || this.wakeLockPending ||
+      (this.wakeLock && !this.wakeLock.released)) return
+
+    this.wakeLockPending = true
+    void navigator.wakeLock.request('screen').then(lock => {
+      this.wakeLockPending = false
+      if (!this.keepScreenOn || document.visibilityState !== 'visible' || (this.wakeLock && !this.wakeLock.released)) {
+        void lock.release().catch(() => {})
+        return
+      }
+      this.wakeLock = lock
+      lock.addEventListener('release', () => {
+        if (this.wakeLock === lock) this.wakeLock = null
+      }, { once: true })
+    }).catch(() => { this.wakeLockPending = false })
+  }
+  leave(reason: string): void {
+    this.dispose()
+    this.onLeave(reason)
+  }
+  log(text: string): void { console.info(`[pack] ${text}`) }
+  data_dir(_name: string): string { return '' }
+  create_render_stream_view(_options: Record<string, string>): HTMLElement { return document.createElement('div') }
+
+  get metricsState() { return this.metrics.state }
+  subscribe_metrics(surface: HTMLElement, listener: MetricsListener): number {
+    return this.metrics.subscribe(surface, listener)
+  }
+  unsubscribe_metrics(id: number): void { this.metrics.unsubscribe(id) }
+
+  track_ping(run: number, tick: number, main: boolean): void {
+    this.metrics.trackPing(run, tick, main)
+  }
+  report_ping(run: number, tick: number, main: boolean, rtt_ms: number): void {
+    this.metrics.reportPing(run, tick, main, rtt_ms)
+  }
+  report_draw(run: number, t_us: number): void { this.metrics.reportDraw(run, t_us) }
+  // This pack has no transport to match taps to effect frames.
+  measure_tap(_run: number, _tap_us: number, _send_us: number): null { return null }
+  set_health_hints(hints: HealthHints): void {
+    this.session.require('set_health_hints', { hints })
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.metrics.dispose()
+    this.set_keep_screen_on(false)
+    this.session.free()
+  }
+}

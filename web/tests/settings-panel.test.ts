@@ -1,12 +1,13 @@
 import { createApp, nextTick, type App as VueApp } from 'vue'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import App from '../src/App.vue'
-import { FakeCoreAdapter } from '../src/fake-core'
+import { WasmCoreAdapter } from '../src/wasm-core'
+import { core } from './test-core'
 import { fixturePack } from '../src/fixture-pack'
 
 let app: VueApp
 let host: HTMLElement
-let api: FakeCoreAdapter
+let api: WasmCoreAdapter
 
 function button(name: string): HTMLButtonElement {
   const match = [...host.querySelectorAll('button')].find(element =>
@@ -30,7 +31,7 @@ function preset(id: string): HTMLButtonElement | null {
 }
 
 beforeEach(async () => {
-  api = new FakeCoreAdapter(fixturePack.manifest)
+  api = new WasmCoreAdapter(core, fixturePack.manifest)
   host = document.createElement('div')
   document.body.append(host)
   app = createApp(App, { pack: fixturePack, api })

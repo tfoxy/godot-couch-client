@@ -1,14 +1,68 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { WasmSession } from '../src/wasm-session'
 import vectors from '../../docs/vectors/settings-3.json'
 import type { SettingsManifest } from '../src/core-api'
-import { FakeCoreAdapter } from '../src/fake-core'
+import { WasmCoreAdapter } from '../src/wasm-core'
+import { core, live_sessions } from './test-core'
 import { fixturePack } from '../src/fixture-pack'
+
+interface Step {
+  method: string
+  input: unknown
+  expected: unknown
+}
+
+for (const suite of ['settings', 'metrics', 'health']) {
+  const path = join(import.meta.dirname, '../../docs/vectors/core', suite + '.json')
+  const cases: Record<string, Step[]> = JSON.parse(readFileSync(path, 'utf8'))
+  describe('web adapter / ' + suite, () => {
+    for (const [name, steps] of Object.entries(cases)) {
+      it(name, () => {
+        expect(steps.length).toBeGreaterThan(0)
+        const session = new WasmSession(core)
+        try {
+          for (const [index, step] of steps.entries()) {
+            const result = session.call(step.method, step.input)
+            expect(result, `call ${index + 1} ${step.method}`).toEqual(step.expected)
+          }
+        } finally {
+          session.free()
+        }
+        expect(live_sessions()).toBe(0)
+      })
+    }
+  })
+}
 
 const rich = vectors['valid-rich'] as unknown as SettingsManifest
 
+function start(manifest: SettingsManifest, saved?: Record<string, unknown>) {
+  const api = new WasmCoreAdapter(core, manifest, saved)
+  onTestFinished(() => api.dispose())
+  return api
+}
+
 describe('fixture settings session', () => {
+  it('isolates pack sessions and releases each handle exactly once', () => {
+    expect(live_sessions()).toBe(0)
+    const first = start(fixturePack.manifest)
+    const second = start(fixturePack.manifest)
+    expect(live_sessions()).toBe(2)
+    expect(first.settings_state().preset_ids).toEqual(['balanced'])
+    first.apply_preset('quality')
+    expect(first.settings.refresh_rate).toBe(60)
+    expect(second.settings.refresh_rate).toBe(30)
+    first.leave('done')
+    first.dispose()
+    expect(live_sessions()).toBe(1)
+    second.dispose()
+    expect(live_sessions()).toBe(0)
+  })
+
   it('resolves the valid-rich vector for web, dropping unknown and invalid values', () => {
-    const api = new FakeCoreAdapter(rich, { smooth: false, quality: 'invalid', scale: 2, extra: true })
+    const api = start(rich, { smooth: false, quality: 'invalid', scale: 2, extra: true })
     expect(api.settings_state()).toEqual({
       saved: { smooth: false, quality: 'high', web_hints: true, music: true, diagnostics: true },
       visible_keys: ['smooth', 'web_hints', 'music', 'diagnostics'],
@@ -17,7 +71,7 @@ describe('fixture settings session', () => {
   })
 
   it('applies the valid-rich preset on web and preserves hidden values', () => {
-    const api = new FakeCoreAdapter(rich, { smooth: false, quality: 'low' })
+    const api = start(rich, { smooth: false, quality: 'low' })
     expect(api.apply_preset('balanced').ok).toBe(true)
     expect(api.settings_state()).toEqual({
       saved: { smooth: true, quality: 'high', web_hints: true, music: true, diagnostics: true },
@@ -30,7 +84,7 @@ describe('fixture settings session', () => {
   })
 
   it('follows visibleWhen transitively in declaration order even across groups', () => {
-    const api = new FakeCoreAdapter({
+    const api = start({
       settings: [
         { key: 'first', type: 'bool', label: 'First', default: true, group: 'advanced' },
         { key: 'second', type: 'bool', label: 'Second', default: true, visibleWhen: { key: 'first', equals: true } },
@@ -45,7 +99,7 @@ describe('fixture settings session', () => {
 
   it('accepts the preset-large-offset-valid vector and compares decimal steps', () => {
     const manifest = vectors['preset-large-offset-valid'] as unknown as SettingsManifest
-    const api = new FakeCoreAdapter(manifest)
+    const api = start(manifest)
     expect(api.apply_preset('preset').ok).toBe(true)
     expect(api.settings_state().saved).toEqual(manifest.presets[0].values)
     expect(api.settings_state().preset_ids).toEqual(['preset'])
@@ -56,7 +110,9 @@ describe('fixture settings session', () => {
   it.each(['preset-large-offset-off-step', 'preset-large-offset-below-min', 'preset-large-offset-above-max'] as const)(
     'rejects a patch with the invalid value from %s', name => {
       const manifest = vectors[name] as unknown as SettingsManifest
-      const api = new FakeCoreAdapter(manifest)
+      expect(() => start(manifest)).toThrow('invalid_presets')
+      expect(live_sessions()).toBe(0)
+      const api = start({ settings: manifest.settings, presets: [] })
       const previous = api.settings_state()
       expect(api.change_settings(manifest.presets[0].values).ok).toBe(false)
       expect(api.settings_state()).toEqual(previous)
@@ -66,14 +122,14 @@ describe('fixture settings session', () => {
   it('handles the empty and maximum size valid fixture vectors', () => {
     for (const name of ['valid-empty', 'valid-64-items', 'valid-6-presets'] as const) {
       const manifest = vectors[name] as unknown as SettingsManifest
-      const api = new FakeCoreAdapter(manifest)
+      const api = start(manifest)
       expect(Object.keys(api.settings_state().saved)).toHaveLength(manifest.settings.length)
       expect(api.settings_state().visible_keys).toHaveLength(manifest.settings.length)
     }
   })
 
   it('rejects changes requiring host confirmation atomically', () => {
-    const api = new FakeCoreAdapter(fixturePack.manifest)
+    const api = start(fixturePack.manifest)
     const previous = api.settings_state()
     const listener = vi.fn()
     api.addEventListener('settings_changed', listener)
@@ -89,16 +145,20 @@ describe('fixture settings session', () => {
   })
 
   it('leaves state unchanged for mixed valid and invalid patches and platform-only presets', () => {
-    const api = new FakeCoreAdapter(fixturePack.manifest)
+    const api = start(fixturePack.manifest)
     const previous = api.settings_state()
-    expect(api.change_settings({ refresh_rate: 60, effects_quality: 'invalid' }).ok).toBe(false)
-    expect(api.change_settings({ native_renderer: false }).ok).toBe(false)
-    expect(api.apply_preset('native_only').ok).toBe(false)
+    expect(api.change_settings({ refresh_rate: 60, effects_quality: 'invalid' })).toEqual({ ok: false, error: 'invalid_value' })
+    expect(api.change_settings({ native_renderer: false })).toEqual({ ok: false, error: 'unsupported_platform' })
+    expect(api.apply_preset('missing')).toEqual({ ok: false, error: 'unknown_preset' })
+    const listener = vi.fn()
+    api.addEventListener('settings_changed', listener)
+    expect(api.apply_preset('native_only')).toEqual({ ok: true, live: {}, reconnect: {}, session: {} })
+    expect(listener).not.toHaveBeenCalled()
     expect(api.settings_state()).toEqual(previous)
   })
 
   it('updates effective live values before signaling, promotes reconnect and clears pending reverts', () => {
-    const api = new FakeCoreAdapter(fixturePack.manifest)
+    const api = start(fixturePack.manifest)
     const listener = vi.fn(() => expect(api.settings.refresh_rate).toBe(60))
     api.addEventListener('settings_changed', listener)
     expect(api.change_settings({ refresh_rate: 60, frame_pacing: 'low_delay', cache_assets: false })).toEqual({
@@ -125,7 +185,7 @@ class TestWakeLock extends EventTarget {
 }
 
 describe('session screen wake lock', () => {
-  let api: FakeCoreAdapter
+  let api: WasmCoreAdapter
   let visible: boolean
   const request = vi.fn<() => Promise<TestWakeLock>>()
 
@@ -145,7 +205,7 @@ describe('session screen wake lock', () => {
     request.mockReset()
     vi.stubGlobal('navigator', { wakeLock: { request } })
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visible ? 'visible' : 'hidden')
-    api = new FakeCoreAdapter(fixturePack.manifest)
+    api = new WasmCoreAdapter(core, fixturePack.manifest)
   })
 
   afterEach(() => {

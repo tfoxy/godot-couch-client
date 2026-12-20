@@ -1,47 +1,8 @@
-import type { Health, Metric, MetricKey, MetricLevel, MetricsListener, MetricsSnapshot } from './core-api'
+import type { MetricsListener, MetricsSnapshot } from './core-api'
+import { sampleFixture, type MetricsScenario } from './fixture-metrics'
+import type { WasmSession } from './wasm-session'
 
-const keys = ['fps', 'network', 'game', 'input'] as const
-
-type SampleScript = { value: number; level: MetricLevel } | null
-interface Scenario {
-  metrics: Record<MetricKey, SampleScript>
-  health: Omit<Health, 'fix_ids'>
-  estimate?: boolean
-  measuring?: boolean
-}
-
-const good: Scenario = {
-  metrics: {
-    fps: { value: 29, level: 'good' }, network: { value: 18, level: 'good' },
-    game: { value: 12, level: 'good' }, input: { value: 74, level: 'good' },
-  },
-  health: { link: null, level: 'good', reason: 'Your session is running smoothly.' },
-}
-
-const scenarios = {
-  good,
-  'bad-network': {
-    metrics: { ...good.metrics, network: { value: 132, level: 'bad' }, input: { value: 180, level: 'warn' } },
-    health: { link: 'network', level: 'bad', reason: 'Your network is the slow link.' },
-  },
-  'slow-game': {
-    metrics: { ...good.metrics, game: { value: 139, level: 'bad' }, input: { value: 191, level: 'warn' } },
-    health: { link: 'game', level: 'bad', reason: 'The host game is slow to respond.' },
-  },
-  'low-fps': {
-    metrics: { ...good.metrics, fps: { value: 16, level: 'bad' } },
-    health: { link: 'fps', level: 'bad', reason: 'Your device is drawing frames slowly.' },
-  },
-  'input-estimate': { ...good, metrics: { ...good.metrics, input: { value: 85, level: 'good' } }, estimate: true },
-  'input-unavailable': { ...good, metrics: { ...good.metrics, input: null } },
-  measuring: { ...good, measuring: true },
-} satisfies Record<string, Scenario>
-
-export type MetricsScenario = keyof typeof scenarios
-
-export function parseMetricsScenario(value: string | null): MetricsScenario {
-  return value !== null && Object.hasOwn(scenarios, value) ? value as MetricsScenario : 'good'
-}
+function nowUs(): number { return Math.round(performance.now() * 1000) }
 
 interface Subscription {
   surface: HTMLElement
@@ -51,13 +12,11 @@ interface Subscription {
 interface Run {
   id: number
   timer: ReturnType<typeof setInterval>
-  samples: Record<MetricKey, number[]>
   tick: number
+  frame: number
 }
 
-// Deterministic fixture only. The real adapter will obtain snapshots from the shared core.
-export class FakeMetricsFeed {
-  private readonly scenario: Scenario
+export class MetricsFeed {
   private readonly subscriptions = new Map<number, Subscription>()
   private intersection: IntersectionObserver | null = null
   private mutations: MutationObserver | null = null
@@ -67,19 +26,17 @@ export class FakeMetricsFeed {
   private disposed = false
 
   constructor(
-    scenario: MetricsScenario,
+    private readonly session: WasmSession,
     private readonly changed: (run: number) => void,
-    private readonly fixes: (key: MetricKey) => readonly string[],
     private readonly fpsCap: () => number | null,
-  ) {
-    this.scenario = scenarios[scenario]
-  }
+    private readonly scenario?: MetricsScenario,
+  ) {}
 
-  // Fixture diagnostics used by fake-clock tests to verify the inactive state.
   get state() {
-    const run = this.run
-    const samples = run ? keys.reduce((sum, key) => sum + run.samples[key].length, 0) : 0
-    return { run: run?.id ?? 0, samples, subscriptions: this.subscriptions.size }
+    const { buffers, retained } = this.disposed
+      ? { buffers: 0, retained: 0 }
+      : this.session.require<{ buffers: number; retained: number }>('footprint', {})
+    return { run: this.run?.id ?? 0, buffers, samples: retained, subscriptions: this.subscriptions.size }
   }
 
   subscribe(surface: HTMLElement, listener: MetricsListener): number {
@@ -158,8 +115,11 @@ export class FakeMetricsFeed {
 
   private start(): void {
     const id = ++this.nextRun
+    this.session.require('metrics_start', {
+      run: id, t_us: this.scenario ? 0 : nowUs(), frame_basis: this.scenario ? 'presented' : 'drawn',
+    })
     this.run = {
-      id, tick: 0, samples: { fps: [], network: [], game: [], input: [] },
+      id, tick: 0, frame: 0,
       timer: setInterval(() => this.sample(id), 250),
     }
     this.changed(id)
@@ -169,51 +129,43 @@ export class FakeMetricsFeed {
   private stop(): void {
     if (!this.run) return
     clearInterval(this.run.timer)
+    this.session.require('metrics_stop', { run: this.run.id })
     this.run = null
     this.changed(0)
+  }
+
+  reportDraw(run: number, t_us: number): void {
+    if (this.run?.id !== run || this.scenario) return
+    this.session.require('report_frame', { run, t_us, frame_id: ++this.run.frame, basis: 'drawn' })
+  }
+
+  trackPing(run: number, tick: number, main: boolean): void {
+    if (this.run?.id !== run || this.scenario) return
+    this.session.require('track_ping', { run, t_us: nowUs(), tick, variant: main ? 'main' : 'plain' })
+  }
+
+  reportPing(run: number, tick: number, main: boolean, rtt_ms: number): void {
+    if (this.run?.id !== run || this.scenario) return
+    this.session.require('report_ping', { run, t_us: nowUs(), tick, variant: main ? 'main' : 'plain', rtt_ms })
   }
 
   private sample(id: number): void {
     this.reconcile()
     const run = this.run
     if (!run || run.id !== id) return
-    // One scripted observation per tick. All rolling samples belong to this run.
-    if (!this.scenario.measuring || run.tick < 2) {
-      const deviation = [0, 1, -1, 0, 2][run.tick % 5]
-      for (const key of keys) {
-        const script = this.scenario.metrics[key]
-        if (!script) continue
-        const samples = run.samples[key]
-        samples.push(script.value + deviation)
-        if (samples.length > 50) samples.shift()
-      }
-    }
     run.tick++
     this.publish(run)
   }
 
-  private metric(key: MetricKey, run: Run): Metric {
-    const script = this.scenario.metrics[key]
-    if (!script) return { state: 'unavailable', value: null, p50: null, p95: null, n: 0, basis: null }
-    const basis = key === 'fps' ? 'presented' : key === 'input' ? (this.scenario.estimate ? 'estimate' : 'presented') : 'probe'
-    const n = run.samples[key].length
-    if (n < 3) return { state: 'measuring', value: null, p50: null, p95: null, n, basis }
-    if (key === 'fps') return { state: script.level, value: run.samples.fps[n - 1], p50: null, p95: null, n, basis }
-    const sorted = [...run.samples[key]].sort((a, b) => a - b)
-    const p50 = sorted[Math.ceil(n * 0.5) - 1]
-    const p95 = n >= 20 ? sorted[Math.ceil(n * 0.95) - 1] : null
-    return { state: script.level, value: p50, p50, p95, n, basis }
-  }
-
   private publish(run: Run): void {
-    const ready = run.samples.fps.length >= 3
-    const health: Health = ready ? {
-      ...this.scenario.health,
-      fix_ids: this.scenario.health.link ? this.fixes(this.scenario.health.link) : [],
-    } : { link: null, level: null, reason: 'Measuring session performance…', fix_ids: [] }
-    const snapshot: MetricsSnapshot = {
-      fps: { ...this.metric('fps', run), cap: this.fpsCap() }, network: this.metric('network', run),
-      game: this.metric('game', run), input: this.metric('input', run), health,
+    const t_us = this.scenario ? sampleFixture(this.session, this.scenario, run.id, run.tick) : nowUs()
+    const cap = this.fpsCap()
+    const { fps, network, game, input, health } = this.session.require<MetricsSnapshot>('metrics_snapshot', {
+      run: run.id, t_us, caps: { display: null, client: cap, host: null }, idle: false,
+    })
+    const snapshot: MetricsSnapshot = { fps: { ...fps, cap }, network, game, input, health }
+    if (this.scenario === 'input-unavailable') {
+      snapshot.input = { ...input, state: 'unavailable', basis: null }
     }
     for (const [id, sub] of [...this.subscriptions]) {
       if (this.run !== run) break

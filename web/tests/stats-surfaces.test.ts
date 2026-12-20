@@ -1,18 +1,19 @@
 import { createApp, nextTick, type App as VueApp } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
-import { FakeCoreAdapter } from '../src/fake-core'
+import { WasmCoreAdapter } from '../src/wasm-core'
+import { core } from './test-core'
 import type { WebPack } from '../src/core-api'
-import type { MetricsScenario } from '../src/fake-metrics'
+import type { MetricsScenario } from '../src/fixture-metrics'
 import { fixturePack } from '../src/fixture-pack'
 import { IntersectionDouble } from './intersection-double'
 
 let host: HTMLElement
 let app: VueApp
-let api: FakeCoreAdapter
+let api: WasmCoreAdapter
 
 async function mount(scenario: MetricsScenario = 'good', pack: WebPack = fixturePack) {
-  api = new FakeCoreAdapter(pack.manifest, {}, undefined, scenario)
+  api = new WasmCoreAdapter(core, pack.manifest, {}, undefined, scenario)
   app = createApp(App, { pack, api })
   app.mount(host)
   await nextTick()
@@ -64,7 +65,7 @@ describe('stats surfaces', () => {
     expect(host.querySelector('.stats-pill')).toBeNull()
     // Vue development builds have a one-shot devtools discovery timeout.
     await advance(3_000)
-    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 0 })
+    expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions: 0 })
     expect(vi.getTimerCount()).toBe(0)
     await click('.settings-button')
     await show('.stats-strip')
@@ -74,7 +75,7 @@ describe('stats surfaces', () => {
     expect([...element('.stats-strip').querySelectorAll('.metric-label')].map(el => el.textContent)).toEqual(['FPS', 'Network', 'Game', 'Input'])
     expect(element('.stats-strip').textContent).toContain('18 ms')
     await show('.stats-strip', false)
-    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 1 })
+    expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions: 1 })
     expect(vi.getTimerCount()).toBe(0)
     await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
     expect(host.querySelector('.stats-pill')).toBeNull()
@@ -83,13 +84,15 @@ describe('stats surfaces', () => {
     await advance(500)
     expect(element('.stats-pill').textContent).toMatch(/^FPS Measuring…\s*·\s*Input Measuring…$/)
     await advance(250)
-    expect(element('.stats-pill').textContent).toMatch(/^28 FPS\s*·\s*Input 74 ms$/)
+    expect(element('.stats-pill').textContent).toContain('FPS Measuring…')
+    await advance(1_250)
+    expect(element('.stats-pill').textContent).toMatch(/^29 FPS\s*·\s*Input 74 ms$/)
     await click('.settings-button')
     expect(host.querySelector('.stats-pill')).toBeNull()
     await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
     await click('.panel-close')
     expect(host.querySelector('.stats-pill')).toBeNull()
-    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 0 })
+    expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions: 0 })
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -103,19 +106,21 @@ describe('stats surfaces', () => {
     expect(element('.health-card h2').textContent).toContain('Your network is the slow link.')
     expect([...element('.health-card').querySelectorAll('.metric-label')].map(el => el.textContent)).toEqual(['FPS', 'Network', 'Game', 'Input'])
     const fps = element('.health-card [data-metric="fps"]')
-    expect(fps.querySelector('.metric-reading')?.textContent).toContain('28')
+    expect(fps.textContent).toContain('Measuring…')
+    await advance(1_250)
+    expect(fps.querySelector('.metric-reading')?.textContent).toContain('29')
     expect(fps.textContent).toContain('of 30')
-    expect(fps.textContent).toContain('3 samples')
+    expect(fps.textContent).toContain('58 samples')
     expect(fps.textContent).not.toMatch(/p50|p95/)
     const network = element('.health-card [data-metric="network"]')
     expect(network.textContent).toContain('132 ms')
     expect(network.textContent).toContain('p50')
-    expect(network.textContent).toContain('3 samples')
-    await advance(4_250)
+    expect(network.textContent).toContain('8 samples')
+    await advance(3_000)
     expect(network.textContent).toContain('p95')
     expect(network.textContent).toContain('134 ms')
     expect(network.textContent).toContain('20 samples')
-    expect(fps.textContent).toContain('20 samples')
+    expect(fps.textContent).toContain('58 samples')
     expect(fps.textContent).not.toMatch(/p50|p95/)
     await click('.health-close')
     expect(host.querySelector('.health-card')).toBeNull()
@@ -138,7 +143,7 @@ describe('stats surfaces', () => {
   it('applies the Smooth preset when FPS is the slow link', async () => {
     await mount('low-fps')
     await openHealth()
-    await advance(750)
+    await advance(2_000)
     await click('.health-card [data-fix-id="smooth"]')
     expect(api.settings_state().preset_ids).toContain('smooth')
     await advance(250)
@@ -180,7 +185,7 @@ describe('stats surfaces', () => {
   ] as const)('shows %s scenario in the health card', async (scenario, reason, input) => {
     await mount(scenario)
     await openHealth()
-    await advance(750)
+    await advance(2_000)
     expect(element('.health-card h2').textContent).toContain(reason)
     expect(element('.health-card [data-metric="input"]').textContent).toContain(input)
     expect(element('.stats-pill').textContent).toContain(`Input ${input}`)

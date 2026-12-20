@@ -64,7 +64,7 @@ export type SettingsResult =
 export type MetricKey = 'fps' | 'network' | 'game' | 'input'
 export type MetricLevel = 'good' | 'warn' | 'bad'
 export interface Metric {
-  state: MetricLevel | 'measuring' | 'unavailable' | null
+  state: MetricLevel | 'ready' | 'measuring' | 'unavailable' | null
   value: number | null
   p50: number | null
   p95: number | null
@@ -73,8 +73,8 @@ export interface Metric {
 }
 export interface Health {
   link: MetricKey | null
-  level: MetricLevel | null
-  reason: string
+  level: MetricLevel | 'unknown'
+  reason: MetricKey | 'healthy' | 'unavailable'
   fix_ids: readonly string[]
 }
 export interface MetricsSnapshot {
@@ -113,6 +113,8 @@ export interface CoreApi {
   begin_reconnect(): Settings
   subscribe_metrics(surface: HTMLElement, listener: MetricsListener): number
   unsubscribe_metrics(id: number): void
+  /** Call immediately before sending each probe. The shell records the monotonic send time. */
+  track_ping(run: number, tick: number, main: boolean): void
   report_ping(run: number, tick: number, main: boolean, rtt_ms: number): void
   report_draw(run: number, t_us: number): void
   measure_tap(run: number, tap_us: number, send_us: number): unknown | null
@@ -121,7 +123,7 @@ export interface CoreApi {
   removeEventListener<K extends keyof CoreEvents>(type: K, listener: CoreListener<K>): void
 }
 
-// The shell uses this session boundary. A real adapter can implement it over the shared core.
+// The shell uses this session boundary.
 export interface CoreAdapter extends CoreApi {
   dispose(): void
 }

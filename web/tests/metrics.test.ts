@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsSnapshot } from '../src/core-api'
-import { FakeCoreAdapter } from '../src/fake-core'
+import { WasmCoreAdapter } from '../src/wasm-core'
+import { core, live_sessions } from './test-core'
 import { fixturePack } from '../src/fixture-pack'
 import { IntersectionDouble } from './intersection-double'
 
-let api: FakeCoreAdapter
+let api: WasmCoreAdapter
 let root: HTMLElement
 let foreground: boolean
 
@@ -19,7 +20,7 @@ function setForeground(visible: boolean) {
   document.dispatchEvent(new Event('visibilitychange'))
 }
 function expectStopped(subscriptions: number) {
-  expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions })
+  expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions })
   expect(vi.getTimerCount()).toBe(0)
 }
 
@@ -30,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => foreground ? 'visible' : 'hidden')
   root = document.createElement('div')
   document.body.append(root)
-  api = new FakeCoreAdapter(fixturePack.manifest)
+  api = new WasmCoreAdapter(core, fixturePack.manifest, {}, undefined, 'good')
 })
 afterEach(() => {
   api.dispose()
@@ -40,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('visibility-bound fake metrics', () => {
+describe('visibility-bound core metrics', () => {
   it('does no work until an intersection, frees samples on hide and restarts fresh', () => {
     const runs = vi.fn()
     const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
@@ -54,6 +55,10 @@ describe('visibility-bound fake metrics', () => {
     show(el)
     const run = api.metricsState.run
     expect(run).toBeGreaterThan(0)
+    expect(api.metricsState.buffers).toBe(1240)
+    api.track_ping(run, 100, false)
+    api.report_ping(run, 100, false, 30)
+    expect(api.metricsState.samples).toBe(0)
     expect(vi.getTimerCount()).toBe(1)
     expect(runs.mock.calls.map(([event]) => event.detail)).toEqual([run])
     vi.advanceTimersByTime(750)
@@ -71,6 +76,68 @@ describe('visibility-bound fake metrics', () => {
     expect(listener.mock.lastCall?.[0].network).toMatchObject({ n: 0, state: 'measuring' })
     vi.advanceTimersByTime(250)
     expect(listener.mock.lastCall?.[0].network.n).toBe(1)
+  })
+
+  it('reports drawn frames only to the active run without fixture samples', () => {
+    api.dispose()
+    api = new WasmCoreAdapter(core, fixturePack.manifest)
+    const el = surface()
+    const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
+    api.subscribe_metrics(el, listener)
+    show(el)
+    const run = api.metricsState.run
+    api.report_draw(run, 100_000)
+    api.report_draw(run, 150_000)
+    vi.advanceTimersByTime(2_000)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ value: 1, n: 2, state: 'bad', basis: 'drawn' })
+    expect(listener.mock.lastCall?.[0].network.n).toBe(0)
+    show(el, false)
+    api.report_draw(run, 2_000_000)
+    expectStopped(1)
+    show(el)
+    api.report_draw(run, 2_000_000)
+    vi.advanceTimersByTime(2_000)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ value: 0, n: 0, state: 'bad' })
+  })
+
+  it('counts only registered ping replies from the active live run', () => {
+    api.dispose()
+    api = new WasmCoreAdapter(core, fixturePack.manifest)
+    const el = surface()
+    const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
+    api.subscribe_metrics(el, listener)
+    show(el)
+    const stale = api.metricsState.run
+    show(el, false)
+    vi.advanceTimersByTime(3_000)
+    show(el)
+    const run = api.metricsState.run
+    for (let tick = 1; tick <= 3; tick++) {
+      api.track_ping(run, tick, false)
+      api.track_ping(run, tick, true)
+      api.report_ping(run, tick, false, 30)
+      api.report_ping(run, tick, true, 45)
+    }
+    vi.advanceTimersByTime(250)
+    const expected = {
+      network: { value: 30, n: 3, basis: 'probe' },
+      game: { value: 15, n: 3, basis: 'probe' },
+    }
+    expect(listener.mock.lastCall?.[0]).toMatchObject(expected)
+
+    api.report_ping(run, 4, false, 60) // Unregistered
+    api.report_ping(run, 1, false, 30) // Duplicate
+    api.track_ping(stale, 5, false)
+    api.report_ping(stale, 5, false, 60)
+    vi.advanceTimersByTime(250)
+    expect(listener.mock.lastCall?.[0]).toMatchObject(expected)
+
+    // Probe expiry uses the registration clock even when the reported RTT is short.
+    api.track_ping(run, 6, false)
+    vi.advanceTimersByTime(2_250)
+    api.report_ping(run, 6, false, 30)
+    vi.advanceTimersByTime(250)
+    expect(listener.mock.lastCall?.[0]).toMatchObject(expected)
   })
 
   it('shares a single run while notifying only the intersecting subscribers', () => {
@@ -122,7 +189,7 @@ describe('visibility-bound fake metrics', () => {
       ...fixturePack.manifest,
       presets: [...fixturePack.manifest.presets, { id: 'hidden_scale', label: 'Scale', values: { render_scale: 0.7 } }],
     }
-    api = new FakeCoreAdapter(manifest, {}, undefined, 'bad-network')
+    api = new WasmCoreAdapter(core, manifest, {}, undefined, 'bad-network')
     api.set_health_hints({ network: ['missing', 'native_only', 'balanced', 'hidden_scale', 'smooth', 'smooth'] })
     const el = surface()
     const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
@@ -205,7 +272,7 @@ describe('visibility-bound fake metrics', () => {
     window.dispatchEvent(new Event('resize'))
     expect(api.metricsState.run).toBeGreaterThan(0)
     vi.advanceTimersByTime(750)
-    expect(listener.mock.lastCall?.[0].fps.n).toBe(3)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ n: 21, state: 'measuring', value: null })
     visibility = 'hidden'
     window.dispatchEvent(new Event('resize'))
     expectStopped(1)
@@ -221,23 +288,25 @@ describe('visibility-bound fake metrics', () => {
     expectStopped(0)
   })
 
-  it('reports the latest FPS observation and the effective refresh cap when known', () => {
+  it('reports the two-second FPS window and the effective refresh cap when known', () => {
     const el = surface()
     const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
     api.subscribe_metrics(el, listener)
     show(el)
-    vi.advanceTimersByTime(750)
-    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ value: 28, cap: 30, n: 3 })
+    vi.advanceTimersByTime(1_750)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ state: 'measuring', value: null })
+    vi.advanceTimersByTime(250)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ state: 'good', value: 29, cap: 30, n: 58 })
     api.change_settings({ refresh_rate: 60 })
     vi.advanceTimersByTime(250)
-    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ value: 29, cap: 60, n: 4 })
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ state: 'bad', value: 29, cap: 60, n: 58 })
 
     api.dispose()
-    api = new FakeCoreAdapter({ settings: [], presets: [] })
+    api = new WasmCoreAdapter(core, { settings: [], presets: [] }, {}, undefined, 'good')
     api.subscribe_metrics(el, listener)
     show(el)
-    vi.advanceTimersByTime(750)
-    expect(listener.mock.lastCall?.[0].fps.cap).toBeNull()
+    vi.advanceTimersByTime(2_000)
+    expect(listener.mock.lastCall?.[0].fps).toMatchObject({ state: 'ready', value: 29, cap: null })
   })
 
   it('bounds the samples, waits for 20 before p95, and clears buffers on leave', () => {
@@ -251,8 +320,10 @@ describe('visibility-bound fake metrics', () => {
     expect(listener.mock.lastCall?.[0].input.p95).not.toBeNull()
     vi.advanceTimersByTime(20_000)
     expect(listener.mock.lastCall?.[0].input.n).toBe(50)
-    expect(api.metricsState.samples).toBeLessThanOrEqual(200)
+    expect(api.metricsState.samples).toBe(58 + 3 * 50)
+    expect(live_sessions()).toBe(1)
     api.leave('done')
+    expect(live_sessions()).toBe(0)
     expectStopped(0)
   })
 })

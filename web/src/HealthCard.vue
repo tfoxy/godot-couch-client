@@ -13,9 +13,20 @@ const { error, confirmation, affected, apply, confirmHost } = useSettingsEdit(pr
 const closeButton = ref<HTMLButtonElement | null>(null)
 onMounted(() => closeButton.value?.focus({ preventScroll: true }))
 
-const fixes = computed(() => props.api.settings_manifest.presets.filter(preset => snapshot.value?.health.fix_ids.includes(preset.id)))
+const headings = {
+  healthy: 'Your session is running smoothly.',
+  unavailable: 'Measuring session performance…',
+  network: 'Your network is the slow link.',
+  game: 'The host game is slow to respond.',
+  fps: 'Your device is drawing frames slowly.',
+  input: 'Input is slow to respond.',
+}
+const fixes = computed(() => {
+  const presets = props.api.settings_manifest.presets
+  return (snapshot.value?.health.fix_ids ?? []).map(id => presets.find(preset => preset.id === id)!)
+})
 const guidance = computed(() => {
-  switch (snapshot.value?.health.link) {
+  switch (snapshot.value?.health.reason) {
     case 'fps': return 'Lower effects quality or refresh rate to reduce device work.'
     case 'network': return 'Move closer to your router or use a more stable connection.'
     case 'game': return 'Reduce the work on the host or ask the host to check its performance.'
@@ -42,7 +53,7 @@ function applyFix(id: string) {
   <aside id="health-card" ref="surface" class="health-card" role="dialog" aria-label="Connection health"
     @keydown.esc.stop="emit('close')">
     <header class="health-heading" :data-level="snapshot?.health.level">
-      <h2>{{ snapshot?.health.reason || 'Measuring session performance…' }}</h2>
+      <h2>{{ headings[snapshot?.health.reason ?? 'unavailable'] }}</h2>
       <button ref="closeButton" class="health-close" type="button" aria-label="Close health card" @click="emit('close')">×</button>
     </header>
     <MetricsGrid :snapshot="snapshot" detailed />
