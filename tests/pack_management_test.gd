@@ -124,6 +124,10 @@ func _test_pack_index_and_screen() -> void:
 	_make_pack("legacy", SHA_D)
 	var newest: Dictionary = index.newest_manifest("vector")
 	_check(newest.get("packVersion") == "2.0", "selects the most recently used manifest for a pack ID")
+	_check(not PackIndex._valid_cached_settings({"format": 2, "settings": [], "presets": null}),
+		"cache re-check refuses a format-2 manifest that carries presets")
+	_check(PackIndex._valid_cached_settings({"format": 3, "settings": [], "presets": []}),
+		"cache re-check accepts a format-3 manifest with presets")
 	var index_entries: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PackIndex.PATH))
 	var saved: Dictionary = index_entries.get("vector", {}).get(SHA_A, {})
 	_check(saved == {"packVersion": "1.0", "publisherName": "Test publisher",

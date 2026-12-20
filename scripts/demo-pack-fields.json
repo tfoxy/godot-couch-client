@@ -1,10 +1,23 @@
 {
+  "format": 3,
   "game": "Receiver replay demo",
   "packId": "demo",
   "packVersion": "demo-1",
   "entry": "res://packs/demo/entry.tscn",
   "coreApi": {"min": 1, "max": 1},
   "renderStream": [],
-  "settings": [{"key": "show_digest", "type": "bool", "label": "Show replay digest", "default": true}],
+  "settings": [
+    {"key": "show_digest", "type": "bool", "label": "Show replay digest", "default": true, "group": "advanced"},
+    {"key": "smooth_motion", "type": "bool", "label": "Smooth motion", "default": true, "impact": ["fps", "battery"], "help": "Keep animations smooth during replay."},
+    {"key": "shared_effects", "type": "bool", "label": "Shared effects", "default": true, "group": "controls", "scope": "host", "help": "This choice affects everyone on the host."},
+    {"key": "image_quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness", "delay"], "applies": "reconnect", "visibleWhen": {"key": "smooth_motion", "equals": true}},
+    {"key": "render_scale", "type": "range", "label": "Render scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "platforms": ["native"], "help": "Adjust the resolution of high-quality replay.", "visibleWhen": {"key": "image_quality", "equals": "high"}},
+    {"key": "sound_enabled", "type": "bool", "label": "Sound effects", "default": true, "group": "sound", "applies": "live"},
+    {"key": "web_hints", "type": "bool", "label": "Browser hints", "default": true, "group": "controls", "platforms": ["web"]}
+  ],
+  "presets": [
+    {"id": "balanced", "label": "Balanced", "hint": "Smooth, sharp replay", "values": {"smooth_motion": true, "image_quality": "high", "render_scale": 1.0, "web_hints": true}},
+    {"id": "battery_saver", "label": "Battery saver", "hint": "Reduce power use", "values": {"smooth_motion": false, "image_quality": "low", "render_scale": 0.5, "web_hints": false}}
+  ],
   "publisher": {"id": "demo", "name": "Development demo"}
 }

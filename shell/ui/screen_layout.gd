@@ -20,11 +20,13 @@ static func safe_rect(screen: Control) -> Rect2:
 	return available
 
 
-static func fit_phone(screen: Control, area: Control) -> void:
+static func fit_phone(screen: Control, area: Control, layout_size: Vector2 = Vector2(440, 400),
+		minimum_scale: float = 0.0) -> void:
 	var available: Rect2 = safe_rect(screen)
 	if not available.has_area():
 		return
-	var layout_scale: float = minf(available.size.x / 440.0, available.size.y / 400.0)
+	var layout_scale: float = maxf(minimum_scale, minf(available.size.x / layout_size.x,
+		available.size.y / layout_size.y))
 	area.position = available.position
 	area.size = available.size / layout_scale
 	area.scale = Vector2.ONE * layout_scale

@@ -18,10 +18,22 @@ static func load_values(pack_id: String, schema: Array) -> Dictionary:
 static func resolve(schema: Array, stored: Dictionary) -> Dictionary:
 	var values: Dictionary = {}
 	for item: Dictionary in schema:
+		if not SettingsSchema.supports_platform(item, "native"):
+			continue
 		var key: String = item["key"]
 		var value: Variant = stored.get(key)
 		values[key] = value if SettingsSchema.accepts(item, value) else item["default"]
 	return values
+
+
+static func values_match(item: Dictionary, value: Variant, expected: Variant) -> bool:
+	if item["type"] != "range":
+		return value == expected
+	# A decimal step selected by the slider can differ from its JSON value by a few bits.
+	var last: float = SettingsSchema.range_last_tick(item)
+	var actual_tick: float = clampf(roundf(SettingsSchema.range_ticks(item, value)), 0.0, last)
+	var expected_tick: float = clampf(roundf(SettingsSchema.range_ticks(item, expected)), 0.0, last)
+	return actual_tick == expected_tick
 
 
 static func save(pack_id: String, values: Dictionary) -> Error:

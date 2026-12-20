@@ -15,6 +15,7 @@ tests=(
   test-agents-override-hooks.sh
   test-core-api.sh
   test-signed-packs.sh
+  test-settings-schema.sh
   ../tests/run_host_network.sh
   test-trust.sh
   test-stage-shell.py

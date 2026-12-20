@@ -1,8 +1,8 @@
-# Client pack format 2
+# Client pack formats 2 and 3
 
 A host serves a signed manifest at `GET /client-pack/manifest.json` and its Godot PCK at
 `GET /client-pack/<sha256>.pck`. The manifest response is a UTF-8 JSON object with exactly
-four keys.
+four keys. The outer envelope uses format 2 for both inner manifest formats.
 
 ```json
 {
@@ -13,11 +13,11 @@ four keys.
 }
 ```
 
-The inner manifest is UTF-8 JSON with exactly these keys.
+The inner manifest is UTF-8 JSON with exactly the following keys for its format.
 
 | Key | Value |
 | --- | --- |
-| `format` | The number 2. |
+| `format` | The number 2 or 3. |
 | `game` | A string of 1–64 characters. |
 | `packId` | A string matching `^[a-z0-9][a-z0-9-]{0,31}$`. |
 | `packVersion` | A string of 1–64 characters. |
@@ -26,7 +26,8 @@ The inner manifest is UTF-8 JSON with exactly these keys.
 | `entry` | A `.tscn` resource path under `res://packs/<packId>/`. Use ordinary path segments with forward slashes. |
 | `coreApi` | An object with integer `min` and `max` keys and `min` ≤ `max`. The range must include the shell's current [core API version](core-api.md). |
 | `renderStream` | An array of strings. |
-| `settings` | An array of up to 32 setting definitions. See [Pack settings](#pack-settings). |
+| `settings` | An array of up to 32 setting definitions in format 2 or 64 in format 3. See [Pack settings](#pack-settings). |
+| `presets` | Required in format 3 and refused in format 2. An array of up to six presets. See [Format 3 settings and presets](#format-3-settings-and-presets). |
 | `publisher` | An object with `id` matching `^[a-z0-9][a-z0-9-]{0,63}$` and a `name` string of 1–64 characters. |
 
 Use standard padded base64 for the byte strings. Sign the **exact** inner manifest bytes
@@ -44,7 +45,8 @@ last use. At startup, the shell removes cached packs unused for 30 days, sparing
 
 ## Pack settings
 
-Every item is an object with exactly the common fields and any additional fields for its type.
+In format 2, every item is an object with exactly the common fields and any additional fields
+for its type. Format 3 also allows the metadata fields below.
 
 | Field | Value |
 | --- | --- |
@@ -59,10 +61,56 @@ Every item is an object with exactly the common fields and any additional fields
   characters. The default is one of the option values.
 - A `range` adds the finite numbers `min`, `max` and `step`. Its minimum is less than its
   maximum, its step is positive, and `(max - min) / step` is at most 1000. Values are numbers
-  within the bounds at whole steps from `min`. Decimal step comparisons allow for floating-point rounding.
+  within the bounds at whole steps from `min`. Decimal step comparisons allow for floating-point rounding
+  up to 0.001 of a step, within the bounds and the selectable tick range.
 
 The shell displays labels as single-line text using the approval screen's sanitization. Pack setting
 labels have no translation keys in this version. An invalid schema refuses the manifest.
+
+### Format 3 settings and presets
+
+Format 3 allows up to 64 settings. Each definition retains the common and per-type fields
+above, and may include any of the following metadata. Other fields are refused.
+
+| Field | Value | Default when absent |
+| --- | --- | --- |
+| `group` | `performance`, `display`, `controls`, `sound` or `advanced`. | `performance` |
+| `impact` | An array of 1–4 unique values from `fps`, `delay`, `sharpness`, `battery`. | No impact tags |
+| `scope` | `device` or `host` (affects every player on the host). | `device` |
+| `applies` | `live`, `reconnect` or `session`. | `session` |
+| `platforms` | An array of 1–2 unique values from `native`, `web`. | Both platforms |
+| `help` | A display string of 1–200 characters. | No help text |
+| `visibleWhen` | An object with exactly `key` and `equals`. | Always visible |
+
+`visibleWhen.key` must refer to an earlier definition in the settings array, and `equals`
+must be a valid value for that definition. The referenced definition's effective platforms
+must include every platform of the dependent definition. An item is visible only if its
+referenced item is visible and its resolved value equals `equals`. The rule applies
+transitively through earlier definitions. Range values match at the same selectable step
+to account for floating-point rounding. The `visibleWhen` condition determines whether a setting
+applies independently of whether Advanced is expanded, so a dependent row in another group stays
+shown when its condition matches and Advanced is collapsed.
+
+A format-3 manifest requires a `presets` array of at most six objects. Each has exactly
+`id`, `label` and `values`, with an optional `hint`.
+
+| Field | Value |
+| --- | --- |
+| `id` | A unique string matching `^[a-z][a-z0-9_]{0,31}$`. |
+| `label` | A display string of 1–24 characters. |
+| `hint` | When present, a display string of 1–32 characters. |
+| `values` | An object with 1–64 entries. Every key must name a declared setting, and every value must be valid for it. |
+
+Help text, preset labels and hints use the same single-line sanitization as setting labels.
+The shell shows groups in the order above, preserving array order within each group, and
+starts with Advanced collapsed. It excludes non-native settings from both the screen and
+resolved values. Saved values invalid under the current definition are replaced with its
+default. Visibility controls the screen independently of saved-value resolution.
+
+Choosing a preset writes its declared values for native settings. A preset is selected when
+all its native values match the current values. Presets with no native values are hidden.
+The native shell applies settings at the next session and displays the `applies` metadata
+as a tag when it differs from `session`.
 
 ## Trust
 
@@ -125,7 +173,9 @@ one argument.
 ## Signing
 
 Run `tools/sign-pack.py --pck <file> --fields '<json>' --key <private-pem> --out <dir>`.
-Supply all inner manifest fields except `format`, `sha256`, and `size`, which the tool
-fills in. The tool checks the PCK directory and uses the local OpenSSL CLI to sign it.
+Supply all required inner manifest fields in `--fields` except `sha256` and `size`, which
+the tool fills in. The inner manifest defaults to format 2 when `format` is omitted from
+`--fields`. To sign a format-3 manifest, include `"format": 3` and the `presets` array in
+`--fields`. The tool checks the PCK directory and uses the local OpenSSL CLI to sign it.
 It prints the public key fingerprint and writes `manifest.json` and `<sha256>.pck`
 to the output directory. Serve both files under `/client-pack/`.

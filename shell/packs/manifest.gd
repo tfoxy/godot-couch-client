@@ -4,7 +4,10 @@ extends RefCounted
 const SettingsSchema = preload("res://shell/packs/settings_schema.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
 
+# The envelope keeps format 2. The signed inner manifest may be format 2 or 3; format 3 only adds settings
+# metadata and presets, validated by SettingsSchema.
 const FORMAT: int = 2
+const INNER_FORMATS: Array[int] = [2, 3]
 const MAX_PACK_SIZE: int = 268435456
 const NEWER_APP: String = "This host needs a newer app"
 const PUBLIC_KEY_START: String = "-----BEGIN PUBLIC KEY-----"
@@ -13,6 +16,10 @@ const RSA_OID: String = "2a864886f70d010101"
 const INNER_KEYS: Array[String] = [
 	"format", "game", "packId", "packVersion", "sha256", "size", "entry",
 	"coreApi", "renderStream", "settings", "publisher",
+]
+const INNER_KEYS_3: Array[String] = [
+	"format", "game", "packId", "packVersion", "sha256", "size", "entry",
+	"coreApi", "renderStream", "settings", "presets", "publisher",
 ]
 
 
@@ -44,7 +51,7 @@ static func verify(envelope_bytes: PackedByteArray, core_api: int) -> Dictionary
 	var inner: Variant = _parse_json(inner_bytes)
 	if not inner is Dictionary:
 		return {"error": "invalid signed manifest JSON"}
-	if inner.has("format") and not _is_format(inner["format"]):
+	if inner.has("format") and not _is_inner_format(inner["format"]):
 		return {"error": NEWER_APP}
 	var error: String = _validate_inner(inner, core_api)
 	if not error.is_empty():
@@ -53,7 +60,8 @@ static func verify(envelope_bytes: PackedByteArray, core_api: int) -> Dictionary
 
 
 static func _validate_inner(inner: Dictionary, core_api: int) -> String:
-	if not _has_keys(inner, INNER_KEYS):
+	var format: int = int(inner.get("format", 0))
+	if not _has_keys(inner, INNER_KEYS_3 if format == 3 else INNER_KEYS):
 		return "invalid signed manifest fields"
 	if not _short_string(inner["game"]) or not _short_string(inner["packVersion"]):
 		return "invalid game or pack version"
@@ -78,8 +86,10 @@ static func _validate_inner(inner: Dictionary, core_api: int) -> String:
 	for protocol: Variant in inner["renderStream"]:
 		if not protocol is String:
 			return "invalid renderStream array"
-	if not SettingsSchema.valid(inner["settings"]):
+	if not SettingsSchema.valid_settings(inner["settings"], format):
 		return "invalid manifest settings"
+	if format == 3 and not SettingsSchema.valid_presets(inner["presets"], inner["settings"]):
+		return "invalid manifest presets"
 	var publisher: Variant = inner["publisher"]
 	if not publisher is Dictionary or not _has_keys(publisher, ["id", "name"]) \
 			or not _matches(publisher["id"], "[a-z0-9][a-z0-9-]{0,63}") \
@@ -110,6 +120,10 @@ static func _matches(value: Variant, pattern: String) -> bool:
 
 static func _is_format(value: Variant) -> bool:
 	return _is_integer(value) and value == FORMAT
+
+
+static func _is_inner_format(value: Variant) -> bool:
+	return _is_integer(value) and int(value) in INNER_FORMATS
 
 
 static func _is_integer(value: Variant) -> bool:

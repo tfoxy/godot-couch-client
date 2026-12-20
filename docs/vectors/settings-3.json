@@ -1,0 +1,594 @@
+{
+  "valid-rich": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}}, {"id": "browser", "label": "Browser", "values": {"web_hints": true}}],
+    "validSettings": true, "validPresets": true
+  },
+  "valid-empty": {
+    "settings": [],
+    "presets": [],
+    "validSettings": true, "validPresets": true
+  },
+  "valid-64-items": {
+    "settings": [
+      {"key": "b0", "type": "bool", "label": "Music", "default": true},
+      {"key": "b1", "type": "bool", "label": "Music", "default": true},
+      {"key": "b2", "type": "bool", "label": "Music", "default": true},
+      {"key": "b3", "type": "bool", "label": "Music", "default": true},
+      {"key": "b4", "type": "bool", "label": "Music", "default": true},
+      {"key": "b5", "type": "bool", "label": "Music", "default": true},
+      {"key": "b6", "type": "bool", "label": "Music", "default": true},
+      {"key": "b7", "type": "bool", "label": "Music", "default": true},
+      {"key": "b8", "type": "bool", "label": "Music", "default": true},
+      {"key": "b9", "type": "bool", "label": "Music", "default": true},
+      {"key": "b10", "type": "bool", "label": "Music", "default": true},
+      {"key": "b11", "type": "bool", "label": "Music", "default": true},
+      {"key": "b12", "type": "bool", "label": "Music", "default": true},
+      {"key": "b13", "type": "bool", "label": "Music", "default": true},
+      {"key": "b14", "type": "bool", "label": "Music", "default": true},
+      {"key": "b15", "type": "bool", "label": "Music", "default": true},
+      {"key": "b16", "type": "bool", "label": "Music", "default": true},
+      {"key": "b17", "type": "bool", "label": "Music", "default": true},
+      {"key": "b18", "type": "bool", "label": "Music", "default": true},
+      {"key": "b19", "type": "bool", "label": "Music", "default": true},
+      {"key": "b20", "type": "bool", "label": "Music", "default": true},
+      {"key": "b21", "type": "bool", "label": "Music", "default": true},
+      {"key": "b22", "type": "bool", "label": "Music", "default": true},
+      {"key": "b23", "type": "bool", "label": "Music", "default": true},
+      {"key": "b24", "type": "bool", "label": "Music", "default": true},
+      {"key": "b25", "type": "bool", "label": "Music", "default": true},
+      {"key": "b26", "type": "bool", "label": "Music", "default": true},
+      {"key": "b27", "type": "bool", "label": "Music", "default": true},
+      {"key": "b28", "type": "bool", "label": "Music", "default": true},
+      {"key": "b29", "type": "bool", "label": "Music", "default": true},
+      {"key": "b30", "type": "bool", "label": "Music", "default": true},
+      {"key": "b31", "type": "bool", "label": "Music", "default": true},
+      {"key": "b32", "type": "bool", "label": "Music", "default": true},
+      {"key": "b33", "type": "bool", "label": "Music", "default": true},
+      {"key": "b34", "type": "bool", "label": "Music", "default": true},
+      {"key": "b35", "type": "bool", "label": "Music", "default": true},
+      {"key": "b36", "type": "bool", "label": "Music", "default": true},
+      {"key": "b37", "type": "bool", "label": "Music", "default": true},
+      {"key": "b38", "type": "bool", "label": "Music", "default": true},
+      {"key": "b39", "type": "bool", "label": "Music", "default": true},
+      {"key": "b40", "type": "bool", "label": "Music", "default": true},
+      {"key": "b41", "type": "bool", "label": "Music", "default": true},
+      {"key": "b42", "type": "bool", "label": "Music", "default": true},
+      {"key": "b43", "type": "bool", "label": "Music", "default": true},
+      {"key": "b44", "type": "bool", "label": "Music", "default": true},
+      {"key": "b45", "type": "bool", "label": "Music", "default": true},
+      {"key": "b46", "type": "bool", "label": "Music", "default": true},
+      {"key": "b47", "type": "bool", "label": "Music", "default": true},
+      {"key": "b48", "type": "bool", "label": "Music", "default": true},
+      {"key": "b49", "type": "bool", "label": "Music", "default": true},
+      {"key": "b50", "type": "bool", "label": "Music", "default": true},
+      {"key": "b51", "type": "bool", "label": "Music", "default": true},
+      {"key": "b52", "type": "bool", "label": "Music", "default": true},
+      {"key": "b53", "type": "bool", "label": "Music", "default": true},
+      {"key": "b54", "type": "bool", "label": "Music", "default": true},
+      {"key": "b55", "type": "bool", "label": "Music", "default": true},
+      {"key": "b56", "type": "bool", "label": "Music", "default": true},
+      {"key": "b57", "type": "bool", "label": "Music", "default": true},
+      {"key": "b58", "type": "bool", "label": "Music", "default": true},
+      {"key": "b59", "type": "bool", "label": "Music", "default": true},
+      {"key": "b60", "type": "bool", "label": "Music", "default": true},
+      {"key": "b61", "type": "bool", "label": "Music", "default": true},
+      {"key": "b62", "type": "bool", "label": "Music", "default": true},
+      {"key": "b63", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": true, "validPresets": true
+  },
+  "valid-6-presets": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [{"id": "p0", "label": "Music", "values": {"music": true}}, {"id": "p1", "label": "Music", "values": {"music": true}}, {"id": "p2", "label": "Music", "values": {"music": true}}, {"id": "p3", "label": "Music", "values": {"music": true}}, {"id": "p4", "label": "Music", "values": {"music": true}}, {"id": "p5", "label": "Music", "values": {"music": true}}],
+    "validSettings": true, "validPresets": true
+  },
+  "bad-group": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "graphics"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-group-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": null}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-impact-element-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": [1]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-platform-element-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": ["native", {}]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "missing-impact": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": []}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "duplicate-impact": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": ["fps", "fps"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-impact": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": ["latency"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "wrong-impact-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": "fps"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "too-many-impacts": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "impact": ["fps", "delay", "sharpness", "battery", "fps"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-scope": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "scope": "global"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-applies": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "applies": "later"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "empty-platforms": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": []}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "duplicate-platforms": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": ["native", "native"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "bad-platform": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": ["desktop"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "wrong-platforms-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": "native"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "too-many-platforms": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "platforms": ["native", "web", "native"]}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "unknown-field": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "extra": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "empty-help": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "help": ""}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "wrong-help-type": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "help": 1}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "long-help": {
+    "settings": [
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "help": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-forward": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "later", "equals": true}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-self": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "music", "equals": true}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-unknown": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "absent", "equals": true}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-missing-equals": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "before"}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-bad-value": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "before", "equals": 1}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-extra-field": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "before", "equals": true, "extra": true}},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-wrong-type": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": true},
+      {"key": "later", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "visible-platform-coverage": {
+    "settings": [
+      {"key": "before", "type": "bool", "label": "Music", "default": true, "platforms": ["native"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "visibleWhen": {"key": "before", "equals": true}}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "too-many-items": {
+    "settings": [
+      {"key": "b0", "type": "bool", "label": "Music", "default": true},
+      {"key": "b1", "type": "bool", "label": "Music", "default": true},
+      {"key": "b2", "type": "bool", "label": "Music", "default": true},
+      {"key": "b3", "type": "bool", "label": "Music", "default": true},
+      {"key": "b4", "type": "bool", "label": "Music", "default": true},
+      {"key": "b5", "type": "bool", "label": "Music", "default": true},
+      {"key": "b6", "type": "bool", "label": "Music", "default": true},
+      {"key": "b7", "type": "bool", "label": "Music", "default": true},
+      {"key": "b8", "type": "bool", "label": "Music", "default": true},
+      {"key": "b9", "type": "bool", "label": "Music", "default": true},
+      {"key": "b10", "type": "bool", "label": "Music", "default": true},
+      {"key": "b11", "type": "bool", "label": "Music", "default": true},
+      {"key": "b12", "type": "bool", "label": "Music", "default": true},
+      {"key": "b13", "type": "bool", "label": "Music", "default": true},
+      {"key": "b14", "type": "bool", "label": "Music", "default": true},
+      {"key": "b15", "type": "bool", "label": "Music", "default": true},
+      {"key": "b16", "type": "bool", "label": "Music", "default": true},
+      {"key": "b17", "type": "bool", "label": "Music", "default": true},
+      {"key": "b18", "type": "bool", "label": "Music", "default": true},
+      {"key": "b19", "type": "bool", "label": "Music", "default": true},
+      {"key": "b20", "type": "bool", "label": "Music", "default": true},
+      {"key": "b21", "type": "bool", "label": "Music", "default": true},
+      {"key": "b22", "type": "bool", "label": "Music", "default": true},
+      {"key": "b23", "type": "bool", "label": "Music", "default": true},
+      {"key": "b24", "type": "bool", "label": "Music", "default": true},
+      {"key": "b25", "type": "bool", "label": "Music", "default": true},
+      {"key": "b26", "type": "bool", "label": "Music", "default": true},
+      {"key": "b27", "type": "bool", "label": "Music", "default": true},
+      {"key": "b28", "type": "bool", "label": "Music", "default": true},
+      {"key": "b29", "type": "bool", "label": "Music", "default": true},
+      {"key": "b30", "type": "bool", "label": "Music", "default": true},
+      {"key": "b31", "type": "bool", "label": "Music", "default": true},
+      {"key": "b32", "type": "bool", "label": "Music", "default": true},
+      {"key": "b33", "type": "bool", "label": "Music", "default": true},
+      {"key": "b34", "type": "bool", "label": "Music", "default": true},
+      {"key": "b35", "type": "bool", "label": "Music", "default": true},
+      {"key": "b36", "type": "bool", "label": "Music", "default": true},
+      {"key": "b37", "type": "bool", "label": "Music", "default": true},
+      {"key": "b38", "type": "bool", "label": "Music", "default": true},
+      {"key": "b39", "type": "bool", "label": "Music", "default": true},
+      {"key": "b40", "type": "bool", "label": "Music", "default": true},
+      {"key": "b41", "type": "bool", "label": "Music", "default": true},
+      {"key": "b42", "type": "bool", "label": "Music", "default": true},
+      {"key": "b43", "type": "bool", "label": "Music", "default": true},
+      {"key": "b44", "type": "bool", "label": "Music", "default": true},
+      {"key": "b45", "type": "bool", "label": "Music", "default": true},
+      {"key": "b46", "type": "bool", "label": "Music", "default": true},
+      {"key": "b47", "type": "bool", "label": "Music", "default": true},
+      {"key": "b48", "type": "bool", "label": "Music", "default": true},
+      {"key": "b49", "type": "bool", "label": "Music", "default": true},
+      {"key": "b50", "type": "bool", "label": "Music", "default": true},
+      {"key": "b51", "type": "bool", "label": "Music", "default": true},
+      {"key": "b52", "type": "bool", "label": "Music", "default": true},
+      {"key": "b53", "type": "bool", "label": "Music", "default": true},
+      {"key": "b54", "type": "bool", "label": "Music", "default": true},
+      {"key": "b55", "type": "bool", "label": "Music", "default": true},
+      {"key": "b56", "type": "bool", "label": "Music", "default": true},
+      {"key": "b57", "type": "bool", "label": "Music", "default": true},
+      {"key": "b58", "type": "bool", "label": "Music", "default": true},
+      {"key": "b59", "type": "bool", "label": "Music", "default": true},
+      {"key": "b60", "type": "bool", "label": "Music", "default": true},
+      {"key": "b61", "type": "bool", "label": "Music", "default": true},
+      {"key": "b62", "type": "bool", "label": "Music", "default": true},
+      {"key": "b63", "type": "bool", "label": "Music", "default": true},
+      {"key": "b64", "type": "bool", "label": "Music", "default": true}
+    ],
+    "presets": [],
+    "validSettings": false, "validPresets": false
+  },
+  "presets-wrong-type": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": {},
+    "validSettings": true, "validPresets": false
+  },
+  "preset-id": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "Invalid!", "label": "Test", "values": {"smooth": true}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-duplicate-id": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}}, {"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-empty-label": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-long-label": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "xxxxxxxxxxxxxxxxxxxxxxxxx", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-empty-hint": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "", "values": {"smooth": true, "quality": "high", "scale": 1.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-long-hint": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "values": {"smooth": true, "quality": "high", "scale": 1.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-unknown-field": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"smooth": true, "quality": "high", "scale": 1.0}, "extra": true}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-missing-field": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced"}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-empty-values": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-values-type": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": ["smooth"]}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-unknown-key": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"missing": true}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-value-out-of-range": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"scale": 3.0}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-large-offset-off-step": {
+    "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685248, "min": 2251799813685248, "max": 2251799813685268, "step": 2}],
+    "presets": [{"id": "preset", "label": "Preset", "values": {"amount": 2251799813685249}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-large-offset-below-min": {
+    "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685248, "min": 2251799813685248, "max": 2251799813685268, "step": 2}],
+    "presets": [{"id": "preset", "label": "Preset", "values": {"amount": 2251799813685247}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-large-offset-above-max": {
+    "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685248, "min": 2251799813685248, "max": 2251799813685268, "step": 2}],
+    "presets": [{"id": "preset", "label": "Preset", "values": {"amount": 2251799813685270}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-large-offset-valid": {
+    "settings": [
+      {"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685248, "min": 2251799813685248, "max": 2251799813685268, "step": 2},
+      {"key": "decimal", "type": "range", "label": "Decimal", "default": 1000000, "min": 1000000, "max": 1000010, "step": 0.01},
+      {"key": "large_decimal", "type": "range", "label": "Large decimal", "default": 1000000000, "min": 1000000000, "max": 1000000000.1, "step": 0.01}
+    ],
+    "presets": [{"id": "preset", "label": "Preset", "values": {"amount": 2251799813685268, "decimal": 1000000.02, "large_decimal": 1000000000.02}}],
+    "validSettings": true, "validPresets": true
+  },
+  "preset-invalid-enum": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"quality": "medium"}}],
+    "validSettings": true, "validPresets": false
+  },
+  "preset-invalid-bool": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "balanced", "label": "Balanced", "hint": "Everyday play", "values": {"smooth": 1}}],
+    "validSettings": true, "validPresets": false
+  },
+  "too-many-presets": {
+    "settings": [
+      {"key": "smooth", "type": "bool", "label": "Music", "default": true, "group": "performance", "impact": ["fps", "delay", "battery"], "help": "Keep animations smooth.\nMay use more power."},
+      {"key": "quality", "type": "enum", "label": "Image quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "group": "display", "impact": ["sharpness"], "applies": "reconnect", "visibleWhen": {"key": "smooth", "equals": true}},
+      {"key": "scale", "type": "range", "label": "Scale", "default": 1.0, "min": 0.5, "max": 2.0, "step": 0.5, "group": "display", "scope": "host", "platforms": ["native"], "visibleWhen": {"key": "quality", "equals": "high"}},
+      {"key": "web_hints", "type": "bool", "label": "Music", "default": true, "group": "controls", "platforms": ["web"]},
+      {"key": "music", "type": "bool", "label": "Music", "default": true, "group": "sound", "applies": "live"},
+      {"key": "diagnostics", "type": "bool", "label": "Music", "default": true, "group": "advanced"}
+    ],
+    "presets": [{"id": "p0", "label": "Preset", "values": {"smooth": true}}, {"id": "p1", "label": "Preset", "values": {"smooth": true}}, {"id": "p2", "label": "Preset", "values": {"smooth": true}}, {"id": "p3", "label": "Preset", "values": {"smooth": true}}, {"id": "p4", "label": "Preset", "values": {"smooth": true}}, {"id": "p5", "label": "Preset", "values": {"smooth": true}}, {"id": "p6", "label": "Preset", "values": {"smooth": true}}],
+    "validSettings": true, "validPresets": false
+  }
+}

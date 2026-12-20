@@ -68,9 +68,24 @@ func newest_manifest(pack_id: String) -> Dictionary:
 		var path: String = pack_dir(pack_id, entry["sha256"]).path_join("manifest.json")
 		var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 		if manifest is Dictionary and manifest.get("packId") == pack_id \
-				and manifest.get("sha256") == entry["sha256"] and SettingsSchema.valid(manifest.get("settings")):
+				and manifest.get("sha256") == entry["sha256"] and _valid_cached_settings(manifest):
 			return manifest
 	return {}
+
+
+# Re-check cached settings by the manifest's own format; format 3 also carries presets. A cache row
+# without a format is checked under the stricter format-2 rules.
+static func _valid_cached_settings(manifest: Dictionary) -> bool:
+	var format: Variant = manifest.get("format", 2)
+	if format is float and format == floor(format):
+		format = int(format)
+	if not format is int or format not in [2, 3]:
+		return false
+	if not SettingsSchema.valid_settings(manifest.get("settings"), format):
+		return false
+	if format == 2:
+		return not manifest.has("presets")
+	return SettingsSchema.valid_presets(manifest.get("presets"), manifest.get("settings"))
 
 
 func remove(pack_id: String, sha: String, mounted_sha: String) -> Error:

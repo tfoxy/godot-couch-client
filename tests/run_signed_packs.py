@@ -25,6 +25,16 @@ def signed_envelope(inner, key, public_key):
     return {"format": 2, "manifest": b64(raw), "signature": b64(signature), "publicKeyPem": public_key}
 
 
+def settings3_cases(repo, vectors):
+    # Format-3 settings and presets, plus the demo pack's own fields, reach the shell and the signer unchanged.
+    for name, case in json.loads((vectors / "settings-3.json").read_text()).items():
+        reason = "" if case["validSettings"] and case["validPresets"] else (
+            "invalid manifest settings" if not case["validSettings"] else "invalid manifest presets")
+        yield f"settings3-{name}", {"format": 3, "settings": case["settings"], "presets": case["presets"]}, reason
+    demo = json.loads((repo / "scripts/demo-pack-fields.json").read_text())
+    yield "settings3-demo-pack-fields", {key: demo[key] for key in ("format", "settings", "presets")}, ""
+
+
 def settings_cases(vectors):
     for name, schema in json.loads((vectors / "settings.json").read_text()).items():
         reason = "" if name == "valid" else "invalid manifest settings"
@@ -64,6 +74,8 @@ def write_envelope_cases(vectors, scratch):
         add("outer-format-" + kind, envelope | {"format": value}, "This host needs a newer app")
         signed("inner-format-" + kind, {"format": value}, "This host needs a newer app")
     signed("inner-unknown-key", {"extra": True}, "invalid signed manifest fields")
+    signed("inner-format-3-without-presets", {"format": 3}, "invalid signed manifest fields")
+    signed("inner-format-2-with-presets", {"presets": []}, "invalid signed manifest fields")
     add("inner-missing-key", signed_envelope(
         {k: v for k, v in inner.items() if k != "publisher"}, main_key, envelope["publicKeyPem"],
     ), "invalid signed manifest fields")
@@ -75,6 +87,8 @@ def write_envelope_cases(vectors, scratch):
     add("rsa-2048", signed_envelope(inner, *extra_keys[2048]), "publisher key must be RSA with at least 3072 bits")
     for name, schema, reason in settings_cases(vectors):
         signed(name, {"settings": schema}, reason)
+    for name, overrides, reason in settings3_cases(vectors.parent.parent, vectors):
+        signed(name, overrides, reason)
     return cases, extra_keys[2048][0]
 
 
@@ -153,6 +167,17 @@ def main():
         result, out = sign(name, "valid", field_json=json.dumps(json.loads(fields) | {"settings": schema}))
         ok = (result.returncode == 1 and reason in result.stderr and not out.exists()) if reason else (
             result.returncode == 0 and (out / "manifest.json").is_file()
+        )
+        check("signer " + name, ok, (result.stdout + result.stderr).strip())
+    for scalar in ("null", "1", "false"):
+        result, out = sign("signer-scalar-fields-" + scalar, "valid", field_json=scalar)
+        check("signer refuses scalar fields " + scalar, result.returncode == 1
+              and "invalid manifest fields" in result.stderr and not out.exists(), result.stdout + result.stderr)
+    for name, overrides, reason in settings3_cases(repo, vectors):
+        result, out = sign(name, "valid", field_json=json.dumps(json.loads(fields) | overrides))
+        ok = (result.returncode == 1 and reason in result.stderr and not out.exists()) if reason else (
+            result.returncode == 0 and (out / "manifest.json").is_file()
+            and json.loads(base64.b64decode(json.loads((out / "manifest.json").read_text())["manifest"]))["format"] == 3
         )
         check("signer " + name, ok, (result.stdout + result.stderr).strip())
     print(f"Python signed pack cases: {sum(checks.values())} passed, {len(checks) - sum(checks.values())} failed, 0 skipped")

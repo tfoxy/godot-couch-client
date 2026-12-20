@@ -84,5 +84,8 @@
   "range-too-many-steps": [{"key": "volume", "type": "range", "label": "Volume", "default": 0, "min": 0, "max": 1001, "step": 1}],
   "range-default-type": [{"key": "volume", "type": "range", "label": "Volume", "default": true, "min": 0.1, "max": 0.5, "step": 0.2}],
   "range-default-outside": [{"key": "volume", "type": "range", "label": "Volume", "default": 0.7, "min": 0.1, "max": 0.5, "step": 0.2}],
-  "range-default-off-step": [{"key": "volume", "type": "range", "label": "Volume", "default": 0.2, "min": 0.1, "max": 0.5, "step": 0.2}]
+  "range-default-off-step": [{"key": "volume", "type": "range", "label": "Volume", "default": 0.2, "min": 0.1, "max": 0.5, "step": 0.2}],
+  "range-large-offset-off-step": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685249, "min": 2251799813685248, "max": 2251799813685268, "step": 2}],
+  "range-large-offset-below-min": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685247, "min": 2251799813685248, "max": 2251799813685268, "step": 2}],
+  "range-large-offset-above-max": [{"key": "amount", "type": "range", "label": "Amount", "default": 2251799813685270, "min": 2251799813685248, "max": 2251799813685268, "step": 2}]
 }

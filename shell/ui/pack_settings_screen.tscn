@@ -56,24 +56,65 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.65, 0.83, 0.94, 1)
 
 [node name="Note" type="Label" parent="SafeArea/Margin/Body"]
+unique_name_in_owner = true
 layout_mode = 2
 text = "Changes take effect the next time you start a session."
 autowrap_mode = 2
 
-[node name="Scroll" type="ScrollContainer" parent="SafeArea/Margin/Body"]
+[node name="Content" type="HBoxContainer" parent="SafeArea/Margin/Body"]
 layout_mode = 2
 size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="PresetScroll" type="ScrollContainer" parent="SafeArea/Margin/Body/Content"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(184, 0)
+layout_mode = 2
 horizontal_scroll_mode = 0
 follow_focus = true
 
-[node name="Sections" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll"]
+[node name="Scroll" type="ScrollContainer" parent="SafeArea/Margin/Body/Content"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 12
+horizontal_scroll_mode = 0
+follow_focus = true
 
-[node name="Fields" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
+[node name="Sections" type="BoxContainer" parent="SafeArea/Margin/Body/Content/Scroll"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 20
+vertical = true
+
+[node name="Sidebar" type="VBoxContainer" parent="SafeArea/Margin/Body/Content/Scroll/Sections"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="PresetsHeading" type="Label" parent="SafeArea/Margin/Body/Content/Scroll/Sections/Sidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "Presets"
+
+[node name="Presets" type="VBoxContainer" parent="SafeArea/Margin/Body/Content/Scroll/Sections/Sidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SessionNote" type="Label" parent="SafeArea/Margin/Body/Content/Scroll/Sections/Sidebar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.68, 0.75, 0.83, 1)
+text = "Changes apply at the next session."
+autowrap_mode = 2
+
+[node name="Fields" type="VBoxContainer" parent="SafeArea/Margin/Body/Content/Scroll/Sections"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
 [node name="Reset" type="Button" parent="SafeArea/Margin/Body"]
