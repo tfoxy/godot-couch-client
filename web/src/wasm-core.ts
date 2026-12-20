@@ -61,7 +61,11 @@ export class WasmCoreAdapter implements CoreAdapter {
     return this.edit('apply_preset', { id, confirm_host })
   }
 
-  private edit(method: 'change' | 'apply_preset', input: object): SettingsResult {
+  apply_health_fix(id: string, confirm_host = false): SettingsResult {
+    return this.edit('apply_health_fix', { id, confirm_host })
+  }
+
+  private edit(method: 'change' | 'apply_preset' | 'apply_health_fix', input: object): SettingsResult {
     const result = this.session.call<SettingsResult>(method, input)
     if ('error' in result) return { ok: false, error: result.error }
     if (!result.ok) return result

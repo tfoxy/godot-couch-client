@@ -37,14 +37,14 @@ const guidance = computed(() => {
 
 function applyFix(id: string) {
   apply(confirmed => {
-    const preset = fixes.value.find(preset => preset.id === id)
-    const visible = new Set(props.api.settings_state().visible_keys)
-    const effective = props.api.settings
-    if (!preset || !Object.keys(preset.values).some(key => visible.has(key)) ||
-      !Object.entries(preset.values).some(([key, value]) => Object.hasOwn(effective, key) && effective[key] !== value)) {
+    if (!fixes.value.some(fix => fix.id === id)) {
       return { ok: false, error: 'This preset is no longer available.' }
     }
-    return props.api.apply_preset(id, confirmed)
+    const result = props.api.apply_health_fix(id, confirmed)
+    if (!result.ok && 'error' in result && result.error === 'fix_not_eligible') {
+      return { ok: false, error: 'This preset is no longer available.' }
+    }
+    return result
   })
 }
 </script>

@@ -110,6 +110,7 @@ export interface CoreApi {
   settings_state(): SettingsState
   change_settings(patch: Settings, confirm_host?: boolean): SettingsResult
   apply_preset(id: string, confirm_host?: boolean): SettingsResult
+  apply_health_fix(id: string, confirm_host?: boolean): SettingsResult
   begin_reconnect(): Settings
   subscribe_metrics(surface: HTMLElement, listener: MetricsListener): number
   unsubscribe_metrics(id: number): void

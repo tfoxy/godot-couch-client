@@ -201,6 +201,15 @@ describe('visibility-bound core metrics', () => {
     api.apply_preset('smooth')
     vi.advanceTimersByTime(250)
     expect(listener.mock.lastCall?.[0].health.fix_ids).toEqual(['balanced', 'hidden_scale'])
+    api.change_settings({ custom_scale: false })
+    const before = api.settings_state()
+    const changed = vi.fn()
+    api.addEventListener('settings_changed', changed)
+    expect(api.apply_health_fix('hidden_scale', true)).toEqual({ ok: false, error: 'fix_not_eligible' })
+    expect(api.settings_state()).toEqual(before)
+    expect(changed).not.toHaveBeenCalled()
+    expect(api.apply_health_fix('balanced', true).ok).toBe(true)
+    expect(changed).toHaveBeenCalledOnce()
   })
 
   it('pauses on page background and never starts in a hidden tab', () => {
