@@ -31,3 +31,5 @@ artifacts/
 /web/dist/
 /web/test-results/
 /web/playwright-report/
+/web/core/pkg/
+/shell/core_ext/build/
