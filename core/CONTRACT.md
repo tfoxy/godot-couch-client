@@ -29,6 +29,7 @@ The following codes apply across the interface.
 | `unsupported_platform` | A patch names a setting for another platform. |
 | `invalid_value` | A patch value is invalid under its definition. |
 | `unknown_preset` | The preset ID is undeclared. |
+| `fix_not_eligible` | The preset no longer qualifies as a health fix. |
 | `inactive_run` | A requested metrics snapshot has no matching active run. |
 
 Empty argument objects are written as `{}`. Map ordering is insignificant.
@@ -72,6 +73,7 @@ Session calls:
 | `settings_state` | `{}` | `{"ok":true,"saved":{...},"effective":{...},"reconnect":{...},"session":{...},"visible_keys":[...],"preset_ids":[...]}`. |
 | `change` | `{"patch":{"key":value,...},"confirm_host":false}` | Change response below. |
 | `apply_preset` | `{"id":"preset_id","confirm_host":false}` | Same response as `change`, with the preset's platform-filtered values as the patch. |
+| `apply_health_fix` | `{"id":"preset_id","confirm_host":false}` | Rechecks the preset using the [health fix eligibility rules](#health) and applies it with the same response as `apply_preset`. An ineligible preset returns `{"ok":false,"error":"fix_not_eligible"}` and leaves all maps intact. |
 | `begin_reconnect` | `{}` | `{"ok":true,"reconnect":{...}}` containing the promoted pending reconnect values. |
 
 A change validates the entire patch first, including each value and platform.
@@ -217,20 +219,35 @@ without duplicates. A hint is eligible only if its preset exists, its
 platform-filtered values are non-empty, at least one of those keys is
 currently visible, and applying it would change at least one effective value
 using the settings equality rule. This filter does not apply the preset or
-bypass host confirmation. No issue means an empty fix list.
+bypass host confirmation. No issue means an empty fix list. When a player
+chooses a suggested fix, `apply_health_fix` uses the same eligibility filter
+against the current settings session before applying it, including host
+confirmation through the normal change operation.
 
 ## Godot binding
 
 The native shell loads the `CouchCore` GDExtension class (a `RefCounted`).
-Each instance owns a fresh core `Session`. It exposes
-`call_json(name: String, json: String) -> String`, which dispatches the three
-free calls to the stateless core and the remaining calls to the instance's
-session. Releasing the last reference drops that session and any active run.
-The static `live_session_count() -> int` reports the number of live instances
-for lifecycle tests.
+Each instance owns a fresh core `Session`. Releasing the last reference drops
+that session and any active run. The static `live_session_count() -> int`
+reports the number of live instances for lifecycle tests.
 
-Use `ClassDB.instantiate(&"CouchCore")` and
-`core.call(&"call_json", method, input_json)` in GDScript. The editor that
+- `call_json(name: String, json: String) -> String` dispatches the three
+  free calls to the stateless core and the remaining calls to the instance's
+  session. It returns the JSON reply as text.
+- `call(name: String, json: String) -> Variant` performs the same dispatch
+  and returns the reply as a Godot `Dictionary`, including error replies.
+- `parse_json(text: String) -> Variant` decodes a JSON document, including a
+  stored settings file, without changing the session. Invalid JSON returns
+  `null`.
+
+Both Variant methods decode in Rust to preserve binary64 values. Objects
+become Dictionaries, arrays become Arrays, signed 64-bit integers become
+Godot integers and other numbers become Godot floats. Strings, booleans
+and null retain their JSON types.
+
+Use `ClassDB.instantiate(&"CouchCore")` and dispatch with
+`core.call(&"call", method, input_json)`, `core.call(&"call_json", method, input_json)`
+or `core.call(&"parse_json", text)` in GDScript. The editor that
 stages a target export may have no compatible native library, so scripts
 must resolve the class by name at runtime. Tests can observe the live count
 without owning an instance via

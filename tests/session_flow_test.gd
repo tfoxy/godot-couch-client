@@ -3,6 +3,7 @@ extends SceneTree
 const ShellScene = preload("res://shell.tscn")
 const Shell = preload("res://shell.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
+const PackSettings = preload("res://shell/storage/pack_settings.gd")
 const TrustStore = preload("res://shell/trust/trust_store.gd")
 
 var _passed: int = 0
@@ -17,6 +18,10 @@ func _test() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	if "--test-lifecycle" in args:
 		await _test_lifecycle(args[0].trim_prefix("--test-origin="))
+		_finish()
+		return
+	if "--test-metrics-lifecycle" in args:
+		await _test_metrics_lifecycle(args[0].trim_prefix("--test-origin="))
 		_finish()
 		return
 	if "--test-debug-name" in args:
@@ -205,6 +210,62 @@ func _test_debug_name() -> void:
 	_check(api != null and api.player_name == "Offline player", "session receives the debug player name")
 	_check(not before.is_empty() and FileAccess.get_file_as_bytes(PlayerSettings.PATH) == before,
 		"debug player name leaves settings.json unchanged")
+
+
+func _test_metrics_lifecycle(origin: String) -> void:
+	var shell := ShellScene.instantiate() as Shell
+	root.add_child(shell)
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	var hosts: Control = shell.get_node("HostsScreen")
+	hosts.host_selected.emit(origin, "Metrics fixture host")
+	var state: Shell.State = await shell.state_changed
+	var api: RefCounted = shell._entry.get_meta("api") if state == Shell.State.RUNNING else null
+	_check(api != null and api.core_api == 2 and _metrics_inactive(api),
+		"negotiated v2 entry starts without metrics buffers or timer")
+	if api == null or api.core_api != 2:
+		return
+	var runs: Array[int] = []
+	api.metrics_changed.connect(func(run: int) -> void: runs.append(run))
+	var surface := Control.new()
+	shell._entry.add_child(surface)
+	var id: int = api.subscribe_metrics(surface, func(_snapshot: Dictionary) -> void: pass)
+	await process_frame
+	_check(id > 0 and runs == [1] and api._metrics_timer != null,
+		"visible surface in mounted entry starts a timer")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check(runs == [1, 0] and _metrics_inactive(api) and shell._state == Shell.State.RUNNING,
+		"application focus loss stops metrics while retaining the entry")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	await process_frame
+	_check(runs == [1, 0, 2] and api._metrics_timer != null, "application focus return starts a fresh run")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_check(runs == [1, 0, 2, 0] and shell._state == Shell.State.SUSPENDED
+		and shell._entry == null and _metrics_inactive(api) and api._metrics_subscribers.is_empty(),
+		"application pause closes the metrics run and releases the entry")
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	state = await shell.state_changed
+	_check(state == Shell.State.CONNECTING, "resume reconnects the metrics fixture")
+	state = await shell.state_changed
+	var resumed: RefCounted = shell._entry.get_meta("api") if state == Shell.State.RUNNING else null
+	_check(resumed != null and resumed != api and _metrics_inactive(api) and _metrics_inactive(resumed),
+		"replacement session has fresh metrics state and the original stays inactive")
+	if resumed == null:
+		return
+	runs.clear()
+	resumed.metrics_changed.connect(func(run: int) -> void: runs.append(run))
+	var replacement := Control.new()
+	shell._entry.add_child(replacement)
+	resumed.subscribe_metrics(replacement, func(_snapshot: Dictionary) -> void: pass)
+	await process_frame
+	shell._leave_by_user()
+	_check(shell._state == Shell.State.HOSTS and runs == [1, 0] and _metrics_inactive(resumed)
+		and resumed._metrics_subscribers.is_empty(), "shell Leave stops metrics before detaching the entry")
+
+
+func _metrics_inactive(api: RefCounted) -> bool:
+	var footprint: Dictionary = PackSettings._call(api._pack_settings.core, "footprint", {})
+	return api._metrics_run == 0 and api._metrics_timer == null and footprint.get("ok", false) \
+		and footprint.buffers == 0 and footprint.retained == 0
 
 
 func _check(ok: bool, label: String) -> void:

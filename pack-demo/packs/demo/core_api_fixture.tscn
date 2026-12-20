@@ -1,0 +1,39 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="GDScript_fixture"]
+script/source = "extends Node
+
+var _api: RefCounted
+var _members_match: bool
+
+func _shell_init(api: RefCounted) -> void:
+	_api = api
+	var v2: bool = api.core_api == 2
+	_members_match = api.core_api in [1, 2] and api.settings == {\"music\": true}
+	# Check the version-specific API surface and settings startup.
+	var methods: Array[String] = [\"settings_state\", \"change_settings\", \"apply_preset\",
+		\"begin_reconnect\", \"subscribe_metrics\", \"unsubscribe_metrics\", \"track_ping\", \"report_ping\",
+		\"report_draw\", \"measure_tap\", \"set_health_hints\"]
+	for method: String in methods:
+		_members_match = (api.has_method(method) == v2) and _members_match
+	for signal_name: String in [\"settings_changed\", \"metrics_changed\"]:
+		_members_match = (api.has_signal(signal_name) == v2) and _members_match
+	var has_manifest: bool = false
+	for property: Dictionary in api.get_property_list():
+		if property.name == \"settings_manifest\":
+			has_manifest = true
+	_members_match = (has_manifest == v2) and _members_match
+	if v2:
+		_members_match = api.settings_state() == {\"saved\": {\"music\": true},
+			\"visible_keys\": [\"music\"], \"preset_ids\": []} and _members_match
+	print(\"Core API fixture received version %d\" % api.core_api)
+
+func _ready() -> void:
+	if _members_match:
+		_api.leave(\"Fixture negotiated coreApi %d\" % _api.core_api)
+	else:
+		_api.leave(\"Fixture received unexpected API members or settings\")
+"
+
+[node name="CoreApiFixture" type="Node"]
+script = SubResource("GDScript_fixture")

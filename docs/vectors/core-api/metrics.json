@@ -1,0 +1,43 @@
+{
+  "registered-probes": [
+    {"t_us": 100000, "method": "track_ping", "args": [1, 1, false]},
+    {"t_us": 100000, "method": "track_ping", "args": [1, 1, true]},
+    {"t_us": 130000, "method": "report_ping", "args": [1, 1, false, 30]},
+    {"t_us": 160000, "method": "report_ping", "args": [1, 1, true, 60]},
+    {"t_us": 170000, "method": "report_ping", "args": [1, 1, false, 500]},
+    {"t_us": 200000, "method": "track_ping", "args": [1, 2, false]},
+    {"t_us": 200000, "method": "track_ping", "args": [1, 2, true]},
+    {"t_us": 220000, "method": "report_ping", "args": [1, 2, true, 20]},
+    {"t_us": 240000, "method": "report_ping", "args": [1, 2, false, 40]},
+    {"t_us": 250000, "method": "track_ping", "args": [1, 3, false]},
+    {"t_us": 250000, "method": "track_ping", "args": [1, 3, true]},
+    {"t_us": 270000, "method": "report_ping", "args": [1, 3, false, 20]},
+    {"t_us": 330000, "method": "report_ping", "args": [1, 3, true, 80]},
+    {"t_us": 400000, "method": "report_ping", "args": [1, 4, false, 500]},
+    {"t_us": 400000, "method": "report_ping", "args": [1, 4, true, 500]},
+    {"t_us": 500000, "method": "snapshot", "expected": {
+      "network": {"state": "good", "value": 30.0, "p50": 30.0, "p95": null, "n": 3, "basis": "probe"},
+      "game": {"state": "good", "value": 30.0, "p50": 30.0, "p95": null, "n": 3, "basis": "probe"}
+    }}
+  ],
+  "expiry-and-stale-run": [
+    {"t_us": 100000, "method": "track_ping", "args": [1, 1, false]},
+    {"t_us": 2100001, "method": "report_ping", "args": [1, 1, false, 50]},
+    {"t_us": 2100001, "method": "track_ping", "args": [9, 2, false]},
+    {"t_us": 2100010, "method": "report_ping", "args": [1, 2, false, 50]},
+    {"t_us": 2100020, "method": "track_ping", "args": [1, 3, false]},
+    {"t_us": 2100030, "method": "report_ping", "args": [9, 3, false, 50]},
+    {"t_us": 2250000, "method": "snapshot", "expected": {
+      "network": {"state": "measuring", "value": null, "p50": null, "p95": null, "n": 0, "basis": "probe"},
+      "game": {"state": "measuring", "value": null, "p50": null, "p95": null, "n": 0, "basis": "probe"}
+    }}
+  ],
+  "draw-observations": [
+    {"t_us": 100000, "method": "report_draw", "args": [1, 100000]},
+    {"t_us": 100001, "method": "report_draw", "args": [1, 100000]},
+    {"t_us": 250000, "method": "report_draw", "args": [9, 250000]},
+    {"t_us": 250000, "method": "snapshot", "expected": {
+      "fps": {"state": "measuring", "value": null, "p50": null, "p95": null, "n": 1, "basis": "drawn"}
+    }}
+  ]
+}

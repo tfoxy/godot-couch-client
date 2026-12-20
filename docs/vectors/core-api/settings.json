@@ -1,0 +1,91 @@
+{
+  "format3": {
+    "manifest": {"format": 3, "settings": [{"key": "music", "type": "bool", "label": "Music", "default": true, "applies": "live"}, {"key": "quality", "type": "enum", "label": "Quality", "default": "high", "options": [{"value": "low", "label": "Low"}, {"value": "high", "label": "High"}], "applies": "reconnect", "visibleWhen": {"key": "music", "equals": true}}, {"key": "shared", "type": "bool", "label": "Shared", "default": true, "scope": "host", "visibleWhen": {"key": "quality", "equals": "high"}}, {"key": "browser", "type": "bool", "label": "Browser", "default": true, "platforms": ["web"]}, {"key": "tiny", "type": "range", "label": "Tiny", "default": 1e-21, "min": 0, "max": 1e-20, "step": 1e-21, "applies": "live"}], "presets": [{"id": "quiet", "label": "Quiet", "values": {"music": false, "quality": "low", "shared": false, "browser": false}}, {"id": "browser", "label": "Browser", "values": {"browser": false}}, {"id": "fine", "label": "Fine", "values": {"tiny": 1e-21}}]},
+    "stored": {"music": true, "quality": "invalid", "browser": false, "unknown": true},
+    "steps": [
+      {"method": "settings_state", "expected": {"saved": {"music": true, "quality": "high", "shared": true, "tiny": 1e-21}, "visible_keys": ["music", "quality", "shared", "tiny"], "preset_ids": ["fine"]}},
+      {"method": "change_settings", "expected": {"ok": false, "error": "invalid_value"}, "args": [{"music": false, "quality": "invalid"}]},
+      {"method": "change_settings", "expected": {"ok": false, "error": "unsupported_platform"}, "args": [{"browser": false}]},
+      {"method": "change_settings", "expected": {"ok": false, "error": "unknown_key"}, "args": [{"unknown": true}]},
+      {"method": "invalid_variant", "expected": {"ok": false, "error": "invalid_json"}},
+      {"method": "apply_preset", "expected": {"ok": false, "error": "unknown_preset"}, "args": ["missing"]},
+      {"method": "apply_preset", "expected": {"ok": false, "needs_host_confirm": true, "keys": ["shared"]}, "args": ["quiet"]},
+      {"method": "apply_preset", "expected": {"ok": true, "live": {"music": false}, "reconnect": {"quality": "low"}, "session": {"shared": false}}, "args": ["quiet", true], "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}, "saved": {"music": false, "quality": "low", "shared": false, "tiny": 1e-21}, "signal": {"live": {"music": false}, "reconnect": {"quality": "low"}, "session": {"shared": false}, "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}}},
+      {"method": "settings_state", "expected": {"saved": {"music": false, "quality": "low", "shared": false, "tiny": 1e-21}, "visible_keys": ["music", "tiny"], "preset_ids": ["quiet", "fine"]}},
+      {"method": "change_settings", "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"shared": false}}, "args": [{"quality": "high"}], "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}, "saved": {"music": false, "quality": "high", "shared": false, "tiny": 1e-21}, "signal": {"live": {}, "reconnect": {}, "session": {"shared": false}, "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}}},
+      {"method": "change_settings", "expected": {"ok": true, "live": {}, "reconnect": {"quality": "low"}, "session": {"shared": false}}, "args": [{"quality": "low"}], "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}, "saved": {"music": false, "quality": "low", "shared": false, "tiny": 1e-21}, "signal": {"live": {}, "reconnect": {"quality": "low"}, "session": {"shared": false}, "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}}},
+      {"method": "block_save", "expected": true},
+      {"method": "change_settings", "expected": {"ok": false, "error": "save_failed"}, "args": [{"music": true, "quality": "high"}], "effective": {"music": false, "quality": "high", "shared": true, "tiny": 1e-21}},
+      {"method": "unblock_save", "expected": true},
+      {"method": "begin_reconnect", "expected": {"quality": "low"}, "effective": {"music": false, "quality": "low", "shared": true, "tiny": 1e-21}},
+      {"method": "change_settings", "expected": {"ok": true, "live": {"tiny": 2e-21}, "reconnect": {}, "session": {"shared": false}}, "args": [{"tiny": 2e-21}], "effective": {"music": false, "quality": "low", "shared": true, "tiny": 2e-21}, "saved": {"music": false, "quality": "low", "shared": false, "tiny": 2e-21}, "signal": {"live": {"tiny": 2e-21}, "reconnect": {}, "session": {"shared": false}, "effective": {"music": false, "quality": "low", "shared": true, "tiny": 2e-21}}},
+      {"method": "restart", "expected": true, "effective": {"music": false, "quality": "low", "shared": false, "tiny": 2e-21}},
+      {"method": "settings_state", "expected": {"saved": {"music": false, "quality": "low", "shared": false, "tiny": 2e-21}, "visible_keys": ["music", "tiny"], "preset_ids": ["quiet"]}}
+    ]
+  },
+  "health-fix-pending-values": {
+    "manifest": {"format": 3, "settings": [{"key": "detail", "type": "bool", "label": "Detail", "default": true, "applies": "reconnect"}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}, {"id": "quality", "label": "Quality", "values": {"detail": true}}]},
+    "steps": [
+      {"method": "change_settings", "args": [{"detail": false}], "expected": {"ok": true, "live": {}, "reconnect": {"detail": false}, "session": {}}, "effective": {"detail": true}, "saved": {"detail": false}, "signal": {"live": {}, "reconnect": {"detail": false}, "session": {}, "effective": {"detail": true}}},
+      {"method": "apply_health_fix", "args": ["quality"], "expected": {"ok": false, "error": "fix_not_eligible"}, "effective": {"detail": true}},
+      {"method": "apply_health_fix", "args": ["fast"], "expected": {"ok": true, "live": {}, "reconnect": {"detail": false}, "session": {}}, "effective": {"detail": true}, "saved": {"detail": false}, "signal": {"live": {}, "reconnect": {"detail": false}, "session": {}, "effective": {"detail": true}}},
+      {"method": "begin_reconnect", "expected": {"detail": false}, "effective": {"detail": false}},
+      {"method": "apply_health_fix", "args": ["fast"], "expected": {"ok": false, "error": "fix_not_eligible"}, "effective": {"detail": false}},
+      {"method": "block_save", "expected": true},
+      {"method": "apply_health_fix", "args": ["quality"], "expected": {"ok": false, "error": "save_failed"}, "effective": {"detail": false}},
+      {"method": "unblock_save", "expected": true}
+    ]
+  },
+  "health-fix-pending-visibility": {
+    "manifest": {"format": 3, "settings": [{"key": "show", "type": "bool", "label": "Show", "default": true, "applies": "session"}, {"key": "detail", "type": "bool", "label": "Detail", "default": true, "applies": "live", "visibleWhen": {"key": "show", "equals": true}}, {"key": "music", "type": "bool", "label": "Music", "default": true, "applies": "live"}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}, {"id": "quiet", "label": "Quiet", "values": {"music": false}}]},
+    "steps": [
+      {"method": "change_settings", "args": [{"show": false}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"show": false}}, "signal": {"live": {}, "reconnect": {}, "session": {"show": false}, "effective": {"show": true, "detail": true, "music": true}}},
+      {"method": "apply_health_fix", "args": ["fast"], "expected": {"ok": false, "error": "fix_not_eligible"}, "effective": {"show": true, "detail": true, "music": true}},
+      {"method": "apply_health_fix", "args": ["quiet"], "expected": {"ok": true, "live": {"music": false}, "reconnect": {}, "session": {"show": false}}, "saved": {"show": false, "detail": true, "music": false}, "signal": {"live": {"music": false}, "reconnect": {}, "session": {"show": false}, "effective": {"show": true, "detail": true, "music": false}}}
+    ]
+  },
+  "small-range-minimum": {
+    "manifest": {"format": 2, "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 9.46317732334137e-05, "min": 9.46317732334137e-05, "max": 1.892635464668274e-04, "step": 9.46317732334137e-05}, {"key": "music", "type": "bool", "label": "Music", "default": true}, {"key": "text", "type": "enum", "label": "Text", "default": "0.0000946317732334137", "options": [{"value": "0.0000946317732334137", "label": "Text"}, {"value": "other", "label": "Other"}]}]},
+    "steps": [
+      {"method": "v1_resolve", "expected": true},
+      {"method": "settings_state", "expected": {"saved": {"amount": 9.46317732334137e-05, "music": true, "text": "0.0000946317732334137"}, "visible_keys": ["amount", "music", "text"], "preset_ids": []}, "effective": {"amount": 9.46317732334137e-05, "music": true, "text": "0.0000946317732334137"}},
+      {"method": "change_current", "args": ["amount"], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {}}, "saved": {"amount": 9.46317732334137e-05, "music": true, "text": "0.0000946317732334137"}, "signal": {"live": {}, "reconnect": {}, "session": {}, "effective": {"amount": 9.46317732334137e-05, "music": true, "text": "0.0000946317732334137"}}},
+      {"method": "change_settings", "args": [{"music": false}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"music": false}}, "saved": {"amount": 9.46317732334137e-05, "music": false, "text": "0.0000946317732334137"}, "signal": {"live": {}, "reconnect": {}, "session": {"music": false}, "effective": {"amount": 9.46317732334137e-05, "music": true, "text": "0.0000946317732334137"}}},
+      {"method": "restart", "expected": true, "effective": {"amount": 9.46317732334137e-05, "music": false, "text": "0.0000946317732334137"}}
+    ]
+  },
+  "small-range-choose-minimum": {
+    "manifest": {"format": 2, "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 1.892635464668274e-04, "min": 9.46317732334137e-05, "max": 1.892635464668274e-04, "step": 9.46317732334137e-05}]},
+    "steps": [
+      {"method": "change_settings", "args": [{"amount": 9.46317732334137e-05}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"amount": 9.46317732334137e-05}}, "saved": {"amount": 9.46317732334137e-05}, "signal": {"live": {}, "reconnect": {}, "session": {"amount": 9.46317732334137e-05}, "effective": {"amount": 1.892635464668274e-04}}},
+      {"method": "restart", "expected": true, "effective": {"amount": 9.46317732334137e-05}},
+      {"method": "settings_state", "expected": {"saved": {"amount": 9.46317732334137e-05}, "visible_keys": ["amount"], "preset_ids": []}}
+    ]
+  },
+  "exact-range-minimum": {
+    "manifest": {"format": 2, "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 6.581611845843675e-10, "min": 6.581611845843675e-10, "max": 1.316322369168735e-9, "step": 6.581611845843675e-10}, {"key": "music", "type": "bool", "label": "Music", "default": true}]},
+    "steps": [
+      {"method": "v1_resolve", "expected": true},
+      {"method": "change_current", "args": ["amount"], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {}}, "effective": {"amount": 6.581611845843675e-10, "music": true}, "saved": {"amount": 6.581611845843675e-10, "music": true}, "signal": {"live": {}, "reconnect": {}, "session": {}, "effective": {"amount": 6.581611845843675e-10, "music": true}}},
+      {"method": "change_settings", "args": [{"music": false}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"music": false}}, "saved": {"amount": 6.581611845843675e-10, "music": false}, "signal": {"live": {}, "reconnect": {}, "session": {"music": false}, "effective": {"amount": 6.581611845843675e-10, "music": true}}}
+    ]
+  },
+  "exact-range-choose-minimum": {
+    "manifest": {"format": 2, "settings": [{"key": "amount", "type": "range", "label": "Amount", "default": 1.316322369168735e-9, "min": 6.581611845843675e-10, "max": 1.316322369168735e-9, "step": 6.581611845843675e-10}, {"key": "music", "type": "bool", "label": "Music", "default": true}]},
+    "steps": [
+      {"method": "change_settings", "args": [{"amount": 6.581611845843675e-10}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"amount": 6.581611845843675e-10}}, "saved": {"amount": 6.581611845843675e-10, "music": true}, "signal": {"live": {}, "reconnect": {}, "session": {"amount": 6.581611845843675e-10}, "effective": {"amount": 1.316322369168735e-9, "music": true}}},
+      {"method": "restart", "expected": true, "effective": {"amount": 6.581611845843675e-10, "music": true}}
+    ]
+  },
+  "format2": {
+    "manifest": {"format": 2, "settings": [{"key": "music", "type": "bool", "label": "Music", "default": true}]},
+    "steps": [
+      {"method": "settings_state", "expected": {"saved": {"music": true}, "visible_keys": ["music"], "preset_ids": []}},
+      {"method": "change_settings", "args": [{"music": false}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"music": false}}, "effective": {"music": true}, "saved": {"music": false}, "signal": {"live": {}, "reconnect": {}, "session": {"music": false}, "effective": {"music": true}}},
+      {"method": "change_settings", "args": [{"music": true}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {}}, "effective": {"music": true}, "saved": {"music": true}, "signal": {"live": {}, "reconnect": {}, "session": {}, "effective": {"music": true}}},
+      {"method": "change_settings", "args": [{"music": false}], "expected": {"ok": true, "live": {}, "reconnect": {}, "session": {"music": false}}, "effective": {"music": true}, "saved": {"music": false}, "signal": {"live": {}, "reconnect": {}, "session": {"music": false}, "effective": {"music": true}}},
+      {"method": "begin_reconnect", "expected": {}, "effective": {"music": true}},
+      {"method": "restart", "expected": true, "effective": {"music": false}}
+    ]
+  }
+}

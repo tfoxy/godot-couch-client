@@ -8,7 +8,7 @@ const RenderStreamView = preload("res://shell/render_stream/render_stream_view.g
 const CORE_API: int = 1
 ## The inclusive range of coreApi versions this shell implements; packs run at the highest shared version.
 const CORE_API_MIN: int = 1
-const CORE_API_MAX: int = 1
+const CORE_API_MAX: int = 2
 
 var core_api: int = CORE_API
 var shell_version: String = ProjectSettings.get_setting("application/config/version")

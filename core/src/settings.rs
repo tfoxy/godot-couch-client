@@ -85,9 +85,14 @@ impl SettingsSession {
                     .ok_or("invalid_input")?;
                 self.change(patch, host_confirmation(input)?)
             }
-            "apply_preset" => {
+            "apply_preset" | "apply_health_fix" => {
                 let id = required(input, "id")?.as_str().ok_or("invalid_input")?;
-                self.apply_preset(id, host_confirmation(input)?)
+                let confirm_host = host_confirmation(input)?;
+                if method == "apply_health_fix" && self.health_fix_ids(&[id.to_owned()]).is_empty()
+                {
+                    return Ok(json!({"ok": false, "error": "fix_not_eligible"}));
+                }
+                self.apply_preset(id, confirm_host)
             }
             "begin_reconnect" => Ok(self.begin_reconnect()),
             _ => Err("unknown_method"),

@@ -27,3 +27,32 @@ and the complete expected JSON response in `expected`. A runner calls the
 same interfaces in order and checks the whole response. The earlier
 `settings.json` and `settings-3.json` validation cases also apply to the core.
 Run `scripts/test-core.sh` to replay these vectors.
+
+## Core API negotiation
+
+`core-api/negotiation.json` defines the demo pack's version negotiation fixtures. The
+core API test runner serves `pack-demo/packs/demo/core_api_fixture.tscn` with each
+declared `coreApi` range and checks the actual entry's API surface and negotiated
+version, or the reason shown on the hosts screen for a disjoint range.
+
+## Core API settings
+
+`core-api/settings.json` replays native format-2 and format-3 settings through the
+version 2 session object. Each case supplies a manifest, optional initial stored
+values and ordered steps with expected method results. The runner checks effective
+values, persisted values and the signal payload where specified. For refused edits
+it also compares the previous state and saved file. The `restart` step creates a
+fresh entry using the saved settings, and `block_save` and `unblock_save` exercise
+a failed atomic replacement. Run `scripts/test-core-api.sh` to replay these vectors
+alongside the actual pack negotiation fixtures.
+
+## Core API metrics
+
+`core-api/metrics.json` supplies ordered calls through the version 2 session API.
+The native runner uses a subscribed test Control and a fake clock (`t_us` in
+microseconds). `snapshot` steps compare the listed complete metrics delivered to
+the listener. The cases cover registered plain and main-thread probe pairs, missing,
+duplicate, expired and stale-run replies, and drawn frame observations. The runner
+also checks the timer, subscription and core buffer lifecycle through surface
+visibility changes, and health hint registration, refusal and eligibility through
+the settings and metrics session. Run `scripts/test-core-api.sh` to replay these cases.

@@ -64,6 +64,45 @@
     {"target": "session", "method": "apply_preset", "input": {"id": "undeclared", "confirm_host": false}, "expected": {"error": "unknown_preset"}},
     {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"smooth": false, "quality": "low", "web_hints": false, "music": true, "decimal": 0.3}, "visible_keys": ["smooth", "web_hints", "music", "decimal"], "preset_ids": ["fast", "browser", "decimal_step"], "effective": {"smooth": false, "quality": "high", "web_hints": false, "music": true, "decimal": 0.3}, "reconnect": {"quality": "low"}, "session": {}}}
   ],
+  "health-fix-eligible": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "detail", "type": "bool", "label": "Detail", "default": true, "applies": "live"}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {"detail": true}, "effective": {"detail": true}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": []}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": true, "live": {"detail": false}, "reconnect": {}, "session": {}}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"detail": false}, "effective": {"detail": false}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["fast"]}}
+  ],
+  "health-fix-became-hidden": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "show_detail", "type": "bool", "label": "Show detail", "default": true, "applies": "live"}, {"key": "detail", "type": "bool", "label": "Detail", "default": true, "applies": "live", "visibleWhen": {"key": "show_detail", "equals": true}}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {"show_detail": true, "detail": true}, "effective": {"show_detail": true, "detail": true}, "reconnect": {}, "session": {}, "visible_keys": ["show_detail", "detail"], "preset_ids": []}},
+    {"target": "session", "method": "change", "input": {"patch": {"show_detail": false}, "confirm_host": false}, "expected": {"ok": true, "live": {"show_detail": false}, "reconnect": {}, "session": {}}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"show_detail": false, "detail": true}, "effective": {"show_detail": false, "detail": true}, "reconnect": {}, "session": {}, "visible_keys": ["show_detail"], "preset_ids": []}}
+  ],
+  "health-fix-no-effective-change": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "detail", "type": "bool", "label": "Detail", "default": false, "applies": "live"}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {"detail": false}, "effective": {"detail": false}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["fast"]}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"detail": false}, "effective": {"detail": false}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["fast"]}}
+  ],
+  "health-fix-host-confirmation": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "shared", "type": "bool", "label": "Shared", "default": true, "scope": "host", "applies": "live"}], "presets": [{"id": "fast", "label": "Fast", "values": {"shared": false}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {"shared": true}, "effective": {"shared": true}, "reconnect": {}, "session": {}, "visible_keys": ["shared"], "preset_ids": []}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": false, "needs_host_confirm": true, "keys": ["shared"]}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"shared": true}, "effective": {"shared": true}, "reconnect": {}, "session": {}, "visible_keys": ["shared"], "preset_ids": []}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": true}, "expected": {"ok": true, "live": {"shared": false}, "reconnect": {}, "session": {}}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"shared": false}, "effective": {"shared": false}, "reconnect": {}, "session": {}, "visible_keys": ["shared"], "preset_ids": ["fast"]}}
+  ],
+  "health-fix-unsupported-platform": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "browser", "type": "bool", "label": "Browser", "default": true, "platforms": ["web"]}], "presets": [{"id": "fast", "label": "Fast", "values": {"browser": false}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {}, "effective": {}, "reconnect": {}, "session": {}, "visible_keys": [], "preset_ids": []}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": true}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "missing", "confirm_host": false}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {}, "effective": {}, "reconnect": {}, "session": {}, "visible_keys": [], "preset_ids": []}}
+  ],
+  "health-fix-pending-values": [
+    {"target": "session", "method": "settings_start", "input": {"format": 3, "settings": [{"key": "detail", "type": "bool", "label": "Detail", "default": true, "applies": "reconnect"}], "presets": [{"id": "fast", "label": "Fast", "values": {"detail": false}}, {"id": "quality", "label": "Quality", "values": {"detail": true}}], "platform": "native", "saved": null}, "expected": {"ok": true, "saved": {"detail": true}, "effective": {"detail": true}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["quality"]}},
+    {"target": "session", "method": "change", "input": {"patch": {"detail": false}, "confirm_host": false}, "expected": {"ok": true, "live": {}, "reconnect": {"detail": false}, "session": {}}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "quality", "confirm_host": false}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"detail": false}, "effective": {"detail": true}, "reconnect": {"detail": false}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["fast"]}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": true, "live": {}, "reconnect": {"detail": false}, "session": {}}},
+    {"target": "session", "method": "begin_reconnect", "input": {}, "expected": {"ok": true, "reconnect": {"detail": false}}},
+    {"target": "session", "method": "apply_health_fix", "input": {"id": "fast", "confirm_host": false}, "expected": {"ok": false, "error": "fix_not_eligible"}},
+    {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"detail": false}, "effective": {"detail": false}, "reconnect": {}, "session": {}, "visible_keys": ["detail"], "preset_ids": ["fast"]}}
+  ],
   "range-tick-transitive-match": [
     {"target": "free", "method": "resolve", "input": {"format": 3, "settings": [{"key": "rate", "type": "range", "label": "rate", "default": 0.3, "min": 0.1, "max": 0.5, "step": 0.2}, {"key": "dependent", "type": "bool", "label": "dependent", "default": true, "visibleWhen": {"key": "rate", "equals": 0.3}}], "presets": [{"id": "rate_three", "label": "rate_three", "values": {"rate": 0.3}}], "platform": "native", "saved": {"rate": 0.30000000000000004}}, "expected": {"ok": true, "saved": {"rate": 0.30000000000000004, "dependent": true}, "visible_keys": ["rate", "dependent"], "preset_ids": ["rate_three"]}}
   ],

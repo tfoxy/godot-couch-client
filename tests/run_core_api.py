@@ -20,6 +20,8 @@ def main():
         check=True,
     )
     shutil.copytree(repo / "tests", project / "tests")
+    shutil.copy2(repo / "pack-demo/packs/demo/core_api_fixture.tscn", project / "tests")
+    shutil.copytree(repo / "docs/vectors/core-api", project / "docs/vectors/core-api")
     env = os.environ.copy()
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "COUCHCLIENT_TEST_UNSET"):
         env.pop(name, None)
@@ -53,8 +55,9 @@ def main():
             sys.exit(result.stdout)
 
     require_ok(run("import.log", "--import"))
-    for script in ("shell.gd", "shell/api/shell_api.gd",
+    for script in ("shell.gd", "shell/api/shell_api.gd", "shell/api/shell_api_v2.gd",
                    "shell/render_stream/render_stream_view.gd", "tests/shell_api_test.gd",
+                   "tests/shell_api_settings_test.gd", "tests/shell_api_metrics_test.gd",
                    "shell/packs/manifest.gd", "shell/packs/pck_check.gd",
                    "tests/make_entry_pack.gd", "tests/approve_publisher_test.gd",
                    "tests/assert_hosts_screen.gd", "tests/shell_options_test.gd",
@@ -71,6 +74,12 @@ def main():
         "--rs-env=COUCHCLIENT_TEST_ARG=two=2",
     )
     print(api.stdout, end="")
+    settings = run("settings.log", "-s", "res://tests/shell_api_settings_test.gd")
+    print(settings.stdout, end="")
+    require_ok(settings)
+    metrics = run("metrics.log", "-s", "res://tests/shell_api_metrics_test.gd")
+    print(metrics.stdout, end="")
+    require_ok(metrics)
     options = run("options.log", "-s", "res://tests/shell_options_test.gd")
     print(options.stdout, end="")
     require_ok(options)
@@ -88,15 +97,17 @@ def main():
     packs.mkdir()
 
     def publish_fixture(scene, *, undersize=False, outer_format=2, bad_engine=False, missing_entry=False,
-                        bad_sha=False, out_of_prefix=False):
+                        bad_sha=False, out_of_prefix=False, fixture_fields=None):
+        manifest_fields = fields if fixture_fields is None else fixture_fields
         args = ["--out-of-prefix"] if out_of_prefix else []
-        require_ok(run("make-pack.log", "-s", "res://tests/make_entry_pack.gd", "--", pack, "res://tests/" + scene, *args))
+        require_ok(run("make-pack.log", "-s", "res://tests/make_entry_pack.gd", "--", pack,
+                       "res://tests/" + scene, manifest_fields["entry"], *args))
         data = pack.read_bytes()
         if bad_engine:
             data = data[:8] + bytes([100, 0, 0, 0]) + data[12:]
         sha = "0" * 64 if bad_sha else hashlib.sha256(data).hexdigest()
         (packs / (sha + ".pck")).write_bytes(data)
-        manifest = {"format": 2, **fields, "sha256": sha, "size": len(data) - int(undersize)}
+        manifest = {"format": 2, **manifest_fields, "sha256": sha, "size": len(data) - int(undersize)}
         if missing_entry:
             manifest["entry"] = "res://packs/vector/missing.tscn"
         envelope = signed_envelope(manifest, key, public_key)
@@ -104,6 +115,12 @@ def main():
         (packs / "manifest.json").write_text(json.dumps(envelope))
 
     approval_cases = {"cancel": 7, "approve": 7, "conflict": 9, "save-fails": 7}
+    negotiation_cases = json.loads((vectors / "core-api/negotiation.json").read_text())
+    settings_cases = json.loads((vectors / "core-api/settings.json").read_text())
+    settings_total = 5 + sum(1 + ("stored" in case) + len(case["steps"]) for case in settings_cases.values())
+    metrics_cases = json.loads((vectors / "core-api/metrics.json").read_text())
+    metrics_total = 49 + sum(1 + sum(step["method"] == "snapshot" for step in case)
+                             for case in metrics_cases.values())
     cases = [
         ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
         ("wrong-arity", "pack_wrong_init.tscn", True, True, "entry scene must implement _shell_init(api)"),
@@ -125,7 +142,8 @@ def main():
             if not line.startswith("pack server: "):
                 sys.exit("fixture pack server failed to start")
             base = line.removeprefix("pack server: ").strip()
-            passed = sum(line.startswith("PASS  ") for line in (api.stdout + options.stdout + management.stdout).splitlines())
+            passed = sum(line.startswith("PASS  ") for line in
+                         (api.stdout + settings.stdout + metrics.stdout + options.stdout + management.stdout).splitlines())
             for name, scene, trust, mounted, reason in cases:
                 # Isolate HTTP tests from the previous case's cache.
                 env["XDG_DATA_HOME"] = str(scratch / (name + "-data"))
@@ -158,6 +176,34 @@ def main():
                     and "SCRIPT ERROR:" not in result.stdout
                 )
                 print(("PASS" if ok else "FAIL") + "  shell refuses " + name)
+                passed += ok
+            for case in negotiation_cases:
+                name = case["name"]
+                env["XDG_DATA_HOME"] = str(scratch / (name + "-data"))
+                publish_fixture("core_api_fixture.tscn", fixture_fields={
+                    **fields, "packId": "demo", "entry": "res://packs/demo/core_api_fixture.tscn",
+                    "coreApi": case["coreApi"],
+                    "settings": [{"key": "music", "type": "bool", "label": "Music", "default": True}],
+                })
+                accepted = "core_api" in case
+                reason = (f"Fixture negotiated coreApi {case['core_api']}" if accepted else case["refusal"])
+                result = run(name + ".log", "-s", "res://tests/assert_hosts_screen.gd", "--",
+                             "--connect=" + base, "--expect-hosts-status=" + reason,
+                             "--trust-fingerprint=" + fingerprint)
+                print(result.stdout, end="")
+                ok = (
+                    result.returncode == 0
+                    and "PASS  hosts screen: " + reason in result.stdout
+                    and ("[shell] load_resource_pack succeeded:" in result.stdout) == accepted
+                    and not re.search(r"^(?:SCRIPT ERROR:|ERROR:|WARNING:)", result.stdout, re.M)
+                )
+                if accepted:
+                    ok &= f"Core API fixture received version {case['core_api']}" in result.stdout
+                else:
+                    ok &= "[shell] refused: " + reason in result.stdout
+                    ok &= "[shell] downloading pack" not in result.stdout
+                    ok &= "Core API fixture received version" not in result.stdout
+                print(("PASS" if ok else "FAIL") + f"  coreApi {name}: {reason}")
                 passed += ok
             with socket.socket() as reserved:
                 reserved.bind(("127.0.0.1", 0))
@@ -193,6 +239,18 @@ def main():
             if lifecycle.stdout.count("[shell] load_resource_pack succeeded:") != 1:
                 sys.exit("same-SHA resume should mount exactly once")
             passed += sum(line.startswith("PASS  ") for line in lifecycle.stdout.splitlines())
+            env["XDG_DATA_HOME"] = str(scratch / "metrics-lifecycle-data")
+            publish_fixture("pack_with_init.tscn", fixture_fields={**fields, "coreApi": {"min": 2, "max": 2}})
+            metrics_lifecycle = run(
+                "metrics-lifecycle.log", "-s", "res://tests/session_flow_test.gd", "--",
+                "--test-origin=" + base, "--test-metrics-lifecycle", "--trust-fingerprint=" + fingerprint,
+            )
+            print(metrics_lifecycle.stdout, end="")
+            require_ok(metrics_lifecycle)
+            if metrics_lifecycle.stdout.count("[shell] load_resource_pack succeeded:") != 1:
+                sys.exit("same-SHA metrics resume should mount exactly once")
+            passed += sum(line.startswith("PASS  ") for line in metrics_lifecycle.stdout.splitlines())
+            publish_fixture("pack_with_init.tscn")
             env["XDG_DATA_HOME"] = str(scratch / "debug-name-data")
             debug_name = run(
                 "debug-name.log", "-s", "res://tests/session_flow_test.gd", "--",
@@ -232,7 +290,8 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = 4 + 19 + 30 + 8 + 3 + 1 + 52 + len(cases) + sum(approval_cases.values())
+    total = (4 + settings_total + metrics_total + 8 + 19 + 30 + 8 + 3 + 1 + 52 + len(cases)
+             + len(negotiation_cases) + sum(approval_cases.values()))
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)
 

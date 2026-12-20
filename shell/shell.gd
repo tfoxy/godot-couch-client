@@ -2,6 +2,7 @@ extends Node
 ## A generic script-pack loader. Native libraries belong to the installed shell.
 
 const ShellApi = preload("res://shell/api/shell_api.gd")
+const ShellApiV2 = preload("res://shell/api/shell_api_v2.gd")
 const Manifest = preload("res://shell/packs/manifest.gd")
 const PackIndex = preload("res://shell/packs/pack_index.gd")
 const PackSettings = preload("res://shell/storage/pack_settings.gd")
@@ -33,6 +34,9 @@ var _saved_hosts: SavedHosts = SavedHosts.new()
 var _arguments: Dictionary
 var _http: HTTPRequest
 var _entry: Node
+var _active_api_v2: ShellApiV2
+var _app_focused: bool = true
+var _app_paused: bool = false
 var _session_origin: String
 var _session_host_name: String
 var _resume_requested: bool
@@ -135,7 +139,13 @@ func _connect_host(origin: String, host_name: String) -> void:
 		return
 	var signed_manifest: Dictionary = Manifest.verify(response["body"], ShellApi.CORE_API_MIN, ShellApi.CORE_API_MAX)
 	if signed_manifest.has("error") or not signed_manifest.has_all(["manifest", "fingerprint"]):
-		_refuse(signed_manifest.get("error", "invalid signed manifest"))
+		var reason: String = signed_manifest.get("error", "invalid signed manifest")
+		match signed_manifest.get("core_api_direction"):
+			"too_new":
+				reason = "This host needs a newer app. Update the app."
+			"too_old":
+				reason = "This host's pack is too old for this app."
+		_refuse(reason)
 		return
 	var manifest: Dictionary = signed_manifest["manifest"]
 	var publisher: Dictionary = manifest["publisher"]
@@ -189,7 +199,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 	if not _mounted_sha.is_empty() and sha != _mounted_sha:
 		_relaunch(origin)
 		return
-	_mount(path, manifest, signed_manifest["inner_bytes"], origin, host_name)
+	_mount(path, manifest, signed_manifest["inner_bytes"], origin, host_name, signed_manifest["core_api"])
 
 
 func _ask_publisher(publisher: Dictionary, fingerprint: String, origin: String, auto_approve: bool) -> bool:
@@ -248,7 +258,8 @@ func _write_cached_pack(path: String, bytes: PackedByteArray) -> bool:
 	return false
 
 
-func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, origin: String, host_name: String) -> void:
+func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, origin: String,
+		host_name: String, core_api: int) -> void:
 	if _mounted_sha.is_empty():
 		if not ProjectSettings.load_resource_pack(path, false):
 			_refuse("load_resource_pack failed")
@@ -268,8 +279,20 @@ func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, or
 		_refuse("entry scene must implement _shell_init(api)")
 		return
 	var player_name: String = _arguments.get("player_name", _settings.player_name)
-	var api := ShellApi.new(manifest["packId"], origin, player_name, _set_keep_screen_on)
-	api.settings = PackSettings.load_values(manifest["packId"], manifest["settings"])
+	var api: ShellApi
+	if core_api == 2:
+		var api_v2 := ShellApiV2.new(manifest["packId"], origin, player_name, _set_keep_screen_on)
+		if not api_v2._start_settings(manifest):
+			instance.free()
+			_refuse("Could not load pack settings.")
+			return
+		_active_api_v2 = api_v2
+		api_v2._set_metrics_active(_app_focused and not _app_paused)
+		api = api_v2
+	else:
+		api = ShellApi.new(manifest["packId"], origin, player_name, _set_keep_screen_on)
+		api.settings = PackSettings.load_values(manifest["packId"], manifest["settings"],
+			manifest["format"], manifest.get("presets", []))
 	api.set_keep_screen_on(_settings.keep_screen_on)
 	api.left.connect(_leave_session.bind(instance), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 	instance.call("_shell_init", api)
@@ -392,11 +415,25 @@ func _input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_app_focused = false
+			if _active_api_v2 != null:
+				_active_api_v2._set_metrics_active(false)
+		NOTIFICATION_APPLICATION_FOCUS_IN:
+			_app_focused = true
+			if _active_api_v2 != null:
+				_active_api_v2._set_metrics_active(not _app_paused)
 		NOTIFICATION_APPLICATION_PAUSED:
+			_app_paused = true
 			_resume_requested = false
+			if _active_api_v2 != null:
+				_active_api_v2._set_metrics_active(false)
 			if _state == State.RUNNING:
 				_suspend_session()
 		NOTIFICATION_APPLICATION_RESUMED:
+			_app_paused = false
+			if _active_api_v2 != null:
+				_active_api_v2._set_metrics_active(_app_focused)
 			if _state == State.SUSPENDED and not _resume_requested:
 				_resume_requested = true
 				_resume_session.call_deferred()
@@ -446,8 +483,19 @@ func _detach_entry() -> Node:
 	_leave_dialog.hide()
 	var entry: Node = _entry
 	_entry = null
+	_end_api_v2()
 	# Godot blocks changes to the shell's children while propagating application
 	# notifications. The session node can release its entry during the pause.
 	_session.remove_child(entry)
 	get_tree().paused = false
 	return entry
+
+
+func _exit_tree() -> void:
+	_end_api_v2()
+
+
+func _end_api_v2() -> void:
+	if _active_api_v2 != null:
+		_active_api_v2._close_metrics()
+		_active_api_v2 = null

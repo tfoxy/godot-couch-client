@@ -1,5 +1,8 @@
 # Couch Client coreApi 1
 
+This section is the current contract for packs running at coreApi 1. Packs that
+negotiate version 2 also have the additions described in [coreApi 2](#couch-client-coreapi-2).
+
 The shell instantiates the pack manifest's entry scene and calls `entry._shell_init(api)`
 before adding the entry to the tree. The entry may configure and attach children in
 `_shell_init`. Godot calls their `_ready` methods after the shell adds the entry. An entry
@@ -58,3 +61,68 @@ still current.
 
 The view redacts the live token from its log lines. Its final state remains available after
 `finished` until the view exits the tree, where it disposes the applier.
+
+# Couch Client coreApi 2
+
+The shell supports versions 1 and 2. The manifest's inclusive `coreApi` range determines
+the version passed to `_shell_init`. The shell selects the highest version it shares
+with the pack. For example, `{min: 1, max: 1}` selects 1, while `{min: 2, max: 2}` and
+`{min: 1, max: 2}` both select 2. If the ranges have no version in common, the hosts
+screen tells the player whether the app or host pack needs updating.
+
+The version 2 session object has `core_api == 2`, all the version 1 members and the
+additional members below. Code in a pack supporting both versions can check `api.core_api`
+inside `_shell_init` before using the version 2 additions.
+
+## Settings
+
+The manifest describes the settings and presets as specified in [pack-format.md](pack-format.md).
+In version 2, `settings` is the effective value map for the running entry. The saved values
+may include pending edits that will apply on reconnect or at the next session. Read these
+maps and use the methods below for edits.
+
+| Member | Meaning |
+| --- | --- |
+| `settings_manifest: Dictionary` | The pack's settings manifest with `format`, `settings` and `presets` (empty for format 2). |
+| `settings_state() -> Dictionary` | Returns `{saved, visible_keys, preset_ids}`. `saved` contains the stored choices for this platform, including hidden values. `visible_keys` contains the currently applicable settings in manifest order. `preset_ids` contains selected preset IDs in manifest order. |
+| `change_settings(patch: Dictionary, confirm_host: bool = false) -> Dictionary` | Validates and saves the entire key/value patch atomically. |
+| `apply_preset(id: String, confirm_host: bool = false) -> Dictionary` | Applies the preset's platform-supported values through the same change operation. |
+| `apply_health_fix(id: String, confirm_host: bool = false) -> Dictionary` | Rechecks a [suggested preset](metrics.md#health) against the current settings. If eligible, applies it with the same host confirmation and result as `apply_preset`. Otherwise returns `{ok: false, error: "fix_not_eligible"}` without saving or emitting `settings_changed`. |
+| `settings_changed(live: Dictionary, reconnect: Dictionary, session: Dictionary)` | Emitted once per successful change after updating effective live values. `live` contains changed live keys, and the other maps contain all pending reconnect and session values. |
+| `begin_reconnect() -> Dictionary` | Promotes the pending reconnect values into `settings` and returns those values. Call before reopening the pack's transport. |
+
+Successful edits return `{ok: true, live, reconnect, session}`. If an edit touches a
+host-scoped setting without confirmation it returns `{ok: false, needs_host_confirm: true,
+keys: [...]}`. Ask the player to confirm the impact on the host before retrying with
+`confirm_host = true`. Invalid edits return `{ok: false, error}`. Failed and unconfirmed
+edits leave both saved and effective values intact.
+
+Apply the live values from `settings_changed` immediately. If a listener makes another
+edit, all listeners receive the current change before the next change is emitted.
+Reverting a pending key to its effective value clears that pending edit. Session values
+take effect when a new entry is created. For format 2, and for format 3 items omitting
+`applies`, the activation time is `session`.
+
+## Metrics and health
+
+Metrics are an optional performance readout for the player's current session. See
+[metrics.md](metrics.md) for the snapshot fields, units, thresholds and health hints.
+
+| Member | Meaning |
+| --- | --- |
+| `subscribe_metrics(surface: Control, listener: Callable) -> int` | Subscribes the listener to snapshots using the surface's visibility in the tree. Subscribe after the surface enters the tree. Retain the returned positive ID to unsubscribe. A detached surface or ended session returns 0. |
+| `unsubscribe_metrics(id: int)` | Releases a subscription. Releasing it again is harmless. |
+| `metrics_changed(run: int)` | A positive run ID starts probes, and 0 stops them. |
+| `track_ping(run: int, tick: int, main: bool)` | Registers a probe immediately before the pack sends it. The shell records the send time on its monotonic clock. |
+| `report_ping(run: int, tick: int, main: bool, rtt_ms: float)` | Reports a ping RTT in milliseconds, using the same tick for the plain and main-thread probes. |
+| `report_draw(run: int, t_us: int)` | Reports a drawn frame for a pack supplying its own draw observations. Use its unique monotonic draw timestamp in microseconds. |
+| `measure_tap(run: int, tap_us: int, send_us: int) -> Variant` | Returns an optional input measurement tag for the tap. Returns `null` when no measurement tag is available. |
+| `set_health_hints(hints: Dictionary)` | Replaces the mappings from metric IDs to arrays of declared preset IDs. An empty dictionary clears the hints. Invalid mappings are refused with a logged reason and leave the previous mappings intact. |
+
+The first visible subscribed surface starts a fresh run. Only visible subscribers receive
+snapshots, at 4 Hz. When the last surface hides or the app loses focus, pauses, leaves the
+session or replaces the entry, the shell stops the run and releases its sample buffers.
+Detached surfaces are automatically unsubscribed. If a subscribed surface becomes visible
+again while the app is active, a fresh run starts. Keep the readout off by default, and
+start and stop the pack's own probes in response to `metrics_changed`. Ignore results for
+old runs. The shell ignores reports for stopped or superseded runs.

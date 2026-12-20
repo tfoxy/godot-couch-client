@@ -18,6 +18,7 @@ func _initialize() -> void:
 		for name: String in cases:
 			_check("core/" + suite + "/" + name, _replay(cases[name]))
 	_validation_vectors()
+	_check("typed replies and stored JSON", _check_variants())
 	_check("independent sessions and malformed JSON", _check_sessions())
 	_check("1000 live sessions return to zero", _check_lifecycle())
 	print("CouchCore cases: %d passed, %d failed, 0 skipped (%d vector calls)" % [_passed, _failed, _calls])
@@ -89,6 +90,18 @@ func _validation_vectors() -> void:
 			"expected": {"ok": vector["validSettings"]}}, {
 			"method": "validate_presets", "input": {"settings": vector["settings"], "presets": vector["presets"]},
 			"expected": {"ok": vector["validPresets"]}}]))
+
+
+func _check_variants() -> bool:
+	var core: RefCounted = _new_core()
+	if not core.has_method(&"parse_json"):
+		return false
+	var reply: Dictionary = core.call(&"call", "footprint", "{}")
+	var parsed: Dictionary = core.call(&"parse_json", '{"items":[9007199254740993,1.5,true,null,"text"]}')
+	var items: Array = parsed["items"]
+	return reply == {"ok": true, "buffers": 0, "retained": 0} and reply["buffers"] is int \
+		and items[0] is int and items[1] is float and items == [9007199254740993, 1.5, true, null, "text"] \
+		and core.call(&"parse_json", '[1,]') == null
 
 
 func _check_sessions() -> bool:

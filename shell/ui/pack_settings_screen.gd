@@ -9,19 +9,20 @@ const ScreenLayout = preload("screen_layout.gd")
 const IMPACT_LABELS: Dictionary = {"fps": "FPS", "delay": "Delay", "sharpness": "Sharpness", "battery": "Battery"}
 const MUTED: Color = Color(0.68, 0.75, 0.83)
 
-var _pack_id: String
+var _pack_settings: PackSettings
 var _schema: Array
 var _presets: Array
 var _format: int
 var _values: Dictionary
 var _advanced_open: bool
 var _compact: bool
-var _items: Dictionary[String, Dictionary] = {}
+var _visible_keys: Array
+var _preset_ids: Array
 var _rows: Dictionary[String, Control] = {}
 var _groups: Dictionary[String, Control] = {}
 var _controls: Dictionary[String, Control] = {}
 var _range_numbers: Dictionary[String, Label] = {}
-var _preset_buttons: Dictionary[Button, Dictionary] = {}
+var _preset_buttons: Dictionary[Button, String] = {}
 
 @onready var _fields: VBoxContainer = %Fields
 @onready var _status: Label = %Status
@@ -52,11 +53,11 @@ func _notification(what: int) -> void:
 
 
 func present(manifest: Dictionary) -> void:
-	_pack_id = manifest["packId"]
 	_schema = manifest["settings"]
 	_format = manifest.get("format", 2)
 	_presets = manifest["presets"] if _format == 3 else []
-	_values = PackSettings.load_values(_pack_id, _schema)
+	_pack_settings = PackSettings.new(manifest["packId"], manifest)
+	_refresh_state()
 	_advanced_open = false
 	_status.text = ""
 	_status.visible = _format != 3
@@ -131,7 +132,6 @@ static func _set_note_layout(label: Label, compact: bool) -> void:
 func _render() -> void:
 	_clear(_fields)
 	_clear(_preset_panel)
-	_items.clear()
 	_rows.clear()
 	_groups.clear()
 	_controls.clear()
@@ -183,7 +183,6 @@ func _render_groups() -> void:
 		var rows: VBoxContainer = _groups[group].get_node("Rows")
 		var row: Control = _setting_row(item)
 		rows.add_child(row)
-		_items[item["key"]] = item
 		_rows[item["key"]] = row
 	# Build from schema order, then attach groups in presentation order.
 	for group: String in SettingsSchema.GROUPS:
@@ -290,29 +289,29 @@ func _render_presets() -> void:
 		selected_style.set_border_width_all(1)
 		button.add_theme_stylebox_override("pressed", selected_style)
 		button.add_theme_stylebox_override("hover_pressed", selected_style)
-		button.pressed.connect(_apply_preset.bind(values))
+		button.pressed.connect(_apply_preset.bind(preset["id"]))
 		card.add_child(button)
-		_preset_buttons[button] = values
+		_preset_buttons[button] = preset["id"]
 		if preset.has("hint"):
 			card.add_child(_help_label(preset["hint"]))
 	%PresetsHeading.visible = not _preset_buttons.is_empty()
 	_preset_panel.visible = not _preset_buttons.is_empty()
 
 
+func _refresh_state() -> void:
+	var state: Dictionary = _pack_settings.state()
+	_values = state["saved"]
+	_visible_keys = state["visible_keys"]
+	_preset_ids = state["preset_ids"]
+
+
 func _refresh_visibility() -> void:
-	var shown: Dictionary[String, bool] = {}
 	var shown_groups: Dictionary[String, bool] = {}
 	for item: Dictionary in _schema:
 		var key: String = item["key"]
 		if not _rows.has(key):
 			continue
-		var visible_now: bool = true
-		if item.has("visibleWhen"):
-			var rule: Dictionary = item["visibleWhen"]
-			var dependency: String = rule["key"]
-			visible_now = shown.get(dependency, false) and PackSettings.values_match(
-				_items[dependency], _values[dependency], rule["equals"])
-		shown[key] = visible_now
+		var visible_now: bool = key in _visible_keys
 		_rows[key].visible = visible_now
 		if visible_now:
 			shown_groups[item.get("group", "performance")] = true
@@ -326,13 +325,7 @@ func _refresh_visibility() -> void:
 
 func _refresh_presets() -> void:
 	for button: Button in _preset_buttons:
-		var matches: bool = true
-		var values: Dictionary = _preset_buttons[button]
-		for key: String in values:
-			if not PackSettings.values_match(_items[key], _values[key], values[key]):
-				matches = false
-				break
-		button.set_pressed_no_signal(matches)
+		button.set_pressed_no_signal(_preset_buttons[button] in _preset_ids)
 
 
 func _toggle_advanced() -> void:
@@ -340,12 +333,8 @@ func _toggle_advanced() -> void:
 	_refresh_visibility()
 
 
-func _apply_preset(values: Dictionary) -> void:
-	_values.merge(values, true)
-	_save()
-	_sync_controls()
-	_refresh_visibility()
-	_refresh_presets()
+func _apply_preset(id: String) -> void:
+	_edit("apply_preset", {"id": id, "confirm_host": true})
 
 
 func _sync_controls() -> void:
@@ -427,26 +416,25 @@ func _slide(ticks: float, item: Dictionary, label: Label) -> void:
 
 
 func _change(value: Variant, key: String) -> void:
-	_values[key] = value
-	_save()
-	if _format == 3:
-		_refresh_visibility()
-		_refresh_presets()
+	_edit("change", {"patch": {key: value}, "confirm_host": true})
 
 
 func _reset() -> void:
-	_values = PackSettings.resolve(_schema, {})
-	_save()
+	var defaults: Dictionary = PackSettings.resolve(_schema, {}, _format, _presets)
+	_edit("change", {"patch": defaults, "confirm_host": true}, true)
+
+
+func _edit(method: String, input: Dictionary, reset: bool = false) -> void:
+	# This screen edits the next entry's saved choices while no pack is running.
+	var result: Dictionary = _pack_settings.edit(method, input)
+	_refresh_state()
 	if _format == 3:
 		_sync_controls()
 		_refresh_visibility()
 		_refresh_presets()
-	else:
+	elif reset or not result.get("ok", false):
 		_render()
-
-
-func _save() -> void:
-	_status.text = "" if PackSettings.save(_pack_id, _values) == OK else "Could not save pack settings."
+	_status.text = "" if result.get("ok", false) else "Could not save pack settings."
 	_status.visible = _format != 3 or not _status.text.is_empty()
 
 

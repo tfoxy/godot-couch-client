@@ -83,7 +83,8 @@ impl Session {
                 self.health_hints.clear();
                 Ok(state)
             }
-            "settings_state" | "change" | "apply_preset" | "begin_reconnect" => self
+            "settings_state" | "change" | "apply_preset" | "apply_health_fix"
+            | "begin_reconnect" => self
                 .settings
                 .as_mut()
                 .ok_or("settings_not_started")?

@@ -29,7 +29,7 @@ func _run() -> void:
 		"format-3 demo settings and presets are valid")
 	var stored: Dictionary = {"web_hints": false, "render_scale": 9, "removed": true, "sound_enabled": false}
 	_check(PackSettings.save("resolution", stored) == OK, "writes a saved-value fixture")
-	var resolved: Dictionary = PackSettings.load_values("resolution", schema)
+	var resolved: Dictionary = PackSettings.load_values("resolution", schema, 3, presets)
 	_check(not resolved.has("web_hints") and not resolved.has("removed") and resolved["render_scale"] == 1.0
 		and resolved["sound_enabled"] == false and resolved["show_digest"] == true,
 		"resolution drops web-only, removed and invalid saved values and keeps valid overrides")
@@ -80,7 +80,7 @@ func _run() -> void:
 	saver.pressed.emit()
 	_check(saver.button_pressed and not balanced.button_pressed and not motion.button_pressed and not scale_row.visible,
 		"preset applies controls, visibility and selection")
-	var values: Dictionary = PackSettings.load_values(manifest["packId"], schema)
+	var values: Dictionary = PackSettings.load_values(manifest["packId"], schema, 3, presets)
 	_check(values["smooth_motion"] == false and values["image_quality"] == "low" and values["render_scale"] == 0.5
 		and not values.has("web_hints") and values["shared_effects"] == true,
 		"preset persists only its native values, including hidden settings")
@@ -92,7 +92,7 @@ func _run() -> void:
 	var reset: Button = screen.get_node("%Reset")
 	reset.pressed.emit()
 	_check(balanced.button_pressed and motion.button_pressed and scale_row.visible
-		and PackSettings.load_values(manifest["packId"], schema) == PackSettings.resolve(schema, {}),
+		and PackSettings.load_values(manifest["packId"], schema, 3, presets) == PackSettings.resolve(schema, {}, 3, presets),
 		"reset restores native defaults, visibility and preset selection")
 	# A preset consisting only of web values has no effect on this shell.
 	var web_only_manifest: Dictionary = manifest.duplicate(true)

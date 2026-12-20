@@ -11,11 +11,18 @@ case "${1:-}" in
     ;;
   *) echo "usage: $0 [--screenshots]" >&2; exit 2 ;;
 esac
+library="$repo/shell/core_ext/build/libcouch_core_ext.so"
+if [[ ! -f "$library" ]]; then
+  "$repo/scripts/build-core-ext.sh"
+fi
 mkdir -p "$repo/.local"
 scratch="$(mktemp -d "$repo/.local/settings-schema.XXXXXX")"
 project="$scratch/project"
-mkdir -p "$project"/{shell/packs,shell/net,shell/storage,shell/ui,tests,docs/vectors,scripts}
+mkdir -p "$project"/{.godot,core_ext/build,shell/packs,shell/net,shell/storage,shell/ui,tests,docs/vectors,scripts}
 sed '/^run\/main_scene=/d' "$repo/shell/project.godot" > "$project/project.godot"
+cp "$repo/shell/core_ext/couch_core.gdextension" "$project/core_ext/"
+cp "$library" "$project/core_ext/build/"
+printf 'res://core_ext/couch_core.gdextension\n' > "$project/.godot/extension_list.cfg"
 cp "$repo/shell/packs/settings_schema.gd" "$project/shell/packs/"
 cp "$repo/shell/net/json_document.gd" "$project/shell/net/"
 cp "$repo/shell/storage/"{atomic_file,pack_settings}.gd "$project/shell/storage/"
@@ -58,12 +65,13 @@ cleanup() {
 trap cleanup EXIT
 capture() {
   local name="$1" width="$2" height="$3" display_dir="$scratch/display-$1"
+  shift 3
   local shot="$scratch/settings-format3-$name.png"
   GS_GODOT_ENV=("XDG_DATA_HOME=$scratch/shot-user-data" "WAYLAND_SOCKET=-1")
   gs_start "$width" "$height" "$display_dir"
   gs_launch_godot "$GS_DISPLAY" "$editor" "$project" "$scratch/$name.log" \
     --rendering-method mobile --rendering-driver vulkan --resolution "${width}x${height}" \
-    --max-fps 60 --quit-after 1800 --script res://tests/pack_settings_screen_test.gd -- "$shot"
+    --max-fps 60 --quit-after 1800 --script res://tests/pack_settings_screen_test.gd -- "$shot" "$@"
   wait "$GS_LAST_GODOT_PID" || { cat "$scratch/$name.log"; return 1; }
   cat "$scratch/$name.log"
   # The private X11 display has no input-method server. Ignore its two expected warnings.
@@ -82,4 +90,6 @@ PY
   gs_teardown "$display_dir"
 }
 capture landscape 1280 720
-capture portrait 720 1280
+capture phone-landscape 2400 1080
+capture portrait 1080 2400
+capture phone-landscape-scrolled 2400 1080 --scrolled

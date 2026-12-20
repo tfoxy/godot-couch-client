@@ -8,7 +8,7 @@ func _initialize() -> void:
 	if packer.pck_start(args[0]) != OK:
 		quit(1)
 		return
-	if packer.add_file("res://packs/vector/entry.tscn", args[1]) != OK:
+	if packer.add_file(args[2], args[1]) != OK:
 		quit(1)
 		return
 	if "--out-of-prefix" in args and packer.add_file("res://outside.txt", args[1]) != OK:
