@@ -4,6 +4,7 @@
 mod health;
 mod metrics;
 mod schema;
+mod session;
 mod settings;
 
 pub use metrics::Footprint;
@@ -58,6 +59,7 @@ pub fn call(method: &str, input: &str) -> String {
 /// One handle per pack session. The shell owns storage and lifecycle.
 #[derive(Default)]
 pub struct Session {
+    control: session::Control,
     settings: Option<SettingsSession>,
     metrics: MetricsSession,
     health_hints: health::Hints,
@@ -76,6 +78,7 @@ impl Session {
     /// Stateful JSON calls, as specified by the core contract.
     pub fn call(&mut self, method: &str, input: &str) -> String {
         dispatch(input, |input| match method {
+            "session_start" | "session_event" => self.control.call(method, input),
             "settings_start" => {
                 let settings = SettingsSession::start(input)?;
                 let state = settings.state();

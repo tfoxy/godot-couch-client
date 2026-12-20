@@ -17,6 +17,11 @@ func _initialize() -> void:
 		var cases: Dictionary = _read_vectors("core/" + suite + ".json")
 		for name: String in cases:
 			_check("core/" + suite + "/" + name, _replay(cases[name]))
+	var sessions: Dictionary = _read_vectors("session/v1.json")
+	if sessions.is_empty():
+		_check("session/v1 has cases", false)
+	for name: String in sessions:
+		_check("session/v1/" + name, not sessions[name].is_empty() and _replay(sessions[name]))
 	_validation_vectors()
 	_check("typed replies and stored JSON", _check_variants())
 	_check("independent sessions and malformed JSON", _check_sessions())

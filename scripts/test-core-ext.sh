@@ -16,7 +16,7 @@ cp "$library" "$project/core_ext/build/"
 # Load the extension during engine initialization, before the editor scans new resources.
 printf 'res://core_ext/couch_core.gdextension\n' > "$project/.godot/extension_list.cfg"
 cp "$repo/tests/core_ext_vectors.gd" "$project/tests/"
-cp -R "$repo/docs/vectors/core" "$project/docs/vectors/"
+cp -R "$repo/docs/vectors/"{core,session} "$project/docs/vectors/"
 cp "$repo/docs/vectors/"{settings,settings-3}.json "$project/docs/vectors/"
 echo "CouchCore logs: $scratch"
 export XDG_DATA_HOME="$scratch/user-data"

@@ -180,3 +180,12 @@ fn existing_validation_vectors() {
     }
     results.finish("existing settings validation vectors");
 }
+
+#[test]
+fn session_v1() {
+    replay(
+        "session/v1",
+        include_str!("../../docs/vectors/session/v1.json"),
+        true,
+    );
+}

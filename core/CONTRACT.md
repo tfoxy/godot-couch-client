@@ -259,3 +259,11 @@ The shared JSON cases in [docs/vectors/core](../docs/vectors/core) are the
 contract for these calls. Each named case replays its ordered call array in a
 fresh handle. Both shell bindings can replay the same inputs and compare the
 complete JSON outputs, including arrays, with JSON numeric equality.
+
+## Layered sessions
+
+The stateful calls `session_start` and `session_event` implement
+[session v1](../docs/session.md) independently of pack settings and metrics.
+They take the original wire JSON as a string where specified. A terminal
+event returns `ok: false` with ordered cleanup effects, including on malformed
+host traffic. A local argument error leaves the current attempt intact.

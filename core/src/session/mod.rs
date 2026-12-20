@@ -1,0 +1,403 @@
+//! Session v1 policy. Transport and receiver lifetimes belong to the shell.
+mod offer;
+mod wire;
+
+use super::{required, CoreResult};
+use offer::{tier, TIERS};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+
+type Object = Map<String, Value>;
+
+fn exact(value: &Value, fields: &[&str]) -> Option<()> {
+    let map = value.as_object()?;
+    (map.len() == fields.len() && fields.iter().all(|k| map.contains_key(*k))).then_some(())
+}
+
+// Godot may serialize a whole number with a fractional part of zero.
+fn number(v: &Value) -> Option<u32> {
+    let n = v.as_f64()?;
+    (n == (n as u32) as f64).then_some(n as u32)
+}
+
+fn plain(v: &Value, max: usize) -> Option<&str> {
+    let s = v.as_str()?;
+    (!s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)).then_some(s)
+}
+
+fn identifier(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
+}
+
+fn id(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| identifier(s))
+}
+
+fn settings(v: &Value) -> Option<()> {
+    let map = v.as_object()?;
+    (map.len() <= wire::LIMIT
+        && map.iter().all(|(k, v)| {
+            identifier(k) && (v.is_boolean() || v.is_number() || plain(v, 256).is_some())
+        }))
+    .then_some(())
+}
+
+fn action(v: &Value) -> Option<()> {
+    let mut fields = vec!["kind"];
+    match v["kind"].as_str()? {
+        kind @ ("key" | "pad") => {
+            let control = if kind == "key" { "key" } else { "input" };
+            fields.extend([control, "pressed"]);
+            id(&v[control])?;
+            v["pressed"].as_bool()?;
+        }
+        kind @ ("move" | "button" | "wheel") => {
+            fields.extend(["x", "y"]);
+            v["x"].as_f64()?;
+            v["y"].as_f64()?;
+            match kind {
+                "button" => {
+                    fields.extend(["button", "pressed"]);
+                    if !matches!(v["button"].as_str()?, "left" | "middle" | "right") {
+                        return None;
+                    }
+                    v["pressed"].as_bool()?;
+                }
+                "wheel" => {
+                    fields.push("ticks");
+                    if !matches!(v["ticks"].as_f64()?, -1.0 | 1.0) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => return None,
+    }
+    exact(v, &fields)
+}
+
+fn descriptor(v: &Value) -> Option<()> {
+    let mut fields = vec!["url", "resourceBase", "token", "protocol", "presentation"];
+    if let Some(echo) = v.get("inputEcho") {
+        echo.as_bool()?;
+        fields.push("inputEcho");
+    }
+    exact(v, &fields)?;
+    plain(&v["url"], 2048)?;
+    plain(&v["resourceBase"], 2048)?;
+    id(&v["token"])?;
+    let size = v["presentation"].as_array()?;
+    (number(&v["protocol"]) == Some(24)
+        && size.len() == 2
+        && size.iter().all(|n| matches!(number(n), Some(1..=99999))))
+    .then_some(())
+}
+
+// The receiver owns sampling. An unusable optional tag must never drop a release.
+fn tap_echo(event: &Value) -> Option<Value> {
+    let tag = event.get("inputEcho")?;
+    let action = &event["action"];
+    if action["kind"] != "button" || action["pressed"] != false {
+        return None;
+    }
+    exact(tag, &["stream_id", "run", "seq"])?;
+    let stream = tag["stream_id"].as_str()?;
+    if stream.len() != 32
+        || !stream
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let positive = |value: &Value| {
+        let n = value.as_f64()?;
+        (n.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&n)).then_some(n as u64)
+    };
+    let run = positive(&tag["run"])?;
+    let seq = positive(&tag["seq"])?;
+    Some(json!({"stream_id":stream,"run":run,"seq":seq}))
+}
+
+#[derive(Default)]
+pub(super) struct Control {
+    generation: u32,
+    active: Option<Attempt>,
+}
+
+#[derive(Default)]
+struct Attempt {
+    selected: usize,
+    joined: bool,
+    seated: bool,
+    allowed: bool,
+    stream_revision: Option<u32>,
+    echo_supported: bool,
+    attempt_id: Option<String>,
+    displayed: Option<u32>,
+    receipted: bool,
+    sequence: u32,
+    pending: BTreeSet<u32>,
+}
+
+fn send(message: Value) -> Value {
+    json!({"type":"send","message":message})
+}
+
+fn release() -> Value {
+    json!({"type":"release"})
+}
+
+impl Control {
+    pub(super) fn call(&mut self, method: &str, args: &Object) -> CoreResult {
+        if method == "session_start" {
+            if self.active.is_some() {
+                return Err("already_active");
+            }
+            let (selected, mut result) = offer::negotiate(args)?;
+            self.generation = self
+                .generation
+                .checked_add(1)
+                .ok_or("generation_exhausted")?;
+            self.active = Some(Attempt {
+                selected,
+                ..Attempt::default()
+            });
+            result["ok"] = true.into();
+            result["viewGeneration"] = self.generation.into();
+            return Ok(result);
+        }
+        let generation = number(required(args, "viewGeneration")?).ok_or("invalid_input")?;
+        if generation != self.generation || self.active.is_none() {
+            return Err("stale_generation");
+        }
+        let event = required(args, "event")?;
+        let attempt = self.active.as_mut().unwrap();
+        let mut effects = Vec::new();
+        let result = attempt.apply(generation, event, &mut effects);
+        match result {
+            Ok(()) => Ok(json!({"ok":true,"effects":effects})),
+            Err(
+                reason @ ("invalid_input" | "wrong_phase" | "stale_revision" | "access_required"
+                | "stale_generation"),
+            ) => Err(reason),
+            Err(reason) => {
+                self.active = None;
+                effects.push(release());
+                effects.push(json!({"type":"close","reason":reason}));
+                Ok(json!({"ok":false,"effects":effects}))
+            }
+        }
+    }
+}
+
+type Transition = Result<(), &'static str>;
+
+impl Attempt {
+    fn apply(&mut self, generation: u32, event: &Value, effects: &mut Vec<Value>) -> Transition {
+        let kind = event["type"].as_str().ok_or("invalid_input")?;
+        let check = |fields: &[&str]| exact(event, fields).ok_or("invalid_input");
+        match kind {
+            "disconnect" | "leave" => {
+                check(&["type"])?;
+                if kind == "leave" && self.joined {
+                    effects.push(send(json!({"type":"leave","viewGeneration":generation})));
+                }
+                return Err(if kind == "leave" {
+                    "left"
+                } else {
+                    "disconnected"
+                });
+            }
+            "fallback" => {
+                check(&["type", "layer"])?;
+                let next = tier(&event["layer"]).ok_or("invalid_input")?;
+                if next >= self.selected {
+                    return Err("wrong_phase");
+                }
+                self.selected = next;
+                effects.push(json!({"type":"discardAbove","layer":TIERS[next]}));
+                if self.joined {
+                    effects.push(send(
+                        json!({"type":"fallback","viewGeneration":generation,"layer":TIERS[next]}),
+                    ));
+                }
+            }
+            "join" => {
+                check(&["type", "name"])?;
+                if self.joined {
+                    return Err("wrong_phase");
+                }
+                let name = plain(&event["name"], 256).ok_or("invalid_input")?;
+                self.joined = true;
+                effects.push(send(json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
+                    "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"})));
+            }
+            _ if !self.joined => return Err("wrong_phase"),
+            "receive" => {
+                check(&["type", "text"])?;
+                let text = event["text"].as_str().ok_or("invalid_input")?;
+                let message = wire::parse(text).ok_or("invalid_control")?;
+                self.receive(generation, &message, effects)?;
+            }
+            "submitted" => {
+                check(&["type", "displayedRevision"])?;
+                let expected = self.stream_revision.ok_or("wrong_phase")?;
+                let revision = number(&event["displayedRevision"]).ok_or("invalid_input")?;
+                if revision != expected {
+                    return Err("stale_revision");
+                }
+                self.displayed = Some(revision);
+            }
+            "input" => {
+                if event.get("inputEcho").is_some() {
+                    check(&["type", "action", "displayedRevision", "inputEcho"])?;
+                } else {
+                    check(&["type", "action", "displayedRevision"])?;
+                }
+                if !self.allowed {
+                    return Err("access_required");
+                }
+                let revision = self.displayed.ok_or("wrong_phase")?;
+                if number(&event["displayedRevision"]) != Some(revision) {
+                    return Err("stale_revision");
+                }
+                action(&event["action"]).ok_or("invalid_input")?;
+                if self.pending.len() == wire::LIMIT {
+                    return Err("overflow");
+                }
+                self.sequence = self.sequence.checked_add(1).ok_or("overflow")?;
+                self.pending.insert(self.sequence);
+                let mut message = json!({"type":"input","viewGeneration":generation,
+                    "displayedRevision":revision,"sequence":self.sequence,"requestId":self.sequence,"action":event["action"]});
+                if self.echo_supported {
+                    if let Some(tag) = tap_echo(event) {
+                        message["inputEcho"] = tag;
+                    }
+                }
+                effects.push(send(message));
+            }
+            "settings" => {
+                check(&["type", "values"])?;
+                if !self.allowed || !self.seated {
+                    return Err("access_required");
+                }
+                settings(&event["values"]).ok_or("invalid_input")?;
+                let message =
+                    json!({"type":"settings","viewGeneration":generation,"values":event["values"]});
+                if message.to_string().len() > wire::MAX_BYTES {
+                    return Err("overflow");
+                }
+                effects.push(send(message));
+            }
+            _ => return Err("invalid_input"),
+        }
+        if !self.receipted && self.displayed.is_some() {
+            if let Some(id) = &self.attempt_id {
+                effects.push(send(
+                    json!({"type":"firstFrame","viewGeneration":generation,"attemptId":id}),
+                ));
+                self.receipted = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, generation: u32, m: &Value, effects: &mut Vec<Value>) -> Transition {
+        let bad = "invalid_control";
+        let view = number(&m["viewGeneration"]).ok_or(bad)?;
+        if view < generation {
+            return Err("stale_generation");
+        }
+        if view != generation {
+            return Err(bad);
+        }
+        let check = |field: &str| exact(m, &["type", "viewGeneration", field]).ok_or(bad);
+        match m["type"].as_str().ok_or(bad)? {
+            "denied" | "progress" => {
+                check("text")?;
+                plain(&m["text"], 256).ok_or(bad)?;
+                effects.push(m.clone());
+                if m["type"] == "denied" {
+                    return Err("denied");
+                }
+            }
+            "attempt" => {
+                check("attemptId")?;
+                let id = id(&m["attemptId"]).ok_or(bad)?;
+                if self.attempt_id.as_ref().is_some_and(|old| old != id) {
+                    return Err(bad);
+                }
+                self.attempt_id = Some(id.to_owned());
+            }
+            "seat" if !self.seated => {
+                check("seatId")?;
+                id(&m["seatId"]).ok_or(bad)?;
+                self.seated = true;
+                effects.push(m.clone());
+            }
+            "access" => {
+                check("allowed")?;
+                let allowed = m["allowed"].as_bool().ok_or(bad)?;
+                if self.allowed && !allowed {
+                    self.pending.clear();
+                    effects.push(release());
+                }
+                self.allowed = allowed;
+                effects.push(m.clone());
+            }
+            "stream" if self.seated && self.stream_revision.is_none() => {
+                exact(
+                    m,
+                    &[
+                        "type",
+                        "viewGeneration",
+                        "descriptor",
+                        "presentationRevision",
+                    ],
+                )
+                .ok_or(bad)?;
+                descriptor(&m["descriptor"]).ok_or(bad)?;
+                self.stream_revision = Some(number(&m["presentationRevision"]).ok_or(bad)?);
+                self.echo_supported = m["descriptor"]["inputEcho"] == true;
+                effects.push(m.clone());
+            }
+            "settings" if self.seated => {
+                check("values")?;
+                settings(&m["values"]).ok_or(bad)?;
+                effects.push(m.clone());
+            }
+            "result" => {
+                exact(
+                    m,
+                    &[
+                        "type",
+                        "viewGeneration",
+                        "requestId",
+                        "outcome",
+                        "hostFrame",
+                    ],
+                )
+                .ok_or(bad)?;
+                let request = number(&m["requestId"]).ok_or(bad)?;
+                number(&m["hostFrame"]).ok_or(bad)?;
+                if request == 0
+                    || request > self.sequence
+                    || !matches!(
+                        m["outcome"].as_str(),
+                        Some("ok" | "refused" | "accessDenied")
+                    )
+                {
+                    return Err(bad);
+                }
+                if self.pending.remove(&request) {
+                    effects.push(m.clone());
+                }
+            }
+            _ => return Err(bad),
+        }
+        Ok(())
+    }
+}
