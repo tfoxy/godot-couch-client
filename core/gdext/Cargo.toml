@@ -1,0 +1,12 @@
+[package]
+name = "couch-core-ext"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+couch-client-core = { path = ".." }
+godot = { version = "=0.5.6", features = ["api-4-5"] }

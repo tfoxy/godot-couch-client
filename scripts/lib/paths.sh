@@ -19,7 +19,7 @@ RS="$SCENEWIRE/render-stream"
 # Licence and notice files every shell build ships under legal/ (scripts/stage-shell.py,
 # scripts/godot-notices.gd and the adapter build's THIRD_PARTY_LICENSES.txt).
 LEGAL_FILES=(LICENSE NOTICE scenewire/LICENSE scenewire/NOTICE godot/LICENSE godot/COPYRIGHT
-  rs_core_ext/THIRD_PARTY_LICENSES.txt)
+  rs_core_ext/THIRD_PARTY_LICENSES.txt core_ext/THIRD_PARTY_LICENSES.txt)
 
 require_adapter() {
   local library="$RS/receiver/ext/build/$1"

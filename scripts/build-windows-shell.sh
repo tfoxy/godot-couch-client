@@ -18,7 +18,7 @@ version="$("$EDITOR" --version)"
 bash "$REPO/scripts/fetch-windows-template.sh"
 template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.5.1-stable/windows_release_x86_64.exe}"
 mkdir -p "$OUT"
-rm -f "$OUT/shell.exe" "$OUT/shell.pck" "$OUT/rs_core_ext.dll" "$OUT/build.json"
+rm -f "$OUT/shell.exe" "$OUT/shell.pck" "$OUT/rs_core_ext.dll" "$OUT/couch_core_ext.dll" "$OUT/build.json"
 # Isolated staging leaves the Android build and its served packs untouched.
 python3 - "$REPO" "$RS" "$OUT" "$template" <<'PY'
 from pathlib import Path
@@ -28,7 +28,7 @@ for name in ['shell', 'pack', 'legal']:
     shutil.rmtree(out / name, ignore_errors=True)
     (out / name).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
-                str(rs / 'receiver'), str(out / 'shell')], check=True)
+                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'windows'], check=True)
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
@@ -75,6 +75,7 @@ mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" > "
 run_editor "$OUT/shell" windows-settings.log --main-pack "$OUT/shell.pck" \
   --script "$REPO/shell/check-windows-settings.gd"
 cmp "$OUT/rs_core_ext.dll" "$RS/receiver/ext/build/windows/x86_64/rs_core_ext.dll"
+cmp "$OUT/couch_core_ext.dll" "$REPO/shell/core_ext/build/windows/x86_64/couch_core_ext.dll"
 for legal in "${LEGAL_FILES[@]}"; do cmp "$OUT/legal/$legal" "$OUT/shell/legal/$legal"; done
 python3 - "$OUT" "$template" "$version" <<'PY'
 from pathlib import Path
@@ -89,6 +90,7 @@ metadata = {
     'template': str(template), 'template_sha256': digest(template),
     'shell_sha256': digest(out / 'shell.exe'), 'pck_sha256': digest(out / 'shell.pck'),
     'adapter_sha256': digest(out / 'rs_core_ext.dll'),
+    'core_ext_sha256': digest(out / 'couch_core_ext.dll'),
     'receiver_sources': json.loads((out / 'receiver-sources.json').read_text()),
     'renderer': 'forward_plus', 'driver': 'vulkan', 'fullscreen': 'borderless',
     # The official archive contains the D3D12-enabled engine, but no Agility DLLs.

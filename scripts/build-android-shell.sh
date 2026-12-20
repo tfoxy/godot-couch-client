@@ -24,6 +24,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 require_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
 require_adapter android/arm64/THIRD_PARTY_LICENSES.txt build-rs-core-ext-android.sh
+CORE_BUILD="$REPO/shell/core_ext/build"
+[[ -f "$CORE_BUILD/libcouch_core_ext.so" ]] || {
+  echo 'Missing desktop core extension. Run scripts/build-core-ext.sh.' >&2; exit 1;
+}
 # CI runners have no machine-wide admission queue and run one build per job: run directly there.
 if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell && "${CI:-}" != true ]]; then
   COUCHCLIENT_HEAVY_WRAPPED=android-shell COUCHCLIENT_SCENEWIRE_ROOT="$SCENEWIRE" \
@@ -73,7 +77,8 @@ for tree in ['shell', 'pack']:
         shutil.rmtree(out / tree)
     (out / tree).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
-                str(rs / 'receiver'), str(out / 'shell')], check=True, stdout=sys.stderr)
+                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'android'],
+               check=True, stdout=sys.stderr)
 shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
 shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
@@ -115,10 +120,16 @@ PY
 )"
 ADAPTER="$RS/receiver/ext/build/android/arm64/librs_core_ext.so"
 STAGED_ADAPTER="$OUT/shell/ext/build/android/arm64/librs_core_ext.so"
+CORE_LIBRARY="$CORE_BUILD/android/arm64/libcouch_core_ext.so"
+STAGED_CORE="$OUT/shell/core_ext/build/android/arm64/libcouch_core_ext.so"
+cmp "$CORE_LIBRARY" "$STAGED_CORE"
 # The adapter is built with debug info for symbolication; the APK ships a debug-stripped copy.
 "$STRIP" --strip-debug "$STAGED_ADAPTER"
 if "$READELF" -S --wide "$STAGED_ADAPTER" | grep -F '.debug_'; then
   echo 'stripped adapter still has debug sections' >&2; exit 1
+fi
+if "$READELF" -S --wide "$STAGED_CORE" | grep -E '\.debug_|\.symtab'; then
+  echo 'stripped core extension still has debug sections or a symbol table' >&2; exit 1
 fi
 run_editor() {
   local project="$1" log="$2"
@@ -214,7 +225,7 @@ fi
 # Verify the selected engine template, as well as the native adapter below.
 template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.5.1.stable}/android_$mode.apk"
 python3 - "$template" "$OUT/shell.apk" "$OUT/build.json" "$mode" "$ADAPTER" "$STAGED_ADAPTER" \
-  "$VERSION_NAME" "$VERSION_CODE" "$PACKAGE" "$cert" <<'PYMETA'
+  "$VERSION_NAME" "$VERSION_CODE" "$PACKAGE" "$cert" "$STAGED_CORE" <<'PYMETA'
 from pathlib import Path
 import hashlib, json, sys, zipfile
 template, apk, report = map(Path, sys.argv[1:4])
@@ -231,6 +242,7 @@ metadata = {
     'engine_sha256': hashlib.sha256(engine_bytes).hexdigest(),
     'adapter_sha256': hashlib.sha256(adapter.read_bytes()).hexdigest(),
     'adapter_stripped_sha256': hashlib.sha256(stripped.read_bytes()).hexdigest(),
+    'core_ext_sha256': hashlib.sha256(Path(sys.argv[11]).read_bytes()).hexdigest(),
     'version_name': sys.argv[7], 'version_code': int(sys.argv[8]), 'package': sys.argv[9],
     'signer_cert_sha256': sys.argv[10] or None,
 }
@@ -239,18 +251,25 @@ print(json.dumps(metadata, indent=2))
 PYMETA
 unzip -Z1 "$OUT/shell.apk" > "$OUT/apk-files.txt"
 grep -Fx 'lib/arm64-v8a/librs_core_ext.so' "$OUT/apk-files.txt"
+grep -Fx 'lib/arm64-v8a/libcouch_core_ext.so' "$OUT/apk-files.txt"
 if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
   echo 'APK includes an unexpected ABI' >&2; exit 1
 fi
 # Check actual packaged bytes, rather than just the filename: the APK carries the stripped copy.
 unzip -p "$OUT/shell.apk" lib/arm64-v8a/librs_core_ext.so | cmp - "$STAGED_ADAPTER"
+unzip -p "$OUT/shell.apk" lib/arm64-v8a/libcouch_core_ext.so | cmp - "$STAGED_CORE"
+unzip -p "$OUT/shell.apk" assets/core_ext/couch_core.gdextension | cmp - "$OUT/shell/core_ext/couch_core.gdextension"
+unzip -p "$OUT/shell.apk" assets/.godot/extension_list.cfg | grep -Fx 'res://core_ext/couch_core.gdextension'
 for legal in "${LEGAL_FILES[@]}"; do
   unzip -p "$OUT/shell.apk" "assets/legal/$legal" | cmp - "$OUT/shell/legal/$legal"
 done
 # The desktop editor binary loads the native adapter on demand, like the receiver's
 # .gdignore path. The Android APK has its own exported descriptor.
 cp "$RS/receiver/ext/rs_core.gdextension" "$OUT/shell/ext/rs_core.gdextension"
-rm -f "$OUT/shell/.godot/extension_list.cfg"
+cp "$REPO/shell/core_ext/couch_core.gdextension" "$OUT/shell/core_ext/couch_core.gdextension"
+cp "$CORE_BUILD/libcouch_core_ext.so" "$OUT/shell/core_ext/build/libcouch_core_ext.so"
+# The desktop core must load at startup, while the adapter loads on demand.
+printf 'res://core_ext/couch_core.gdextension\n' > "$OUT/shell/.godot/extension_list.cfg"
 echo "android shell: $OUT/shell.apk"
 echo "script pack: $OUT/client-pack/$sha.pck"
 echo "manifest: $OUT/client-pack/manifest.json"

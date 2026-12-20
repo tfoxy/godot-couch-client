@@ -1,0 +1,9 @@
+[configuration]
+entry_symbol = "couch_core_ext_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "build/libcouch_core_ext.so"
+android.arm64 = "build/android/arm64/libcouch_core_ext.so"
+windows.x86_64 = "build/windows/x86_64/couch_core_ext.dll"

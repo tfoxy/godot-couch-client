@@ -219,6 +219,23 @@ currently visible, and applying it would change at least one effective value
 using the settings equality rule. This filter does not apply the preset or
 bypass host confirmation. No issue means an empty fix list.
 
+## Godot binding
+
+The native shell loads the `CouchCore` GDExtension class (a `RefCounted`).
+Each instance owns a fresh core `Session`. It exposes
+`call_json(name: String, json: String) -> String`, which dispatches the three
+free calls to the stateless core and the remaining calls to the instance's
+session. Releasing the last reference drops that session and any active run.
+The static `live_session_count() -> int` reports the number of live instances
+for lifecycle tests.
+
+Use `ClassDB.instantiate(&"CouchCore")` and
+`core.call(&"call_json", method, input_json)` in GDScript. The editor that
+stages a target export may have no compatible native library, so scripts
+must resolve the class by name at runtime. Tests can observe the live count
+without owning an instance via
+`ClassDB.class_call_static(&"CouchCore", &"live_session_count")`.
+
 ## Vectors
 
 The shared JSON cases in [docs/vectors/core](../docs/vectors/core) are the

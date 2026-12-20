@@ -13,6 +13,7 @@ tests=(
   test-worktree-tools.py
   test-gen-dsh-config.py
   test-agents-override-hooks.sh
+  test-core-ext.sh
   test-core-api.sh
   test-core.sh
   test-signed-packs.sh

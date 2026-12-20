@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Stage the shell project and record the exact Scenewire scripts it uses."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
-import sys
 
 
 def valid_fingerprints(values):
@@ -45,9 +45,57 @@ def stage_legal(sources, target):
             shutil.copy2(path, target / folder / name)
 
 
+def stage_core_extension(source, project, target):
+    """Stage the extension for the editor or a single export target."""
+    core = project / "core_ext"
+    core.mkdir(parents=True, exist_ok=True)
+    descriptor = source / "couch_core.gdextension"
+    staged_descriptor = core / descriptor.name
+    library_paths = {
+        "linux": "build/libcouch_core_ext.so",
+        "android": "build/android/arm64/libcouch_core_ext.so",
+        "windows": "build/windows/x86_64/couch_core_ext.dll",
+    }
+    library_path = Path(library_paths[target])
+    library = source / library_path
+    notices = library.with_name("THIRD_PARTY_LICENSES.txt")
+    if target == "linux":
+        shutil.copy2(descriptor, staged_descriptor)
+        if not library.is_file():
+            return
+    else:
+        for path in (library, notices):
+            if not path.is_file():
+                raise SystemExit(f"Missing {path}: run scripts/build-core-ext-{target}.sh")
+        # Export the target library without loading the desktop extension in the editor.
+        other_platforms = tuple(f"{platform}." for platform in library_paths if platform != target)
+        staged_descriptor.write_text("\n".join(
+            line for line in descriptor.read_text().splitlines()
+            if not line.startswith(other_platforms)
+        ) + "\n", encoding="utf-8")
+    destination = core / library_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(library, destination)
+    if notices.is_file():
+        legal = project / "legal/core_ext"
+        legal.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(notices, legal / notices.name)
+    if target == "linux":
+        # On a fresh project, Godot must load gdext at startup rather than during its editor scan.
+        # Seed the same extension list that Godot writes on import.
+        cache = project / ".godot"
+        cache.mkdir(exist_ok=True)
+        (cache / "extension_list.cfg").write_text("res://core_ext/couch_core.gdextension\n", encoding="utf-8")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("receiver", type=Path)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("--core-target", choices=("linux", "android", "windows"), default="linux")
+    args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / "shell"
-    receiver, project = map(Path, sys.argv[1:])
+    receiver, project = args.receiver, args.project
     # Keep the build-time schema aligned with the shell's TrustStore.
     require_trust_resource(source / "trust/pinned.json", "publishers", valid_publishers)
     require_trust_resource(source / "trust/revoked.json", "fingerprints", valid_fingerprints)
@@ -61,6 +109,7 @@ def main():
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),
         )
+    stage_core_extension(source / "core_ext", project, args.core_target)
     hashes = {}
     for script in sorted(receiver.glob("*.gd")):
         copy = project / "shell/render_stream" / script.name

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that shell staging refuses malformed trust resources and stages the legal files."""
+"""Check shell staging of trust resources, the core extension and legal files."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -22,7 +22,8 @@ def main():
                 (root / name).write_text(f"{folder or 'client'} {name}\n", encoding="utf-8")
         stage = fixture / "scripts/stage-shell.py"
         shutil.copy2(repo / "scripts/stage-shell.py", stage)
-        shutil.copytree(repo / "shell", fixture / "shell")
+        shutil.copytree(repo / "shell", fixture / "shell",
+                        ignore=shutil.ignore_patterns("build", ".godot"))
         trust = fixture / "shell/trust"
         cases = [
             ("committed resources", {}),
@@ -50,6 +51,13 @@ def main():
                 (legal / folder / name).read_bytes() == (root / name).read_bytes()
                 for folder, root in legal_roots.items() for name in ("LICENSE", "NOTICE")
             ) if result.returncode == 0 else False
+            project = fixture / f"project-{index}"
+            descriptor = project / "core_ext/couch_core.gdextension"
+            staged = staged and descriptor.is_file() and (
+                descriptor.read_bytes() == (fixture / "shell/core_ext/couch_core.gdextension").read_bytes()
+                and not (project / "core_ext/build").exists()
+                and not (project / ".godot/extension_list.cfg").exists()
+            )
             ok = staged if not files else (
                 result.returncode != 0 and f"Invalid shell trust resource {next(iter(files))}" in result.stderr
             )
@@ -70,6 +78,68 @@ def main():
                 )
                 (root / name).write_bytes(saved)
                 ok = result.returncode != 0 and f"Missing {root / name}" in result.stderr
+                print(f"{'PASS ' if ok else 'FAIL '} {label}")
+                if not ok:
+                    print(f"  exit {result.returncode}: {result.stderr.strip()}")
+                passed += ok
+                cases.append((label, None))
+        build = fixture / "shell/core_ext/build"
+        for path in ("libcouch_core_ext.so", "THIRD_PARTY_LICENSES.txt", "android/arm64/libcouch_core_ext.so",
+                     "windows/x86_64/couch_core_ext.dll", "build.json"):
+            entry = build / path
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(path + "\n", encoding="utf-8")
+        project = fixture / "project-linux"
+        result = subprocess.run([sys.executable, stage, receiver, project], capture_output=True,
+                                text=True, timeout=20)
+        output = project / "core_ext/build"
+        notices = project / "legal/core_ext/THIRD_PARTY_LICENSES.txt"
+        listing = project / ".godot/extension_list.cfg"
+        ok = (result.returncode == 0 and output.is_dir()
+              and sorted(p.name for p in output.iterdir()) == ["libcouch_core_ext.so"]
+              and (output / "libcouch_core_ext.so").read_bytes() == (build / "libcouch_core_ext.so").read_bytes()
+              and notices.is_file() and notices.read_bytes() == (build / "THIRD_PARTY_LICENSES.txt").read_bytes()
+              and listing.is_file() and listing.read_text().splitlines() == ["res://core_ext/couch_core.gdextension"])
+        print(f"{'PASS ' if ok else 'FAIL '} Linux core extension staging")
+        if not ok:
+            print(f"  exit {result.returncode}: {result.stderr.strip()}")
+        passed += ok
+        cases.append(("Linux core extension staging", None))
+        for platform, feature, library in (
+            ("android", "android.arm64", "android/arm64/libcouch_core_ext.so"),
+            ("windows", "windows.x86_64", "windows/x86_64/couch_core_ext.dll"),
+        ):
+            target = (build / library).parent
+            (target / "THIRD_PARTY_LICENSES.txt").write_text(f"{platform} notices\n", encoding="utf-8")
+            (target / "inspection.txt").write_text("binary inspection\n", encoding="utf-8")
+            project = fixture / f"project-{platform}"
+            result = subprocess.run([sys.executable, stage, receiver, project, "--core-target", platform],
+                                    capture_output=True, text=True, timeout=20)
+            descriptor = project / "core_ext/couch_core.gdextension"
+            output = project / "core_ext/build"
+            notices = project / "legal/core_ext/THIRD_PARTY_LICENSES.txt"
+            ok = (result.returncode == 0
+                  and [p for p in descriptor.read_text().splitlines() if p.startswith(("linux.", "android.", "windows."))]
+                  == [f'{feature} = "build/{library}"']
+                  and sorted(str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()) == [library]
+                  and (output / library).read_bytes() == (build / library).read_bytes()
+                  and notices.read_bytes() == (target / notices.name).read_bytes()
+                  and not (project / ".godot/extension_list.cfg").exists())
+            label = f"{platform} core extension staging"
+            print(f"{'PASS ' if ok else 'FAIL '} {label}")
+            if not ok:
+                print(f"  exit {result.returncode}: {result.stderr.strip()}")
+            passed += ok
+            cases.append((label, None))
+            for name in (Path(library).name, "THIRD_PARTY_LICENSES.txt"):
+                path = target / name
+                saved = path.read_bytes()
+                path.unlink()
+                result = subprocess.run([sys.executable, stage, receiver, fixture / f"project-{platform}-missing-{name}",
+                                         "--core-target", platform], capture_output=True, text=True, timeout=20)
+                path.write_bytes(saved)
+                ok = result.returncode != 0 and f"Missing {path}" in result.stderr
+                label = f"missing {platform} {name}"
                 print(f"{'PASS ' if ok else 'FAIL '} {label}")
                 if not ok:
                     print(f"  exit {result.returncode}: {result.stderr.strip()}")
