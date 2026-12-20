@@ -4,9 +4,7 @@ set -euo pipefail
 ulimit -c 0
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 library="$repo/shell/core_ext/build/libcouch_core_ext.so"
-if [[ ! -f "$library" ]]; then
-  "$repo/scripts/build-core-ext.sh"
-fi
+bash "$repo/scripts/lib/ensure-core.sh" ext
 editor="$(cd "$repo" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
 mkdir -p "$repo/.local"
 scratch="$(mktemp -d "$repo/.local/core-ext.XXXXXX")"

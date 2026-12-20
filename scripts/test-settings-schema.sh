@@ -12,9 +12,7 @@ case "${1:-}" in
   *) echo "usage: $0 [--screenshots]" >&2; exit 2 ;;
 esac
 library="$repo/shell/core_ext/build/libcouch_core_ext.so"
-if [[ ! -f "$library" ]]; then
-  "$repo/scripts/build-core-ext.sh"
-fi
+bash "$repo/scripts/lib/ensure-core.sh" ext
 mkdir -p "$repo/.local"
 scratch="$(mktemp -d "$repo/.local/settings-schema.XXXXXX")"
 project="$scratch/project"
