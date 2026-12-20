@@ -11,6 +11,47 @@ class LoggingApi extends ShellApiV2:
 		messages.append(message)
 		super.log(message)
 
+# Keep the receiver's real tap, presentation and cancellation paths. Supply
+# deterministic matcher answers in place of the native adapter and a live host.
+class EchoApplier extends RsRustApplier:
+	var runs: Array[int] = []
+	var runs_at_dispose: Array[int] = []
+	var granted: bool
+	var minted: int
+	var pending: Array[Dictionary] = []
+
+	func _init() -> void:
+		pass
+
+	func payload_counters() -> Dictionary:
+		return {}
+
+	func dispose() -> int:
+		runs_at_dispose = runs.duplicate()
+		return 0
+
+	func to_game(_x: float, _y: float) -> PackedFloat64Array:
+		return PackedFloat64Array([1, 2, 3])
+
+	func input_echo(op: Dictionary) -> Dictionary:
+		match op.op:
+			"run":
+				runs.append(op.run)
+				pending.clear()
+			"mint":
+				if granted:
+					minted += 1
+					return {"tag": {"stream_id": "stream", "run": runs.back(), "seq": minted}}
+			"state":
+				return {"pending": pending.size()}
+			"drop":
+				pending.clear()
+			"present":
+				var samples: Array[Dictionary] = pending
+				pending = []
+				return {"samples": samples}
+		return {}
+
 var _passed: int
 var _failed: int
 var _now_us: int
@@ -36,6 +77,11 @@ func _test() -> void:
 		await _release_during_snapshot()
 		await _reentrant_run_notifications()
 		await _draw_availability()
+		await _stream_frames()
+		_hide_during_draw()
+		_stream_mirror()
+		await _stream_input()
+		_stream_exit()
 		await _health_hints()
 		var cases: Dictionary = PackSettings.new_core().call(&"parse_json", FileAccess.get_file_as_string(VECTORS))
 		for name: String in cases:
@@ -285,6 +331,223 @@ func _draw_availability() -> void:
 	Engine.max_fps = previous_cap
 	surface.free()
 	await process_frame
+
+
+func _stream_frames() -> void:
+	var api: RefCounted = _new_api()
+	# Drive the staged view's applied frame and draw boundary without a live transport.
+	var view: Node = api.create_render_stream_view({})
+	view.set("_stream_id", "first")
+	view.set("_last_applied_frame", 7)
+	var surface := Control.new()
+	root.add_child(surface)
+	var hooks: int = RenderingServer.frame_post_draw.get_connections().size()
+	api.subscribe_metrics(surface, _record_first)
+	_check(RenderingServer.frame_post_draw.get_connections().size() == hooks + 1,
+		"visible metrics attach one post-draw hook")
+	_now_us = 100000
+	RenderingServer.frame_post_draw.emit()
+	api.report_draw(1, _now_us)
+	api._publish_metrics(1)
+	_check(_first.back().fps.n == 0 and _first.back().fps.value == null,
+		"redrawing a pre-run frame and pack draw reports do not establish stream FPS")
+
+	view.set("_last_applied_frame", 8)
+	view.set("_last_applied_frame", 10)
+	RenderingServer.frame_post_draw.emit()
+	_now_us += 100000
+	RenderingServer.frame_post_draw.emit()
+	view.set("_last_applied_frame", 11)
+	RenderingServer.frame_post_draw.emit()
+	_now_us = 2000000
+	api._publish_metrics(1)
+	var fps: Dictionary = _first.back().fps
+	_check(fps.basis == "presented" and fps.n == 2 and fps.value == 1.0,
+		"only distinct game frames at presentation count towards FPS")
+	view.set("_stream_id", "second")
+	RenderingServer.frame_post_draw.emit()
+	api._publish_metrics(1)
+	_check(_first.back().fps.n == 3, "a new stream can reuse a frame number")
+	surface.hide()
+	_check(RenderingServer.frame_post_draw.get_connections().size() == hooks and _inactive(api),
+		"hide releases the frame hook and samples")
+	view.set("_last_applied_frame", 12)
+	RenderingServer.frame_post_draw.emit()
+	surface.show()
+	RenderingServer.frame_post_draw.emit()
+	api._publish_metrics(2)
+	_check(_first.back().fps.n == 0, "frames from a hidden interval stay out of the next run")
+	view.finished.emit(0)
+	_check(RenderingServer.frame_post_draw.get_connections().size() == hooks,
+		"finishing the view removes its hook during a run")
+	view.free()
+	surface.hide()
+	surface.show()
+	api.report_draw(3, _now_us)
+	view = api.create_render_stream_view({})
+	_check(_runs == [1, 0, 2, 0, 3, 0, 4] and _has_footprint(api, 1240, 0),
+		"a view created during a draw-only run starts a fresh presentation window")
+	var replacement: Node = api.create_render_stream_view({})
+	view.finished.emit(0)
+	replacement.set("_stream_id", "replacement")
+	replacement.set("_last_applied_frame", 1)
+	RenderingServer.frame_post_draw.emit()
+	api._publish_metrics(4)
+	_check(_first.back().fps.basis == "presented" and _first.back().fps.n == 1
+		and RenderingServer.frame_post_draw.get_connections().size() == hooks + 1,
+		"replacing a view transfers its hook without restarting a presentation run")
+	api._close_metrics()
+	_check(_inactive(api) and RenderingServer.frame_post_draw.get_connections().size() == hooks,
+		"closing the session releases the remaining hook")
+	surface.free()
+	view.free()
+	replacement.free()
+	await process_frame
+
+
+func _hide_during_draw() -> void:
+	var api: RefCounted = _new_api()
+	var view: Node = api.create_render_stream_view({})
+	var surface := Control.new()
+	root.add_child(surface)
+	RenderingServer.frame_post_draw.connect(surface.hide, CONNECT_ONE_SHOT)
+	api.subscribe_metrics(surface, _record_first)
+	view.set("_stream_id", "stream")
+	view.set("_last_applied_frame", 1)
+	RenderingServer.frame_post_draw.emit()
+	_check(_runs == [1, 0] and view.get("_metrics_frame") == -1 and view.get("_metrics_stream") == "",
+		"hiding during post-draw stops the run and leaves frame markers cleared")
+	surface.free()
+	view.free()
+
+
+func _stream_mirror() -> void:
+	_check_mirror({}, "default mirror")
+	_check_mirror({"RS_RECEIVER_RECEIVED_MAX_BYTES": "4096"}, "bounded mirror")
+	var disabled: Dictionary = {"RS_RECEIVER_RECEIVED_MAX_BYTES": "0"}
+	_check_mirror(disabled, "developer argument enables mirror", true)
+	OS.set_environment("RS_RECEIVER_RECEIVED_MAX_BYTES", "4096")
+	_check_mirror(disabled, "environment enables mirror")
+	OS.unset_environment("RS_RECEIVER_RECEIVED_MAX_BYTES")
+
+
+func _check_mirror(options: Dictionary, label: String, developer_override: bool = false) -> void:
+	var api: RefCounted = _new_api()
+	if developer_override:
+		var args: Dictionary[String, String] = {"RS_RECEIVER_RECEIVED_MAX_BYTES": "4096"}
+		api._developer_args = args
+	var view: Node = api.create_render_stream_view(options)
+	var client: RsLiveClient = view.live_client()
+	var echo := EchoApplier.new()
+	echo.granted = true
+	view.set("_applier", echo)
+	var surface := Control.new()
+	root.add_child(surface)
+	api.subscribe_metrics(surface, _record_first)
+	client.tap(Vector2.ZERO, echo)
+	var tag: Variant = api.measure_tap(1, 0, 0)
+	view.set("_stream_id", "stream")
+	view.set("_last_applied_frame", 1)
+	RenderingServer.frame_post_draw.emit()
+	api._publish_metrics(1)
+	_check(echo.runs.is_empty() and tag == null and _first.back().input.value == null
+		and _first.back().fps.basis == "presented" and _first.back().fps.n == 1,
+		label + " keeps echo off and FPS active")
+	surface.free()
+	view.free()
+
+
+func _stream_input() -> void:
+	var api: RefCounted = _new_api()
+	var view: Node = api.create_render_stream_view({"RS_RECEIVER_RECEIVED_MAX_BYTES": "0"})
+	var client: RsLiveClient = view.live_client()
+	var echo := EchoApplier.new()
+	view.set("_applier", echo)
+	var surface := Control.new()
+	root.add_child(surface)
+	var hooks: int = RenderingServer.frame_post_draw.get_connections().size()
+	_check(echo.runs.is_empty() and view.input_presented.get_connections().is_empty()
+		and api.measure_tap(0, 0, 0) == null, "a view starts with echo off")
+	api.subscribe_metrics(surface, _record_first)
+	api.subscribe_metrics(surface, _record_second)
+	_check(echo.runs == [1] and client.input_echo_active and view.input_presented.get_connections().size() == 1,
+		"two subscribers activate echo and connect input once")
+	client.tap(Vector2.ZERO, echo)
+	var unavailable: Variant = api.measure_tap(1, 0, 0)
+	api._publish_metrics(1)
+	_check(unavailable == null and _first.back().input.value == null and _first.back().input.n == 0,
+		"no grant leaves the tag and Input value null")
+
+	echo.granted = true
+	client.tap(Vector2.ZERO, echo)
+	_check(api.measure_tap(9, 0, 0) == null and echo.minted == 0,
+		"a stale request cannot consume the current tap")
+	var tag: Variant = api.measure_tap(1, 0, 0)
+	_check(tag == {"stream_id": "stream", "run": 1, "seq": 1} and api.measure_tap(1, 0, 0) == null,
+		"the receiver mints the pack's tag once on demand")
+	echo.pending.append({"run": 1, "seq": 1, "tap_us": 1000, "present_us": 86000, "basis": "presented"})
+	view.call("_echo_drop", 10)
+	view.call("_echo_applied", 11)
+	RenderingServer.frame_post_draw.emit()
+	view.input_presented.emit(9, 1, 1000, 86000, "presented")
+	_now_us = 100000
+	api._publish_metrics(1)
+	_check(_first.back().input.n == 0, "resync drops and stale presentations add no samples")
+
+	for seq: int in range(2, 8):
+		client.tap(Vector2.ZERO, echo)
+		api.measure_tap(1, _now_us, _now_us)
+		var verified: bool = seq >= 5
+		echo.pending.append({"run": 1, "seq": seq, "tap_us": _now_us,
+			"present_us": _now_us + (85000 if verified else 60000),
+			"basis": "presented" if verified else "estimate"})
+		view.call("_echo_applied", seq + 10)
+		_now_us += 100000
+		RenderingServer.frame_post_draw.emit()
+		if seq == 4:
+			api._publish_metrics(1)
+			var estimated: Dictionary = _first.back().input
+			_check(estimated.n == 3 and estimated.basis == "estimate" and estimated.value == 60.0,
+				"delivery-only tags contribute estimated input latency")
+	api._publish_metrics(1)
+	var presented: Dictionary = _first.back().input
+	_check(echo.minted == 7 and presented.n == 3 and presented.basis == "presented" and presented.value == 85.0,
+		"matched presentations preserve receiver times and take precedence over estimates")
+	client.tap(Vector2.ZERO, echo)
+	echo.pending.append({"run": 1, "seq": 8, "tap_us": _now_us, "present_us": _now_us + 1, "basis": "estimate"})
+	view.call("_echo_applied", 18)
+	surface.hide()
+	_check(echo.runs == [1, 0] and echo.pending.is_empty() and not client.input_echo_active
+		and view.input_presented.get_connections().is_empty() and _inactive(api)
+		and RenderingServer.frame_post_draw.get_connections().size() == hooks,
+		"hide sends run zero, cancels pending presentation and frees hooks and samples")
+	surface.show()
+	view.input_presented.emit(1, 8, _now_us, _now_us, "presented")
+	api._publish_metrics(2)
+	_check(echo.runs == [1, 0, 2] and api.measure_tap(2, _now_us, _now_us) == null
+		and _first.back().input.n == 0, "a new run inherits neither a tap nor a late sample")
+	var replacement: Node = api.create_render_stream_view({"RS_RECEIVER_RECEIVED_MAX_BYTES": "0"})
+	_check(echo.runs == [1, 0, 2, 0] and view.input_presented.get_connections().is_empty()
+		and replacement.live_client().input_echo_active, "replacement moves echo to the current view")
+	surface.free()
+	view.free()
+	replacement.free()
+	await process_frame
+
+
+func _stream_exit() -> void:
+	var api: RefCounted = _new_api()
+	var view: Node = api.create_render_stream_view({"RS_RECEIVER_RECEIVED_MAX_BYTES": "0"})
+	var echo := EchoApplier.new()
+	view.set("_applier", echo)
+	var surface := Control.new()
+	root.add_child(surface)
+	api.subscribe_metrics(surface, _record_first)
+	# Drive exit without starting a live connection in _ready.
+	view.call("_exit_tree")
+	_check(echo.runs_at_dispose == [1, 0], "view exit sends run zero before disposing the applier")
+	surface.free()
+	view.free()
 
 
 func _health_hints() -> void:

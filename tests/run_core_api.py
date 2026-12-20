@@ -23,7 +23,7 @@ def main():
     shutil.copy2(repo / "pack-demo/packs/demo/core_api_fixture.tscn", project / "tests")
     shutil.copytree(repo / "docs/vectors/core-api", project / "docs/vectors/core-api")
     env = os.environ.copy()
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "COUCHCLIENT_TEST_UNSET"):
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "COUCHCLIENT_TEST_UNSET", "RS_RECEIVER_RECEIVED_MAX_BYTES"):
         env.pop(name, None)
     env.update(
         XDG_DATA_HOME=str(scratch / "user-data"),
@@ -119,7 +119,7 @@ def main():
     settings_cases = json.loads((vectors / "core-api/settings.json").read_text())
     settings_total = 5 + sum(1 + ("stored" in case) + len(case["steps"]) for case in settings_cases.values())
     metrics_cases = json.loads((vectors / "core-api/metrics.json").read_text())
-    metrics_total = 49 + sum(1 + sum(step["method"] == "snapshot" for step in case)
+    metrics_total = 76 + sum(1 + sum(step["method"] == "snapshot" for step in case)
                              for case in metrics_cases.values())
     cases = [
         ("missing-hook", "pack_without_init.tscn", True, True, "entry scene must implement _shell_init(api)"),

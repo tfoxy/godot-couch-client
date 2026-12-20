@@ -3,6 +3,7 @@ extends "res://shell/api/shell_api.gd"
 
 const PackSettings = preload("res://shell/storage/pack_settings.gd")
 const FRAME_WINDOW_US: int = 2000000
+const RECEIVED_CAP: String = "RS_RECEIVER_RECEIVED_MAX_BYTES"
 
 signal settings_changed(live: Dictionary, reconnect: Dictionary, session: Dictionary)
 signal metrics_changed(run: int)
@@ -16,7 +17,10 @@ var _metrics_subscribers: Dictionary[int, Dictionary] = {}
 var _next_metrics_subscriber: int
 var _next_metrics_run: int
 var _metrics_run: int
-var _metrics_has_draw: bool
+var _metrics_view: RenderStreamView
+var _metrics_presented: bool
+var _metrics_frame_id: int
+var _metrics_has_frame: bool
 var _metrics_latest_us: int
 var _metrics_timer: Timer
 var _metrics_active: bool = true
@@ -104,6 +108,63 @@ func begin_reconnect() -> Dictionary:
 	return promoted
 
 
+func create_render_stream_view(options: Dictionary) -> Node:
+	var view := super.create_render_stream_view(options) as RenderStreamView
+	if view == null or _metrics_closed:
+		return view
+	_release_metrics_view()
+	_metrics_view = view
+	view.tree_exiting.connect(_release_metrics_view)
+	view.finished.connect(_release_metrics_view.unbind(1))
+	if _metrics_run > 0:
+		if _metrics_presented:
+			_start_view_metrics()
+		else:
+			# The core fixes the frame source for a run. Never mix pack draws
+			# and stream presentations in the same FPS window.
+			_stop_metrics()
+			_refresh_metrics()
+	return view
+
+
+func _release_metrics_view() -> void:
+	if is_instance_valid(_metrics_view):
+		if _metrics_run > 0:
+			_stop_view_metrics()
+		_metrics_view.tree_exiting.disconnect(_release_metrics_view)
+		_metrics_view.finished.disconnect(_release_metrics_view.unbind(1))
+	_metrics_view = null
+
+
+func _start_view_metrics() -> void:
+	_metrics_view._start_frame_metrics(_report_presented.bind(_metrics_run))
+	# The receiver mirrors messages before decoding them, including raw echoes.
+	# A nonempty process setting takes precedence over the view's merged arguments.
+	if _metrics_view._receiver_args.get(RECEIVED_CAP, "") != "0" \
+			or OS.get_environment(RECEIVED_CAP) not in ["", "0"]:
+		return
+	_metrics_view.input_presented.connect(_report_input)
+	_metrics_view.set_input_echo(_metrics_run)
+
+
+func _stop_view_metrics() -> void:
+	_metrics_view._stop_frame_metrics()
+	if _metrics_view.input_presented.is_connected(_report_input):
+		_metrics_view.input_presented.disconnect(_report_input)
+	_metrics_view.set_input_echo(0)
+
+
+func _report_presented(run: int) -> void:
+	if run != _metrics_run:
+		return
+	# Assign IDs across stream and view replacements within this run.
+	_metrics_frame_id += 1
+	var result: Dictionary = _metrics_call_now("report_frame", {
+		"run": run, "frame_id": _metrics_frame_id, "basis": "presented"})
+	if result.get("ok", false):
+		_metrics_has_frame = true
+
+
 func subscribe_metrics(surface: Control, listener: Callable) -> int:
 	if _metrics_closed or _pack_settings == null or not is_instance_valid(surface) \
 			or not surface.is_inside_tree() or not listener.is_valid():
@@ -172,12 +233,16 @@ func _metrics_call_now(method: String, input: Dictionary) -> Dictionary:
 
 func _start_metrics(tree: SceneTree) -> void:
 	_next_metrics_run += 1
+	_metrics_presented = is_instance_valid(_metrics_view)
 	var result: Dictionary = _metrics_call_now("metrics_start", {
-		"run": _next_metrics_run, "frame_basis": "drawn"})
+		"run": _next_metrics_run, "frame_basis": "presented" if _metrics_presented else "drawn"})
 	if not result.get("ok", false):
 		return
-	_metrics_has_draw = false
+	_metrics_has_frame = false
+	_metrics_frame_id = 0
 	_metrics_run = _next_metrics_run
+	if _metrics_presented:
+		_start_view_metrics()
 	# Visibility can change during tree traversal, when adding children is forbidden.
 	# Recheck the run before creating the timer at the end of the traversal.
 	_attach_metrics_timer.call_deferred(_metrics_run, tree)
@@ -201,6 +266,8 @@ func _stop_metrics() -> void:
 		return
 	var run: int = _metrics_run
 	_metrics_run = 0
+	if _metrics_presented and is_instance_valid(_metrics_view):
+		_stop_view_metrics()
 	if is_instance_valid(_metrics_timer):
 		_metrics_timer.stop()
 		_metrics_timer.queue_free()
@@ -232,6 +299,7 @@ func _close_metrics() -> void:
 	for id: int in _metrics_subscribers.keys():
 		_remove_metrics_subscriber(id)
 	_stop_metrics()
+	_release_metrics_view()
 
 
 func leave(reason: String) -> void:
@@ -247,12 +315,12 @@ func _publish_metrics(run: int) -> void:
 		return
 	var display_fps: float = DisplayServer.screen_get_refresh_rate()
 	var snapshot: Dictionary = _metrics_call_now("metrics_snapshot", {
-		"run": run, "idle": not _metrics_has_draw, "caps": {
+		"run": run, "idle": not _metrics_has_frame, "caps": {
 			"display": display_fps if display_fps > 0 else null,
 			"client": Engine.max_fps if Engine.max_fps > 0 else null, "host": null}})
 	if not snapshot.get("ok", false):
 		return
-	if not _metrics_has_draw:
+	if not _metrics_has_frame:
 		snapshot.fps.value = null
 		snapshot.fps.state = "measuring"
 	snapshot.erase("ok")
@@ -282,16 +350,27 @@ func report_ping(run: int, tick: int, main: bool, rtt_ms: float) -> void:
 
 
 func report_draw(run: int, t_us: int) -> void:
-	if run > 0 and run == _metrics_run and t_us <= int(_metrics_clock.call()):
+	if run > 0 and run == _metrics_run and not _metrics_presented and t_us <= int(_metrics_clock.call()):
 		var result: Dictionary = PackSettings._call(_pack_settings.core, "report_frame", {
 			"run": run, "t_us": t_us, "frame_id": t_us, "basis": "drawn"})
 		# The core acknowledges but discards draws older than its current window.
-		if not _metrics_has_draw and result.get("ok", false) and t_us >= _metrics_latest_us - FRAME_WINDOW_US:
-			_metrics_has_draw = true
+		if not _metrics_has_frame and result.get("ok", false) and t_us >= _metrics_latest_us - FRAME_WINDOW_US:
+			_metrics_has_frame = true
 
 
-func measure_tap(_run: int, _tap_us: int, _send_us: int) -> Variant:
-	return null
+func measure_tap(run: int, _tap_us: int, _send_us: int) -> Variant:
+	if run <= 0 or run != _metrics_run or not is_instance_valid(_metrics_view):
+		return null
+	# The native receiver timestamps the tap at recognition and the send at mint.
+	return _metrics_view._take_tap_echo()
+
+
+func _report_input(run: int, _seq: int, tap_us: int, present_us: int, basis: String) -> void:
+	if run <= 0 or run != _metrics_run:
+		return
+	# The receiver matches each tag once and drops unpresented associations on resync.
+	PackSettings._call(_pack_settings.core, "report_tap", {
+		"run": run, "tap_us": tap_us, "t_us": present_us, "basis": basis})
 
 
 func set_health_hints(hints: Dictionary) -> void:

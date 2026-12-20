@@ -116,7 +116,7 @@ Metrics are an optional performance readout for the player's current session. Se
 | `track_ping(run: int, tick: int, main: bool)` | Registers a probe immediately before the pack sends it. The shell records the send time on its monotonic clock. |
 | `report_ping(run: int, tick: int, main: bool, rtt_ms: float)` | Reports a ping RTT in milliseconds, using the same tick for the plain and main-thread probes. |
 | `report_draw(run: int, t_us: int)` | Reports a drawn frame for a pack supplying its own draw observations. Use its unique monotonic draw timestamp in microseconds. |
-| `measure_tap(run: int, tap_us: int, send_us: int) -> Variant` | Returns an optional input measurement tag for the tap. Returns `null` when no measurement tag is available. |
+| `measure_tap(run: int, tap_us: int, send_us: int) -> Variant` | Returns the current tap's optional `{stream_id, run, seq}` tag once. Returns `null` for a stopped or stale run, or when no tag is available. |
 | `set_health_hints(hints: Dictionary)` | Replaces the mappings from metric IDs to arrays of declared preset IDs. An empty dictionary clears the hints. Invalid mappings are refused with a logged reason and leave the previous mappings intact. |
 
 The first visible subscribed surface starts a fresh run. Only visible subscribers receive
@@ -126,3 +126,20 @@ Detached surfaces are automatically unsubscribed. If a subscribed surface become
 again while the app is active, a fresh run starts. Keep the readout off by default, and
 start and stop the pack's own probes in response to `metrics_changed`. Ignore results for
 old runs. The shell ignores reports for stopped or superseded runs.
+
+### Render stream metrics
+
+The most recently created render stream view supplies FPS automatically. Create the
+view before subscribing when possible. Creating it during a draw-only run starts a
+fresh run because the core uses one frame source per run. Replacing a stream view
+in the same run transfers measurement to the new view. The shell ignores `report_draw`
+in a stream run and stops observing a view when it finishes or exits the tree.
+
+Input requires `RS_RECEIVER_RECEIVED_MAX_BYTES` set to `"0"` on the view with
+no override that enables recording of received messages.
+In the live client's `tapped` handler, call `measure_tap` just before sending the
+input. Pass the current run and the tap and send times in monotonic microseconds.
+The native receiver uses its own tap recognition time and the time of the call.
+Include a returned tag unchanged with that input. If the result is `null`, send
+the input as usual without a tag. The shell and receiver handle echo negotiation,
+matching and cleanup. A pack receives Input measurements through snapshots.

@@ -30,10 +30,23 @@ values as null. The `basis` identifies the source (`presented`, `drawn`, `probe`
 The FPS grade uses the minimum known display, client and host cap. If the cap is unknown
 or the game is idle, FPS is ungraded. FPS counts frames from the run's available source.
 
+On a native render stream, the shell checks the latest applied game frame at Godot's
+post-draw signal. Several transactions drawn together count once. Drawing the same
+frame again adds nothing, including a frame already on screen when the readout opens.
+Frame numbers can restart on a new stream. The shell disconnects the post-draw hook
+when the run ends.
+
 Input maintains separate presented and estimate sample pools, each with the same 50-sample
 and 30-second limits. Once at least 3 presented samples are available, the readout uses the
 presented pool alone. Otherwise it combines the pools by timestamp using the same limits
 and marks the basis `estimate`. Without qualifying frame observations, Input stays null.
+
+The native view activates input echo only for a visible metrics run. Until the host
+grants echo and confirms that run, `measure_tap` returns null. A verified match uses
+the first frame showing the effect. A delivery-only match uses the first frame after
+delivery. The receiver discards associations dropped during resynchronization. The
+shell ignores late samples from older runs. Closing the readout sends run 0 to the
+receiver and releases pending tags and presentation hooks.
 
 ## Reporting
 
