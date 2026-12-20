@@ -21,6 +21,7 @@ tests=(
   test-trust.sh
   test-stage-shell.py
   test-release-version.sh
+  test-web.sh
 )
 
 failures=0

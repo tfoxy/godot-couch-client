@@ -1,0 +1,188 @@
+import { createApp, nextTick, type App as VueApp } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '../src/App.vue'
+import { FakeCoreAdapter } from '../src/fake-core'
+import type { WebPack } from '../src/core-api'
+import type { MetricsScenario } from '../src/fake-metrics'
+import { fixturePack } from '../src/fixture-pack'
+import { IntersectionDouble } from './intersection-double'
+
+let host: HTMLElement
+let app: VueApp
+let api: FakeCoreAdapter
+
+async function mount(scenario: MetricsScenario = 'good', pack: WebPack = fixturePack) {
+  api = new FakeCoreAdapter(pack.manifest, {}, undefined, scenario)
+  app = createApp(App, { pack, api })
+  app.mount(host)
+  await nextTick()
+}
+function element(selector: string): HTMLElement {
+  const el = host.querySelector<HTMLElement>(selector)
+  expect(el, selector).not.toBeNull()
+  return el!
+}
+async function click(selector: string) {
+  element(selector).click()
+  await nextTick()
+}
+async function show(selector: string, visible = true) {
+  IntersectionDouble.show(element(selector), visible)
+  await nextTick()
+}
+async function advance(time: number) {
+  vi.advanceTimersByTime(time)
+  await nextTick()
+}
+async function openHealth() {
+  await click('.settings-button')
+  await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
+  await click('.panel-close')
+  await show('.stats-pill')
+  await click('.stats-pill')
+  await show('.health-card')
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  IntersectionDouble.install()
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  host = document.createElement('div')
+  document.body.append(host)
+})
+afterEach(() => {
+  app?.unmount()
+  host.remove()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('stats surfaces', () => {
+  it('keeps the pill off by default, samples the visible settings strip only, then enables the pill on request', async () => {
+    await mount()
+    expect(host.querySelector('.stats-pill')).toBeNull()
+    // Vue development builds have a one-shot devtools discovery timeout.
+    await advance(3_000)
+    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 0 })
+    expect(vi.getTimerCount()).toBe(0)
+    await click('.settings-button')
+    await show('.stats-strip')
+    expect(api.metricsState.run).toBeGreaterThan(0)
+    expect(element('.stats-strip').textContent).toContain('Measuring…')
+    await advance(750)
+    expect([...element('.stats-strip').querySelectorAll('.metric-label')].map(el => el.textContent)).toEqual(['FPS', 'Network', 'Game', 'Input'])
+    expect(element('.stats-strip').textContent).toContain('18 ms')
+    await show('.stats-strip', false)
+    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+    await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
+    expect(host.querySelector('.stats-pill')).toBeNull()
+    await click('.panel-close')
+    await show('.stats-pill')
+    await advance(500)
+    expect(element('.stats-pill').textContent).toMatch(/^FPS Measuring…\s*·\s*Input Measuring…$/)
+    await advance(250)
+    expect(element('.stats-pill').textContent).toMatch(/^28 FPS\s*·\s*Input 74 ms$/)
+    await click('.settings-button')
+    expect(host.querySelector('.stats-pill')).toBeNull()
+    await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
+    await click('.panel-close')
+    expect(host.querySelector('.stats-pill')).toBeNull()
+    expect(api.metricsState).toEqual({ run: 0, samples: 0, subscriptions: 0 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('shows current FPS with its cap and latency percentiles, then opens all settings', async () => {
+    await mount('bad-network')
+    await openHealth()
+    const run = api.metricsState.run
+    expect(vi.getTimerCount()).toBe(1)
+    expect(element('.health-card').textContent).toContain('Measuring…')
+    await advance(750)
+    expect(element('.health-card h2').textContent).toContain('Your network is the slow link.')
+    expect([...element('.health-card').querySelectorAll('.metric-label')].map(el => el.textContent)).toEqual(['FPS', 'Network', 'Game', 'Input'])
+    const fps = element('.health-card [data-metric="fps"]')
+    expect(fps.querySelector('.metric-reading')?.textContent).toContain('28')
+    expect(fps.textContent).toContain('of 30')
+    expect(fps.textContent).toContain('3 samples')
+    expect(fps.textContent).not.toMatch(/p50|p95/)
+    const network = element('.health-card [data-metric="network"]')
+    expect(network.textContent).toContain('132 ms')
+    expect(network.textContent).toContain('p50')
+    expect(network.textContent).toContain('3 samples')
+    await advance(4_250)
+    expect(network.textContent).toContain('p95')
+    expect(network.textContent).toContain('134 ms')
+    expect(network.textContent).toContain('20 samples')
+    expect(fps.textContent).toContain('20 samples')
+    expect(fps.textContent).not.toMatch(/p50|p95/)
+    await click('.health-close')
+    expect(host.querySelector('.health-card')).toBeNull()
+    expect(api.metricsState.run).toBe(run)
+    await click('.stats-pill')
+    await show('.health-card')
+    await click('.health-settings')
+    expect(host.querySelector('.settings-panel')).not.toBeNull()
+    expect(host.querySelector('.health-card')).toBeNull()
+  })
+
+  it('offers network guidance without a frame-rate preset in the bad-network scenario', async () => {
+    await mount('bad-network')
+    await openHealth()
+    await advance(750)
+    expect(host.querySelector('.health-fixes')).toBeNull()
+    expect(element('.health-guidance').textContent).toContain('Move closer to your router')
+  })
+
+  it('applies the Smooth preset when FPS is the slow link', async () => {
+    await mount('low-fps')
+    await openHealth()
+    await advance(750)
+    await click('.health-card [data-fix-id="smooth"]')
+    expect(api.settings_state().preset_ids).toContain('smooth')
+    await advance(250)
+    expect(host.querySelector('.health-card [data-fix-id="smooth"]')).toBeNull()
+  })
+
+  it('requests host confirmation when a health hint includes a host setting', async () => {
+    const pack: WebPack = {
+      ...fixturePack,
+      manifest: {
+        ...fixturePack.manifest,
+        presets: [...fixturePack.manifest.presets, {
+          id: 'host_fix', label: 'Host fix', values: { freeze_background: true },
+        }],
+      },
+    }
+    await mount('slow-game', pack)
+    api.set_health_hints({ game: ['host_fix'] })
+    await openHealth()
+    await advance(750)
+    await click('[data-fix-id="host_fix"]')
+    expect(element('.health-card [role="alertdialog"]').textContent).toContain('affects everyone')
+    expect(api.settings_state().saved.freeze_background).toBe(false)
+    await click('.health-card .confirm-actions button:first-child')
+    expect(api.settings_state().saved.freeze_background).toBe(false)
+    await click('[data-fix-id="host_fix"]')
+    await click('.health-card .confirm-primary')
+    expect(api.settings_state().saved.freeze_background).toBe(true)
+    expect(api.settings.freeze_background).toBe(false)
+  })
+
+  it.each([
+    ['good', 'Your session is running smoothly.', '74 ms'],
+    ['slow-game', 'The host game is slow to respond.', '191 ms'],
+    ['low-fps', 'Your device is drawing frames slowly.', '74 ms'],
+    ['input-estimate', 'Your session is running smoothly.', '≈85 ms'],
+    ['input-unavailable', 'Your session is running smoothly.', 'Unavailable'],
+    ['measuring', 'Measuring session performance…', 'Measuring…'],
+  ] as const)('shows %s scenario in the health card', async (scenario, reason, input) => {
+    await mount(scenario)
+    await openHealth()
+    await advance(750)
+    expect(element('.health-card h2').textContent).toContain(reason)
+    expect(element('.health-card [data-metric="input"]').textContent).toContain(input)
+    expect(element('.stats-pill').textContent).toContain(`Input ${input}`)
+  })
+})
