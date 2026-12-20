@@ -13,12 +13,25 @@ func _initialize() -> void:
 	for name: String in info["envelopes"]:
 		var want: String = info["envelopes"][name]
 		var file: String = root.path_join(name + ".json")
-		var result: Dictionary = Manifest.verify(FileAccess.get_file_as_bytes(file), 1)
+		var result: Dictionary = Manifest.verify(FileAccess.get_file_as_bytes(file), 1, 1)
 		var got: String = result.get("error", "")
 		if want.is_empty():
-			_check(name, got.is_empty() and result.get("fingerprint") == info["fingerprint"], str(result))
+			_check(name, got.is_empty() and result.get("fingerprint") == info["fingerprint"]
+				and result.get("core_api") == 1, str(result))
 		else:
 			_check(name, got == want, "expected '%s', got '%s'" % [want, got])
+	for name: String in info["ranges"]:
+		var case: Dictionary = info["ranges"][name]
+		var file: String = root.path_join(name + ".json")
+		var result: Dictionary = Manifest.verify(FileAccess.get_file_as_bytes(file),
+				int(case["shell"][0]), int(case["shell"][1]))
+		var passed: bool
+		if case.has("core_api"):
+			passed = not result.has("error") and result.get("core_api") == int(case["core_api"])
+		else:
+			passed = result.get("error", "") == "unsupported coreApi range" \
+					and result.get("core_api_direction", "") == case["direction"] and not result.has("manifest")
+		_check("coreApi " + name, passed, "expected %s, got %s" % [case, result])
 	for name: String in info["pcks"]:
 		var want: String = info["pcks"][name]
 		var file: String = root.path_join("pcks").path_join(name + ".pck")

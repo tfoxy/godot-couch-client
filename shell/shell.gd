@@ -133,7 +133,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 	var response: Dictionary = await _fetch(http, base + "/client-pack/manifest.json")
 	if response.is_empty():
 		return
-	var signed_manifest: Dictionary = Manifest.verify(response["body"], ShellApi.CORE_API)
+	var signed_manifest: Dictionary = Manifest.verify(response["body"], ShellApi.CORE_API_MIN, ShellApi.CORE_API_MAX)
 	if signed_manifest.has("error") or not signed_manifest.has_all(["manifest", "fingerprint"]):
 		_refuse(signed_manifest.get("error", "invalid signed manifest"))
 		return

@@ -89,7 +89,23 @@ def write_envelope_cases(vectors, scratch):
         signed(name, {"settings": schema}, reason)
     for name, overrides, reason in settings3_cases(vectors.parent.parent, vectors):
         signed(name, overrides, reason)
-    return cases, extra_keys[2048][0]
+    # coreApi negotiation against shell ranges: the highest shared version runs; disjoint ranges say which way.
+    ranges = {}
+    for name, pack, shell, want in (
+        ("1-only-on-1", (1, 1), (1, 1), {"core_api": 1}),
+        ("1-only-on-1-2", (1, 1), (1, 2), {"core_api": 1}),
+        ("2-only-on-1-2", (2, 2), (1, 2), {"core_api": 2}),
+        ("1-3-on-1-2", (1, 3), (1, 2), {"core_api": 2}),
+        ("2-3-on-1-2", (2, 3), (1, 2), {"core_api": 2}),
+        ("3-4-on-1-2", (3, 4), (1, 2), {"direction": "too_new"}),
+        ("2-3-on-1", (2, 3), (1, 1), {"direction": "too_new"}),
+        ("0-0-on-1-2", (0, 0), (1, 2), {"direction": "too_old"}),
+    ):
+        range_name = "range-" + name
+        (scratch / f"{range_name}.json").write_text(json.dumps(signed_envelope(
+            inner | {"coreApi": {"min": pack[0], "max": pack[1]}}, main_key, envelope["publicKeyPem"])))
+        ranges[range_name] = {"shell": list(shell), **want}
+    return cases, ranges, extra_keys[2048][0]
 
 
 PCK_CASES = {
@@ -123,11 +139,11 @@ def main():
     key = vectors / "test-only-key.pem"
     pem = (vectors / "test-only-key.pub.pem").read_bytes()
     fingerprint = (vectors / "fingerprint.txt").read_text().strip()
-    envelopes, small_key = write_envelope_cases(vectors, scratch)
+    envelopes, ranges, small_key = write_envelope_cases(vectors, scratch)
     fixtures = scratch / "pcks"
     subprocess.run([sys.executable, repo / "scripts/make-pck-fixtures.py", fixtures], check=True)
     (scratch / "cases.json").write_text(json.dumps({
-        "fingerprint": fingerprint, "envelopes": envelopes, "pcks": PCK_CASES,
+        "fingerprint": fingerprint, "envelopes": envelopes, "ranges": ranges, "pcks": PCK_CASES,
     }))
 
     checks = {}

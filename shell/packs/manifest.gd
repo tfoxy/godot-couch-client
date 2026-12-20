@@ -10,6 +10,7 @@ const FORMAT: int = 2
 const INNER_FORMATS: Array[int] = [2, 3]
 const MAX_PACK_SIZE: int = 268435456
 const NEWER_APP: String = "This host needs a newer app"
+const UNSUPPORTED_API: String = "unsupported coreApi range"
 const PUBLIC_KEY_START: String = "-----BEGIN PUBLIC KEY-----"
 const PUBLIC_KEY_END: String = "-----END PUBLIC KEY-----"
 const RSA_OID: String = "2a864886f70d010101"
@@ -23,7 +24,9 @@ const INNER_KEYS_3: Array[String] = [
 ]
 
 
-static func verify(envelope_bytes: PackedByteArray, core_api: int) -> Dictionary:
+# The shell passes the inclusive range of coreApi versions it implements. A pack runs at the highest
+# version both ranges share; a disjoint range is refused with the direction the player needs to move.
+static func verify(envelope_bytes: PackedByteArray, api_min: int, api_max: int) -> Dictionary:
 	var outer: Variant = _parse_json(envelope_bytes)
 	if not outer is Dictionary:
 		return {"error": "invalid manifest envelope JSON"}
@@ -53,13 +56,19 @@ static func verify(envelope_bytes: PackedByteArray, core_api: int) -> Dictionary
 		return {"error": "invalid signed manifest JSON"}
 	if inner.has("format") and not _is_inner_format(inner["format"]):
 		return {"error": NEWER_APP}
-	var error: String = _validate_inner(inner, core_api)
+	var error: String = _validate_inner(inner, api_min, api_max)
+	if error == UNSUPPORTED_API:
+		var too_new: bool = inner["coreApi"]["min"] > api_max
+		return {"error": error, "core_api_direction": "too_new" if too_new else "too_old"}
 	if not error.is_empty():
 		return {"error": error}
-	return {"manifest": inner, "inner_bytes": inner_bytes, "fingerprint": sha256(der).hex_encode()}
+	return {
+		"manifest": inner, "inner_bytes": inner_bytes, "fingerprint": sha256(der).hex_encode(),
+		"core_api": mini(int(inner["coreApi"]["max"]), api_max),
+	}
 
 
-static func _validate_inner(inner: Dictionary, core_api: int) -> String:
+static func _validate_inner(inner: Dictionary, api_min: int, api_max: int) -> String:
 	var format: int = int(inner.get("format", 0))
 	if not _has_keys(inner, INNER_KEYS_3 if format == 3 else INNER_KEYS):
 		return "invalid signed manifest fields"
@@ -79,8 +88,8 @@ static func _validate_inner(inner: Dictionary, core_api: int) -> String:
 	if not api is Dictionary or not _has_keys(api, ["min", "max"]) \
 			or not _is_integer(api["min"]) or not _is_integer(api["max"]) or api["min"] > api["max"]:
 		return "invalid coreApi range"
-	if api["min"] > core_api or api["max"] < core_api:
-		return "unsupported coreApi range"
+	if api["min"] > api_max or api["max"] < api_min:
+		return UNSUPPORTED_API
 	if not inner["renderStream"] is Array:
 		return "invalid renderStream array"
 	for protocol: Variant in inner["renderStream"]:

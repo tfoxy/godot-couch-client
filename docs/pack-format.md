@@ -24,7 +24,7 @@ The inner manifest is UTF-8 JSON with exactly the following keys for its format.
 | `sha256` | The SHA-256 of the PCK as 64 lowercase hexadecimal digits. |
 | `size` | The PCK size in bytes, an integer from 1 to 268435456. |
 | `entry` | A `.tscn` resource path under `res://packs/<packId>/`. Use ordinary path segments with forward slashes. |
-| `coreApi` | An object with integer `min` and `max` keys and `min` ≤ `max`. The range must include the shell's current [core API version](core-api.md). |
+| `coreApi` | An object with integer `min` and `max` keys and `min` ≤ `max`. The range must overlap the range of [core API versions](core-api.md) the shell implements; the pack runs at the highest version both share. A shell refuses a disjoint range and tells the player whether the app or the pack is too old. |
 | `renderStream` | An array of strings. |
 | `settings` | An array of up to 32 setting definitions in format 2 or 64 in format 3. See [Pack settings](#pack-settings). |
 | `presets` | Required in format 3 and refused in format 2. An array of up to six presets. See [Format 3 settings and presets](#format-3-settings-and-presets). |
@@ -109,8 +109,10 @@ default. Visibility controls the screen independently of saved-value resolution.
 
 Choosing a preset writes its declared values for native settings. A preset is selected when
 all its native values match the current values. Presets with no native values are hidden.
-The native shell applies settings at the next session and displays the `applies` metadata
-as a tag when it differs from `session`.
+A pack running at coreApi 1 gets every setting change at the next session; the native shell
+displays the `applies` metadata as a tag when it differs from `session`. A pack running at
+coreApi 2 can also take `live` changes during the session and `reconnect` changes when it
+reopens its transport; see [core API](core-api.md).
 
 ## Trust
 
