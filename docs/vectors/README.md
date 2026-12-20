@@ -16,3 +16,14 @@ schemas to verify the shell's decisions.
 `validPresets`. Preset validation requires a valid format-3 schema. Run
 `scripts/test-settings-schema.sh` to exercise both standalone validators against both
 settings vector files and compare their results.
+
+## Shared client core
+
+The named cases in `core/settings.json`, `core/metrics.json` and `core/health.json`
+exercise the shared Rust core contract in [core/CONTRACT.md](../../core/CONTRACT.md).
+Each case is an ordered array of calls, evaluated with a fresh session handle.
+A call has a `target` of `free` or `session`, a `method`, its JSON `input`,
+and the complete expected JSON response in `expected`. A runner calls the
+same interfaces in order and checks the whole response. The earlier
+`settings.json` and `settings-3.json` validation cases also apply to the core.
+Run `scripts/test-core.sh` to replay these vectors.

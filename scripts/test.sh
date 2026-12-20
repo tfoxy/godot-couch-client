@@ -14,6 +14,7 @@ tests=(
   test-gen-dsh-config.py
   test-agents-override-hooks.sh
   test-core-api.sh
+  test-core.sh
   test-signed-packs.sh
   test-settings-schema.sh
   ../tests/run_host_network.sh

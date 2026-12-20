@@ -25,3 +25,4 @@ artifacts/
 *.jks
 *.pem
 !docs/vectors/**/*.pem
+/core/target/

@@ -1,0 +1,227 @@
+# Couch Client core contract
+
+The core is a pure Rust library shared by both shells. It has no dependencies
+on files, the network, clocks, rendering or platform lifecycle. The shells
+own storage, admission, transport, subscriptions and persistence.
+
+## JSON interface
+
+The stateless entry point is `couch_client_core::call(method, input)`. Create
+one `couch_client_core::Session::new()` per pack session and use its
+`call(method, input)` for stateful calls. Method names and inputs are UTF-8
+strings, and each input and response is a JSON document. The handle starts
+empty. Dropping it releases its state and any metrics run.
+
+Every call returns an object with `ok` or an `error` code. Validation
+verdicts and host confirmation use `ok: false` as documented below.
+Malformed JSON or invalid arguments return errors and leave state intact.
+The following codes apply across the interface.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_json` | Input is malformed JSON or cannot be represented as JSON values. |
+| `invalid_input` | Input is missing a required argument or has an invalid argument type or value. |
+| `unknown_method` | The method is unavailable on this entry point. |
+| `invalid_schema` | Settings are invalid for the supplied pack format. |
+| `invalid_presets` | Presets are invalid for the supplied settings or format. |
+| `settings_not_started` | The handle has no settings session. |
+| `unknown_key` | A patch names an undeclared setting. |
+| `unsupported_platform` | A patch names a setting for another platform. |
+| `invalid_value` | A patch value is invalid under its definition. |
+| `unknown_preset` | The preset ID is undeclared. |
+| `inactive_run` | A requested metrics snapshot has no matching active run. |
+
+Empty argument objects are written as `{}`. Map ordering is insignificant.
+Array ordering is part of the contract.
+
+## Settings
+
+The settings and presets definitions follow [pack formats 2 and 3](../docs/pack-format.md).
+A platform is `"native"` or `"web"`. Resolution uses only platform-supported
+settings and replaces missing or invalid stored values with their defaults.
+Extra keys in stored values are ignored. A stored value that is not an object
+is treated as empty storage. Range acceptance and equality use the selectable
+ticks, including the floating-point tolerances of the pack format validators.
+Valid stored numbers retain their JSON value.
+
+Visibility and selected presets describe the saved values being edited by the
+user. Visibility is transitive through earlier visible definitions. Hidden
+values remain saved and effective according to their activation timing.
+Advanced group expansion is presentation state in the shell. A preset is
+selected if its platform-filtered values are non-empty and all match saved
+values, including hidden values. Visible keys and selected preset IDs follow
+their respective manifest array order.
+
+Free calls:
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `validate_settings` | `{"format":2,"settings":[...]}` | `{"ok":true}` or `{"ok":false}` for the schema verdict. Format 3 uses the same call. |
+| `validate_presets` | `{"settings":[...],"presets":[...]}` | `{"ok":true}` or `{"ok":false}` for the format-3 presets verdict, including schema validation. |
+| `resolve` | `{"format":3,"settings":[...],"presets":[...],"platform":"native","saved":{...}}` | `{"ok":true,"saved":{...},"visible_keys":[...],"preset_ids":[...]}`, or a schema/presets/input error. |
+
+For format 2, presets may be omitted or must be an empty array. Format 3
+requires presets. Both formats require the saved argument, which can be null
+to represent empty storage. V1 shells use `resolve` for startup values.
+
+Session calls:
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `settings_start` | Same as `resolve`. | Same as `settings_state`, with effective equal to saved after resolution and empty pending maps. Starts a fresh settings session. |
+| `settings_state` | `{}` | `{"ok":true,"saved":{...},"effective":{...},"reconnect":{...},"session":{...},"visible_keys":[...],"preset_ids":[...]}`. |
+| `change` | `{"patch":{"key":value,...},"confirm_host":false}` | Change response below. |
+| `apply_preset` | `{"id":"preset_id","confirm_host":false}` | Same response as `change`, with the preset's platform-filtered values as the patch. |
+| `begin_reconnect` | `{}` | `{"ok":true,"reconnect":{...}}` containing the promoted pending reconnect values. |
+
+A change validates the entire patch first, including each value and platform.
+If any host-scoped item is touched and confirmation is false, the response is
+`{"ok":false,"needs_host_confirm":true,"keys":[...]}`. Keys follow schema order.
+The validation or confirmation response leaves all maps intact.
+
+A successful change returns
+`{"ok":true,"live":{...},"reconnect":{...},"session":{...}}`.
+It updates saved values for all patched keys. The live map contains the changed
+live values, which become effective immediately. A live edit matching the
+current selectable tick retains the existing effective value. The reconnect and session
+maps contain all pending values for their respective activation times. A saved
+value matching the effective value at the same selectable tick clears its
+pending entry. Format 2 and format 3 items with omitted `applies` default to
+session activation. An empty patch or a preset with no platform-supported
+values is a successful no-op. Visibility does not limit a patch.
+
+`begin_reconnect` moves pending reconnect values into effective and clears the
+reconnect map. The session map remains pending. A new settings session resolves
+the latest persisted values afresh. The shell persists saved values itself.
+
+## Metrics
+
+The shell starts a metrics run on the first visible subscriber and ends it
+when the last subscriber hides or the session ends. An inactive handle holds
+no metric sample buffers. Starting a run initializes fresh buffers, replacing
+any previous run. Stopping or dropping a handle releases those buffers.
+Sampling is bounded by 50 observations per latency pool, 1024 FPS entries and
+16 tracked ping entries. The caller snapshots at 4 Hz while visible. The
+`Session::footprint()` Rust method and JSON `footprint` call expose retained
+capacities and entry counts for lifecycle checks. The active capacity is
+1240 entries (1024 FPS, 16 ping, and four latency pools of 50). Before a run
+and after stop the capacity and retained count are zero.
+
+Times are nonnegative integer microseconds on one caller-supplied monotonic
+clock. Latency results and RTT arguments are milliseconds. Frame IDs, tick IDs
+and run IDs are unsigned integers, with positive run IDs. Reports for
+superseded or stopped runs are ignored. Input matching and deduplication of
+tap IDs happen in the shell, which reports the first qualifying frame for each
+tap once. The shell also provides distinct frame IDs, including local
+animation, and a run's available presentation source.
+
+| Method (session) | Input | Output |
+| --- | --- | --- |
+| `metrics_start` | `{"run":1,"t_us":0,"frame_basis":"presented"}` (use `"drawn"` when only draw reports are available). | `{"ok":true}` |
+| `metrics_stop` | `{"run":1}` | `{"ok":true}` |
+| `report_frame` | `{"run":1,"t_us":500000,"frame_id":42,"basis":"presented"}` | `{"ok":true}` |
+| `track_ping` | `{"run":1,"t_us":450000,"tick":1,"variant":"plain"}` registers a sent probe before its reply. | `{"ok":true}` |
+| `report_ping` | `{"run":1,"t_us":500000,"tick":1,"variant":"plain","rtt_ms":30}` (`"main"` for main-thread pongs). | `{"ok":true}` |
+| `report_tap` | `{"run":1,"tap_us":500000,"t_us":550000,"basis":"presented"}` (`"estimate"` when the frame is drawn after delivery). | `{"ok":true}` |
+| `footprint` | `{}` | `{"ok":true,"buffers":1240,"retained":0}` for a fresh active run; `{"ok":true,"buffers":0,"retained":0}` when inactive. |
+| `metrics_snapshot` | `{"run":1,"t_us":2000000,"caps":{"display":60,"client":null,"host":30},"idle":false}` | `{"ok":true,"fps":{...},"network":{...},"game":{...},"input":{...},"health":{...}}` |
+
+Caps use positive finite frames per second or null for unknown. A report's
+timestamp and latency must be valid, including `tap_us <= t_us`. A snapshot
+uses a time at least as recent as the reports in the active run. A snapshot
+for a stopped or superseded run returns `inactive_run`.
+
+All four metrics have shape
+`{"state":"good","value":30,"p50":30,"p95":null,"n":3,"basis":"probe"}`.
+State is `measuring` until the warm-up/sample threshold, then `good`,
+`warn` or `bad` when graded. `ready` means a value is available without
+a grade. Unsupported or not-yet-measured values and percentiles are null.
+The value for each latency metric is its median. Counts are available during
+measurement. Percentiles use nearest rank (ceil of percentile times sample
+count, with ranks starting at one) over the latest 50 observations within
+30 seconds, including the window's lower boundary. The median/value are
+available from 3 samples, and p95 from 20.
+
+- FPS counts distinct frame IDs within the latest 2 seconds using presented
+  frames if that source is active for the run, otherwise drawn frames.
+  The timestamp ring holds at most 1024 entries (480 FPS for 2 seconds plus
+  headroom) and evicts its oldest entry on overflow. Entries older than 2
+  seconds are pruned before snapshots.
+  Repeated IDs in the ring or repetitions of the most recent frame do not
+  add or extend a sample. Distinct frames must have distinct IDs within
+  the run.
+  Reports of the other basis do not count. Value is the count divided by 2
+  after 2 seconds of warm-up, and p50 and p95 stay null. The count is n.
+  The minimum known display, client and host cap determines the grade.
+  Good is at least 90% of the cap, warn is at least 70%, otherwise bad.
+  Idle or unknown caps suppress grading.
+- Network uses plain ping RTT, including unpaired plain samples. Game uses
+  max(0, main-thread RTT minus plain RTT) independently for each matched tick.
+  Before sending a probe, register its tick and variant with `track_ping`.
+  The caller assigns each (variant, tick) only once within the run. The
+  table retains at most 16 entries, including completed halves waiting
+  for their partner. A matched pair releases both entries. An entry older
+  than 2 seconds from registration is evicted; at capacity the oldest
+  registered entry is evicted.
+  Replies for unknown or evicted entries and repeated replies are ignored.
+  The first reply for a plain entry contributes Network independently of
+  its partner. Pairing accepts both reply orders and contributes one Game
+  observation when both halves are complete. Both metrics use basis `probe`, with good
+  at most 50 ms, warn at most 100 ms, otherwise bad.
+- Input uses tap to first qualifying frame. It maintains two latency pools,
+  each with the same 50-sample, 30-second window. When the verified
+  `presented` pool holds at least 3 samples, Input uses that pool alone with
+  basis `presented`. Otherwise it combines both pools by timestamp using the
+  same 50/30-second limits and basis `estimate`, including while measuring.
+  A verified sample represents an effect frame and an estimate represents
+  the first frame drawn after host delivery. Good is at most 100 ms, warn
+  at most 200 ms, otherwise bad.
+
+## Health
+
+The snapshot's health object has shape
+`{"link":"network","level":"bad","reason":"network","fix_ids":["low"]}`.
+Reason codes name the issue (`fps`, `network`, `game`, `input`) or
+`healthy` / `unavailable` when there is no issue. Level is
+`good`, `warn`, `bad` or `unknown`. Link is the offending metric ID for
+FPS, Network and Game, or null for unexplained Input delay and when there
+is no issue.
+
+For latency health ranking use p95 when ready, otherwise the median.
+Recalculate latency severity using the same thresholds. Rank graded issues
+in FPS, Network and Game by severity then by proportional miss from the
+good bound. FPS miss is (0.9 × cap − FPS) / (0.9 × cap). Latency miss is
+(latency − good limit) / good limit. Misses `a` and `b` compare equal when
+`|a − b| <= 1e-9 × max(1, |a|, |b|)`. Break equal ranks in strip order,
+FPS, Network, Game. If none of these is degraded and Input is degraded,
+its delay is unexplained (link null). If none is degraded, report good
+when at least one metric has a grade, otherwise unknown.
+
+| Method (session) | Input | Output |
+| --- | --- | --- |
+| `set_health_hints` | `{"hints":{"fps":["low"],"network":[...]}}` | `{"ok":true}` |
+| `rank_health` | `{"fps":{...},"network":{...},"game":{...},"input":{...},"caps":{"display":60,"client":null,"host":30}}` | `{"ok":true,"health":{...}}` |
+
+Registration replaces the previous hint map. Keys are metric IDs, and hint
+values are ordered arrays of preset IDs. Unknown preset IDs are ignored.
+Starting a new settings session clears the registered hints.
+Ranking applies the same rules in `rank_health` and `metrics_snapshot`;
+the standalone call is convenient for replaying health vectors. The current
+settings session supplies platform, visible keys and effective values. No
+settings session means no offered presets. The standalone call expects all
+six fields of each metric, with the corresponding basis, sample limits and
+null percentile fields as described above.
+
+For the identified issue, return the declared hint IDs in registration order
+without duplicates. A hint is eligible only if its preset exists, its
+platform-filtered values are non-empty, at least one of those keys is
+currently visible, and applying it would change at least one effective value
+using the settings equality rule. This filter does not apply the preset or
+bypass host confirmation. No issue means an empty fix list.
+
+## Vectors
+
+The shared JSON cases in [docs/vectors/core](../docs/vectors/core) are the
+contract for these calls. Each named case replays its ordered call array in a
+fresh handle. Both shell bindings can replay the same inputs and compare the
+complete JSON outputs, including arrays, with JSON numeric equality.
