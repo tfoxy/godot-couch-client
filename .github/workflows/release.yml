@@ -106,6 +106,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install stable --profile minimal --component rust-docs --target aarch64-linux-android
           cargo fetch --locked --manifest-path "$COUCHCLIENT_SCENEWIRE_ROOT/render-stream/rs-core-capi/Cargo.toml"
+          cargo fetch --locked --manifest-path core/gdext/Cargo.toml
 
       # RS_QUIET_BUILD_WRAPPED skips Scenewire's machine-wide measurement lock: a runner builds alone.
       - name: Build the receiver adapters
@@ -116,6 +117,16 @@ jobs:
           set -euo pipefail
           bash "$COUCHCLIENT_SCENEWIRE_ROOT/render-stream/scripts/build-rs-core-ext.sh" --no-test
           bash "$COUCHCLIENT_SCENEWIRE_ROOT/render-stream/scripts/build-rs-core-ext-android.sh"
+
+      # The shared client core, as the shell's own GDExtension. RIG_HEAVY_DISABLE skips the machine queue.
+      - name: Build the client core extension
+        timeout-minutes: 20
+        env:
+          RIG_HEAVY_DISABLE: '1'
+        run: |
+          set -euo pipefail
+          scripts/build-core-ext.sh
+          scripts/build-core-ext-android.sh
 
       - name: Install the Godot editor
         timeout-minutes: 5

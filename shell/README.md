@@ -25,6 +25,11 @@ and `render-stream/scripts/build-rs-core-ext-android.sh`. The build installs the
 templates when the cache is empty. Check the cache beforehand with
 `scripts/fetch-android-template.sh --cached-only`.
 
+Build the shared client core extension with `scripts/build-core-ext.sh` (Linux) and
+`scripts/build-core-ext-android.sh`. These builds run cargo offline, so fetch the crates once with
+`cargo fetch --locked --manifest-path core/gdext/Cargo.toml`. `scripts/test-core-ext.sh` replays the
+core vectors through the Linux extension and builds it first when it is missing.
+
 ```sh
 scripts/build-android-shell.sh
 scripts/check-desktop.sh
@@ -49,7 +54,8 @@ The Android demo replay through `scripts/check-device.sh` requires publisher tru
 
 ## Windows export
 
-Build the Windows adapter in Scenewire with `render-stream/scripts/build-rs-core-ext-windows.sh`.
+Build the Windows adapter in Scenewire with `render-stream/scripts/build-rs-core-ext-windows.sh`,
+and the core extension with `scripts/build-core-ext-windows.sh`.
 Run `scripts/build-windows-shell.sh` to export to `build/windows/`. The build installs the official
 Windows template when the cache is empty. Check the cache beforehand with
 `scripts/fetch-windows-template.sh --cached-only`.
