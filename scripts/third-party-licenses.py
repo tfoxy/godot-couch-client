@@ -77,8 +77,13 @@ def crate_section(pkg):
                   + read_text(GDEXT / "licenses/MPL-2.0.txt"))]
     # wasmparser omits the standalone licence files from the registry archive.
     # Its crate root carries the Mozilla copyright and Apache 2.0 notice.
-    if not texts and name == "wasmparser" and version == "0.245.1" and "Apache-2.0" in declared.split(" OR "):
+    if not texts and name == "wasmparser" and version in {"0.228.0", "0.245.1"} and "Apache-2.0" in declared.split(" OR "):
         texts = [("Apache-2.0", "Copyright 2017 Mozilla Foundation\n\n" + read_text(REPO / "LICENSE"))]
+    # The Wasmi workspace distributes its licence at the repository root.
+    # The archived text is from the commit recorded in these crates' .cargo_vcs_info.json.
+    if (not texts and name in {"wasmi", "wasmi_core", "wasmi_ir", "wasmi_collections"}
+            and version == "2.0.6" and declared == "MIT/Apache-2.0"):
+        texts = [("MIT", read_text(GDEXT / "licenses/wasmi-MIT.txt"))]
     if not texts or not declared:
         raise ValueError(f"Crate {name} {version} has no licence text ({declared})")
     source = f"https://crates.io/crates/{name}/{version}"
