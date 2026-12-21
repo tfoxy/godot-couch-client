@@ -6,6 +6,8 @@ cd "$REPO"
 if [[ ! -v SESSION_WEB_ADMITTED ]]; then
   exec scripts/heavy.sh session-web -- env SESSION_WEB_ADMITTED=1 bash "$0"
 fi
+# Exercise the default client against a host that offers only live view.
+export COUCHCOOP_SESSION_B=0
 fixture="${COUCHCLIENT_SESSION_HOST_ROOT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/../sts2-couch-coop}"
 fixture=$(cd "$fixture" && pwd -P)
 project=tests/CouchCoop.Mod.Tests

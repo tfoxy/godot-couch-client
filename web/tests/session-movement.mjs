@@ -100,11 +100,14 @@ try {
   await page.getByLabel('Host address').fill(address)
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
+  const toggle = page.getByLabel('Use local prediction')
   if (prediction) {
-    const toggle = page.getByLabel('Use local prediction')
+    await expect(toggle).not.toBeChecked()
     await toggle.check()
     await button('Join').waitFor()
     await expect(toggle).toBeChecked()
+  } else {
+    await expect(toggle).toHaveCount(0)
   }
   await shot('offer')
   await button('Join').click()

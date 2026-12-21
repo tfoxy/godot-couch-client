@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the opt-in data profile against one retained picture in each installed receiver.
+# Exercise the default data profile against one retained picture in each installed receiver.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 cd "$REPO"
@@ -32,7 +32,7 @@ fi
 [[ -d web/node_modules ]] || mise exec -- pnpm --dir web install --frozen-lockfile
 if [[ -z "${SESSION_MOVEMENT_WEB_DIST:-}" ]]; then
   bash scripts/lib/ensure-core.sh wasm
-  VITE_COUCHCLIENT_SESSION_B=1 mise exec -- pnpm --dir web run build --outDir "$out/dist"
+  mise exec -- pnpm --dir web run build --outDir "$out/dist"
 fi
 bash scripts/lib/ensure-core.sh ext
 mkdir -p "$out/scene/.godot"

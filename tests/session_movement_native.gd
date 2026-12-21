@@ -115,6 +115,9 @@ func run() -> void:
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
 	await layers.visibility_changed
 	check(layers.visible, "optional features offered")
+	await process_frame
+	check(entry.get_node("%JoinProfile").has_focus(), "extra controls have default focus")
+	check(entry.get_node("%JoinPrediction").visible == prediction, "prediction requires opt-in")
 	await shot("offer")
 	var features := entry.get_node("%Features") as ScrollContainer
 	features.scroll_vertical = 10000

@@ -7,6 +7,8 @@ if [[ ${SESSION_NATIVE_ADMITTED:-} != 1 ]]; then
   SESSION_NATIVE_ADMITTED=1 exec scripts/heavy.sh session-native -- "$REPO/scripts/test-session-native.sh" "$@"
 fi
 unset DISPLAY WAYLAND_DISPLAY
+# Exercise default clients against a host that offers only live view.
+export COUCHCOOP_SESSION_B=0
 export CouchCoopBuildToLocalMods=false
 host="${SESSION_HOST_PROJECT:-$SCENEWIRE/../sts2-couch-coop/tests/CouchCoop.Mod.Tests}"
 editor="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"

@@ -16,7 +16,7 @@ let session: CoreSession | undefined
 let current: ReturnType<typeof play> | undefined
 let joining = false
 let begin: ((name: string) => Promise<void>) | undefined
-const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B === '1'
+const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
 const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A === '1'
 const predictionChoice = document.createElement('label')
 const prediction = document.createElement('input')

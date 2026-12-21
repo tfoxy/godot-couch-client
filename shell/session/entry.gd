@@ -98,7 +98,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 
 func _fetch(host: SessionHost) -> void:
 	var epoch := _epoch
-	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") == "1"
+	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement"] if enabled else ["stream"]
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") == "1":

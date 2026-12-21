@@ -190,9 +190,12 @@ Malformed local arguments use the core's standard errors.
 
 ## Layer B data contracts
 
-These contracts are for integration. Keep B out of the installed primitives
-until the shell and receiver implement them together. C has no profile,
-choice or movement traffic. B adds no executable content.
+The host and both layered clients enable B by default. Set `COUCHCOOP_SESSION_B=0`
+on the host, `COUCHCLIENT_SESSION_B=0` on the native client or
+`VITE_COUCHCLIENT_SESSION_B=0` when building the web client to limit that
+component to C. Players can still select live view only. A requires a separate
+opt-in and depends on B. C has no profile, choice or movement traffic.
+B adds no executable content.
 
 Use the encoding rules above, including original UTF-8 bytes, exact fields,
 duplicate detection, depth, ID and display limits. The two exceptions to the

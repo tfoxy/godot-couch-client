@@ -73,7 +73,7 @@ def player(stack, folder, size, address=None):
             "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", folder / "exit",
             editor, "--display-driver", "x11", "--path", project, "--max-fps", "30", "--resolution", size,
             "--script", "res://session_movement_native.gd", "--", address, folder]
-    return stack.enter_context(launch(folder / "client.log", args, COUCHCLIENT_SESSION_B="1",
+    return stack.enter_context(launch(folder / "client.log", args,
                                       XDG_SESSION_TYPE="x11", XDG_DATA_HOME=str(folder / "data")))
 
 
@@ -119,7 +119,7 @@ def run(platform, size):
                 args = ["dotnet", assembly, "session-host", cert, key, str(port), evidence / "live-token", "1920", "1080"]
                 host, read_host, drain_host = stack.enter_context(launch(
                     folder / "host.log", args, COUCHCOOP_CLIENT_ORIGIN=origin,
-                    COUCHCOOP_SESSION_B="1", GRC_LIVE_ALLOWED_ORIGINS=allowed))
+                    GRC_LIVE_ALLOWED_ORIGINS=allowed))
                 address = "https://localhost:" + read_host(r"session ready (\d+)")[1]
                 drain_host.start()
                 if platform == "web":
