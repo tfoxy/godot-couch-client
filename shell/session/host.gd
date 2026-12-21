@@ -55,8 +55,10 @@ func create_view() -> View:
 	return view
 
 
-func start(installed: Array = ["stream"], preference: String = "C") -> Dictionary:
+func start(installed: Array = ["stream"], preference: String = "C", current := Callable()) -> Dictionary:
 	var response: Dictionary = await _read("offer", LIMITS.offer)
+	if current.is_valid() and not current.call():
+		return {"error": "cancelled"}
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes

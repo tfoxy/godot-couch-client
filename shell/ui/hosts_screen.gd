@@ -10,6 +10,8 @@ const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const ScreenLayout = preload("screen_layout.gd")
 
 var layered: bool = false
+var mobile_controls := OS.has_feature("mobile")
+var edge_settings := OS.has_feature("mobile") and not OS.has_feature("android")
 var saved_hosts: SavedHosts
 var settings: PlayerSettings
 
@@ -52,6 +54,12 @@ func present(reason: String) -> void:
 	%Packs.visible = not layered
 	_address.placeholder_text = "https://host.example" if layered else "host or host:port"
 	_nearby.visible = not layered
+	%SessionHint.visible = layered
+	%ShowSettings.visible = layered and mobile_controls
+	if layered:
+		%SessionHint.text = "Ctrl+Shift+Alt+S for settings · Ctrl+Shift+Alt+F for fullscreen"
+		if mobile_controls:
+			%SessionHint.text = "Swipe in from the left edge for settings." if edge_settings else "Back opens settings."
 	if layered and reason.is_empty():
 		reason = "Enter the HTTPS address shown by your host."
 	show()

@@ -28,3 +28,7 @@ func present(host_name: String) -> void:
 
 func _fit() -> void:
 	ScreenLayout.fit_phone(self, _area)
+
+
+func report(text: String) -> void:
+	_message.text = ScreenLayout.display_text(text)

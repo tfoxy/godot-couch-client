@@ -1,8 +1,9 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://shell/session/entry.gd" id="1"]
 [ext_resource type="PackedScene" path="res://shell/ui/hosts_screen.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://shell/ui/connecting_view.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://shell/session/panel.tscn" id="4"]
 
 [node name="SessionShell" type="Node"]
 script = ExtResource("1")
@@ -11,4 +12,11 @@ script = ExtResource("1")
 visible = false
 
 [node name="ConnectingView" parent="." instance=ExtResource("3")]
+visible = false
+
+[node name="Settings" type="Button" parent="."]
+visible = false
+text = "Settings"
+
+[node name="Panel" parent="." instance=ExtResource("4")]
 visible = false

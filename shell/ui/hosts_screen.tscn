@@ -99,6 +99,19 @@ custom_minimum_size = Vector2(80, 44)
 layout_mode = 2
 text = "Packs"
 
+[node name="SessionHint" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+autowrap_mode = 2
+
+[node name="ShowSettings" type="CheckButton" parent="SafeArea/Margin/Body/Scroll/Sections"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "Show settings button during play"
+
 [node name="Nearby" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
 layout_mode = 2

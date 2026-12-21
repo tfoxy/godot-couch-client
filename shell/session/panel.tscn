@@ -1,0 +1,77 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://shell/session/panel.gd" id="1"]
+
+[sub_resource type="StyleBoxFlat" id="Card"]
+bg_color = Color(0.055, 0.075, 0.11, 0.98)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_left = 12
+corner_radius_bottom_right = 12
+content_margin_left = 20.0
+content_margin_top = 16.0
+content_margin_right = 20.0
+content_margin_bottom = 16.0
+
+[node name="Panel" type="ColorRect"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0, 0, 0, 0.36)
+script = ExtResource("1")
+
+[node name="SafeArea" type="Control" parent="."]
+
+[node name="Card" type="PanelContainer" parent="SafeArea"]
+unique_name_in_owner = true
+theme_override_styles/panel = SubResource("Card")
+
+[node name="Body" type="VBoxContainer" parent="SafeArea/Card"]
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="SafeArea/Card/Body"]
+theme_override_font_sizes/font_size = 26
+text = "Session settings"
+
+[node name="Status" type="HBoxContainer" parent="SafeArea/Card/Body"]
+
+[node name="Access" type="Label" parent="SafeArea/Card/Body/Status"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.65, 0.83, 0.94, 1)
+
+[node name="Fps" type="Label" parent="SafeArea/Card/Body/Status"]
+unique_name_in_owner = true
+
+[node name="Rule" type="HSeparator" parent="SafeArea/Card/Body"]
+
+[node name="Limit" type="Label" parent="SafeArea/Card/Body"]
+text = "Frame limit for everyone"
+
+[node name="Rates" type="HBoxContainer" parent="SafeArea/Card/Body"]
+theme_override_constants/separation = 10
+
+[node name="Rate30" type="Button" parent="SafeArea/Card/Body/Rates"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+size_flags_horizontal = 3
+text = "30 FPS"
+
+[node name="Rate60" type="Button" parent="SafeArea/Card/Body/Rates"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+size_flags_horizontal = 3
+text = "60 FPS"
+
+[node name="Spacer" type="Control" parent="SafeArea/Card/Body"]
+size_flags_vertical = 3
+
+[node name="Resume" type="Button" parent="SafeArea/Card/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+text = "Resume"
+
+[node name="Leave" type="Button" parent="SafeArea/Card/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+theme_override_colors/font_color = Color(1, 0.72, 0.67, 1)
+text = "Leave session"
