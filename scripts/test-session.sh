@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Exercise both installed receivers with the standalone session host.
 set -euo pipefail
-if [[ $# != 2 || $1 != --through || ! $2 =~ ^(C|B)$ ]]; then
-  echo "usage: scripts/test-session.sh --through C|B" >&2
+if [[ $# != 2 || $1 != --through || ! $2 =~ ^(C|B|A)$ ]]; then
+  echo "usage: scripts/test-session.sh --through C|B|A" >&2
   exit 2
 fi
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
@@ -27,6 +27,7 @@ run_session_check() {
   fi
 }
 # Exercise the baseline even if the caller opted into a higher layer.
+unset COUCHCLIENT_SESSION_A VITE_COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A SESSION_PREDICTION
 unset COUCHCLIENT_SESSION_B VITE_COUCHCLIENT_SESSION_B COUCHCOOP_SESSION_B
 run_session_check native
 for size in 1280x720 2400x1080 1080x2400; do
@@ -41,11 +42,19 @@ grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* 
   exit 1
 }
 echo "Layer C passed on native and web"
-if [[ $2 == B ]]; then
+if [[ $2 != C ]]; then
   run_session_check movement
   grep -Fxq 'Layer B movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs' "$out/movement.log" || {
     echo "Missing movement, release or pack evidence" >&2
     exit 1
   }
   echo "Layer B passed on native and web"
+fi
+
+if [[ $2 == A ]]; then
+  export SESSION_PREDICTION=1
+  unset SESSION_MOVEMENT_WEB_DIST
+  scripts/test-session-movement.sh 2>&1 | tee "$out/prediction.log"
+  grep -Fxq 'Layer A movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs' "$out/prediction.log"
+  echo "Layer A passed on native and web"
 fi

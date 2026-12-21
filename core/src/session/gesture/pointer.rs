@@ -22,6 +22,7 @@ struct Press {
     local_grab: Point,
     logical: Point,
     grab: Point,
+    original: Point,
     at: Point,
     mapped: Point,
     focused: bool,
@@ -32,7 +33,33 @@ struct Press {
 }
 
 impl Press {
-    fn button(&self, state: &mut Outcomes, effects: &mut Vec<Value>, pressed: bool) {
+    fn record(&self, state: &mut Outcomes, kind: u32, sent: bool) {
+        if let Some(p) = &mut state.prediction {
+            let flags = self.mouse as u32
+                | (self.focused as u32) << 1
+                | (self.peeking as u32) << 2
+                | (self.dragging as u32) << 3;
+            let (drawn, mapped) = if kind == 3 {
+                (self.original, self.grab)
+            } else {
+                (self.at, self.mapped)
+            };
+            p.sample(
+                state.gesture,
+                self.pointer,
+                kind,
+                sent.then_some(state.token),
+                &self.handle,
+                self.generation,
+                drawn,
+                mapped,
+                flags,
+            );
+        }
+    }
+
+    fn button(&self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
+        let pressed = kind == 3;
         let [x, y] = if pressed { self.grab } else { self.mapped };
         state.input(
             effects,
@@ -41,8 +68,9 @@ impl Press {
             if pressed { "press" } else { "release" },
             json!({"kind":"button","button":"left","pressed":pressed,"x":x,"y":y}),
         );
+        self.record(state, kind, true);
     }
-    fn hover(&self, state: &mut Outcomes, effects: &mut Vec<Value>) {
+    fn hover(&self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
         let [x, y] = self.mapped;
         state.input(
             effects,
@@ -51,6 +79,7 @@ impl Press {
             "motion",
             json!({"kind":"move","x":x,"y":y}),
         );
+        self.record(state, kind, true);
     }
     fn deadline(&self) -> Option<u32> {
         (!self.mouse && !self.peeking && !self.dragging && self.can_peek)
@@ -205,7 +234,9 @@ impl Pointers {
     pub fn cancel(&mut self, state: &mut Outcomes, effects: &mut Vec<Value>) {
         if let Some(p) = self.held.take() {
             if p.dragging || p.mouse {
-                p.button(state, effects, false);
+                p.button(state, effects, 7);
+            } else {
+                p.record(state, 7, false);
             }
             self.ignore(p.pointer);
             effects.push(json!({"type":"releasePointer","pointer":p.pointer}));
@@ -227,7 +258,7 @@ impl Pointers {
             .filter(|p| p.deadline().is_some_and(|t| now >= t))
         {
             held.peeking = true;
-            held.hover(state, effects);
+            held.hover(state, effects, 2);
             self.focus = Some(Focus {
                 handle: held.handle.clone(),
                 armed: None,
@@ -299,6 +330,7 @@ impl Pointers {
                             active: false,
                             travel: 0.,
                         });
+                        p.record(state, 7, false);
                         self.held = None;
                         self.focus = None;
                         state.clear();
@@ -363,6 +395,7 @@ impl Pointers {
                 local_grab: point(&event["hit"]["local"]).unwrap(),
                 logical,
                 grab: mapped,
+                original: at,
                 at,
                 mapped,
                 focused,
@@ -372,9 +405,10 @@ impl Pointers {
                 dragging: false,
             };
             state.begin();
+            press.record(state, 1, false);
             effects.push(json!({"type":"capture","pointer":pointer}));
             if mouse {
-                press.button(state, effects, true);
+                press.button(state, effects, 3);
             }
             self.held = Some(press);
             return Ok(true);
@@ -383,6 +417,7 @@ impl Pointers {
         p.at = at;
         p.mapped = mapped;
         let travelled = distance(logical, p.logical) > 8.;
+        let started = !p.dragging;
         if travelled && !p.dragging {
             p.can_peek = false;
             if config["drag"] == true && flags(item) & 8 != 0 {
@@ -390,13 +425,25 @@ impl Pointers {
                 p.peeking = false;
                 self.focus = None;
                 if !p.mouse {
-                    p.button(state, effects, true);
+                    p.button(state, effects, 3);
                 }
             }
         }
         if kind == "move" {
             if p.dragging || p.mouse {
-                p.hover(state, effects);
+                p.hover(
+                    state,
+                    effects,
+                    if p.dragging {
+                        if started {
+                            4
+                        } else {
+                            5
+                        }
+                    } else {
+                        2
+                    },
+                );
             }
             self.held = Some(p);
             self.peek(now, state, effects);
@@ -404,19 +451,21 @@ impl Pointers {
         }
         effects.push(json!({"type":"releasePointer","pointer":pointer}));
         if p.dragging || p.mouse {
-            p.button(state, effects, false);
+            p.button(state, effects, 6);
         } else if p.peeking || p.deadline().is_some_and(|t| now >= t) {
             // A release can reach us before the timer callback at 100 ms.
             if !p.peeking {
-                p.hover(state, effects);
+                p.hover(state, effects, 2);
             }
+            p.record(state, 6, false);
             self.focus = Some(Focus {
                 handle: p.handle,
                 armed: None,
             });
         } else if !travelled {
             if !p.focused {
-                p.hover(state, effects);
+                p.hover(state, effects, 2);
+                p.record(state, 6, false);
                 self.focus = Some(Focus {
                     handle: p.handle,
                     armed: Some(now),
@@ -427,10 +476,14 @@ impl Pointers {
                 .and_then(|f| f.armed)
                 .is_none_or(|t| now - t >= 200)
             {
-                p.button(state, effects, true);
-                p.button(state, effects, false);
+                p.button(state, effects, 3);
+                p.button(state, effects, 6);
                 self.focus = None;
+            } else {
+                p.record(state, 6, false);
             }
+        } else {
+            p.record(state, 6, false);
         }
         Ok(true)
     }

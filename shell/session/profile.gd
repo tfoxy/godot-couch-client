@@ -6,6 +6,9 @@ signal input_requested(action: Dictionary, token: int)
 signal choices_changed
 signal updated
 signal unavailable
+signal prediction_unavailable
+
+const Predictor = preload("res://shell/session/predictor.gd")
 
 const JsonDocument = preload("res://shell/net/json_document.gd")
 
@@ -25,6 +28,9 @@ var _view: Node
 var _allowed := false
 var _closed := false
 var _owned := {}
+var _predictor: Predictor
+var _evidence_ids := []
+var _restore_accumulation := false
 
 
 func _init() -> void:
@@ -51,18 +57,110 @@ func start(generation: int, bytes: PackedByteArray) -> bool:
 	return true
 
 
-func attach(view: Node) -> bool:
+func enable_prediction(bytes: PackedByteArray) -> bool:
+	if _closed or _core == null or _view != null or _predictor != null:
+		return false
+	var runner := Predictor.new()
+	if not runner.startup(bytes):
+		return false
+	_predictor = runner
+	return true
+
+
+func attach(view: Node, presentation: Array = []) -> bool:
 	if not view.has_method("enable_movement") or not view.has_method("movement_poses"):
 		return false
 	_view = view
 	_view.call("enable_movement")
 	_view.connect("movement_applied", _applied)
 	_view.connect("movement_invalidated", cancel.bind("invalidated"))
+	if _predictor != null:
+		if not view.has_method("movement_bounds"):
+			_prediction_failed()
+		else:
+			_prediction_event({"type": "prediction_start", "presentation": presentation})
+			_update_accumulation()
 	return true
+
+
+func _update_accumulation() -> void:
+	# A crossing can fall between two drag positions in the same render frame.
+	if _predictor != null and is_instance_valid(_view) and _allowed:
+		if Input.use_accumulated_input:
+			_restore_accumulation = true
+			Input.use_accumulated_input = false
+	elif _restore_accumulation:
+		Input.use_accumulated_input = true
+		_restore_accumulation = false
+
+
+func stop_prediction() -> void:
+	if _predictor == null:
+		return
+	_predictor.stop()
+	_predictor = null
+	_evidence_ids = []
+	_update_accumulation()
+	if not _closed and is_instance_valid(_view):
+		_gesture({"type": "prediction_stop"})
+
+
+func _prediction_failed() -> void:
+	if _predictor == null:
+		return
+	# Restore the normal pose table before notifying control. The profile
+	# still owns its capture, including the release for a hold in progress.
+	stop_prediction()
+	if not _closed:
+		prediction_unavailable.emit()
+
+
+func _prediction_event(data: Dictionary) -> Dictionary:
+	var reply := _timed("gesture_event", {"event": data})
+	if not reply.get("ok", false):
+		_prediction_failed()
+		return {}
+	_apply(reply)
+	return reply
+
+
+func prediction_tick() -> void:
+	if _predictor == null:
+		return
+	var active := _allowed and is_instance_valid(_view)
+	if active:
+		sync_picture()
+		if _predictor == null:
+			return
+	var current: Variant = null
+	if active and _predictor.busy:
+		current = _prediction_event({"type": "prediction_current"}).get("current")
+		if _predictor == null:
+			return
+	var batch := _predictor.poll(current)
+	if _predictor.failed:
+		_prediction_failed()
+		return
+	if batch.get("ok", false):
+		_prediction_event({"type": "prediction_apply", "batch": batch})
+	# Taking a snapshot transfers its ordered evidence. Never take while a
+	# call is running, even when another picture arrives in the same tick.
+	if not active or _predictor == null or not _predictor.ready:
+		return
+	var bounds: Array = [] if _evidence_ids.is_empty() else _view.call("movement_bounds", _evidence_ids)
+	var next := _prediction_event({"type": "prediction_take", "bounds": bounds})
+	if _predictor != null and next.has("snapshot"):
+		if not _predictor.submit(next.snapshot.input, next.snapshot.bindings):
+			_prediction_failed()
+
+
+func _exit_tree() -> void:
+	shutdown()
 
 
 func shutdown() -> void:
 	_closed = true
+	stop_prediction()
 	_deadline.stop()
 	_owned.clear()
 	if is_instance_valid(_view):
@@ -89,6 +187,7 @@ func _timed(method: String, args: Dictionary) -> Dictionary:
 
 func access(allowed: bool) -> void:
 	_allowed = allowed
+	_update_accumulation()
 	if not allowed:
 		cancel("accessLost")
 		choices = {}
@@ -175,6 +274,8 @@ func _timeout() -> void:
 
 
 func _gesture(data: Dictionary) -> bool:
+	if _predictor != null and data.type in ["down", "move", "up"]:
+		data.bounds = [] if _evidence_ids.is_empty() else _view.call("movement_bounds", _evidence_ids)
 	return _apply(_timed("gesture_event", {"event": data}))
 
 
@@ -202,6 +303,8 @@ func _apply(reply: Dictionary) -> bool:
 		unavailable.emit()
 		return true
 	active_ids = reply.activeIds
+	if _predictor != null:
+		_evidence_ids = reply.get("evidenceIds", [])
 	pending_ids = reply.pendingIds
 	capture = reply.capture if reply.capture != null else {}
 	if reply.nextMs != null:
@@ -229,6 +332,9 @@ func _apply(reply: Dictionary) -> bool:
 				_owned[effect.pointer] = true
 			"releasePointer":
 				_owned.erase(effect.pointer)
+	if _predictor != null and (failed or reply.get("predictionFallback", false)):
+		_prediction_failed()
+		return failed or reply.consumed
 	if failed:
 		_view.call("movement_clear")
 		rows = []

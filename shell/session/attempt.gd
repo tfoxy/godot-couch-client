@@ -9,6 +9,7 @@ signal access_changed
 signal settings_changed
 signal seat_selected(id: String)
 signal downgraded
+signal prediction_disabled
 signal action_result(result: Dictionary)
 signal closed(reason: String, message: String)
 
@@ -56,6 +57,7 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 		profile.choices_changed.connect(settings_changed.emit)
 		profile.input_requested.connect(_profile_input)
 		profile.unavailable.connect(fallback)
+		profile.prediction_unavailable.connect(_disable_prediction)
 	host = source
 	generation = offer.viewGeneration
 	_name = player
@@ -89,6 +91,8 @@ func _process(_delta: float) -> void:
 		if profile == null or not profile.route(text):
 			event({"type": "receive", "text": text})
 	_flush_motion()
+	if profile != null:
+		profile.prediction_tick()
 	if _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED or (not displayed and Time.get_ticks_msec() > _deadline):
 		event({"type": "disconnect"})
 
@@ -149,7 +153,10 @@ func event(data: Dictionary, token: int = 0) -> void:
 					profile.acknowledge(effect.values)
 				settings_changed.emit()
 			"discardAbove":
-				if effect.layer == "C":
+				if effect.layer == "B" and profile != null:
+					profile.stop_prediction()
+					prediction_disabled.emit()
+				elif effect.layer == "C":
 					_drop_profile()
 					values.clear()
 					downgraded.emit()
@@ -183,8 +190,9 @@ func _open_view(effect: Dictionary) -> void:
 	var descriptor := host.relay(effect.descriptor)
 	if not descriptor.is_empty():
 		view = host.create_view()
-	if view != null and profile != null and not profile.attach(view):
-		fallback()
+	if view != null and profile != null:
+		if not profile.attach(view, descriptor.presentation):
+			fallback()
 		if _done:
 			view.free()
 			return
@@ -213,7 +221,7 @@ func _open_view(effect: Dictionary) -> void:
 	add_child(image)
 	image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	image.texture = _viewport.get_texture()
-	image.resized.connect(cancel_input)
+	image.resized.connect(cancel_input.bind("resize"))
 	view.first_frame.connect(_submitted.bind(revision), CONNECT_DEFERRED)
 	view.finished.connect(_finished, CONNECT_DEFERRED)
 	_viewport.add_child(view)
@@ -277,10 +285,10 @@ func _send_input(action: Dictionary) -> void:
 	event({"type": "input", "displayedRevision": revision, "action": action})
 
 
-func cancel_input() -> void:
+func cancel_input(reason := "cancel") -> void:
 	_motion.clear()
 	if profile != null:
-		profile.cancel()
+		profile.cancel(reason)
 	for release: Dictionary in controls.release_all():
 		send_action(release)
 
@@ -299,6 +307,11 @@ func select(kind: String, id: String, selection_revision: int) -> bool:
 		return false
 	send_action(action)
 	return not _done
+
+
+func _disable_prediction() -> void:
+	if profile != null and not _discarding and not _done:
+		event({"type": "fallback", "layer": "B"})
 
 
 func fallback() -> void:

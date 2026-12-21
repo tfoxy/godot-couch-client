@@ -612,3 +612,58 @@ empty batch with redraw off. Its exact input and expected output are
 in the [batch vectors](vectors/session/guest-batch.json). The
 [snapshot vectors](vectors/session/guest-snapshot.json) include all
 four sections at maximum size.
+
+### Prediction handoff
+
+After selecting A, use the profile's normal `gesture_event` handle for
+prediction. Keep the same monotonic clock, view generation and pointer
+IDs. Send `{type:"prediction_start",presentation:[width,height]}` before
+the first picture sync. An earlier queued update retains its original
+arrival deadline. Access loss, invalidation and resize retire the current
+layout. Start again with new dimensions if the presentation changes.
+
+In an A snapshot an ungrouped object with flags 0 or 1 supplies read-only
+drawing evidence. Resolve `pendingIds` together on the displayed picture.
+`activeIds` contains the interactive table and `evidenceIds` the objects
+for the receiver's subtree bounds query. The latter never enter movement
+or picking. Their snapshot pose is identity, their bounds are presentation
+pixels and their authorized operations are zero. A missing required
+rectangle disables prediction. Both roles share one generation and binding
+history for the view, including after downgrade. Switching roles requires
+a higher generation. Game bits remain opaque. A B-only connection keeps
+its existing grant semantics.
+
+1. Preserve every drag sample. After synchronizing, include the current
+   `bounds` for `evidenceIds` on each A pointer down, move and up. These
+   are the same receiver rows used for `prediction_take`. One ABI call
+   has a single geometry table. If queued samples refer to different
+   rectangles or bindings, or the table changes before submission, fall
+   back to B without replaying the samples against the new table.
+   Process each input effect's `sent` binding
+   before writing its control message. No `sent` call produces effects.
+   Continue delivering `result` records even while the runner is busy.
+2. Synchronize the displayed picture. Only when the runner is ready,
+   at most once per render tick, issue `{type:"prediction_take",bounds}`
+   with the bound rows for `evidenceIds`. Each has `instanceId`, `root`,
+   `itemGeneration` and `bounds`. If the reply has a `snapshot`, submit
+   its `input` and `bindings` immediately. Failure to submit ends A.
+   Otherwise wait for another tick. No call is needed while busy.
+3. To validate a completion synchronize again and issue
+   `{type:"prediction_current"}`. A null `current` discards stale work,
+   including replies overtaken by input. Otherwise supply `current` to
+   `guest_batch`. Feed the validated result back immediately with
+   `{type:"prediction_apply",batch}`. A complete batch replaces the
+   previous overrides for this picture. Reset or omission restores B.
+   The supported commands are transform, raise and exclusive reset.
+   Redraw requests another tick without creating picture evidence.
+4. On `predictionFallback:true`, process the ordinary effects first.
+   On that signal, runner failure or rejected predicted replacement,
+   dispose the runner, issue `{type:"prediction_stop"}`, process its
+   restore and downgrade to B. A failed B restore follows normal receiver
+   failure handling. Switching off A alone never synthesizes a press or
+   releases a held pointer.
+
+The pending event and reply queues each hold 64 rows. The picture ring
+retains only matched, applied evidence for the gesture target. A refresh
+of the same transaction cannot record a second picture. Overflow drops
+prediction once and leaves the control path running.

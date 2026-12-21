@@ -1,10 +1,12 @@
 // Render the production profile against the HTTPS fixture with the next picture withheld.
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { chromium, expect } from '@playwright/test'
 import { preview } from 'vite'
 
+const prediction = process.env.SESSION_PREDICTION === '1'
 const [cert, key, dist, folder, size] = process.argv.slice(2)
 const [width, height] = size.split('x').map(Number)
 const server = await preview({
@@ -23,6 +25,8 @@ try {
   const sent = [], received = [], errors = [], remote = []
   const first = Promise.withResolvers(), refreshed = Promise.withResolvers(), released = Promise.withResolvers()
   let releaseId, snapshots = 0
+  const moduleDigest = prediction ? page.waitForResponse(r => r.url() === address + '/client/session/predictor.wasm')
+    .then(async response => createHash('sha256').update(await response.body()).digest('hex')) : null
   page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => {
     if (new URL(request.url()).origin !== origin) remote.push(request.url())
@@ -67,11 +71,41 @@ try {
     assert.deepEqual(values.map(([r, g, b]) => r < 50 && g > 200 && b < 50),
       probes.map(([, , green]) => green), label + ' ' + JSON.stringify(values))
   }
+  if (prediction) await page.addInitScript(() => {
+    const Installed = window.Worker
+    window.Worker = class extends Installed {
+      postMessage(bytes, ...args) {
+        if (this === window.predictionWorker && bytes instanceof ArrayBuffer) {
+          const data = new DataView(bytes)
+          const offset = 64 + 112 * data.getUint32(40, true)
+          for (let i = 0; i < data.getUint32(44, true); i++) {
+            if (data.getUint32(offset + 48 * i + 8, true) === 4)
+              this.dragCall = Array.from(new Uint8Array(bytes, 12, 4), n => n.toString(16).padStart(2, '0')).join('')
+          }
+        }
+        super.postMessage(bytes, ...args)
+      }
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('message', e => {
+          if (e.data?.type === 'ready') window.predictionWorker = this
+          if (e.data?.type === 'output' && this.dragCall && e.data.output.slice(24, 32) === this.dragCall)
+            window.predictorReplied = true
+        })
+      }
+    }
+  })
   await page.goto(origin)
   await page.getByLabel('Player name').fill('Alex')
   await page.getByLabel('Host address').fill(address)
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
+  if (prediction) {
+    const toggle = page.getByLabel('Use local prediction')
+    await toggle.check()
+    await button('Join').waitFor()
+    await expect(toggle).toBeChecked()
+  }
   await shot('offer')
   await button('Join').click()
   await button('Settings').waitFor({ timeout: 30000 })
@@ -86,6 +120,15 @@ try {
   assert.equal(sent.filter(record => record.action?.kind === 'button').length, 0)
   await touch('touchStart')
   await touch('touchMove', 480)
+  if (prediction) {
+    assert.equal(await moduleDigest, process.env.SESSION_PREDICTOR_DIGEST)
+    await page.waitForFunction(() => window.predictorReplied)
+    assert(!sent.some(record => record.type === 'fallback'))
+    await page.evaluate(() => {
+      if (!window.predictionWorker) throw Error('Missing prediction worker')
+      window.predictionWorker.dispatchEvent(new Event('error'))
+    })
+  }
   await shot('drag', [[1440, 420, true], [960, 480, false]])
   await touch('touchEnd')
   await released.promise
@@ -104,15 +147,16 @@ try {
   await button('Settings').click()
   await button('Leave session').click()
   await page.getByText('Left session.', { exact: true }).waitFor()
-  assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.layer), ['B'])
+  assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.layer), [prediction ? 'A' : 'B'])
   assert.equal(sent.filter(m => m.type === 'firstFrame').length, 1)
-  assert.equal(sent.filter(m => m.type === 'fallback').length, 0)
+  assert.deepEqual(sent.filter(m => m.type === 'fallback').map(m => m.layer), prediction ? ['B'] : [])
   assert.equal(new Set(received.filter(m => m.type === 'objects').map(m => m.frame)).size, 1)
   assert.deepEqual(inputs().filter(m => m.action.kind === 'button').map(m => m.action.pressed), [true, false])
   assert(inputs().every(m => !m.inputEcho && m.displayedRevision === 5))
   assert.deepEqual(received.filter(m => m.type === 'result').map(m => m.outcome), inputs().map(() => 'ok'))
   assert(remote.includes(address + '/client/session/profile.json'))
-  assert(remote.every(url => url === address + '/client/session/profile.json' ||
+  assert.equal(remote.filter(url => url === address + '/client/session/predictor.wasm').length, prediction ? 1 : 0)
+  assert(remote.every(url => (prediction && url === address + '/client/session/predictor.wasm') || url === address + '/client/session/profile.json' ||
     url === address + '/client/session/offer.json' || url.startsWith(address + '/render-stream/')))
   assert.deepEqual(errors, [])
   console.log('MOVEMENT_OK')

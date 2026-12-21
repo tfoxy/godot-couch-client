@@ -13,18 +13,20 @@ type Effect =
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
   | { type: 'settings'; values: Settings }
   | { type: 'result' } & InputResult
-  | { type: 'release' | 'seat' | 'discardAbove' }
+  | { type: 'discardAbove'; layer: 'B' | 'C' }
+  | { type: 'release' | 'seat' }
   | { type: 'close'; reason: string }
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   status: (text: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget) => void,
-  switchSeat?: (target: JoinTarget) => void) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: () => void) {
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
   let profile: SessionProfile | undefined
   let target: JoinTarget | undefined
   let playing = false
   let downgraded = false
+  let predictionDisabled = false
   // Only the core emits results for outstanding requests. Keep most of the 64
   // request slots free for button, keyboard and gamepad transitions.
   let inFlight = 0
@@ -32,6 +34,10 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   let allowed = false
   let done = false
   let message = ''
+
+  function disablePrediction() {
+    if (!done && !downgraded && !predictionDisabled) dispatch({ type: 'fallback', layer: 'B' })
+  }
 
   function fallback() {
     if (done || downgraded) return
@@ -72,7 +78,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         case 'stream':
           try {
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
-              () => { playing = true; ready() }, canSample, profile, fallback, seatId => {
+              () => { playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
               })
             view.access(allowed)
@@ -87,6 +93,13 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           profile?.result(effect)
           break
         case 'discardAbove':
+          onDowngrade?.()
+          if (effect.layer === 'B') {
+            // Keep the control generation, capture, choices and settings mounted.
+            predictionDisabled = true
+            profile?.stopPrediction()
+            break
+          }
           downgraded = true
           view?.fallback()
           profile?.dispose()
@@ -128,6 +141,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
       }
       target = { name, seatId }
       profile = selected
+      if (predictionDisabled) profile?.stopPrediction()
       try {
         socket = new WebSocket(host.control)
         socket.onopen = () => dispatch({ type: 'join', name, seatId })
@@ -136,6 +150,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
       } catch { dispatch({ type: 'disconnect' }) }
     },
     fallback,
+    disablePrediction,
     leave() {
       profile?.cancel('leave')
       dispatch({ type: 'leave' })

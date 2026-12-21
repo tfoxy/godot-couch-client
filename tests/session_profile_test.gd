@@ -27,12 +27,43 @@ class OfflineAttempt extends "res://shell/session/attempt.gd":
 		events.append(data)
 
 
+# The runner's own interpreter fixture covers the watchdog. Here we choose
+# exactly which tick completes a call, including a failure during capture.
+class DelayedRunner extends "res://shell/session/predictor.gd":
+	var submissions := []
+	var complete := false
+	var polls := 0
+
+	func _init() -> void:
+		_started = true
+
+	func submit(input: String, bindings: Array) -> bool:
+		submissions.append(input.hex_decode())
+		_pending = {"bindings": bindings}
+		return true
+
+	func poll(current: Variant = null) -> Dictionary:
+		polls += 1
+		if not complete or not busy:
+			return {}
+		complete = false
+		var target: Dictionary = _pending.bindings[0]
+		_pending = {}
+		if current == null:
+			return {"error": "stale_picture"}
+		return {"ok": true, "redraw": false, "commands": [
+			{"handle": target.handle, "generation": target.generation,
+				"ops": 1, "palette": 0, "pose": [1, 0, 0, 1, 35, 0]}]}
+
+
 class Receiver extends Node:
 	signal movement_applied(frame: int, sequence: int)
 	signal movement_invalidated
 
 	var applied := false
 	var reject := false
+	var reject_once := false
+	var observed := []
 	var rows := []
 
 	func enable_movement() -> void:
@@ -42,7 +73,17 @@ class Receiver extends Node:
 		return {"frame": 7, "sequence": 1} if applied else {}
 
 	func movement_roots(ids: Array) -> Array:
-		return [{"instanceId": ids[0], "root": "r", "itemGeneration": 1}] if ids.size() == 1 else []
+		var roots := []
+		for id: String in ids:
+			roots.append({"instanceId": id, "root": "r" + id, "itemGeneration": 1})
+		return roots
+
+	func movement_bounds(ids: Array) -> Array:
+		observed = ids
+		var roots := movement_roots(ids)
+		for row: Dictionary in roots:
+			row.bounds = [0, 0, 20, 20]
+		return roots
 
 	func movement_poses(ids: Array) -> Array:
 		var roots := movement_roots(ids)
@@ -51,6 +92,9 @@ class Receiver extends Node:
 		return roots
 
 	func movement_apply(frame: int, table: Array) -> bool:
+		if reject_once:
+			reject_once = false
+			return false
 		if frame != 7 or reject:
 			return false
 		rows = table
@@ -217,6 +261,7 @@ func _run() -> void:
 	fields.free()
 	profile.free()
 	view.free()
+	prediction_cases()
 	if not failed:
 		print("PROFILE_OK ", checks)
 	quit(1 if failed else 0)
@@ -254,3 +299,69 @@ func interrupted_seat() -> void:
 	check(messages == [pending.INTERRUPTED_SEAT], "interrupted seat blocks automatic reconnect")
 	pending.host.free()
 	pending.free()
+
+
+func prediction_cases() -> void:
+	var saved := Input.use_accumulated_input
+	Input.use_accumulated_input = true
+	profile = Profile.new()
+	view = Receiver.new()
+	root.add_child(profile)
+	root.add_child(view)
+	view.applied = true
+	sent.clear()
+	var runner := DelayedRunner.new()
+	var attempt := OfflineAttempt.new()
+	check(profile.start(1, JSON.stringify(DEFINITION).to_utf8_buffer()), "prediction profile")
+	profile._predictor = runner
+	attempt.profile = profile
+	profile.prediction_unavailable.connect(attempt._disable_prediction)
+	profile.input_requested.connect(_sent)
+	check(profile.attach(view, [100, 100]), "prediction receiver")
+	profile.access(true)
+	check(not Input.use_accumulated_input, "keep ordered native motion")
+	var evidence := TARGET.duplicate()
+	evidence.merge({"handle": "b", "instanceId": "9007199254740994", "group": null, "flags": 0}, true)
+	check(profile.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": 7,
+		"sequence": 1, "objects": [TARGET, evidence]})), "read-only evidence routed")
+	touch(true)
+	drag(18)
+	drag(20)
+	profile.prediction_tick()
+	check(view.observed == [evidence.instanceId] and view.rows.size() == 1,
+		"read-only bounds do not become movement rows")
+	check(runner.busy and runner.submissions.size() == 1, "one outstanding prediction")
+	if runner.busy:
+		var bytes: PackedByteArray = runner.submissions.front()
+		var events := 64 + bytes.decode_u32(40) * 112
+		var requests := []
+		for i in range(bytes.decode_u32(44)):
+			var request := bytes.decode_u32(events + 48 * i + 12)
+			if request != 0:
+				requests.append(request)
+		check(requests == [1, 2, 3], "all motion request IDs remain in order")
+	drag(22)
+	profile.prediction_tick()
+	check(runner.submissions.size() == 1, "hold unsent evidence while busy")
+	runner.complete = true
+	profile.prediction_tick()
+	check(runner.submissions.size() == 2 and runner.busy, "fresh call after stale picture")
+	var normal := view.rows.duplicate(true)
+	view.reject_once = true
+	runner.complete = true
+	profile.prediction_tick()
+	check(attempt.events == [{"type": "fallback", "layer": "B"}] and view.rows == normal,
+		"failed prediction restores normal rows and downgrades once")
+	check(Input.use_accumulated_input and not profile.capture.is_empty() and sent.size() == 4,
+		"fallback keeps active drag without an early release")
+	var polls := runner.polls
+	drag(24)
+	touch(false)
+	profile.prediction_tick()
+	check(sent.size() == 6 and sent[4].kind == "move" and not sent[5].pressed
+		and runner.polls == polls, "B continues, releases once and stops prediction work")
+	profile.shutdown()
+	attempt.free()
+	profile.free()
+	view.free()
+	Input.use_accumulated_input = saved

@@ -44,6 +44,7 @@ var _consumed: Dictionary = {}
 
 func _ready() -> void:
 	%Layers.resized.connect(_fit_layers)
+	%JoinPrediction.pressed.connect(_choose.bind("A"))
 	%JoinProfile.pressed.connect(_choose.bind("B"))
 	%JoinStream.pressed.connect(_choose.bind("C"))
 	%CancelJoin.pressed.connect(_leave)
@@ -100,6 +101,10 @@ func _fetch(host: SessionHost) -> void:
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") == "1"
 	var installed := ["stream", "profile", "movement"] if enabled else ["stream"]
 	var maximum := "B" if enabled and _preference != "C" else "C"
+	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") == "1":
+		installed.append("prediction")
+		if _preference.is_empty() or _preference == "A":
+			maximum = "A"
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
@@ -112,13 +117,15 @@ func _fetch(host: SessionHost) -> void:
 	_hosts.saved_hosts.remember(host.origin, _host_name)
 	_offer = offer
 	_offered_generation = offer.viewGeneration
-	if offer.selected == "B" and _preference.is_empty():
+	if offer.selected != "C" and _preference.is_empty():
+		%JoinPrediction.visible = offer.selected == "A"
 		var lines := PackedStringArray()
 		for layer: Dictionary in offer.available:
-			lines.append("Live view" if layer.layer == "C" else "Extra controls")
+			lines.append({"C": "Live view", "B": "Extra controls", "A": "Prediction"}[layer.layer])
 			for feature: Dictionary in layer.features:
 				lines.append("  • " + Layout.display_text(feature.label))
-		lines.append(Layout.display_text(offer.available[1].fallback))
+		for index in range(1, offer.available.size()):
+			lines.append(Layout.display_text(offer.available[index].fallback))
 		%List.text = "\n".join(lines)
 		%Features.scroll_vertical = 0
 		%Layers.show()
@@ -129,6 +136,9 @@ func _fetch(host: SessionHost) -> void:
 
 
 func _abandon_offer() -> void:
+	if _profile != null:
+		_profile.free()
+		_profile = null
 	_offer = {}
 	%Layers.hide()
 	if _offered_generation != 0 and is_instance_valid(_host):
@@ -155,30 +165,44 @@ func _choose(layer: String) -> void:
 	var epoch := _epoch
 	var host := _host
 	_preference = layer
-	if layer == "B":
+	if layer != "C":
 		_connecting.report("Loading controls…")
 		var data := await host.artifact("profile", offer.available[1])
 		if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 			return
-		_profile = Profile.new()
-		if not _profile.start(offer.viewGeneration, data.get("bytes", PackedByteArray())):
-			_profile.free()
-			_profile = null
+		var active := Profile.new()
+		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray())):
+			active.free()
+			active = null
+		elif layer == "A":
+			_connecting.report("Loading prediction…")
+			# Cancelling an HTTPRequest does not resume the suspended coroutine.
+			# Keep ownership explicit through cancellation and tree exit.
+			_profile = active
+			var guest := await host.artifact("predictor", offer.available[2])
+			if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
+				return
+			if guest.has("error") or not active.enable_prediction(guest.bytes):
+				_preference = "B"
+				_connecting.report("Joining with extra controls…")
+		_profile = active
 	if not _selected_seat.is_empty() and (_profile == null or not _profile.has_seat(_selected_seat)):
 		if _profile != null:
 			_profile.free()
 			_profile = null
 		return_to_hosts("The selected seat is unavailable. Choose the host again.")
 		return
-	if _profile == null and offer.selected == "B":
+	if _profile == null:
+		_preference = "C"
+	if offer.selected != _preference:
 		var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify({
-			"viewGeneration": offer.viewGeneration, "event": {"type": "fallback", "layer": "C"}}))
+			"viewGeneration": offer.viewGeneration, "event": {"type": "fallback", "layer": _preference}}))
 		if not reply.get("ok", false):
 			return_to_hosts("Cannot start live view.")
 			return
-		_preference = "C"
-		offer.selected = "C"
-		_connecting.report("Joining with live view only…")
+		offer.selected = _preference
+		if _preference == "C":
+			_connecting.report("Joining with live view only…")
 	_offered_generation = 0
 	session_ready.emit(host, offer)
 
@@ -195,6 +219,7 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.settings_changed.connect(_panel.refresh)
 	_attempt.seat_selected.connect(_switch_seat)
 	_attempt.downgraded.connect(_downgraded)
+	_attempt.prediction_disabled.connect(func(): _preference = "B")
 	var active := _profile
 	_profile = null
 	_attempt.start(host, offer, _hosts.settings.player_name, active, _selected_seat)
@@ -401,3 +426,9 @@ func _notification(what: int) -> void:
 		NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE:
 			_fit_layers()
 			_place_button()
+
+
+func _exit_tree() -> void:
+	if _profile != null:
+		_profile.free()
+		_profile = null

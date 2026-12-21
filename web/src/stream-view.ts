@@ -20,7 +20,7 @@ const manifest: SettingsManifest = {
 export function streamView(core: Core, host: SessionHost, anchor: string, descriptor: Descriptor,
   displayedRevision: number, dispatch: (event: object, bind?: (id: number) => void) => void,
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
-  fallback: () => void, switchSeat: (id: string) => void) {
+  fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -62,7 +62,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     const inputEcho = descriptor.inputEcho && run && tapMs !== undefined ? client.nextTapEcho?.(tapMs) : null
     dispatch({ type: 'input', displayedRevision, action, inputEcho: inputEcho ?? undefined }, bind)
   }
-  profile?.attach({ canvas, presentation: descriptor.presentation, send, fallback, switchSeat })
+  profile?.attach({ canvas, presentation: descriptor.presentation, send, fallback, disablePrediction, switchSeat })
   const input = attachInput(canvas, client, (action, tapMs) => send(action, undefined, tapMs), signal, canSample, profile)
   function refresh() { input(submitted && allowed && !blocked && focused && !document.hidden) }
   document.addEventListener('visibilitychange', refresh, { signal })

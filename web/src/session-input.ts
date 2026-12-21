@@ -77,6 +77,9 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     sentThisFrame.clear()
     flushSamples()
     if (!enabled) return
+    // Existing input frames drive optional work, independently of metrics.
+    if (profile?.predicting) profile.predictionFrame()
+    if (!enabled) return
     let device: Gamepad | null | undefined
     try {
       device = navigator.getGamepads?.().find(item => item?.mapping === 'standard')
@@ -117,8 +120,9 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     if (!held && profile) {
       // Preserve every measured position while captured, including contacts
       // the browser batched together. Ordinary hover still yields to edges.
-      if (event.pointerType === 'mouse' && !event.buttons && !canSample()) return
-      const batch = profile.owns(event.pointerId) ? event.getCoalescedEvents?.() : undefined
+      const owned = profile.owns(event.pointerId)
+      if (!owned && event.pointerType === 'mouse' && !event.buttons && !canSample()) return
+      const batch = owned ? event.getCoalescedEvents?.() : undefined
       if (batch?.length) {
         samples.clear()
         for (const sample of batch) {

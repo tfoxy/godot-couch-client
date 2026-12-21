@@ -152,4 +152,5 @@ signal.signal(signal.SIGALRM, deadline)
 for name in ("native", "web"):
     for resolution in ("1280x720", "2400x1080", "1080x2400"):
         run(name, resolution)
-print("Layer B movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs")
+layer = "A" if os.environ.get("SESSION_PREDICTION") == "1" else "B"
+print(f"Layer {layer} movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs")

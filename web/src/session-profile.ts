@@ -3,6 +3,7 @@ import { MovementReceiver, type MovementPicture, type MovementRow } from '@scene
 import type { Core } from '../core'
 import type { SettingsManifest } from './core-api'
 import type { Artifact, SessionHost } from './session-host'
+import { Predictor, type GuestBinding, type GuestCurrent } from './predictor'
 import { WasmSession } from './wasm-session'
 
 interface Label { id: string; label: string }
@@ -24,6 +25,10 @@ interface Gesture {
   pendingIds: string[]
   nextMs: number | null
   effects: Effects[]
+  predictionFallback?: boolean
+  evidenceIds?: string[]
+  current?: GuestCurrent | null
+  snapshot?: { input: string; bindings: GuestBinding[] }
 }
 interface Routed {
   route: 'control' | 'choices' | 'objects' | 'ignored'
@@ -36,6 +41,7 @@ interface View {
   presentation: readonly [number, number]
   send(action: object, bind: (id: number) => void, tapMs?: number): void
   fallback(): void
+  disablePrediction(): void
   switchSeat(id: string): void
 }
 
@@ -71,6 +77,9 @@ export class SessionProfile {
   private allowed = false
   private disposed = false
   private sawPicture = false
+  private module?: Uint8Array
+  private predictor?: Predictor
+  private evidenceIds: string[] = []
 
   constructor(core: Core, private readonly viewGeneration: number, text: string) {
     this.session = new WasmSession(core)
@@ -85,7 +94,64 @@ export class SessionProfile {
     }
   }
 
-  attach(view: View) { this.view = view }
+  // The installed shell supplies the verified bytes before joining. Start only
+  // when this attempt has a presentation and can signal an in-place downgrade.
+  enablePrediction(bytes: Uint8Array) {
+    if (!this.disposed && !this.view) this.module = bytes
+  }
+
+  attach(view: View) {
+    this.view = view
+    const module = this.module
+    if (!module) return
+    this.module = undefined
+    const runner: Predictor = new Predictor({
+      current: () => {
+        if (this.predictor !== runner || !this.allowed) return null
+        this.sync()
+        if (this.predictor !== runner) return null
+        return this.step({ type: 'prediction_current' }).current ?? null
+      },
+      apply: batch => {
+        if (this.predictor === runner && this.allowed) this.step({ type: 'prediction_apply', batch })
+      },
+      fallback: () => {
+        if (this.predictor === runner) view.disablePrediction()
+      },
+    })
+    this.predictor = runner
+    this.step({ type: 'prediction_start', presentation: view.presentation })
+    if (this.predictor === runner) runner.startup(module)
+  }
+
+  get predicting() { return !!this.predictor }
+
+  predictionFrame() {
+    const runner = this.predictor
+    if (!runner?.ready || !this.allowed) return
+    // While the worker is busy the core retains all ordered events. Only
+    // take them once we can transfer a snapshot of the current picture.
+    try {
+      this.sync()
+      if (this.predictor !== runner) return
+      const bounds = this.evidenceIds.length ? this.receiver.movementBounds(this.evidenceIds) : []
+      const { snapshot } = this.step({ type: 'prediction_take', bounds })
+      if (!snapshot || this.predictor !== runner) return
+      const sent = runner.submit(snapshot.input, snapshot.bindings)
+      if (!sent && this.predictor === runner) this.view?.disablePrediction()
+    } catch {
+      if (this.predictor === runner) this.view?.disablePrediction()
+    }
+  }
+
+  stopPrediction() {
+    this.module = undefined
+    if (!this.predictor) return
+    this.predictor.dispose()
+    this.predictor = undefined
+    this.evidenceIds = []
+    if (!this.disposed) this.step({ type: 'prediction_stop' })
+  }
 
   private now() { return Math.floor(performance.now() - this.started) }
 
@@ -175,16 +241,28 @@ export class SessionProfile {
     this.process(state)
   }
 
-  private event(event: object, tapMs?: number) {
+  private step(event: object, tapMs?: number) {
     const state = this.session.require<Gesture>('gesture_event', { ...this.args(), event })
     this.process(state, tapMs)
-    return state.consumed
+    return state
+  }
+
+  private event(event: object, tapMs?: number) {
+    if (this.predictor && 'type' in event && ['down', 'move', 'up'].includes(String(event.type))) {
+      try {
+        event = { ...event, bounds: this.evidenceIds.length ? this.receiver.movementBounds(this.evidenceIds) : [] }
+      } catch {
+        this.view?.disablePrediction()
+      }
+    }
+    return this.step(event, tapMs).consumed
   }
 
   private process(state: Gesture, tapMs?: number) {
     this.activeIds = state.activeIds
     this.pendingIds = state.pendingIds
     this.capture = state.capture
+    if (state.evidenceIds) this.evidenceIds = state.evidenceIds
     window.clearTimeout(this.timer)
     if (state.nextMs != null) {
       this.timer = window.setTimeout(() => {
@@ -194,6 +272,7 @@ export class SessionProfile {
       }, Math.max(0, state.nextMs - this.now()))
     }
     let failed = false
+    let rejected = false
     for (const effect of state.effects) {
       if (!this.view || this.disposed) return
       const { canvas } = this.view
@@ -202,7 +281,7 @@ export class SessionProfile {
         case 'replace': {
           const picture = this.receiver.movementPicture()
           if (picture?.frame !== effect.frame || picture.sequence !== effect.sequence ||
-            !this.receiver.movementApply(effect.frame, effect.rows)) failed = true
+            !this.receiver.movementApply(effect.frame, effect.rows)) rejected = true
           break
         }
         case 'input':
@@ -229,6 +308,10 @@ export class SessionProfile {
         }
       }
     }
+    // A failed speculative replacement first restores the B rows. Only
+    // failure of that restoration (or lost capture) balances the held press.
+    if (this.predictor && (rejected || state.predictionFallback)) this.view?.disablePrediction()
+    else if (rejected) failed = true
     if (failed && !this.disposed) this.cancel('replaceFailed')
   }
 
@@ -286,6 +369,7 @@ export class SessionProfile {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.stopPrediction()
     this.view = undefined
     this.pointers.clear()
     this.captured.clear()

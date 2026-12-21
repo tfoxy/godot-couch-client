@@ -7,7 +7,33 @@ var entry: Entry
 var folder: String
 var failed := false
 var submissions := 0
+var prediction := OS.get_environment("SESSION_PREDICTION") == "1"
 var results: Array[Dictionary] = []
+
+
+class DelayedHost extends "res://shell/session/host.gd":
+	signal resume_download
+
+	func artifact(kind: String, _spec: Dictionary) -> Dictionary:
+		if kind == "profile":
+			return {"bytes": JSON.stringify({"schema": 1, "settings": [], "presets": [], "actions": [],
+				"seats": [], "gestures": {"drag": true, "peek": true, "scroll": true}}).to_utf8_buffer()}
+		await resume_download
+		return {"error": "cancelled"}
+
+
+func cancel_download() -> void:
+	var waiting: Entry = load("res://shell.tscn").instantiate()
+	root.add_child(waiting)
+	waiting._host = DelayedHost.new("https://localhost")
+	waiting.add_child(waiting._host)
+	waiting._offer = {"selected": "A", "viewGeneration": 1, "available": [{}, {}, {}]}
+	waiting._choose("A")
+	var pending := waiting._profile
+	check(is_instance_valid(pending), "profile held while fetching prediction")
+	waiting.return_to_hosts("")
+	check(not is_instance_valid(pending), "cancellation releases the pending profile")
+	waiting.free()
 
 
 func _initialize() -> void:
@@ -44,13 +70,40 @@ func touch(at: Vector2, pressed: bool) -> void:
 	root.push_input(event, true)
 
 
+func drag_completed(profile: Node) -> bool:
+	var submitted := 0
+	for frame in 16:
+		await process_frame
+		if profile._predictor == null or profile._predictor.failed:
+			return false
+		var pending: Dictionary = profile._predictor._pending
+		if pending.is_empty():
+			if submitted != 0:
+				return true
+			continue
+		var bytes: PackedByteArray = String(pending.input).hex_decode()
+		var call_id := bytes.decode_u32(12)
+		if submitted != 0 and submitted != call_id:
+			return true
+		var offset := 64 + bytes.decode_u32(40) * 112
+		for i in bytes.decode_u32(44):
+			if bytes.decode_u32(offset + i * 48 + 8) == 4:
+				submitted = call_id
+	return false
+
+
 func run() -> void:
+	if prediction:
+		cancel_download()
 	var args := OS.get_cmdline_user_args()
 	folder = args[1]
 	Saved.new(true).remember(args[0], "Movement fixture")
 	entry = load("res://shell.tscn").instantiate()
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, _offer: Dictionary) -> void:
+		if prediction:
+			check(_offer.selected == "A" and _offer.available[2].sha256 == OS.get_environment("SESSION_PREDICTOR_DIGEST"),
+				"matched the predictor used for replay")
 		entry._attempt.receipt_sent.connect(func() -> void: submissions += 1)
 		entry._attempt.action_result.connect(func(result: Dictionary) -> void: results.append(result))
 		entry._attempt.closed.connect(func(reason: String, message: String) -> void:
@@ -66,7 +119,7 @@ func run() -> void:
 	var features := entry.get_node("%Features") as ScrollContainer
 	features.scroll_vertical = 10000
 	await shot("offer-scrolled")
-	entry.get_node("%JoinProfile").pressed.emit()
+	entry.get_node("%JoinPrediction" if prediction else "%JoinProfile").pressed.emit()
 	await entry.session_ready
 	var attempt := entry._attempt
 	await attempt.submitted
@@ -98,6 +151,10 @@ func run() -> void:
 	drag.relative = Vector2(480 * minf(attempt.image.size.x / 1920.0, attempt.image.size.y / 1080.0), 0)
 	drag.position = center + drag.relative
 	root.push_input(drag, true)
+	if prediction:
+		check(await drag_completed(profile), "prediction worker completed the drag start")
+		profile._prediction_failed()
+		check(entry._preference == "B" and not profile.capture.is_empty(), "fallback continues the drag")
 	var moved := await shot("drag")
 	check(green(moved, 1440, 420) and not green(moved, 960, 480), "drag redraw")
 	var hit: Dictionary = attempt.view.movement_pick(Vector2(1440, 420))

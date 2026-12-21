@@ -50,6 +50,12 @@ auto_translate_mode = 2
 size_flags_horizontal = 3
 autowrap_mode = 3
 
+[node name="JoinPrediction" type="Button" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 44)
+text = "Join with prediction"
+
 [node name="JoinProfile" type="Button" parent="Layers/SafeArea/Picker"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)

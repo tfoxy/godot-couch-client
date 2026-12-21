@@ -16,7 +16,11 @@ pub(super) struct Movement {
     refreshed: u32,
     generations: BTreeMap<String, u32>,
     // Preserve identity across a timeout or resize without preserving the grant.
+    // Both roles share the generation budget and exact binding history.
+    // Writable rows form a prefix. Only those participate in B capture.
     current: Vec<Value>,
+    writable: usize,
+    evidence_enabled: bool,
     active: bool,
 }
 
@@ -158,7 +162,24 @@ pub(super) fn snapshot(view: u32, v: &Value) -> Option<(u32, u32)> {
     ))
 }
 
+pub(super) fn evidence(o: &Value) -> bool {
+    o["group"].is_null() && matches!(number(&o["flags"]), Some(0 | 1))
+}
+
 impl Movement {
+    pub(super) fn enable_evidence(&mut self) {
+        // In-flight A frames can still arrive after the downgrade to B.
+        self.evidence_enabled = true;
+    }
+
+    pub(super) fn writable(&self) -> usize {
+        self.writable
+    }
+
+    fn same_role(&self, old_index: usize, readonly: bool) -> bool {
+        (old_index >= self.writable) == readonly
+    }
+
     // Reject impossible candidates before they can evict a waiting full picture.
     // Root and item-generation evidence is deliberately deferred until apply.
     pub(super) fn candidate(&self, view: u32, v: &Value) -> Option<(u32, u32)> {
@@ -173,8 +194,9 @@ impl Movement {
             if let Some(&last) = self.generations.get(handle) {
                 if generation < last
                     || (generation == last
-                        && !self.current.iter().any(|old| {
-                            old["handle"] == handle
+                        && !self.current.iter().enumerate().any(|(index, old)| {
+                            self.same_role(index, self.evidence_enabled && evidence(obj))
+                                && old["handle"] == handle
                                 && old["instanceId"] == obj["instanceId"]
                                 && old["parent"] == obj["parent"]
                         }))
@@ -201,11 +223,14 @@ impl Movement {
         self.frame = frame;
         if self.active && roots.len() > wire::LIMIT {
             self.current.clear();
+            self.writable = 0;
             return Ok(self.clear());
         }
-        if self.active && resolve(&self.current, roots).as_ref() != Some(&self.current) {
+        let active = &self.current[..self.writable];
+        if self.active && resolve(active, roots).as_deref() != Some(active) {
             // A partial loss cancels the grant, but unaffected siblings may
             // still refresh at the same generation in the next full snapshot.
+            let observers = self.current.split_off(self.writable);
             self.current.retain(|binding| {
                 let mut matches = roots.iter().filter(|r| {
                     r["instanceId"] == binding["instanceId"] || r["root"] == binding["root"]
@@ -218,6 +243,8 @@ impl Movement {
                         && matches.next().is_none()
                 })
             });
+            self.writable = self.current.len();
+            self.current.extend(observers);
             return Ok(self.clear());
         }
         if !self.active || now - self.refreshed >= 500 {
@@ -235,7 +262,7 @@ impl Movement {
         if now - received >= 500 || received < self.refreshed {
             return Err("stale_snapshot");
         }
-        let v = wire::parse_bounded(raw, 32768).ok_or("invalid_snapshot")?;
+        let mut v = wire::parse_bounded(raw, 32768).ok_or("invalid_snapshot")?;
         exact(
             &v,
             &["type", "viewGeneration", "sequence", "frame", "objects"],
@@ -248,17 +275,32 @@ impl Movement {
         if frame < self.frame || number(&v["frame"]) != Some(frame) || sequence <= self.sequence {
             return Err("stale_frame");
         }
-        let objects = v["objects"].as_array().ok_or("invalid_snapshot")?;
+        let objects = v["objects"].as_array_mut().ok_or("invalid_snapshot")?;
         validate(objects).ok_or("invalid_snapshot")?;
+        let mut writable = objects.len();
+        if self.evidence_enabled {
+            objects.sort_by_key(evidence);
+            writable = objects.partition_point(|o| !evidence(o));
+            if writable != objects.len() {
+                // Neither role may depend on a parent from the other set.
+                validate(&objects[..writable]).ok_or("invalid_snapshot")?;
+                validate(&objects[writable..]).ok_or("invalid_snapshot")?;
+            }
+        }
         let bindings = resolve(objects, roots).ok_or("invalid_binding")?;
         let mut count = self.generations.len();
         let mut updates = Vec::with_capacity(bindings.len());
-        for binding in &bindings {
+        for (index, binding) in bindings.iter().enumerate() {
             let handle = id(&binding["handle"]).ok_or("invalid_snapshot")?;
             let generation = positive(&binding["generation"]).ok_or("invalid_snapshot")?;
             updates.push((handle.to_owned(), generation));
             if let Some(&last) = self.generations.get(handle) {
-                if generation < last || (generation == last && !self.current.contains(binding)) {
+                if generation < last
+                    || (generation == last
+                        && !self.current.iter().enumerate().any(|(old_index, old)| {
+                            old == binding && self.same_role(old_index, index >= writable)
+                        }))
+                {
                     return Err("stale_generation");
                 }
             } else {
@@ -273,14 +315,17 @@ impl Movement {
         }
         let cancel = self.active
             && (now - self.refreshed >= 500
-                || self.current.iter().any(|old| !bindings.contains(old)));
+                || self.current[..self.writable]
+                    .iter()
+                    .any(|old| !bindings[..writable].contains(old)));
         self.accepted.retain(|t| now - t < 1000);
         self.accepted.push_back(now);
         self.refreshed = received;
         self.sequence = sequence;
         self.frame = frame;
         self.generations.extend(updates);
-        self.active = !bindings.is_empty();
+        self.active = writable != 0;
+        self.writable = writable;
         self.current = bindings;
         Ok(json!({"ok":true,"cancel":cancel,"objects":objects,"bindings":self.current}))
     }

@@ -5,8 +5,9 @@ use serde_json::json;
 
 #[derive(Default)]
 pub(super) struct Outcomes {
-    token: u32,
-    gesture: u32,
+    pub(super) token: u32,
+    pub(super) gesture: u32,
+    pub(super) prediction: Option<Box<super::prediction::Prediction>>,
     last_request: u32,
     displayed: Option<u32>,
     edges: VecDeque<Edge>,
@@ -70,6 +71,9 @@ impl Outcomes {
             }
             edge.request = Some(request);
         }
+        if let Some(p) = &mut self.prediction {
+            p.sent(token, request);
+        }
         self.last_request = request;
         Ok(())
     }
@@ -82,6 +86,9 @@ impl Outcomes {
         let Some(outcome @ ("ok" | "refused" | "accessDenied")) = event["outcome"].as_str() else {
             return Err("invalid_input");
         };
+        if let Some(p) = &mut self.prediction {
+            p.result(request, frame, outcome);
+        }
         let Some(index) = self
             .edges
             .iter()

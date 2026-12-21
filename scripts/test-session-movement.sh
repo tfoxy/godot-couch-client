@@ -17,6 +17,12 @@ mkdir -p .local
 out=$(mktemp -d "$REPO/.local/session-movement.XXXXXX")
 echo "Movement evidence $out"
 trap 'rm -f "$out/key.pem" "$out"/*/*/hub/{live-token,resources.jsonl}' EXIT
+if [[ ${SESSION_PREDICTION:-} == 1 ]]; then
+  : "${SESSION_PREDICTOR_WASM:?Set the path to the compiled guest}"
+  : "${SESSION_PREDICTOR_REPLAY:?Set the path to its replay JSON}"
+  export CouchClientPredictor=true COUCHCLIENT_SESSION_A=1 COUCHCOOP_SESSION_A=1 VITE_COUCHCLIENT_SESSION_A=1
+  export SESSION_PREDICTOR_DIGEST=$(sha256sum "$SESSION_PREDICTOR_WASM" | cut -d' ' -f1)
+fi
 if [[ -z "${SESSION_HOST_DLL:-}" ]]; then
   (cd "$host" && mise exec -- dotnet build -p:CouchCoopBuildToLocalMods=false) >"$out/build.log" || {
     tail -40 "$out/build.log"
@@ -38,7 +44,7 @@ python3 scripts/stage-shell.py "$RS/receiver" "$project" --layered
 mkdir -p "$project/ext/build"
 cp "$RS/receiver/ext/"{.gdignore,rs_core.gdextension} "$project/ext/"
 cp "$RS/receiver/ext/build/librs_core_ext.so" "$project/ext/build/"
-cp tests/session_movement_native.gd tests/session_profile_test.gd "$project/"
+cp tests/predictor_replay.gd tests/session_movement_native.gd tests/session_profile_test.gd "$project/"
 # Keep mise on the installed toolchain when isolating Godot user data.
 export MISE_DATA_DIR="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
 export XDG_DATA_HOME="$out/data"
@@ -49,6 +55,13 @@ timeout 40 "$editor" --headless --path "$project" --script res://session_profile
   exit 1
 }
 grep -E '^PROFILE_OK [1-9][0-9]*$' "$out/profile.log" || { tail -30 "$out/profile.log"; exit 1; }
+if [[ ${SESSION_PREDICTION:-} == 1 ]]; then
+  replay=("$SESSION_PREDICTOR_WASM" "$SESSION_PREDICTOR_REPLAY")
+  timeout 60 "$editor" --headless --path "$project" --script res://predictor_replay.gd -- "${replay[@]}" | tee "$out/native-replay.log"
+  timeout 60 mise exec -- node web/tests/predictor-replay.mjs "${replay[@]}" | tee "$out/web-replay.log"
+  grep -Eq '^NATIVE_REPLAY [1-9][0-9]* ' "$out/native-replay.log"
+  grep -Eq '^WEB_REPLAY [1-9][0-9]* ' "$out/web-replay.log"
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
   -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$out/key.pem" -out "$project/test.crt" 2>/dev/null
 printf '\n[network]\ntls/certificate_bundle_override="res://test.crt"\n' >>"$project/project.godot"

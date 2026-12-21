@@ -5,6 +5,7 @@ import replay from '../../docs/vectors/session/replay.json'
 import { SessionHost } from '../src/session-host'
 import { loadProfile, SessionProfile } from '../src/session-profile'
 import { play } from '../src/session'
+import type { GuestBinding, Predictor } from '../src/predictor'
 import { core, live_sessions } from './test-core'
 import { IntersectionDouble } from './intersection-double'
 
@@ -12,6 +13,23 @@ vi.mock('@scenewire/render-stream-client', async importOriginal => ({
   ...await importOriginal<typeof import('@scenewire/render-stream-client')>(),
   createRenderStreamClient: vi.fn(),
 }))
+
+// Hold completions while exercising the real core, socket and input adapter.
+// The standalone browser suite covers the installed worker and its watchdog.
+class ControlledRunner {
+  ready = true
+  startup = vi.fn()
+  submit = vi.fn((_input: string, _bindings: readonly GuestBinding[]) => {
+    this.ready = false
+    return true
+  })
+  dispose = vi.fn()
+  constructor(readonly hooks: ConstructorParameters<typeof Predictor>[0]) { runner = this }
+}
+let runner: ControlledRunner
+vi.mock('../src/predictor', () => ({ Predictor: class {
+  constructor(hooks: ConstructorParameters<typeof Predictor>[0]) { return new ControlledRunner(hooks) }
+} }))
 
 const { objects, roots, frame, sequence, viewGeneration } = replay.fixture
 const definition = JSON.stringify({
@@ -27,6 +45,8 @@ const offer = JSON.stringify({
     { layer: 'C', fallback: 'Required', requires: ['stream'], features: [{ id: 'view', label: 'Live view' }] },
     { layer: 'B', schema: 1, bytes: definition.length, sha256: 'a'.repeat(64), fallback: 'Live view only',
       requires: ['profile', 'movement'], features: [{ id: 'controls', label: 'Controls' }] },
+    { layer: 'A', abi: 1, bytes: 8, sha256: 'b'.repeat(64), fallback: 'Controls and movement',
+      requires: ['prediction'], features: [{ id: 'prediction', label: 'Prediction' }] },
   ],
 })
 
@@ -61,11 +81,13 @@ afterEach(() => {
   expect(live_sessions()).toBe(0)
 })
 
-function start(seatId?: string) {
+function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B') {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
-  const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed: ['stream', 'profile', 'movement'] })))
-  expect(negotiated.selected).toBe('B')
+  const installed = ['stream', 'profile', 'movement']
+  if (layer !== 'B') installed.push('prediction')
+  const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed })))
+  expect(negotiated.selected).toBe(layer === 'B' ? 'B' : 'A')
   const profile = new SessionProfile(core, viewGeneration, definition)
   const shown = { frame, sequence }
   const movement = profile.receiver
@@ -92,10 +114,12 @@ function start(seatId?: string) {
   const closed = vi.fn()
   const attempt = play(core, session, host, viewGeneration, 'top-center', vi.fn(), vi.fn(), closed, changed)
   cleanup = () => { attempt.leave(); session.free() }
+  if (layer === 'A') profile.enablePrediction(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
+  if (layer === 'missing') attempt.disablePrediction()
   attempt.join('Alex', profile, seatId)
   const socket = Control.current
   socket.onopen()
-  expect(socket.sent[0]).toMatchObject({ layer: 'B', name: 'Alex' })
+  expect(socket.sent[0]).toMatchObject({ layer: layer === 'A' ? 'A' : 'B', name: 'Alex' })
   socket.receive({ type: 'seat', seatId: 'one' })
   socket.receive({ type: 'access', allowed: true })
   socket.receive({ type: 'attempt', attemptId: 'first' })
@@ -114,7 +138,7 @@ function start(seatId?: string) {
       button: 0, pointerId, clientX: x, clientY: y }))
   }
   function inputs() { return socket.sent.filter(m => m.type === 'input').map(m => m.action) }
-  return { socket, changed, closed, touch, inputs, apply, clear, receiver, options, attempt, pick }
+  return { socket, changed, closed, touch, inputs, apply, clear, receiver, options, attempt, pick, profile, movement }
 }
 
 it('uses the shared hold threshold, replays a drag without a new picture and releases only once', () => {
@@ -351,4 +375,99 @@ it.each(['pointermove', 'pointerup'])('balances at the last valid host point on 
   expect(inputs().filter(a => (a as { pressed?: boolean }).pressed === false))
     .toEqual([{ kind: 'button', button: 'left', pressed: false, x: 54, y: 30 }])
   expect(inputs().every(a => (a as { y: number }).y < 720)).toBe(true)
+})
+
+it('joins B with the selected seat when prediction is unavailable before join', () => {
+  const { socket, profile, touch, inputs } = start('01', 'missing')
+  expect(socket.sent[0]).toMatchObject({ layer: 'B', seatId: '01' })
+  expect(socket.sent.some(m => m.type === 'fallback')).toBe(false)
+  expect(profile.predicting).toBe(false)
+  socket.receive(grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  touch('pointerup')
+  expect(inputs().at(-1)).toMatchObject({ pressed: false })
+})
+
+function words(input: string) {
+  const bytes = Uint8Array.from(input.match(/../g)!, byte => Number.parseInt(byte, 16))
+  const data = new DataView(bytes.buffer)
+  return (offset: number) => data.getUint32(offset, true)
+}
+
+it('submits ordered coalesced drag samples and their request IDs on input frames with metrics hidden', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn))
+  const { socket, touch, inputs, options, receiver } = start(undefined, 'A')
+  socket.receive(grant)
+  touch('pointerdown')
+  const move = (x: number) => new PointerEvent('pointermove',
+    { pointerId: 7, pointerType: 'touch', clientX: x, clientY: 30, isPrimary: true })
+  const batch = move(56)
+  Object.defineProperty(batch, 'getCoalescedEvents', { value: () => [move(54), move(55), move(56)] })
+  options.canvas.dispatchEvent(batch)
+  expect(inputs().map(x => (x as { kind: string }).kind)).toEqual(['button', 'move', 'move', 'move'])
+  socket.receive({ type: 'result', requestId: 3, outcome: 'ok', hostFrame: frame })
+  socket.receive({ type: 'result', requestId: 1, outcome: 'ok', hostFrame: frame })
+  frames.shift()!(0)
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  const read = words(runner.submit.mock.calls[0][0])
+  const events = 64 + 112 * read(40)
+  expect(read(44)).toBe(5)
+  expect(Array.from({ length: 5 }, (_, i) => [read(events + i * 48 + 8), read(events + i * 48 + 12)]))
+    .toEqual([[1, 0], [3, 1], [4, 2], [5, 3], [5, 4]])
+  expect(read(48)).toBe(2)
+  expect([read(events + 5 * 48 + 4), read(events + 5 * 48 + 28)]).toEqual([3, 1])
+  expect(runner.hooks.current()).toMatchObject({ frame, sequence, viewGeneration })
+  touch('pointermove', 57)
+  touch('pointerup', 58)
+  frames.shift()!(16)
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  expect(runner.hooks.current()).toBeNull()
+  runner.ready = true
+  frames.shift()!(32)
+  expect(runner.submit).toHaveBeenCalledTimes(2)
+  const next = words(runner.submit.mock.calls[1][0])
+  expect(next(44)).toBe(2)
+  expect([next(events + 12), next(events + 60)]).toEqual([5, 6])
+  expect(receiver.nextTapEcho).not.toHaveBeenCalled()
+  expect(options.pacingObserver?.onPresent).toBeUndefined()
+  expect(socket.sent.filter(m => m.type === 'firstFrame')).toHaveLength(1)
+})
+
+it.each(['worker', 'replace', 'bounds'])('keeps a held drag and seat in B after %s failure', failure => {
+  const { socket, touch, inputs, movement, profile, apply, attempt } = start('01', 'A')
+  const extra = { ...roots[0], instanceId: '9007199254740995', root: 'rc' }
+  vi.mocked(movement.movementRoots).mockImplementation(ids => [...roots, extra].filter(r => ids.includes(r.instanceId)))
+  const bounds = vi.spyOn(movement, 'movementBounds').mockReturnValue([])
+  socket.receive(failure === 'bounds'
+    ? { ...grant, objects: [...objects, { ...objects[0], instanceId: extra.instanceId, handle: 'c', group: null, flags: 0 }] }
+    : grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  if (failure === 'worker') runner.hooks.fallback()
+  if (failure === 'replace') {
+    const grant = runner.hooks.current()!.bindings.find(b => b.instanceId === objects[1].instanceId)!
+    apply.mockReturnValueOnce(false)
+    runner.hooks.apply({ ok: true, redraw: true, commands: [{ handle: grant.handle, generation: grant.generation,
+      ops: 3, palette: 0, pose: [0, 1, -1, 0, 98, 38] }] })
+    expect(apply.mock.calls.at(-2)![1].find(r => r.handle === 'b')!.drawn).toEqual([0, 1, -1, 0, 98, 38])
+    expect(apply.mock.lastCall![1].find(r => r.handle === 'b')!.drawn).not.toEqual([0, 1, -1, 0, 98, 38])
+  }
+  if (failure === 'bounds') expect(bounds).toHaveBeenCalledWith([extra.instanceId])
+  expect(runner.dispose).toHaveBeenCalledTimes(1)
+  expect(profile.predicting).toBe(false)
+  expect(profile.owns(7)).toBe(true)
+  runner.hooks.fallback()
+  attempt.disablePrediction()
+  expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([{ type: 'fallback', viewGeneration, layer: 'B' }])
+  expect(socket.sent.filter(m => m.type === 'join')).toHaveLength(1)
+  expect(inputs()).not.toContainEqual(expect.objectContaining({ pressed: false }))
+  touch('pointermove', 58)
+  touch('pointerup', 58)
+  expect(inputs().filter(x => (x as { kind: string }).kind === 'button'))
+    .toEqual([expect.objectContaining({ pressed: true }), expect.objectContaining({ pressed: false })])
+  socket.receive({ type: 'choices', seats: ['01'], actions: ['ok'], revision: 1 })
+  expect(profile.choices.value?.seats).toEqual(['01'])
 })
