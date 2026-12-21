@@ -82,8 +82,10 @@ for (const file of coreFiles) {
   }
 }
 
-for (const [name, calls] of readVectors('session/v1.json')) {
-  runCase(`session/v1/${name}`, () => replayCase(calls))
+for (const suite of ['v1', 'profile', 'movement']) {
+  for (const [name, calls] of readVectors(`session/${suite}.json`)) {
+    runCase(`session/${suite}/${name}`, () => replayCase(calls))
+  }
 }
 
 function freeCall(method, input, ok) {

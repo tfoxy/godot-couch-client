@@ -189,3 +189,21 @@ fn session_v1() {
         true,
     );
 }
+
+#[test]
+fn session_profile() {
+    replay(
+        "session/profile",
+        include_str!("../../docs/vectors/session/profile.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_movement() {
+    replay(
+        "session/movement",
+        include_str!("../../docs/vectors/session/movement.json"),
+        true,
+    );
+}

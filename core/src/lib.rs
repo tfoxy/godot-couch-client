@@ -60,6 +60,7 @@ pub fn call(method: &str, input: &str) -> String {
 #[derive(Default)]
 pub struct Session {
     control: session::Control,
+    profile: Option<session::profile::Profile>,
     settings: Option<SettingsSession>,
     metrics: MetricsSession,
     health_hints: health::Hints,
@@ -79,8 +80,22 @@ impl Session {
     pub fn call(&mut self, method: &str, input: &str) -> String {
         dispatch(input, |input| match method {
             "session_start" | "session_event" => self.control.call(method, input),
+            "profile_start" => {
+                let (profile, settings, reply) = session::profile::start(input)?;
+                self.profile = Some(profile);
+                self.settings = Some(settings);
+                self.health_hints.clear();
+                Ok(reply)
+            }
+            "profile_choices" | "profile_select" | "movement_update" | "movement_check"
+            | "profile_clear" => self
+                .profile
+                .as_mut()
+                .ok_or("profile_not_started")?
+                .call(method, input),
             "settings_start" => {
                 let settings = SettingsSession::start(input)?;
+                self.profile = None;
                 let state = settings.state();
                 self.settings = Some(settings);
                 self.health_hints.clear();

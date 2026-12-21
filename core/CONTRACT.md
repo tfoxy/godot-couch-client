@@ -267,3 +267,58 @@ The stateful calls `session_start` and `session_event` implement
 They take the original wire JSON as a string where specified. A terminal
 event returns `ok: false` with ordered cleanup effects, including on malformed
 host traffic. A local argument error leaves the current attempt intact.
+
+## Data profiles and movement
+
+Use a separate session handle per selected B view. Drop it on fallback,
+disconnect or replacement after cleanup. These calls do not negotiate a
+layer or dispatch input. The [wire contract](../docs/session.md#layer-b-data-contracts)
+defines the records, timing, frame identity, draw order and gestures.
+See the [profile](../docs/vectors/session/profile.json) and
+[movement](../docs/vectors/session/movement.json) replays.
+
+* `profile_start` takes `{viewGeneration,text,platform,saved}` with positive
+  generation and original profile text. It validates the full definition
+  and starts format-3 settings atomically. Returns
+  `{ok:true,profile,state}` with decoded profile and the usual
+  `settings_state` reply. On `invalid_profile`, `invalid_schema`,
+  `invalid_presets` or argument error the prior state remains intact.
+  A successful plain `settings_start` detaches the profile.
+* Remaining calls require an attached profile and take `viewGeneration`
+  and `nowMs` (monotonic counter in milliseconds on the shell clock).
+  Missing profile gives `profile_not_started`, wrong view gives
+  `stale_generation`. Invalid updates never extend a deadline.
+* `profile_choices` adds `text` (original choices record). Returns
+  `{ok:true,choices}` with decoded record or `invalid_choices`.
+  `profile_select` adds `kind`, `id`, `revision`. Returns
+  `{ok:true,selection:{kind,id,revision}}` or `stale_choice` (absent,
+  expired or replaced list), `unavailable_choice` (ID outside that list).
+  Pass `selection` unchanged as the current control handle's input action
+  only for a negotiated B or A view. C rejects it as `invalid_input`.
+* `movement_update` adds `text` (original objects record), `receivedMs`
+  (receipt time on the same clock), `appliedFrame` and `roots` (local
+  receiver evidence). Return `{ok:true,objects,bindings,cancel}`. Objects
+  are the validated array. Bindings, in object order, contain exactly
+  `handle,generation,parent,instanceId,root,itemGeneration`. Before using
+  them, honor `cancel:true` by clearing previous overrides and capture.
+  Errors include `invalid_snapshot`, `stale_snapshot` (expired or older
+  receipt), `stale_frame` (frame or sequence mismatch), `invalid_binding`,
+  `stale_generation` (rollback or reuse of a retired or changed identity),
+  `handle_limit` (over 4,096 distinct handles in the view) and `rate_limit`
+  (61st accepted candidate in a rolling second). Cleanup preserves the
+  generation history. No error consumes a sequence or changes that history.
+* `movement_check` adds `appliedFrame` and `roots`. Check before every
+  update on a new picture, before use and on a timer even when drawing
+  stops. Returns `{ok:true,active,cancel}` with booleans. A backwards
+  picture gives `stale_frame`. Expiry or changed evidence clears the full
+  grant. `profile_clear` takes no additional fields and also invalidates
+  choices. Both return `cancel:true` just once per cleared nonempty grant.
+  Never wait for a host response to clean up.
+
+For either movement call supply the exact current host frame and a fresh
+array of `{instanceId,root,itemGeneration}` for the requested instances
+(incoming objects for update, prior bindings for check). Order is immaterial.
+Only unique matches qualify. Omit any ambiguous or missing instance.
+The shell must check existing grants separately even when a new record
+is invalid. Only the receiver can attest to retained identity. Host
+records cannot supply these local fields.

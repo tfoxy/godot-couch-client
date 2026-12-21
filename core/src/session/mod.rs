@@ -1,5 +1,7 @@
 //! Session v1 policy. Transport and receiver lifetimes belong to the shell.
+mod movement;
 mod offer;
+pub(crate) mod profile;
 mod wire;
 
 use super::{required, CoreResult};
@@ -44,9 +46,14 @@ fn settings(v: &Value) -> Option<()> {
     .then_some(())
 }
 
-fn action(v: &Value) -> Option<()> {
+fn action(v: &Value, selected: usize) -> Option<()> {
     let mut fields = vec!["kind"];
     match v["kind"].as_str()? {
+        "action" | "seat" if TIERS[selected] != "C" => {
+            fields.extend(["id", "revision"]);
+            id(&v["id"])?;
+            number(&v["revision"]).filter(|n| *n > 0)?;
+        }
         kind @ ("key" | "pad") => {
             let control = if kind == "key" { "key" } else { "input" };
             fields.extend([control, "pressed"]);
@@ -264,7 +271,7 @@ impl Attempt {
                 if number(&event["displayedRevision"]) != Some(revision) {
                     return Err("stale_revision");
                 }
-                action(&event["action"]).ok_or("invalid_input")?;
+                action(&event["action"], self.selected).ok_or("invalid_input")?;
                 if self.pending.len() == wire::LIMIT {
                     return Err("overflow");
                 }

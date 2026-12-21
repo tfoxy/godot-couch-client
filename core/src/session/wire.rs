@@ -7,7 +7,11 @@ pub(super) const MAX_BYTES: usize = 16 * 1024;
 pub(super) const LIMIT: usize = 64;
 
 pub(super) fn parse(text: &str) -> Option<Value> {
-    if text.len() > MAX_BYTES {
+    parse_bounded(text, MAX_BYTES)
+}
+
+pub(super) fn parse_bounded(text: &str, limit: usize) -> Option<Value> {
+    if text.len() > limit {
         return None;
     }
     let mut decoder = serde_json::Deserializer::from_str(text);

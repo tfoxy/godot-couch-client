@@ -187,3 +187,205 @@ callbacks). Ignore `stale_generation` for inactive attempts, mismatched local
 callbacks and older host views. A future host generation is invalid control.
 Event errors include `wrong_phase`, `stale_revision` and `access_required`.
 Malformed local arguments use the core's standard errors.
+
+## Layer B data contracts
+
+These contracts are for integration. Keep B out of the installed primitives
+until the shell and receiver implement them together. C has no profile,
+choice or movement traffic. B adds no executable content.
+
+Use the encoding rules above, including original UTF-8 bytes, exact fields,
+duplicate detection, depth, ID and display limits. The two exceptions to the
+16 KiB message limit are the profile artifact and full object messages.
+All named IDs including instance, visual root, handle, group, seat and
+action are opaque strings. Preserve bytes, case, leading zeros and values
+above 2⁵³. Never parse them as numbers. Generations, frame numbers, local
+times, sequence numbers, revisions and request IDs are counters. Start a new
+attempt before wrap. Reset local tables on a new view.
+
+### Profile schema 1
+
+The complete profile is at most 65,536 bytes. For example,
+
+```json
+{
+  "schema": 1,
+  "settings": [],
+  "presets": [],
+  "actions": [{"id":"accept","label":"Accept","kind":"confirm"}],
+  "seats": [{"id":"01","label":"One"}],
+  "gestures": {"peek":true,"drag":true,"scroll":true}
+}
+```
+
+* Validate settings (0…64) and presets (0…6) under format 3 of the
+  [settings contract](../core/CONTRACT.md#settings), including defaults,
+  preset values and visibility dependencies. The profile supplies no pack.
+* Actions and seats each contain 0…32 definitions in display order with
+  unique IDs within that list and display labels. An action has exactly
+  one kind, `trigger` (explicit button) or `confirm` (explicit button
+  with precedence over a tap). Both invoke one opaque host action.
+* Each gesture switch is boolean and gates the corresponding behavior.
+  No gesture can change shell controls. Use literal text only. All profile
+  strings obey the display byte and character rules in addition to field
+  limits. Exclude slash, backslash and leading `..`. No URL, path,
+  expression, binding program or chained operation fields are supported.
+
+### Choices and selections
+
+After seat allocation, host control record
+`{type:"choices",viewGeneration,revision,actions,seats}` replaces both
+availability lists. Each list is an array of distinct declared IDs.
+Revision is positive and strictly increasing, including on refresh.
+Publish unchanged active choices at least every 250 ms. A selection must
+name a currently available ID of the corresponding kind at the exact
+revision shown. Expire at age ≥500 ms on the shell monotonic clock.
+Disable choices on access loss. The host owns authorization.
+
+With B or A selected, extend the input action union by the two objects
+`{kind:"seat",id,revision}` and `{kind:"action",id,revision}`. Use the
+usual sequence, request ID, view, displayed revision and result. Validate
+before send and revalidate availability, revision, age and permission at
+host enqueue and execution. Return refusal for a stale choice. A seat
+change ends this attempt and requires a fresh view. These extensions do
+not replace auto-assignment or the host-rendered lobby. Reject both
+shapes in C, including immediately after falling back to C. A selection
+uses exactly the ID and positive revision returned by `profile_select`.
+The control handle checks the selected layer and record shape. The shell
+must obtain the selection from the current profile handle at send time.
+
+### Objects and retained visuals
+
+A host sends one full UTF-8 JSON message on control, up to 32,768 bytes,
+at most 60 updates in any half-open 1,000 ms interval. Route B records to
+the B decoder with their original bytes. Keep the C decoder's limit.
+Refresh active state at least every 250 ms even with no picture changes.
+
+```json
+{
+  "type":"objects", "viewGeneration":1, "sequence":1, "frame":7,
+  "objects":[{
+    "handle":"a", "generation":1, "instanceId":"9007199254740993",
+    "parent":null, "group":"g", "order":3, "flags":15, "bits":0,
+    "bounds":[0,0,30,40], "pose":[1,0,0,1,20,30],
+    "focus":[0,0], "lift":[0,-12]
+  }]
+}
+```
+
+* Sequence is positive and strictly increasing per view. Gaps are legal.
+  Frame is the exact host capture frame of the applied picture, 0…4294967294.
+  Never substitute presentation revision, local render count or transaction
+  sequence. Keep only the latest waiting snapshot. Discard a missed frame.
+  Hold a future snapshot until that frame applies, for less than 500 ms
+  from receipt. Preserve its original expiry deadline while waiting.
+* The array has 0…64 entries. Each handle and each instance occurs once.
+  Generation is positive. The host increments it on replacement or
+  reparenting, including reuse after removal. Equal generations can
+  refresh only the same handle, instance, parent, root and item generation.
+  A timeout or resize alone ends the grant but permits fresh resolution
+  of an unchanged identity. Retain the highest generation for each of up
+  to 4,096 distinct handles per view, including removed handles. Reuse
+  handle slots with increasing generations or begin a fresh view before
+  exhausting this limit. Parent is null or another
+  handle in this snapshot. The graph must be acyclic. Group is null or
+  a shared ID for raising. Order and opaque bits are unsigned counters.
+  Flags are a bit mask of visible (1), enabled (2), peekable (4) and
+  draggable (8). Reject any other bits.
+* Bounds are local [x,y,width,height] with positive extent. Pose is the
+  global host affine [a,b,c,d,e,f] mapping (x,y) to (ax+cy+e,bx+dy+f)
+  in presentation pixels. Focus and lift are additive presentation-space
+  offsets [dx,dy]. Require finite binary32 geometry, finite transformed
+  corners and a finite nonzero determinant with finite inverse. Apply
+  those transform checks again to local overrides.
+* Request receiver metadata `instance_id` and `mouse_filter`. At the
+  applied frame, resolve each exact instance string to **one** retained
+  visual root in this view. The receiver returns its opaque root ID and
+  positive local item generation. Reject absent, multiple or shared roots.
+  The receiver advances item generation on replacement, removal and reuse,
+  reparenting or ancestor changes that invalidate the resolved subtree.
+  Recheck on every applied transaction, including changes within a frame.
+  Keep a binding across later frames only with uninterrupted identity.
+  Removal, ambiguity, reparenting, generation change or mismatch invalidates
+  it immediately. Clear overrides and capture before accepting a new grant.
+  Require a new full snapshot and fresh resolution to bind again.
+* Reject a bad update atomically. It cannot refresh prior state. Check
+  prior bindings independently of incoming updates. At 500 ms without a
+  refresh, on resize, replacement or access loss, clear overrides, focus
+  and capture and balance a sent press exactly once. A repeated cleanup
+  has no input effect. Clear pending snapshots as well on invalidation.
+
+### Draw, pick and input order
+
+One writer per granted root. B owns input. A may replace B's pose once
+per granted item for the current frame. Apply subtree overrides to the
+retained hierarchy, composing ancestors once. Clip to the presentation
+and inherited clips, excluding shell targets. Raise a group as a unit
+above ordinary items, preserving internal order. Draw back to front by
+ascending order then bytewise handle, with raised items last. Pick in
+reverse draw order using the same transforms, visibility, clips and
+receiver pointer filters. Shell targets win, then existing capture, then
+the top visible enabled target. Inverse-map the initial hit into half-open
+local bounds. Latch handle, generation, contact and prior focus. Map each
+drawn point through the inverse displayed pose then the host pose.
+
+1. Travel strictly over 8 logical pixels starts eligible drag even from
+   peek. Otherwise an eligible hold peeks at 100 ms. Raise and apply lift.
+   Releasing peek removes lift without clicking.
+2. Explicit confirm takes precedence. An unfocused first tap hovers and
+   arms the target. Swallow same-target taps before 200 ms from arming.
+   At or after 200 ms allow one click. Prior focus outside debounce permits
+   immediate click. A click sends one press and one release.
+3. Before drag a second contact cancels tap or peek. With scroll enabled,
+   begin scrolling at 16 logical pixels and emit one wheel tick per 56
+   presentation pixels of vertical travel. During drag keep first capture.
+   Deliver exactly one release for each forwarded press even on cancel.
+4. Redraw locally without waiting for another picture. Redraw never reports
+   submission, host success or a new frame. Metrics visibility has no role.
+
+For prediction allocate a positive local gesture ID on down. Keep down,
+focus, press, drag, crossing, release and cancel edges in order. Assign
+each forwarded sample its input request ID **before** sending. Request an
+outcome for every drag motion in order, without coalescing or retroactive
+requests. Keep the mapping from (view, request ID) to gesture, edge,
+handle and generation. Match out-of-order results to that mapping even
+when they precede crossing classification. Ignore canceled or mismatched
+identities. Retain the last 64 applied pictures with transaction sequence
+and host frame. Settle against matching picture evidence at reply frame
+plus one. Unknown frame (4294967295), missing evidence and redraw cannot
+establish success. On overflow of the 64-event prediction queue discard
+prediction and continue B gesture delivery. The independent control limit
+of 64 outstanding requests still applies.
+
+### Receiver replay examples
+
+The [shared replay traces](vectors/session/replay.json) use the rotated
+descendant fixture from the [movement cases](vectors/session/movement.json).
+Begin each case with a fresh fixture, all gestures enabled, no focus or
+capture and the next picture withheld. Coordinates are presentation pixels.
+Only a `picture` event advances the applied frame. Local redraw does not
+submit a picture.
+
+* Each transform applies one `offset` to the named group. Check back-to-front
+  `order`, the top `pick` at `drawn`, its inverse `local` point and the
+  corresponding host point `mapped`.
+* Gesture inputs are `ms` from receipt, `event` and optional pointer position
+  `at`, removed `handle` or shell interception `shell`. Use one pointer.
+  Check the listed state fields after each event. A null value means
+  cleared. `edges` lists all forwarded button transitions in order for
+  that event, defaulting to none. Motion and hover are separate.
+* Prediction events concern handle b, generation 1. Process them in array
+  order. `send` allocates a request for each edge, including every motion.
+  `crossing` classifies a prior motion and `matched` gives its outcome so
+  far or null. `ignored` marks discarded replies. `settled` gives the
+  crossing request IDs with matching outcome and applied picture evidence
+  at this step. A settled refusal still means refusal.
+
+In the rotated descendant case the local point (10,35)
+of b draws at (45,30), also inside a. With equal order b wins. Translate
+the group up 12 pixels and verify that (45,18) maps to (45,30) and that
+both descendants and picking follow the same offset exactly once. At
+99 ms a stationary hold has no lift. At 100 ms peek, release without
+click, then repeat with 8 and 9 logical pixels of travel. Only the latter
+starts drag. Remove b during drag and expect one release, including after
+a repeated cancel. Withhold refresh and repeat at 499, 500 and 501 ms.
