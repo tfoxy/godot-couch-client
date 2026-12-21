@@ -15,6 +15,7 @@ tests=(
   test-agents-override-hooks.sh
   test-core-ext.sh
   test-core-api.sh
+  test-session-boundary.sh
   test-core.sh
   test-signed-packs.sh
   test-settings-schema.sh

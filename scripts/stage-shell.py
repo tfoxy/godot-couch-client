@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -93,6 +94,7 @@ def main():
     parser.add_argument("receiver", type=Path)
     parser.add_argument("project", type=Path)
     parser.add_argument("--core-target", choices=("linux", "android", "windows"), default="linux")
+    parser.add_argument("--layered", action="store_true", default=os.getenv("COUCHCLIENT_LAYERED") == "1")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / "shell"
     receiver, project = args.receiver, args.project
@@ -104,7 +106,11 @@ def main():
     stage_legal([("", source.parent), ("scenewire", receiver.resolve().parents[1])], project / "legal")
     for name in ("project.godot", "shell.gd", "shell.tscn", "export_presets.cfg"):
         shutil.copy2(source / name, project / name)
-    for name in ("api", "net", "packs", "render_stream", "storage", "trust", "ui"):
+    if args.layered:
+        # A distinct launch scene keeps legacy pack state out of the layered process.
+        for suffix in ("gd", "tscn"):
+            shutil.copy2(source / "session" / f"entry.{suffix}", project / f"shell.{suffix}")
+    for name in ("api", "net", "packs", "render_stream", "storage", "trust", "ui", "session"):
         shutil.copytree(
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),

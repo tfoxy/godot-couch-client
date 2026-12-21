@@ -19,6 +19,18 @@ static func normalize(origin: String) -> String:
 	return origin.trim_suffix("/")
 
 
+static func session_origin(address: String) -> String:
+	var authority: String = address.trim_suffix("/").trim_prefix("https://")
+	if not address.begins_with("https://") or authority.is_empty() or authority.contains("/"):
+		return ""
+	if not authority.contains(":") or authority.ends_with("]"):
+		authority += ":443"
+	var checked: String = normalize("http://" + authority)
+	if checked.is_empty():
+		return ""
+	return "https://" + checked.trim_prefix("http://")
+
+
 static func from_address(address: String) -> String:
 	var authority: String = address.strip_edges()
 	var port_start: int = authority.rfind(":")

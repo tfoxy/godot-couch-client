@@ -1,0 +1,114 @@
+extends Node
+## A connection owns its request. Freeing this node also cancels outstanding downloads.
+
+const HostOrigin = preload("res://shell/net/host_origin.gd")
+const JsonDocument = preload("res://shell/net/json_document.gd")
+const View = preload("res://shell/render_stream/render_stream_view.gd")
+const ROUTES := {"offer": "/client/session/offer.json", "profile": "/client/session/profile.json",
+	"predictor": "/client/session/predictor.wasm"}
+const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288}
+static var _relay: RegEx = RegEx.create_from_string(r"\A/render-stream/[0-9a-fA-F]{32}\z")
+
+var origin: String
+var core: RefCounted
+
+
+func _init(address: String) -> void:
+	origin = HostOrigin.session_origin(address)
+	core = ClassDB.instantiate(&"CouchCore") as RefCounted
+
+
+func control_url() -> String:
+	return origin.replace("https://", "wss://") + "/client/session/control" if not origin.is_empty() else ""
+
+
+func relay(descriptor: Dictionary) -> Dictionary:
+	var base: String = descriptor.get("resourceBase", "")
+	if origin.is_empty() or _relay.search(base) == null or descriptor.get("url") != base + "/ws":
+		return {}
+	var result: Dictionary = descriptor.duplicate(true)
+	result["resourceBase"] = origin + base
+	result["url"] = origin.replace("https://", "wss://") + base + "/ws"
+	return result
+
+
+func create_view() -> View:
+	if origin.is_empty():
+		return null
+	var directory := ProjectSettings.globalize_path("user://sessions/" + origin.sha256_text())
+	var cache := directory.path_join("cache")
+	if DirAccess.make_dir_recursive_absolute(cache) != OK:
+		return null
+	var options: Dictionary[String, String] = {
+		"RS_RECEIVER_OUT": directory.path_join("applied.json"),
+		"RS_RECEIVER_CACHE_DIR": cache,
+		"RS_RECEIVER_CACHE_MODE": "warm",
+		"RS_RECEIVER_LOG": "summary",
+		"RS_RECEIVER_RECEIVED_MAX_BYTES": "0",
+		"RS_RECEIVER_MEMORY_BUDGET_BYTES": "134217728",
+	}
+	var view := View.new(options)
+	view.parameters_only = true
+	view.reject_resource_redirects = true
+	view.fit_presentation = true
+	view.live_client().origin = origin
+	return view
+
+
+func start(installed: Array = ["stream"], preference: String = "C") -> Dictionary:
+	var response: Dictionary = await _read("offer", LIMITS.offer)
+	if response.has("error"):
+		return response
+	var bytes: PackedByteArray = response.bytes
+	var raw: String = bytes.get_string_from_ascii()
+	# Godot strips a leading UTF-8 BOM. Session v1 requires the original JSON text.
+	if bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or raw.length() != bytes.size() \
+			or JsonDocument._utf8.search(raw) == null:
+		return {"error": "invalid_offer"}
+	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
+	return core.call(&"call", "session_start", JSON.stringify(input))
+
+
+func artifact(kind: String, spec: Dictionary) -> Dictionary:
+	if kind not in ["profile", "predictor"]:
+		return {"error": "invalid_artifact"}
+	var size: int = int(spec.get("bytes", 0))
+	var response: Dictionary = await _read(kind, size)
+	if response.has("error"):
+		return response
+	var bytes: PackedByteArray = response.bytes
+	if not matches(bytes, size, spec.get("sha256", "")):
+		return {"error": "artifact_mismatch"}
+	return response
+
+
+static func matches(bytes: PackedByteArray, size: int, expected: String) -> bool:
+	if bytes.size() != size or size <= 0:
+		return false
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(bytes)
+	return hash.finish().hex_encode() == expected
+
+
+func _read(kind: String, limit: int) -> Dictionary:
+	if origin.is_empty() or limit < 1 or limit > int(LIMITS[kind]):
+		return {"error": "invalid_request"}
+	var http := HTTPRequest.new()
+	http.timeout = 15.0
+	http.max_redirects = 0
+	http.body_size_limit = limit
+	http.accept_gzip = false
+	add_child(http)
+	if http.request(origin + str(ROUTES[kind]), ["Cache-Control: no-store"]) != OK:
+		http.queue_free()
+		return {"error": "unavailable"}
+	var reply: Array = await http.request_completed
+	http.queue_free()
+	if reply[0] != HTTPRequest.RESULT_SUCCESS:
+		return {"error": "unavailable"}
+	if kind == "offer" and reply[1] in [404, 410]:
+		return {"error": "legacy"}
+	if reply[1] != 200:
+		return {"error": "refused"}
+	return {"bytes": reply[3]}

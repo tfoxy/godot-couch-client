@@ -53,7 +53,7 @@ def main():
             ) if result.returncode == 0 else False
             project = fixture / f"project-{index}"
             descriptor = project / "core_ext/couch_core.gdextension"
-            staged = staged and descriptor.is_file() and (
+            staged = staged and (project / "shell/session/entry.gd").is_file() and descriptor.is_file() and (
                 descriptor.read_bytes() == (fixture / "shell/core_ext/couch_core.gdextension").read_bytes()
                 and not (project / "core_ext/build").exists()
                 and not (project / ".godot/extension_list.cfg").exists()

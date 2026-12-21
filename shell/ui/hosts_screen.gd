@@ -9,6 +9,7 @@ const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const ScreenLayout = preload("screen_layout.gd")
 
+var layered: bool = false
 var saved_hosts: SavedHosts
 var settings: PlayerSettings
 
@@ -48,13 +49,19 @@ func _notification(what: int) -> void:
 
 
 func present(reason: String) -> void:
+	%Packs.visible = not layered
+	_address.placeholder_text = "https://host.example" if layered else "host or host:port"
+	_nearby.visible = not layered
+	if layered and reason.is_empty():
+		reason = "Enter the HTTPS address shown by your host."
 	show()
 	_fit()
 	_status.text = ScreenLayout.display_text(reason)
 	_player_name.text = settings.player_name
 	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
-	_discovery.start()
+	if not layered:
+		_discovery.start()
 
 
 func dismiss() -> void:
@@ -143,9 +150,9 @@ func _forget(origin: String) -> void:
 
 
 func _connect_address() -> void:
-	var origin: String = HostOrigin.from_address(_address.text)
+	var origin: String = HostOrigin.session_origin(_address.text.strip_edges()) if layered else HostOrigin.from_address(_address.text)
 	if origin.is_empty():
-		_status.text = "Enter a host or host:port."
+		_status.text = "Enter an HTTPS host address." if layered else "Enter a host or host:port."
 		return
 	_select(origin, origin)
 

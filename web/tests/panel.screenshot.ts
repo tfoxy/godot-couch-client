@@ -29,7 +29,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
 }
 
 async function openPanel(page: Page, scenario = 'good') {
-  await page.goto(`${origin}/?metrics=${scenario}`)
+  await page.goto(`${origin}/fixture.html?metrics=${scenario}`)
   const settings = page.getByRole('button', { name: 'Settings', exact: true })
   await expect(settings).toBeVisible()
   await expect(page.locator('.stats-pill')).toHaveCount(0)

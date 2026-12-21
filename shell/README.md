@@ -59,3 +59,20 @@ and the core extension with `scripts/build-core-ext-windows.sh`.
 Run `scripts/build-windows-shell.sh` to export to `build/windows/`. The build installs the official
 Windows template when the cache is empty. Check the cache beforehand with
 `scripts/fetch-windows-template.sh --cached-only`.
+
+## Layered session entry
+
+Set `COUCHCLIENT_LAYERED=1` when building a native shell, or pass `--layered` to
+`scripts/stage-shell.py` for a separate staged project. Start a fresh process for each client.
+The layered entry uses explicit HTTPS origins and keeps saved addresses in `session-hosts.json`.
+Legacy discovery advertisements contain HTTP addresses and cannot supply this endpoint.
+
+Build the dedicated web entry with `scripts/build-core-wasm.sh`, then
+`mise exec -- pnpm --dir web install --frozen-lockfile` and `mise exec -- pnpm --dir web build`.
+The build stages the installed receiver from Scenewire under `receiver/` in `web/dist/`.
+Serve this directory from a dedicated HTTPS origin. Keep the legacy application and its service
+worker on a separate origin. The development fixture is available at `/fixture.html` under Vite.
+
+Both entries can check the [session offer](../docs/session.md). The stream host must allow
+the dedicated web origin on the session and relay routes. The client accepts only the selected
+host's seat relay and checks optional artifact sizes and digests on each download.
