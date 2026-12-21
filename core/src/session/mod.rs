@@ -233,14 +233,26 @@ impl Attempt {
                 }
             }
             "join" => {
-                check(&["type", "name"])?;
+                let seat = event.get("seatId");
+                if let Some(value) = seat {
+                    check(&["type", "name", "seatId"])?;
+                    if TIERS[self.selected] == "C" || id(value).is_none() {
+                        return Err("invalid_input");
+                    }
+                } else {
+                    check(&["type", "name"])?;
+                }
                 if self.joined {
                     return Err("wrong_phase");
                 }
                 let name = plain(&event["name"], 256).ok_or("invalid_input")?;
                 self.joined = true;
-                effects.push(send(json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
-                    "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"})));
+                let mut message = json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
+                    "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"});
+                if let Some(value) = seat {
+                    message["seatId"] = value.clone();
+                }
+                effects.push(send(message));
             }
             _ if !self.joined => return Err("wrong_phase"),
             "receive" => {

@@ -3457,5 +3457,751 @@
         ]
       }
     }
+  ],
+  "seat join C": [
+    {
+      "target": "session",
+      "method": "session_start",
+      "input": {
+        "offer": "{\"gameId\":\"example\",\"sessionVersion\":1,\"streamVersions\":[24],\"autoSeat\":true,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]},{\"layer\":\"B\",\"features\":[{\"id\":\"movement\",\"label\":\"Movement\"}],\"fallback\":\"Unavailable\",\"requires\":[\"movement\"],\"schema\":1,\"bytes\":65536,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"layer\":\"A\",\"features\":[{\"id\":\"prediction\",\"label\":\"Prediction\"}],\"fallback\":\"Unavailable\",\"requires\":[\"prediction\"],\"abi\":1,\"bytes\":524288,\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}",
+        "installed": [
+          "stream",
+          "movement",
+          "prediction"
+        ],
+        "preference": "C"
+      },
+      "expected": {
+        "ok": true,
+        "viewGeneration": 1,
+        "gameId": "example",
+        "settingsAnchor": "top-right",
+        "available": [
+          {
+            "layer": "C",
+            "features": [
+              {
+                "id": "stream",
+                "label": "Stream"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "stream"
+            ]
+          },
+          {
+            "layer": "B",
+            "features": [
+              {
+                "id": "movement",
+                "label": "Movement"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "movement"
+            ],
+            "schema": 1,
+            "bytes": 65536,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "layer": "A",
+            "features": [
+              {
+                "id": "prediction",
+                "label": "Prediction"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "prediction"
+            ],
+            "abi": 1,
+            "bytes": 524288,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "selected": "C",
+        "seatMode": "auto"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": null
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": false
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": ""
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "not an id"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": 1
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "01"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "send",
+            "message": {
+              "type": "join",
+              "viewGeneration": 1,
+              "name": "Alex",
+              "layer": "C",
+              "sessionVersion": 1,
+              "streamVersion": 24,
+              "shaderMode": "parametersOnly"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "seat join B": [
+    {
+      "target": "session",
+      "method": "session_start",
+      "input": {
+        "offer": "{\"gameId\":\"example\",\"sessionVersion\":1,\"streamVersions\":[24],\"autoSeat\":true,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]},{\"layer\":\"B\",\"features\":[{\"id\":\"movement\",\"label\":\"Movement\"}],\"fallback\":\"Unavailable\",\"requires\":[\"movement\"],\"schema\":1,\"bytes\":65536,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"layer\":\"A\",\"features\":[{\"id\":\"prediction\",\"label\":\"Prediction\"}],\"fallback\":\"Unavailable\",\"requires\":[\"prediction\"],\"abi\":1,\"bytes\":524288,\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}",
+        "installed": [
+          "stream",
+          "movement",
+          "prediction"
+        ],
+        "preference": "B"
+      },
+      "expected": {
+        "ok": true,
+        "viewGeneration": 1,
+        "gameId": "example",
+        "settingsAnchor": "top-right",
+        "available": [
+          {
+            "layer": "C",
+            "features": [
+              {
+                "id": "stream",
+                "label": "Stream"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "stream"
+            ]
+          },
+          {
+            "layer": "B",
+            "features": [
+              {
+                "id": "movement",
+                "label": "Movement"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "movement"
+            ],
+            "schema": 1,
+            "bytes": 65536,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "layer": "A",
+            "features": [
+              {
+                "id": "prediction",
+                "label": "Prediction"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "prediction"
+            ],
+            "abi": 1,
+            "bytes": 524288,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "selected": "B",
+        "seatMode": "auto"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": null
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": false
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": ""
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "not an id"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": 1
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "01"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "send",
+            "message": {
+              "type": "join",
+              "viewGeneration": 1,
+              "name": "Alex",
+              "layer": "B",
+              "sessionVersion": 1,
+              "streamVersion": 24,
+              "shaderMode": "parametersOnly",
+              "seatId": "01"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "seat join A": [
+    {
+      "target": "session",
+      "method": "session_start",
+      "input": {
+        "offer": "{\"gameId\":\"example\",\"sessionVersion\":1,\"streamVersions\":[24],\"autoSeat\":true,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]},{\"layer\":\"B\",\"features\":[{\"id\":\"movement\",\"label\":\"Movement\"}],\"fallback\":\"Unavailable\",\"requires\":[\"movement\"],\"schema\":1,\"bytes\":65536,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"layer\":\"A\",\"features\":[{\"id\":\"prediction\",\"label\":\"Prediction\"}],\"fallback\":\"Unavailable\",\"requires\":[\"prediction\"],\"abi\":1,\"bytes\":524288,\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}",
+        "installed": [
+          "stream",
+          "movement",
+          "prediction"
+        ],
+        "preference": "A"
+      },
+      "expected": {
+        "ok": true,
+        "viewGeneration": 1,
+        "gameId": "example",
+        "settingsAnchor": "top-right",
+        "available": [
+          {
+            "layer": "C",
+            "features": [
+              {
+                "id": "stream",
+                "label": "Stream"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "stream"
+            ]
+          },
+          {
+            "layer": "B",
+            "features": [
+              {
+                "id": "movement",
+                "label": "Movement"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "movement"
+            ],
+            "schema": 1,
+            "bytes": 65536,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "layer": "A",
+            "features": [
+              {
+                "id": "prediction",
+                "label": "Prediction"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "prediction"
+            ],
+            "abi": 1,
+            "bytes": 524288,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "selected": "A",
+        "seatMode": "auto"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": null
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": false
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": ""
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "not an id"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": 1
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "01"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "send",
+            "message": {
+              "type": "join",
+              "viewGeneration": 1,
+              "name": "Alex",
+              "layer": "A",
+              "sessionVersion": 1,
+              "streamVersion": 24,
+              "shaderMode": "parametersOnly",
+              "seatId": "01"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "seat join downgrade": [
+    {
+      "target": "session",
+      "method": "session_start",
+      "input": {
+        "offer": "{\"gameId\":\"example\",\"sessionVersion\":1,\"streamVersions\":[24],\"autoSeat\":true,\"hostLobby\":false,\"layers\":[{\"layer\":\"C\",\"features\":[{\"id\":\"stream\",\"label\":\"Stream\"}],\"fallback\":\"Unavailable\",\"requires\":[\"stream\"]},{\"layer\":\"B\",\"features\":[{\"id\":\"movement\",\"label\":\"Movement\"}],\"fallback\":\"Unavailable\",\"requires\":[\"movement\"],\"schema\":1,\"bytes\":65536,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"layer\":\"A\",\"features\":[{\"id\":\"prediction\",\"label\":\"Prediction\"}],\"fallback\":\"Unavailable\",\"requires\":[\"prediction\"],\"abi\":1,\"bytes\":524288,\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}",
+        "installed": [
+          "stream",
+          "movement",
+          "prediction"
+        ],
+        "preference": "B"
+      },
+      "expected": {
+        "ok": true,
+        "viewGeneration": 1,
+        "gameId": "example",
+        "settingsAnchor": "top-right",
+        "available": [
+          {
+            "layer": "C",
+            "features": [
+              {
+                "id": "stream",
+                "label": "Stream"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "stream"
+            ]
+          },
+          {
+            "layer": "B",
+            "features": [
+              {
+                "id": "movement",
+                "label": "Movement"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "movement"
+            ],
+            "schema": 1,
+            "bytes": 65536,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "layer": "A",
+            "features": [
+              {
+                "id": "prediction",
+                "label": "Prediction"
+              }
+            ],
+            "fallback": "Unavailable",
+            "requires": [
+              "prediction"
+            ],
+            "abi": 1,
+            "bytes": 524288,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "selected": "B",
+        "seatMode": "auto"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "fallback",
+          "layer": "C"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "discardAbove",
+            "layer": "C"
+          }
+        ]
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": null
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": false
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": ""
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "not an id"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": 1
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex",
+          "seatId": "01"
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "session_event",
+      "input": {
+        "viewGeneration": 1,
+        "event": {
+          "type": "join",
+          "name": "Alex"
+        }
+      },
+      "expected": {
+        "ok": true,
+        "effects": [
+          {
+            "type": "send",
+            "message": {
+              "type": "join",
+              "viewGeneration": 1,
+              "name": "Alex",
+              "layer": "C",
+              "sessionVersion": 1,
+              "streamVersion": 24,
+              "shaderMode": "parametersOnly"
+            }
+          }
+        ]
+      }
+    }
   ]
 }

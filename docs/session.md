@@ -93,7 +93,7 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode:"parametersOnly"`. Both receivers must enforce this shader mode. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode:"parametersOnly"`. Both receivers must enforce this shader mode. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
@@ -246,8 +246,13 @@ With B or A selected, extend the input action union by the two objects
 `{kind:"seat",id,revision}` and `{kind:"action",id,revision}`. Use the
 usual sequence, request ID, view, displayed revision and result. Validate
 before send and revalidate availability, revision, age and permission at
-host enqueue and execution. Return refusal for a stale choice. A seat
-change ends this attempt and requires a fresh view. These extensions do
+host enqueue and execution. Return refusal for a stale choice. An accepted seat
+change ends this attempt and requires a fresh view. On that new B or A
+attempt, include the selected opaque `seatId` in the join event and wire
+message alongside the unchanged player name. Recheck authorization and
+availability at assignment. Deny an unavailable selection. Never silently
+assign another seat, infer one from a display label or retry the selection
+after downgrade to C. Without a selection omit the field. These extensions do
 not replace auto-assignment or the host-rendered lobby. Reject both
 shapes in C, including immediately after falling back to C. A selection
 uses exactly the ID and positive revision returned by `profile_select`.
@@ -333,7 +338,8 @@ drawn point through the inverse displayed pose then the host pose.
    peek. Otherwise an eligible hold peeks at 100 ms. Raise and apply lift.
    Releasing peek removes lift without clicking.
 2. Explicit confirm takes precedence. An unfocused first tap hovers and
-   arms the target. Swallow same-target taps before 200 ms from arming.
+   arms the target on release. Measure the interval between tap releases.
+   Swallow same-target taps before 200 ms from arming.
    At or after 200 ms allow one click. Prior focus outside debounce permits
    immediate click. A click sends one press and one release.
 3. Before drag a second contact cancels tap or peek. With scroll enabled,
