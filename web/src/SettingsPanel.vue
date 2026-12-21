@@ -112,6 +112,7 @@ function snap(event: MouseEvent) {
             @change="emit('toggleStats', $event === true)" />
         </div>
       </section>
+      <slot name="actions" />
     </div>
   </aside>
 </template>

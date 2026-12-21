@@ -5,9 +5,9 @@
   "type": "module",
   "packageManager": "pnpm@10.26.0",
   "scripts": {
-    "dev": "vite",
-    "build": "../scripts/build-web-receiver.sh && vue-tsc --noEmit && vite build",
-    "typecheck": "vue-tsc --noEmit",
+    "dev": "bash src/stage-client.sh && vite",
+    "build": "../scripts/build-web-receiver.sh && bash src/stage-client.sh && vue-tsc --noEmit && vite build",
+    "typecheck": "bash src/stage-client.sh && vue-tsc --noEmit",
     "test": "vitest run",
     "screenshots": "playwright test"
   },

@@ -178,3 +178,68 @@ test('bad-network health card', async ({ page }, info) => {
   }
   await capture(page, info, 'health')
 })
+
+test('play controls have bare targets, a focus ring, and a gap for game input', async ({ page }, info) => {
+  await page.goto(origin + '/fixture.html')
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  const full = page.getByRole('button', { name: 'Enter fullscreen' })
+  await expect(gear).toBeVisible()
+  await expect(full).toBeVisible()
+  const overlay = page.locator('.play-controls')
+  for (const side of ['top', 'bottom']) {
+    for (const alignment of ['left', 'center', 'right']) {
+      await overlay.evaluate((el, position) => el.setAttribute('data-anchor', position), side + '-' + alignment)
+      const box = (await gear.boundingBox())!
+      const other = (await full.boundingBox())!
+      const { width, height } = page.viewportSize()!
+      expect(box.y).toBe(side === 'top' ? 6 : height - 50)
+      expect(box.x).toBe(alignment === 'left' ? 6 : alignment === 'right' ? width - 50 : width / 2 - 22)
+      expect(other.x).toBe(box.x + (alignment === 'right' ? -50 : 50))
+      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.pack-view'),
+        [Math.min(box.x, other.x) + 47, box.y + 20])).toBe(true)
+    }
+  }
+  await overlay.evaluate(el => el.setAttribute('data-anchor', 'top-center'))
+  await capture(page, info, 'controls')
+  await page.getByRole('button', { name: 'Select tile 05' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(gear).toBeFocused()
+  await expect(gear).toHaveCSS('outline-style', 'solid')
+  for (const icon of [gear, full]) {
+    await expect(icon).toHaveText('')
+    await icon.hover()
+    await expect(icon).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await page.mouse.down()
+    await expect(icon).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(icon).toHaveCSS('border-width', '0px')
+    await page.mouse.move(10, 100)
+    await page.mouse.up()
+  }
+  await full.click()
+  const exit = page.getByRole('button', { name: 'Exit fullscreen' })
+  await expect(exit).toBeVisible()
+  await exit.click()
+  await expect(full).toBeVisible()
+})
+
+test('fullscreen is omitted when the document cannot enter it', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }))
+  await page.goto(origin + '/fixture.html')
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.locator('.play-controls button')).toHaveCount(1)
+})
+
+test('safe area keeps both controls within the visible edges', async ({ page }) => {
+  await page.goto(origin + '/fixture.html')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 31, right: 46, bottom: 24, left: 18 } })
+  const bar = page.locator('.play-controls')
+  await expect(bar).toHaveCSS('right', '52px')
+  await expect(bar).toHaveCSS('left', '24px')
+  await expect(bar).toHaveCSS('top', '37px')
+  await expect(bar).toHaveCSS('bottom', '30px')
+  await bar.evaluate(el => el.setAttribute('data-anchor', 'bottom-right'))
+  const { width, height } = page.viewportSize()!
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  expect(await gear.boundingBox()).toMatchObject({ x: width - 96, y: height - 74 })
+})

@@ -336,3 +336,20 @@ describe('visibility-bound core metrics', () => {
     expectStopped(0)
   })
 })
+
+it('marks unsupported stream timings unavailable and still allows device edits without host access', () => {
+  api.dispose()
+  api = new WasmCoreAdapter(core, fixturePack.manifest, {}, undefined, undefined, {
+    hostAccess: () => false, inputEcho: false,
+  })
+  const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
+  const el = surface()
+  api.subscribe_metrics(el, listener)
+  show(el)
+  const value = listener.mock.calls[0][0]
+  for (const key of ['network', 'game', 'input'] as const) expect(value[key].state).toBe('unavailable')
+  expect(api.change_settings({ volume: 40 }).ok).toBe(true)
+  expect(api.settings.volume).toBe(40)
+  show(el, false)
+  expectStopped(1)
+})

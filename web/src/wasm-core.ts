@@ -29,6 +29,7 @@ export class WasmCoreAdapter implements CoreAdapter {
     saved: Readonly<Record<string, unknown>> = {},
     private readonly onLeave: (reason: string) => void = () => {},
     scenario?: MetricsScenario,
+    private readonly stream?: { hostAccess: () => boolean; inputEcho: boolean },
   ) {
     this.session = new WasmSession(core)
     try {
@@ -39,7 +40,7 @@ export class WasmCoreAdapter implements CoreAdapter {
       this.metrics = new MetricsFeed(this.session, run => this.emit('metrics_changed', run), () => {
         const rate = this.state.effective.refresh_rate
         return typeof rate === 'number' && rate > 0 ? rate : null
-      }, scenario)
+      }, scenario, stream && (stream.inputEcho ? ['network', 'game'] : ['network', 'game', 'input']))
     } catch (error) {
       this.session.free()
       throw error
@@ -54,6 +55,8 @@ export class WasmCoreAdapter implements CoreAdapter {
   }
 
   change_settings(patch: Settings, confirm_host = false): SettingsResult {
+    if (this.stream && !this.stream.hostAccess() && this.settings_manifest.settings.some(s => s.scope === 'host' && Object.hasOwn(patch, s.key)))
+      return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
     return this.edit('change', { patch, confirm_host })
   }
 
@@ -148,7 +151,17 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.metrics.reportPing(run, tick, main, rtt_ms)
   }
   report_draw(run: number, t_us: number): void { this.metrics.reportDraw(run, t_us) }
-  // This pack has no transport to match taps to effect frames.
+  reportTap(run: number, tap_us: number, t_us: number, basis: 'presented' | 'estimate'): void {
+    this.session.require('report_tap', { run, tap_us, t_us, basis })
+  }
+
+  acceptHostRate(rate: number): void {
+    if (rate === this.state.effective.refresh_rate) return
+    const result = this.session.require<SettingsResult>('change', { patch: { refresh_rate: rate }, confirm_host: true })
+    if (!result.ok) return
+    this.state = this.session.require<SessionState>('settings_state', {})
+    this.emit('settings_changed', { live: {}, reconnect: {}, session: {} })
+  }
   measure_tap(_run: number, _tap_us: number, _send_us: number): null { return null }
   set_health_hints(hints: HealthHints): void {
     this.session.require('set_health_hints', { hints })

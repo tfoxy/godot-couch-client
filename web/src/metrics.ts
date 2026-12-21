@@ -30,6 +30,7 @@ export class MetricsFeed {
     private readonly changed: (run: number) => void,
     private readonly fpsCap: () => number | null,
     private readonly scenario?: MetricsScenario,
+    private readonly unavailable: readonly ('network' | 'game' | 'input')[] = [],
   ) {}
 
   get state() {
@@ -164,6 +165,7 @@ export class MetricsFeed {
       run: run.id, t_us, caps: { display: null, client: cap, host: null }, idle: false,
     })
     const snapshot: MetricsSnapshot = { fps: { ...fps, cap }, network, game, input, health }
+    for (const key of this.unavailable) snapshot[key] = { ...snapshot[key], state: 'unavailable', basis: null }
     if (this.scenario === 'input-unavailable') {
       snapshot.input = { ...input, state: 'unavailable', basis: null }
     }
