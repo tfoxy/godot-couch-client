@@ -1,6 +1,8 @@
 //! Godot binding for the shared client core.
 #![deny(unsafe_code)]
 
+mod predictor;
+
 use couch_client_core::{call, Session};
 use godot::classes::{IRefCounted, RefCounted};
 use godot::prelude::*;
@@ -99,5 +101,11 @@ mod registration {
     struct CouchCoreExtension;
 
     #[gdextension(entry_symbol = couch_core_ext_init)]
-    unsafe impl ExtensionLibrary for CouchCoreExtension {}
+    unsafe impl ExtensionLibrary for CouchCoreExtension {
+        fn on_stage_deinit(stage: InitStage) {
+            if stage == InitStage::Scene {
+                super::predictor::shutdown();
+            }
+        }
+    }
 }

@@ -15,7 +15,9 @@ cp "$repo/shell/core_ext/couch_core.gdextension" "$project/core_ext/"
 cp "$library" "$project/core_ext/build/"
 # Load the extension during engine initialization, before the editor scans new resources.
 printf 'res://core_ext/couch_core.gdextension\n' > "$project/.godot/extension_list.cfg"
-cp "$repo/tests/core_ext_vectors.gd" "$project/tests/"
+mkdir -p "$project/shell/session"
+cp "$repo/shell/session/predictor.gd" "$project/shell/session/"
+cp "$repo/tests/"{core_ext_vectors,predictor_test}.gd "$project/tests/"
 cp -R "$repo/docs/vectors/"{core,session} "$project/docs/vectors/"
 cp "$repo/docs/vectors/"{settings,settings-3}.json "$project/docs/vectors/"
 echo "CouchCore logs: $scratch"
@@ -30,3 +32,6 @@ run() {
 run import --import
 run parse --check-only -s res://tests/core_ext_vectors.gd
 run vectors -s res://tests/core_ext_vectors.gd
+run predictor-parse --check-only -s res://tests/predictor_test.gd
+run predictor -s res://tests/predictor_test.gd
+grep -Eq '^PREDICTOR_OK [1-9][0-9]*$' "$scratch/predictor.log"
