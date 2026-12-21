@@ -101,6 +101,7 @@ func run() -> void:
 	entry = load("res://shell.tscn").instantiate()
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, _offer: Dictionary) -> void:
+		check(_offer.selected == ("A" if prediction else "B"), "joined the chosen layer")
 		if prediction:
 			check(_offer.selected == "A" and _offer.available[2].sha256 == OS.get_environment("SESSION_PREDICTOR_DIGEST"),
 				"matched the predictor used for replay")
@@ -116,13 +117,24 @@ func run() -> void:
 	await layers.visibility_changed
 	check(layers.visible, "optional features offered")
 	await process_frame
-	check(entry.get_node("%JoinProfile").has_focus(), "extra controls have default focus")
-	check(entry.get_node("%JoinPrediction").visible == prediction, "prediction requires opt-in")
+	var prediction_button := entry.get_node("%JoinPrediction") as Button
+	var primary: Button = prediction_button if prediction_button.visible else entry.get_node("%JoinProfile")
+	check(primary.has_focus(), "highest supported layer has default focus")
+	if prediction or OS.get_environment("SESSION_REQUIRE_PREDICTION") == "1":
+		check(prediction_button.visible, "unforced A must be offered")
 	await shot("offer")
 	var features := entry.get_node("%Features") as ScrollContainer
 	features.scroll_vertical = 10000
 	await shot("offer-scrolled")
-	entry.get_node("%JoinPrediction" if prediction else "%JoinProfile").pressed.emit()
+	if prediction:
+		var accept := InputEventAction.new()
+		accept.action = &"ui_accept"
+		accept.pressed = true
+		root.push_input(accept)
+		accept.pressed = false
+		root.push_input(accept)
+	else:
+		entry.get_node("%JoinProfile").pressed.emit()
 	await entry.session_ready
 	var attempt := entry._attempt
 	await attempt.submitted

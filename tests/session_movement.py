@@ -1,5 +1,6 @@
 """Drive a real profile join and withhold the second picture during local gestures."""
 import contextlib
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -7,9 +8,11 @@ import re
 import resource
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 from threading import Thread
+from urllib.request import urlopen
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 for name in list(os.environ):
@@ -20,6 +23,7 @@ editor, out, rs, assembly, dist = map(Path, sys.argv[1:])
 project = out / "project"
 cert, key = project / "test.crt", out / "key.pem"
 template = Path.home() / ".cache/godot-render-stream/templates/4.5.1-stable/linux_release.x86_64"
+prediction = os.environ.get("SESSION_PREDICTION") == "1"
 
 
 def deadline(*_):
@@ -125,6 +129,12 @@ def run(platform, size):
                 if platform == "web":
                     send(client, address)
                 else:
+                    if prediction:
+                        context = ssl.create_default_context(cafile=str(cert))
+                        with urlopen(address + "/client/session/predictor.wasm", context=context, timeout=5) as response:
+                            digest = sha256(response.read(524289)).hexdigest()
+                        assert digest == os.environ["SESSION_PREDICTOR_DIGEST"], (folder, digest)
+                        print(f"native {size} served predictor SHA-256 {digest} matches replay", flush=True)
                     client, read_client, drain_client = player(stack, folder, size, address)
                 frame, instance, seq = read_hub(r"^MOVEMENT_PICTURE (\d+) (\d+) (\d+)").groups()
                 assert seq == "1", seq
@@ -152,5 +162,5 @@ signal.signal(signal.SIGALRM, deadline)
 for name in ("native", "web"):
     for resolution in ("1280x720", "2400x1080", "1080x2400"):
         run(name, resolution)
-layer = "A" if os.environ.get("SESSION_PREDICTION") == "1" else "B"
+layer = "A" if prediction else "B"
 print(f"Layer {layer} movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs")

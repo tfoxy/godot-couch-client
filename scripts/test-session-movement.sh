@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the default data profile against one retained picture in each installed receiver.
+# Exercise explicit B or default A against one retained picture in each installed receiver.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 cd "$REPO"
@@ -17,11 +17,14 @@ mkdir -p .local
 out=$(mktemp -d "$REPO/.local/session-movement.XXXXXX")
 echo "Movement evidence $out"
 trap 'rm -f "$out/key.pem" "$out"/*/*/hub/{live-token,resources.jsonl}' EXIT
+if [[ ${SESSION_PREDICTION:-} == 1 || ${SESSION_REQUIRE_PREDICTION:-} == 1 ]]; then
+  unset CouchClientPredictor COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A VITE_COUCHCLIENT_SESSION_A
+fi
 if [[ ${SESSION_PREDICTION:-} == 1 ]]; then
   : "${SESSION_PREDICTOR_WASM:?Set the path to the compiled guest}"
   : "${SESSION_PREDICTOR_REPLAY:?Set the path to its replay JSON}"
-  export CouchClientPredictor=true COUCHCLIENT_SESSION_A=1 COUCHCOOP_SESSION_A=1 VITE_COUCHCLIENT_SESSION_A=1
-  export SESSION_PREDICTOR_DIGEST=$(sha256sum "$SESSION_PREDICTOR_WASM" | cut -d' ' -f1)
+  SESSION_PREDICTOR_DIGEST=$(sha256sum "$SESSION_PREDICTOR_WASM" | cut -d' ' -f1)
+  export SESSION_PREDICTOR_DIGEST
 fi
 if [[ -z "${SESSION_HOST_DLL:-}" ]]; then
   (cd "$host" && mise exec -- dotnet build -p:CouchCoopBuildToLocalMods=false) >"$out/build.log" || {

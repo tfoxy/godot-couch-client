@@ -101,13 +101,12 @@ try {
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
   const toggle = page.getByLabel('Use local prediction')
-  if (prediction) {
-    await expect(toggle).not.toBeChecked()
-    await toggle.check()
-    await button('Join').waitFor()
+  if (prediction || process.env.SESSION_REQUIRE_PREDICTION === '1')
     await expect(toggle).toBeChecked()
-  } else {
-    await expect(toggle).toHaveCount(0)
+  if (!prediction && await toggle.count()) {
+    await toggle.uncheck()
+    await button('Join').waitFor()
+    await expect(toggle).not.toBeChecked()
   }
   await shot('offer')
   await button('Join').click()
@@ -124,7 +123,9 @@ try {
   await touch('touchStart')
   await touch('touchMove', 480)
   if (prediction) {
-    assert.equal(await moduleDigest, process.env.SESSION_PREDICTOR_DIGEST)
+    const servedDigest = await moduleDigest
+    assert.equal(servedDigest, process.env.SESSION_PREDICTOR_DIGEST)
+    console.log('MOVEMENT_PREDICTOR_SHA256 ' + servedDigest)
     await page.waitForFunction(() => window.predictorReplied)
     assert(!sent.some(record => record.type === 'fallback'))
     await page.evaluate(() => {

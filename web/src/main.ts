@@ -5,6 +5,8 @@ import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import './style.css'
 
+type Layer = 'A' | 'B' | 'C'
+
 const form = document.querySelector<HTMLFormElement>('#hosts')!
 const entry = form.parentElement!
 const address = form.querySelector<HTMLInputElement>('input')!
@@ -17,10 +19,11 @@ let current: ReturnType<typeof play> | undefined
 let joining = false
 let begin: ((name: string) => Promise<void>) | undefined
 const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
-const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A === '1'
+const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A !== '0'
 const predictionChoice = document.createElement('label')
 const prediction = document.createElement('input')
 prediction.type = 'checkbox'
+prediction.checked = true
 predictionChoice.className = 'extra-controls'
 predictionChoice.append(prediction, 'Use local prediction')
 const preference = document.createElement('label')
@@ -47,7 +50,7 @@ function reset() {
   entry.hidden = false
 }
 
-async function check(reconnect?: JoinTarget) {
+async function check(reconnect?: JoinTarget, maximum?: Layer) {
   const seatId = reconnect?.seatId
   reset()
   const attempt = new AbortController()
@@ -60,10 +63,11 @@ async function check(reconnect?: JoinTarget) {
     session ??= core.createSession()
     const installed = supportsMovement ? ['stream', 'profile', 'movement'] : ['stream']
     if (supportsPrediction) installed.push('prediction')
-    const tier = supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C'
+    const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
     const offer = await host.start(session, attempt.signal, installed, tier)
     attempt.signal.throwIfAborted()
-    const available = offer.available[1]?.layer === 'B'
+    let selected: Layer = offer.selected
+    const available = supportsMovement && offer.available[1]?.layer === 'B'
     if (seatId && offer.selected === 'C') throw new Error('The requested seat is no longer available.')
     const connection = play(core, session, host, offer.viewGeneration, offer.settingsAnchor,
       text => { status.textContent = text },
@@ -73,21 +77,26 @@ async function check(reconnect?: JoinTarget) {
         if (attempt.signal.aborted) return
         reset()
         if (retry) {
-          void check(retry)
+          void check(retry, selected)
           return
         }
         status.textContent = message || (reason === 'left' ? 'Left session.' : 'Session ended. Check the host and try again.')
-      }, target => { if (!attempt.signal.aborted) void check(target) },
-      () => { if (!attempt.signal.aborted) prediction.checked = false })
+      }, target => { if (!attempt.signal.aborted) void check(target, selected) },
+      layer => {
+        if (attempt.signal.aborted) return
+        selected = layer
+        prediction.checked = false
+        if (layer === 'C') extras.checked = false
+      })
     current = connection
     const describe = () => {
-      const labels = offer.available.slice(0, offer.selected === 'A' ? 3 : available && extras.checked ? 2 : 1)
+      const labels = offer.available.slice(0, offer.selected === 'A' ? 3 : offer.selected === 'B' ? 2 : 1)
         .flatMap((layer: { features: { label: string }[] }) => layer.features.map(f => f.label))
       status.textContent = available
         ? labels.join(' · ') + ' — ' + offer.available[offer.selected === 'A' ? 2 : 1].fallback
         : labels.join(' · ')
     }
-    if (available) {
+    if (available && !reconnect) {
       button.before(preference)
       // Preference changes start a fresh attempt. An earlier offer and its
       // artifact descriptors must never be reused for a newly selected layer.
@@ -95,7 +104,7 @@ async function check(reconnect?: JoinTarget) {
         if (!extras.checked) prediction.checked = false
         void check()
       }
-      if (extras.checked && offer.available[2]?.layer === 'A') {
+      if (supportsPrediction && extras.checked && offer.available[2]?.layer === 'A') {
         button.before(predictionChoice)
         prediction.onchange = () => { void check() }
       }
@@ -118,7 +127,6 @@ async function check(reconnect?: JoinTarget) {
           if (!attempt.signal.aborted) profile.enablePrediction(bytes)
         } catch {
           if (!attempt.signal.aborted) {
-            prediction.checked = false
             connection.disablePrediction()
             status.textContent = 'Joining with extra controls.'
           }

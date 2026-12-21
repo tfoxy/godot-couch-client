@@ -101,7 +101,7 @@ func _fetch(host: SessionHost) -> void:
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement"] if enabled else ["stream"]
 	var maximum := "B" if enabled and _preference != "C" else "C"
-	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") == "1":
+	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
 		if _preference.is_empty() or _preference == "A":
 			maximum = "A"
@@ -120,17 +120,19 @@ func _fetch(host: SessionHost) -> void:
 	if offer.selected != "C" and _preference.is_empty():
 		%JoinPrediction.visible = offer.selected == "A"
 		var lines := PackedStringArray()
-		for layer: Dictionary in offer.available:
+		var selectable: Array = offer.available.slice(0, 3 if offer.selected == "A" else 2)
+		for layer: Dictionary in selectable:
 			lines.append({"C": "Live view", "B": "Extra controls", "A": "Prediction"}[layer.layer])
 			for feature: Dictionary in layer.features:
 				lines.append("  • " + Layout.display_text(feature.label))
-		for index in range(1, offer.available.size()):
-			lines.append(Layout.display_text(offer.available[index].fallback))
+		for index in range(1, selectable.size()):
+			lines.append(Layout.display_text(selectable[index].fallback))
 		%List.text = "\n".join(lines)
 		%Features.scroll_vertical = 0
 		%Layers.show()
 		_fit_layers()
-		%JoinProfile.grab_focus()
+		var primary: Button = %JoinPrediction if offer.selected == "A" else %JoinProfile
+		primary.grab_focus()
 	else:
 		_choose(offer.selected)
 

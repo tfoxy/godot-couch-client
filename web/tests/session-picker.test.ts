@@ -1,0 +1,205 @@
+import { readFileSync } from 'node:fs'
+import { createHash, webcrypto } from 'node:crypto'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { streamView } from '../src/stream-view'
+
+let liveSessions = () => 0
+vi.mock('../core', async importOriginal => {
+  const { loadCore } = await importOriginal<typeof import('../core')>()
+  liveSessions = (await import('../core/pkg/couch_client_core_wasm.js')).live_sessions
+  return { loadCore: () => loadCore(readFileSync(join(import.meta.dirname, '../core/pkg/couch_client_core_wasm_bg.wasm'))) }
+})
+vi.mock('../src/stream-view', () => ({ streamView: vi.fn() }))
+
+const origin = 'https://fixture.example'
+const profile = JSON.stringify({
+  schema: 1, settings: [], presets: [], actions: [], seats: [], gestures: { peek: true, drag: true, scroll: true },
+})
+const predictor = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
+const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const layers = [
+  { layer: 'C', fallback: 'Live view required', requires: ['stream'], features: [{ id: 'view', label: 'Live view' }] },
+  { layer: 'B', fallback: 'Live view only', requires: ['profile', 'movement'], features: [{ id: 'controls', label: 'Controls' }],
+    schema: 1, bytes: profile.length, sha256: digest(profile) },
+  { layer: 'A', fallback: 'Extra controls only', requires: ['prediction'], features: [{ id: 'local', label: 'Prediction' }],
+    abi: 1, bytes: predictor.length, sha256: digest(predictor) },
+]
+const offerPath = '/client/session/offer.json'
+const profilePath = '/client/session/profile.json'
+const predictorPath = '/client/session/predictor.wasm'
+
+class Control {
+  static OPEN = 1
+  static sockets: Control[] = []
+  readonly readyState = Control.OPEN
+  onopen!: () => void
+  onclose!: () => void
+  onmessage!: (event: { data: string }) => void
+  sent: { type: string; layer?: string; viewGeneration: number }[] = []
+  constructor() { Control.sockets.push(this) }
+  send(raw: string) { this.sent.push(JSON.parse(raw)) }
+  close() {}
+  receive(record: object) {
+    this.onmessage({ data: JSON.stringify({ viewGeneration: this.sent[0].viewGeneration, ...record }) })
+  }
+}
+
+let requests: string[]
+let offered: number
+let offeredLayers: typeof layers
+let missing: string
+const button = () => document.querySelector<HTMLButtonElement>('#hosts button')!
+const extra = () => document.querySelector<HTMLInputElement>('.extra-controls input')!
+const prediction = () => [...document.querySelectorAll<HTMLInputElement>('.extra-controls input')].at(1)
+
+beforeEach(() => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  vi.stubEnv('VITE_COUCHCLIENT_SESSION_A', undefined)
+  vi.stubEnv('VITE_COUCHCLIENT_SESSION_B', undefined)
+  requests = []
+  offered = layers.length
+  offeredLayers = layers
+  missing = ''
+  Control.sockets = []
+  // Use the real Wasm and artifact checks with a local response fixture.
+  vi.stubGlobal('crypto', webcrypto)
+  vi.stubGlobal('WebSocket', Control)
+  vi.stubGlobal('fetch', async (url: string) => {
+    const path = new URL(url).pathname
+    requests.push(path)
+    if (path === missing) return new Response(null, { status: 404 })
+    if (path === profilePath) return new Response(profile)
+    if (path === predictorPath) return new Response(predictor.slice().buffer)
+    expect(path).toBe(offerPath)
+    return new Response(JSON.stringify({
+      sessionVersion: 1, gameId: 'fixture', streamVersions: [24], autoSeat: true, hostLobby: false,
+      layers: offeredLayers.slice(0, offered),
+    }))
+  })
+  vi.mocked(streamView).mockImplementation((...args) => {
+    args[5]({ type: 'submitted', displayedRevision: args[4] })
+    args[6]()
+    return { access: vi.fn(), settings: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
+  })
+  const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
+  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  document.querySelector<HTMLInputElement>('#address')!.value = origin
+  document.querySelector<HTMLInputElement>('#player')!.value = 'Alex'
+})
+
+afterEach(() => {
+  window.dispatchEvent(new Event('pagehide'))
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  expect(liveSessions()).toBe(0)
+})
+
+async function checkHost() {
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+}
+
+async function choose(input: HTMLInputElement) {
+  const count = requests.length
+  input.click()
+  await vi.waitFor(() => {
+    expect(requests).toHaveLength(count + 1)
+    expect(button().textContent).toBe('Join')
+  })
+}
+
+async function socketAt(index: number, layer: string, generation = index + 1) {
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(index + 1))
+  const socket = Control.sockets[index]
+  socket.onopen()
+  expect(socket.sent[0]).toMatchObject({ type: 'join', layer, name: 'Alex', viewGeneration: generation })
+  const resourceBase = '/render-stream/' + 'a'.repeat(32)
+  socket.receive({ type: 'seat', seatId: 'one' })
+  socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
+    protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360],
+  } })
+  return socket
+}
+
+it('preselects A and reconnects at each runtime downgrade', async () => {
+  await checkHost()
+  expect(extra().checked).toBe(true)
+  expect(prediction()?.checked).toBe(true)
+  expect(requests).toEqual([offerPath])
+  button().click()
+  const first = await socketAt(0, 'A')
+  expect(requests).toEqual([offerPath, profilePath, predictorPath])
+  vi.mocked(streamView).mock.lastCall![10]()
+  expect(first.sent.at(-1)).toMatchObject({ type: 'fallback', layer: 'B' })
+  expect(extra().checked).toBe(true)
+  expect(prediction()?.checked).toBe(false)
+  first.onclose()
+  const second = await socketAt(1, 'B')
+  expect(requests.slice(3)).toEqual([offerPath, profilePath])
+  vi.mocked(streamView).mock.lastCall![9]()
+  expect(second.sent.at(-1)).toMatchObject({ type: 'fallback', layer: 'C' })
+  expect(document.querySelectorAll('.extra-controls')).toHaveLength(0)
+  second.onclose()
+  await socketAt(2, 'C')
+  expect(requests.slice(5)).toEqual([offerPath])
+})
+
+it.each(['B', 'C'])('respects explicit %s against A during the join and reconnect', async layer => {
+  await checkHost()
+  await choose(layer === 'B' ? prediction()! : extra())
+  expect(requests).toEqual([offerPath, offerPath])
+  button().click()
+  const first = await socketAt(0, layer, 2)
+  first.onclose()
+  await socketAt(1, layer, 3)
+  expect(requests.slice(2)).toEqual(layer === 'B' ? [profilePath, offerPath, profilePath] : [offerPath])
+})
+
+it.each(['B', 'C'])('keeps a %s-only offer when reconnect gains A', async layer => {
+  offered = layer === 'B' ? 2 : 1
+  await checkHost()
+  if (layer === 'B') expect(extra().checked).toBe(true)
+  else expect(extra()).toBeNull()
+  expect(prediction()).toBeUndefined()
+  button().click()
+  const first = await socketAt(0, layer)
+  offered = 3
+  first.onclose()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  expect(document.querySelectorAll('.extra-controls')).toHaveLength(0)
+  await socketAt(1, layer)
+  expect(requests).toEqual(layer === 'B' ? [offerPath, profilePath, offerPath, profilePath] : [offerPath, offerPath])
+})
+
+it.each([
+  [predictorPath, 'B', [profilePath, predictorPath, offerPath, profilePath]],
+  [profilePath, 'C', [profilePath, offerPath]],
+] as const)('falls back after %s fails and keeps the lower layer on reconnect', async (path, layer, artifacts) => {
+  missing = path
+  await checkHost()
+  button().click()
+  const first = await socketAt(0, layer)
+  missing = ''
+  first.onclose()
+  await socketAt(1, layer)
+  expect(requests).toEqual([offerPath, ...artifacts])
+})
+
+it.each([
+  ['0', undefined, 'B', [offerPath, profilePath]],
+  ['1', '0', 'C', [offerPath]],
+] as const)('honors A=%s and B=%s', async (a, b, layer, expected) => {
+  // A host may list only primitives the client still provides at the lower layer.
+  offeredLayers = layers.map(row => ({ ...row, requires: [row.layer === 'A' && a === '0' ? 'movement' : 'stream'] }))
+  vi.stubEnv('VITE_COUCHCLIENT_SESSION_A', a)
+  vi.stubEnv('VITE_COUCHCLIENT_SESSION_B', b)
+  await checkHost()
+  expect(prediction()).toBeUndefined()
+  expect(document.querySelectorAll('.extra-controls')).toHaveLength(layer === 'B' ? 1 : 0)
+  button().click()
+  await socketAt(0, layer)
+  expect(requests).toEqual(expected)
+})

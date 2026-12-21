@@ -27,7 +27,7 @@ run_session_check() {
   fi
 }
 # Exercise the baseline even if the caller opted into a higher layer.
-unset COUCHCLIENT_SESSION_A VITE_COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A SESSION_PREDICTION
+unset COUCHCLIENT_SESSION_A VITE_COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A SESSION_PREDICTION SESSION_REQUIRE_PREDICTION
 unset COUCHCLIENT_SESSION_B VITE_COUCHCLIENT_SESSION_B COUCHCOOP_SESSION_B
 run_session_check native
 for size in 1280x720 2400x1080 1080x2400; do
@@ -43,6 +43,9 @@ grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* 
 }
 echo "Layer C passed on native and web"
 if [[ $2 != C ]]; then
+  if [[ $2 == A ]]; then
+    export SESSION_REQUIRE_PREDICTION=1
+  fi
   run_session_check movement
   grep -Fxq 'Layer B movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs' "$out/movement.log" || {
     echo "Missing movement, release or pack evidence" >&2

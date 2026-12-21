@@ -19,7 +19,7 @@ type Effect =
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   status: (text: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget) => void,
-  switchSeat?: (target: JoinTarget) => void, onDowngrade?: () => void) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void) {
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
   let profile: SessionProfile | undefined
@@ -93,7 +93,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           profile?.result(effect)
           break
         case 'discardAbove':
-          onDowngrade?.()
+          onDowngrade?.(effect.layer)
           if (effect.layer === 'B') {
             // Keep the control generation, capture, choices and settings mounted.
             predictionDisabled = true

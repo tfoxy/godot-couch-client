@@ -73,7 +73,11 @@ Seat mode is `auto` or `lobby`. Available contains the supported prefix of
 layer objects. Selected is the highest available layer within preference.
 Fetch only selected extras in dependency order. C makes no artifact requests.
 On failure discard the failed layer and dependents using the fallback event.
-A preference change starts a new attempt.
+A preference change starts a new attempt. Without a prior choice, the native
+picker focuses the highest compatible layer and the web picker preselects it.
+Players can still choose B or C when A is offered. Automatic reconnect and seat
+changes use the last attempt's layer as their maximum, including after an
+artifact or runtime downgrade.
 
 ## Control
 
@@ -193,8 +197,8 @@ Malformed local arguments use the core's standard errors.
 The host and both layered clients enable B by default. Set `COUCHCOOP_SESSION_B=0`
 on the host, `COUCHCLIENT_SESSION_B=0` on the native client or
 `VITE_COUCHCLIENT_SESSION_B=0` when building the web client to limit that
-component to C. Players can still select live view only. A requires a separate
-opt-in and depends on B. C has no profile, choice or movement traffic.
+component to C. Players can still select live view only. A depends on B.
+C has no profile, choice or movement traffic.
 B adds no executable content.
 
 Use the encoding rules above, including original UTF-8 bytes, exact fields,
@@ -460,8 +464,11 @@ A predictor can suggest visual overrides for a single applied picture.
 B continues to own picking, capture, input, settings and action results.
 The two shells use the same module bytes, little-endian messages and
 validation rules. Keep A disabled unless the installed client supplies
-both admission and execution. On failure restore B immediately and
-discard the guest and its overrides. A redraw never counts as a picture.
+both admission and execution. Compatible native and web clients enable A
+by default. Set `COUCHCLIENT_SESSION_A=0` on the native client or
+`VITE_COUCHCLIENT_SESSION_A=0` when building the web client to limit it to
+B when B is enabled. On failure restore B immediately and discard the
+guest and its overrides. A redraw never counts as a picture.
 
 ### Module and execution
 
