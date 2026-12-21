@@ -17,7 +17,7 @@ func _initialize() -> void:
 		var cases: Dictionary = _read_vectors("core/" + suite + ".json")
 		for name: String in cases:
 			_check("core/" + suite + "/" + name, _replay(cases[name]))
-	for suite: String in ["v1", "profile", "movement"]:
+	for suite: String in ["v1", "profile", "movement", "gestures"]:
 		var sessions: Dictionary = _read_vectors("session/" + suite + ".json")
 		if sessions.is_empty():
 			_check("session/" + suite + " has cases", false)

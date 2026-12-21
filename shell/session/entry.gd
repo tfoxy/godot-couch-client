@@ -12,6 +12,7 @@ const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 
+const Profile = preload("res://shell/session/profile.gd")
 const Attempt = preload("res://shell/session/attempt.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
@@ -28,6 +29,11 @@ var _edge_finger := -1
 var _edge_start := Vector2.ZERO
 var _retrying := false
 var _host: SessionHost
+var _preference := ""
+var _selected_seat := ""
+var _offer := {}
+var _offered_generation := 0
+var _profile: Profile
 var _playing: bool = false
 var _consumed: Dictionary = {}
 @onready var _panel: SessionPanel = $Panel
@@ -37,6 +43,10 @@ var _consumed: Dictionary = {}
 
 
 func _ready() -> void:
+	%Layers.resized.connect(_fit_layers)
+	%JoinProfile.pressed.connect(_choose.bind("B"))
+	%JoinStream.pressed.connect(_choose.bind("C"))
+	%CancelJoin.pressed.connect(_leave)
 	_hosts.layered = true
 	_hosts.settings = PlayerSettings.new()
 	_hosts.saved_hosts = SavedHosts.new(true)
@@ -55,6 +65,10 @@ func _ready() -> void:
 
 
 func return_to_hosts(reason: String) -> void:
+	_epoch += 1
+	_preference = ""
+	_selected_seat = ""
+	_abandon_offer()
 	_drop_attempt()
 	_suspended = false
 	_retrying = false
@@ -83,7 +97,10 @@ func _connect_host(origin: String, host_name: String) -> void:
 
 func _fetch(host: SessionHost) -> void:
 	var epoch := _epoch
-	var offer: Dictionary = await host.start(["stream"], "C", func() -> bool: return epoch == _epoch)
+	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") == "1"
+	var installed := ["stream", "profile", "movement"] if enabled else ["stream"]
+	var maximum := "B" if enabled and _preference != "C" else "C"
+	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
 	if not offer.get("ok", false):
@@ -93,6 +110,76 @@ func _fetch(host: SessionHost) -> void:
 			_: return_to_hosts("Cannot start a session. Check the address or update the host.")
 		return
 	_hosts.saved_hosts.remember(host.origin, _host_name)
+	_offer = offer
+	_offered_generation = offer.viewGeneration
+	if offer.selected == "B" and _preference.is_empty():
+		var lines := PackedStringArray()
+		for layer: Dictionary in offer.available:
+			lines.append("Live view" if layer.layer == "C" else "Extra controls")
+			for feature: Dictionary in layer.features:
+				lines.append("  • " + Layout.display_text(feature.label))
+		lines.append(Layout.display_text(offer.available[1].fallback))
+		%List.text = "\n".join(lines)
+		%Features.scroll_vertical = 0
+		%Layers.show()
+		_fit_layers()
+		%JoinProfile.grab_focus()
+	else:
+		_choose(offer.selected)
+
+
+func _abandon_offer() -> void:
+	_offer = {}
+	%Layers.hide()
+	if _offered_generation != 0 and is_instance_valid(_host):
+		_host.core.call(&"call", "session_event", JSON.stringify({
+			"viewGeneration": _offered_generation, "event": {"type": "disconnect"}}))
+	_offered_generation = 0
+
+
+func _fit_layers() -> void:
+	if not %Layers.visible:
+		return
+	var area: Control = %Layers.get_node("SafeArea")
+	Layout.fit_phone(%Layers, area)
+	%Picker.size = Vector2(minf(480, area.size.x - 48), minf(500, area.size.y - 40))
+	%Picker.position = (area.size - %Picker.size) / 2
+
+
+func _choose(layer: String) -> void:
+	if _offer.is_empty() or _suspended:
+		return
+	var offer := _offer
+	_offer = {}
+	%Layers.hide()
+	var epoch := _epoch
+	var host := _host
+	_preference = layer
+	if layer == "B":
+		_connecting.report("Loading controls…")
+		var data := await host.artifact("profile", offer.available[1])
+		if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
+			return
+		_profile = Profile.new()
+		if not _profile.start(offer.viewGeneration, data.get("bytes", PackedByteArray())):
+			_profile.free()
+			_profile = null
+	if not _selected_seat.is_empty() and (_profile == null or not _profile.has_seat(_selected_seat)):
+		if _profile != null:
+			_profile.free()
+			_profile = null
+		return_to_hosts("The selected seat is unavailable. Choose the host again.")
+		return
+	if _profile == null and offer.selected == "B":
+		var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify({
+			"viewGeneration": offer.viewGeneration, "event": {"type": "fallback", "layer": "C"}}))
+		if not reply.get("ok", false):
+			return_to_hosts("Cannot start live view.")
+			return
+		_preference = "C"
+		offer.selected = "C"
+		_connecting.report("Joining with live view only…")
+	_offered_generation = 0
 	session_ready.emit(host, offer)
 
 
@@ -106,7 +193,25 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.submitted.connect(_submitted)
 	_attempt.access_changed.connect(_panel.refresh)
 	_attempt.settings_changed.connect(_panel.refresh)
-	_attempt.start(host, offer, _hosts.settings.player_name)
+	_attempt.seat_selected.connect(_switch_seat)
+	_attempt.downgraded.connect(_downgraded)
+	var active := _profile
+	_profile = null
+	_attempt.start(host, offer, _hosts.settings.player_name, active, _selected_seat)
+
+
+func _downgraded() -> void:
+	_preference = "C"
+	_panel.close()
+	_place_button()
+
+
+func _switch_seat(id: String) -> void:
+	_selected_seat = id
+	_epoch += 1
+	_drop_attempt()
+	_connecting.present(_host_name)
+	_retry(_host)
 
 
 func _submitted() -> void:
@@ -162,6 +267,7 @@ func _toggle_fullscreen() -> void:
 
 func _leave() -> void:
 	if _attempt != null:
+		_attempt.cancel_input()
 		_attempt.event({"type": "leave"})
 	else:
 		return_to_hosts("")
@@ -181,11 +287,10 @@ func _drop_attempt() -> void:
 
 func _closed(reason: String, message: String) -> void:
 	var reconnect := _previous_mode >= 0 or _playing or _suspended
-	if _suspended:
-		_drop_attempt()
-		return
 	if not message.is_empty():
 		return_to_hosts(message)
+	elif _suspended:
+		_drop_attempt()
 	elif reason == "disconnected" and reconnect and not _retrying:
 		_drop_attempt()
 		_retrying = true
@@ -283,12 +388,16 @@ func _notification(what: int) -> void:
 				return
 			_epoch += 1
 			_suspended = true
+			_abandon_offer()
 			if _attempt != null:
+				_attempt.cancel_input()
 				_attempt.event({"type": "disconnect"})
-				_connecting.present(_host_name)
+				if _suspended:
+					_connecting.present(_host_name)
 		NOTIFICATION_APPLICATION_RESUMED:
 			if _suspended:
 				_suspended = false
 				_fetch(_host)
 		NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE:
+			_fit_layers()
 			_place_button()

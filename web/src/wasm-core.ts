@@ -29,20 +29,23 @@ export class WasmCoreAdapter implements CoreAdapter {
     saved: Readonly<Record<string, unknown>> = {},
     private readonly onLeave: (reason: string) => void = () => {},
     scenario?: MetricsScenario,
-    private readonly stream?: { hostAccess: () => boolean; inputEcho: boolean },
+    private readonly stream?: { hostAccess: () => boolean; inputEcho: boolean; profile?: WasmSession },
   ) {
-    this.session = new WasmSession(core)
+    this.session = stream?.profile ?? new WasmSession(core)
     try {
       const { settings, presets } = settings_manifest
-      this.state = this.session.require<SessionState>('settings_start', {
-        format: 3, platform: 'web', settings, presets, saved,
-      })
+      // profile_start already validated and started these settings. Another
+      // settings_start would detach movement and the current choice grant.
+      this.state = stream?.profile ? this.session.require<SessionState>('settings_state', {})
+        : this.session.require<SessionState>('settings_start', {
+          format: 3, platform: 'web', settings, presets, saved,
+        })
       this.metrics = new MetricsFeed(this.session, run => this.emit('metrics_changed', run), () => {
         const rate = this.state.effective.refresh_rate
         return typeof rate === 'number' && rate > 0 ? rate : null
       }, scenario, stream && (stream.inputEcho ? ['network', 'game'] : ['network', 'game', 'input']))
     } catch (error) {
-      this.session.free()
+      if (!this.stream?.profile) this.session.free()
       throw error
     }
   }
@@ -61,6 +64,10 @@ export class WasmCoreAdapter implements CoreAdapter {
   }
 
   apply_preset(id: string, confirm_host = false): SettingsResult {
+    const values = this.settings_manifest.presets.find(item => item.id === id)?.values
+    if (this.stream && !this.stream.hostAccess() && values &&
+      this.settings_manifest.settings.some(s => s.scope === 'host' && Object.hasOwn(values, s.key)))
+      return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
     return this.edit('apply_preset', { id, confirm_host })
   }
 
@@ -155,9 +162,14 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.session.require('report_tap', { run, tap_us, t_us, basis })
   }
 
-  acceptHostRate(rate: number): void {
-    if (rate === this.state.effective.refresh_rate) return
-    const result = this.session.require<SettingsResult>('change', { patch: { refresh_rate: rate }, confirm_host: true })
+  acceptHostRate(rate: number): void { this.acceptHostSettings({ refresh_rate: rate }) }
+
+  acceptHostSettings(values: Settings): void {
+    const patch = Object.fromEntries(this.settings_manifest.settings
+      .filter(s => s.scope === 'host' && Object.hasOwn(values, s.key) && this.state.effective[s.key] !== values[s.key])
+      .map(s => [s.key, values[s.key]]))
+    if (!Object.keys(patch).length) return
+    const result = this.session.require<SettingsResult>('change', { patch, confirm_host: true })
     if (!result.ok) return
     this.state = this.session.require<SessionState>('settings_state', {})
     this.emit('settings_changed', { live: {}, reconnect: {}, session: {} })
@@ -172,6 +184,6 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.disposed = true
     this.metrics.dispose()
     this.set_keep_screen_on(false)
-    this.session.free()
+    if (!this.stream?.profile) this.session.free()
   }
 }

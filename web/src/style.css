@@ -25,3 +25,5 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .stream { width: 100%; height: 100%; display: block; object-fit: contain; touch-action: none; }
 .leave { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
 .entry[hidden] { display: none; }
+.extra-controls { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.extra-controls input { width: 20px; height: 20px; accent-color: var(--accent); }

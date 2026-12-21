@@ -1,0 +1,299 @@
+extends Node
+## One typed profile handle per view. All gesture decisions and expiry rules
+## live in the shared core. The shell supplies receiver evidence and a clock.
+
+signal input_requested(action: Dictionary, token: int)
+signal choices_changed
+signal updated
+signal unavailable
+
+const JsonDocument = preload("res://shell/net/json_document.gd")
+
+var definitions := {}
+var state := {}
+var choices := {}
+var active_ids := []
+var pending_ids := []
+var capture := {}
+var rows := []
+var _generation: int
+var _core: RefCounted
+var _start_ms: int
+var _choices_until := -1
+var _deadline := Timer.new()
+var _view: Node
+var _allowed := false
+var _closed := false
+var _owned := {}
+
+
+func _init() -> void:
+	_deadline.one_shot = true
+	_deadline.ignore_time_scale = true
+	_deadline.timeout.connect(_timeout)
+	add_child(_deadline)
+
+
+func start(generation: int, bytes: PackedByteArray) -> bool:
+	var raw := bytes.get_string_from_ascii()
+	if bytes.is_empty() or bytes.size() > 65536 or raw.length() != bytes.size() \
+			or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
+		return false
+	_core = ClassDB.instantiate(&"CouchCore") as RefCounted
+	_generation = generation
+	_start_ms = Time.get_ticks_msec()
+	var reply := _invoke("profile_start", {"viewGeneration": generation, "platform": "native",
+		"text": bytes.get_string_from_utf8(), "saved": null})
+	if not reply.get("ok", false):
+		return false
+	definitions = reply.profile
+	state = reply.state
+	return true
+
+
+func attach(view: Node) -> bool:
+	if not view.has_method("enable_movement") or not view.has_method("movement_poses"):
+		return false
+	_view = view
+	_view.call("enable_movement")
+	_view.connect("movement_applied", _applied)
+	_view.connect("movement_invalidated", cancel.bind("invalidated"))
+	return true
+
+
+func shutdown() -> void:
+	_closed = true
+	_deadline.stop()
+	_owned.clear()
+	if is_instance_valid(_view):
+		_view.call("movement_clear")
+	_view = null
+	_core = null
+
+
+func _now() -> int:
+	return Time.get_ticks_msec() - _start_ms
+
+
+func _invoke(method: String, args: Dictionary) -> Dictionary:
+	if _closed:
+		return {}
+	return _core.call(&"call", method, JSON.stringify(args, "", false, true))
+
+
+func _timed(method: String, args: Dictionary) -> Dictionary:
+	args.viewGeneration = _generation
+	args.nowMs = _now()
+	return _invoke(method, args)
+
+
+func access(allowed: bool) -> void:
+	_allowed = allowed
+	if not allowed:
+		cancel("accessLost")
+		choices = {}
+		_choices_until = -1
+		choices_changed.emit()
+
+
+# Control records pass through byte-for-byte to the original session decoder.
+func route(text: String) -> bool:
+	var reply := _timed("profile_route", {"text": text})
+	match reply.get("route", "control"):
+		"control": return false
+		"choices":
+			if _allowed:
+				choices = reply.choices
+				_choices_until = reply.expiresMs
+				_arm(_choices_until)
+				choices_changed.emit()
+		"objects":
+			if _allowed:
+				pending_ids = reply.ids
+				sync_picture()
+	if not _allowed:
+		cancel("accessLost")
+	return true
+
+
+func selection(kind: String, id: String, revision: int) -> Dictionary:
+	if not _allowed:
+		return {}
+	return _timed("profile_select", {"kind": kind, "id": id, "revision": revision}).get("selection", {})
+
+
+func change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
+	if not _allowed:
+		return {}
+	var reply := _invoke(method, args.merged({"confirm_host": confirmed}, true))
+	if reply.get("ok", false):
+		state = _invoke("settings_state", {})
+	return reply
+
+
+func acknowledge(values: Dictionary) -> void:
+	if not values.is_empty():
+		change("change", {"patch": values}, true)
+
+
+func _applied(_frame: int, _sequence: int) -> void:
+	if _allowed and not _closed:
+		sync_picture()
+
+
+func sync_picture() -> void:
+	if _closed or not is_instance_valid(_view):
+		return
+	var picture: Dictionary = _view.call("movement_picture")
+	var current := not picture.is_empty()
+	var args := {
+		"picture": picture if current else null,
+		"priorRoots": _view.call("movement_roots", active_ids) if current and not active_ids.is_empty() else [],
+		"priorPoses": _view.call("movement_poses", active_ids) if current and not active_ids.is_empty() else [],
+		"nextRoots": _view.call("movement_roots", pending_ids) if current and not pending_ids.is_empty() else [],
+	}
+	_apply(_timed("gesture_sync", args))
+
+
+func _arm(at: int) -> void:
+	if not is_inside_tree() or _closed:
+		return
+	var seconds := maxf(0.001, (at - _now()) / 1000.0)
+	if _deadline.is_stopped() or _deadline.time_left > seconds:
+		_deadline.start(seconds)
+
+
+func _timeout() -> void:
+	if _closed:
+		return
+	if _choices_until >= 0 and _now() >= _choices_until:
+		choices = {}
+		_choices_until = -1
+		choices_changed.emit()
+	sync_picture()
+	_gesture({"type": "tick"})
+
+
+func _gesture(data: Dictionary) -> bool:
+	return _apply(_timed("gesture_event", {"event": data}))
+
+
+func sent(token: int, request: int) -> bool:
+	# The sender registers the token before the socket write. This response
+	# cannot contain new effects and must not re-enter the outer batch.
+	var reply := _timed("gesture_event", {"event": {"type": "sent", "token": token, "requestId": request}})
+	return reply.get("ok", false)
+
+
+func result(reply: Dictionary) -> void:
+	_gesture({"type": "result", "requestId": reply.requestId, "outcome": reply.outcome, "hostFrame": reply.hostFrame})
+
+
+func cancel(reason: String = "cancel") -> void:
+	if not _closed:
+		_gesture({"type": "cancel", "reason": reason})
+		_owned.clear()
+
+
+func _apply(reply: Dictionary) -> bool:
+	if _closed:
+		return false
+	if not reply.get("ok", false):
+		unavailable.emit()
+		return true
+	active_ids = reply.activeIds
+	pending_ids = reply.pendingIds
+	capture = reply.capture if reply.capture != null else {}
+	if reply.nextMs != null:
+		_arm(reply.nextMs)
+	var failed := false
+	for effect: Dictionary in reply.effects:
+		if _closed:
+			return true
+		match effect.type:
+			"replace":
+				var picture: Dictionary = _view.call("movement_picture")
+				if picture.get("frame") != effect.frame or picture.get("sequence") != effect.sequence \
+						or not _view.call("movement_apply", effect.frame, effect.rows):
+					failed = true
+				else:
+					rows = effect.rows
+			"clear":
+				if is_instance_valid(_view):
+					_view.call("movement_clear")
+				rows = []
+			"input":
+				if _allowed:
+					input_requested.emit(effect.action, effect.token)
+			"capture":
+				_owned[effect.pointer] = true
+			"releasePointer":
+				_owned.erase(effect.pointer)
+	if failed:
+		_view.call("movement_clear")
+		rows = []
+		cancel("replaceFailed")
+		return true
+	updated.emit()
+	return reply.consumed
+
+
+func has_seat(id: String) -> bool:
+	for seat: Dictionary in definitions.seats:
+		if seat.id == id:
+			return true
+	return false
+
+
+func forward(event: InputEvent, fit: Rect2, content: Rect2, presentation: Vector2, scale: float) -> bool:
+	if not _allowed or _closed or not is_instance_valid(_view) or event.device == InputEvent.DEVICE_ID_EMULATION:
+		return false
+	var device := "touch"
+	var pointer := 1
+	var kind := "move"
+	var canceled := false
+	var point: Vector2
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		pointer = event.index + 2
+		point = event.position
+		if event is InputEventScreenTouch:
+			# A null-position up retires this contact. The core knows whether it
+			# belongs to a scroll, owns a drag or was ignored during another drag.
+			canceled = event.canceled
+			kind = "down" if event.pressed and not canceled else "up"
+	elif event is InputEventMouse:
+		device = "mouse"
+		point = event.position
+		if event is InputEventMouseMotion and event.button_mask != 0 and not _owned.has(pointer):
+			return false
+		if event is InputEventMouseButton:
+			if event.button_index != MOUSE_BUTTON_LEFT:
+				return false
+			kind = "down" if event.pressed else "up"
+	else:
+		return false
+	var owned := _owned.has(pointer)
+	if not owned and kind != "down" and not (device == "mouse" and kind == "move"):
+		return false
+	sync_picture()
+	if _closed:
+		return owned
+	var inside := not canceled and fit.has_area() and fit.has_point(point)
+	var at := content.position + (point - fit.position) * content.size / fit.size if inside else Vector2.ZERO
+	var held: String = capture.handle if capture.get("pointer") == pointer else ""
+	var hit: Dictionary = _view.call("movement_pick", at, held) if inside and not active_ids.is_empty() else {}
+	# A lift can map an on-screen point outside the host presentation.
+	# A missing hit makes a held drag release at its last valid position.
+	var mapped: Array = hit.get("mapped", [])
+	var valid: bool = mapped.size() == 2 and mapped[0] >= 0 and mapped[0] < presentation.x \
+		and mapped[1] >= 0 and mapped[1] < presentation.y
+	var consumed := _gesture({"type": kind, "device": device, "pointer": pointer,
+		"logical": [point.x / scale, point.y / scale], "at": [at.x, at.y] if inside else null,
+		"hit": hit if valid else null})
+	if not hit.is_empty() and not valid:
+		consumed = true
+	if consumed and kind == "down":
+		_owned[pointer] = true
+	if kind == "up":
+		_owned.erase(pointer)
+	return consumed or owned

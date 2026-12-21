@@ -207,3 +207,12 @@ fn session_movement() {
         true,
     );
 }
+
+#[test]
+fn session_gestures() {
+    replay(
+        "session/gestures",
+        include_str!("../../docs/vectors/session/gestures.json"),
+        true,
+    );
+}

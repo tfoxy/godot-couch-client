@@ -24,7 +24,7 @@ fn positive(v: &Value) -> Option<u32> {
     number(v).filter(|n| *n != 0)
 }
 
-fn geometry<const N: usize>(v: &Value) -> Option<[f32; N]> {
+pub(super) fn geometry<const N: usize>(v: &Value) -> Option<[f32; N]> {
     let mut result = [0.; N];
     let array = v.as_array()?;
     (array.len() == N).then_some(())?;
@@ -35,7 +35,7 @@ fn geometry<const N: usize>(v: &Value) -> Option<[f32; N]> {
     Some(result)
 }
 
-fn object(v: &Value) -> Option<()> {
+pub(super) fn object(v: &Value) -> Option<()> {
     exact(
         v,
         &[
@@ -143,7 +143,49 @@ fn resolve(objects: &[Value], roots: &[Value]) -> Option<Vec<Value>> {
         .collect()
 }
 
+pub(super) fn snapshot(view: u32, v: &Value) -> Option<(u32, u32)> {
+    exact(
+        v,
+        &["type", "viewGeneration", "sequence", "frame", "objects"],
+    )?;
+    (v["type"] == "objects" && number(&v["viewGeneration"])? == view).then_some(())?;
+    validate(v["objects"].as_array()?)?;
+    Some((
+        number(&v["frame"]).filter(|n| *n < u32::MAX)?,
+        positive(&v["sequence"])?,
+    ))
+}
+
 impl Movement {
+    // Reject impossible candidates before they can evict a waiting full picture.
+    // Root and item-generation evidence is deliberately deferred until apply.
+    pub(super) fn candidate(&self, view: u32, v: &Value) -> Option<(u32, u32)> {
+        let (frame, sequence) = snapshot(view, v)?;
+        if frame < self.frame || sequence <= self.sequence {
+            return None;
+        }
+        let mut count = self.generations.len();
+        for obj in v["objects"].as_array()? {
+            let handle = id(&obj["handle"])?;
+            let generation = positive(&obj["generation"])?;
+            if let Some(&last) = self.generations.get(handle) {
+                if generation < last
+                    || (generation == last
+                        && !self.current.iter().any(|old| {
+                            old["handle"] == handle
+                                && old["instanceId"] == obj["instanceId"]
+                                && old["parent"] == obj["parent"]
+                        }))
+                {
+                    return None;
+                }
+            } else {
+                count += 1;
+            }
+        }
+        (count <= MAX_HANDLES).then_some((frame, sequence))
+    }
+
     pub(super) fn clear(&mut self) -> Value {
         let cancel = std::mem::take(&mut self.active);
         json!({"ok":true,"active":false,"cancel":cancel})

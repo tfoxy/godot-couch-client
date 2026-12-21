@@ -326,8 +326,9 @@ One writer per granted root. B owns input. A may replace B's pose once
 per granted item for the current frame. Apply subtree overrides to the
 retained hierarchy, composing ancestors once. Clip to the presentation
 and inherited clips, excluding shell targets. Raise a group as a unit
-above ordinary items, preserving internal order. Draw back to front by
-ascending order then bytewise handle, with raised items last. Pick in
+above ordinary items. Ordinary grants retain the host's stacking, including
+ties with ungranted siblings. Draw raised targets back to front in order
+of ascending order then bytewise handle, retaining their descendants. Pick in
 reverse draw order using the same transforms, visibility, clips and
 receiver pointer filters. Shell targets win, then existing capture, then
 the top visible enabled target. Inverse-map the initial hit into half-open
@@ -395,3 +396,57 @@ both descendants and picking follow the same offset exactly once. At
 click, then repeat with 8 and 9 logical pixels of travel. Only the latter
 starts drag. Remove b during drag and expect one release, including after
 a repeated cancel. Withhold refresh and repeat at 499, 500 and 501 ms.
+
+
+### Shared gesture service
+
+Use a separate `profile_start` handle for the negotiated view. Give every
+call below its `viewGeneration` and an integer `nowMs` on the same
+monotonic clock. Dispatch in order on the shell thread.
+
+* `profile_route` takes the original message `text` before control
+  dispatch. For `route:"control"`, pass the unchanged text to the control
+  handle. For `choices`, use `choices` and the absolute `expiresMs`. For
+  `objects`, resolve the returned `ids` against the receiver when its
+  `frame` applies. The core holds at most one waiting snapshot and keeps
+  its original receipt deadline. An `ignored` record refreshes nothing.
+  After an explicit downgrade from a joined profile, control ignores
+  already in-flight, correctly shaped object and choice messages for the
+  same view. A C-only connection never accepts them.
+* `gesture_sync` takes the applied `picture` (`{frame,sequence}`, or
+  null before apply), `priorRoots`, `priorPoses` and `nextRoots`. Resolve
+  the first two lists for `activeIds` and the last for `pendingIds`.
+  Root rows contain `instanceId`, `root` and `itemGeneration`. Pose rows
+  add the current global host affine `pose`, without local motion. Omit
+  missing or ambiguous instances individually. Synchronize on arrival,
+  every applied transaction, before picking, and on a scheduled deadline.
+  Never treat redraw as a newly applied picture.
+* `gesture_event` takes an `event`. A `down`, `move` or `up` carries a
+  positive local `pointer`, `device` (`mouse` or `touch`), logical
+  coordinates `logical`, presentation coordinates `at` and receiver
+  `hit` (`{handle,local,drawn,mapped}` or null). Points are pairs.
+  Pick the latched handle during capture, including outside its local
+  bounds. Use null `at` outside the presentation. Send `tick` after
+  synchronizing on the one-shot deadline. Send `cancel` with a `reason`
+  for invalidation, including `accessLost` when access ends. Shell controls
+  consume input first. Non-primary mouse buttons, keyboard, pad and
+  unconsumed contacts retain the usual stream input path.
+
+Both gesture calls return `consumed`, `capture` (null or
+`{pointer,handle,generation}`), `activeIds`, `pendingIds`, the earliest
+absolute `nextMs` (null when idle), and ordered `effects`. Apply a
+`replace` only at its exact `frame` and transaction `sequence`. Its full
+`rows` table names each validated grant's identity, root, geometry, order,
+flags, host pose, absolute `drawn` pose and `raised` state. On rejection
+clear receiver overrides and cancel the gesture. Honor `clear`,
+`capture` and `releasePointer` locally. Forward each `input` action through
+the control handle without coalescing. Before the socket send, give
+`gesture_event` a `sent` event with the effect's local `token` and the
+allocated `requestId`. Forward each `result` with its `requestId`,
+`outcome` and `hostFrame`. A `settled` entry pairs that reply with an
+applied picture at the following frame. It does not report gameplay
+success or count as a submission. After access loss the host owns the
+wire release and the shell performs only local cleanup.
+
+The [gesture vectors](vectors/session/gestures.json) replay these calls
+in all three bindings against the [shared traces](vectors/session/replay.json).

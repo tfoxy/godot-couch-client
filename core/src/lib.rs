@@ -88,7 +88,7 @@ impl Session {
                 Ok(reply)
             }
             "profile_choices" | "profile_select" | "movement_update" | "movement_check"
-            | "profile_clear" => self
+            | "profile_clear" | "profile_route" | "gesture_sync" | "gesture_event" => self
                 .profile
                 .as_mut()
                 .ok_or("profile_not_started")?

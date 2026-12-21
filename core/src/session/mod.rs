@@ -1,4 +1,5 @@
 //! Session v1 policy. Transport and receiver lifetimes belong to the shell.
+mod gesture;
 mod movement;
 mod offer;
 pub(crate) mod profile;
@@ -138,6 +139,7 @@ pub(super) struct Control {
 struct Attempt {
     selected: usize,
     joined: bool,
+    draining_profile: bool,
     seated: bool,
     allowed: bool,
     stream_revision: Option<u32>,
@@ -224,6 +226,7 @@ impl Attempt {
                 if next >= self.selected {
                     return Err("wrong_phase");
                 }
+                self.draining_profile = self.joined && TIERS[next] == "C";
                 self.selected = next;
                 effects.push(json!({"type":"discardAbove","layer":TIERS[next]}));
                 if self.joined {
@@ -258,8 +261,24 @@ impl Attempt {
             "receive" => {
                 check(&["type", "text"])?;
                 let text = event["text"].as_str().ok_or("invalid_input")?;
-                let message = wire::parse(text).ok_or("invalid_control")?;
-                self.receive(generation, &message, effects)?;
+                let limit = if self.draining_profile {
+                    32768
+                } else {
+                    wire::MAX_BYTES
+                };
+                let message = wire::parse_bounded(text, limit).ok_or("invalid_control")?;
+                // A seat relay may already have sent a final full update when
+                // the client downgrades. This exception never applies to C joins.
+                let discard = self.draining_profile
+                    && (movement::snapshot(generation, &message).is_some()
+                        || (text.len() <= wire::MAX_BYTES
+                            && profile::choice_revision(generation, &message).is_some()));
+                if !discard {
+                    if text.len() > wire::MAX_BYTES {
+                        return Err("invalid_control");
+                    }
+                    self.receive(generation, &message, effects)?;
+                }
             }
             "submitted" => {
                 check(&["type", "displayedRevision"])?;

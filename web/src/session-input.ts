@@ -1,4 +1,5 @@
 import type { RenderStreamClient } from '@scenewire/render-stream-client'
+import type { SessionProfile } from './session-profile'
 
 type Point = { x: number; y: number }
 type Action =
@@ -15,7 +16,7 @@ const controls = ['faceSouth', 'faceEast', 'faceWest', 'faceNorth', 'leftBumper'
   'leftTrigger', 'rightTrigger', 'select', 'start', 'stickPress', null, 'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight']
 
 export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClient,
-  transmit: (action: Action, tapMs?: number) => void, signal: AbortSignal, canSample: () => boolean) {
+  transmit: (action: Action, tapMs?: number) => void, signal: AbortSignal, canSample: () => boolean, profile?: SessionProfile) {
   let enabled = false
   let frame = 0
   let held: { id: number; button: string; point: Point } | undefined
@@ -61,6 +62,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     cancelAnimationFrame(frame)
     samples.clear()
     if (balance) {
+      profile?.cancel('blocked')
       releasePointer()
       for (const key of keys) send({ kind: 'key', key, pressed: false })
       for (const input of pad) send({ kind: 'pad', input, pressed: false })
@@ -96,22 +98,49 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
 
   canvas.addEventListener('contextmenu', event => event.preventDefault(), options)
   canvas.addEventListener('pointerdown', event => {
-    if (!enabled || held || !event.isPrimary || !buttons[event.button]) return
+    if (!enabled || held || !buttons[event.button]) return
     const point = client.cssToPresentation(event.clientX, event.clientY)
     if (!point) return
     canvas.focus({ preventScroll: true })
+    if (profile?.pointer('down', event, point)) {
+      samples.clear()
+      return
+    }
+    if (!event.isPrimary) return
     canvas.setPointerCapture(event.pointerId)
     held = { id: event.pointerId, point, button: buttons[event.button] }
     send({ kind: 'button', ...point, button: held.button, pressed: true })
   }, options)
   canvas.addEventListener('pointermove', event => {
-    if (!enabled || !event.isPrimary || (held && held.id !== event.pointerId)) return
+    if (!enabled || (held && held.id !== event.pointerId)) return
     const point = client.cssToPresentation(event.clientX, event.clientY)
-    if (!point) return
+    if (!held && profile) {
+      // Preserve every measured position while captured, including contacts
+      // the browser batched together. Ordinary hover still yields to edges.
+      if (event.pointerType === 'mouse' && !event.buttons && !canSample()) return
+      const batch = profile.owns(event.pointerId) ? event.getCoalescedEvents?.() : undefined
+      if (batch?.length) {
+        samples.clear()
+        for (const sample of batch) {
+          if (!profile.owns(event.pointerId)) break
+          profile.pointer('move', sample, client.cssToPresentation(sample.clientX, sample.clientY))
+        }
+        return
+      }
+      if (profile.pointer('move', event, point)) {
+        samples.clear()
+        return
+      }
+    }
+    if (!point || !event.isPrimary) return
     if (held) held.point = point
     sample({ kind: 'move', ...point })
   }, options)
   canvas.addEventListener('pointerup', event => {
+    if (!held && enabled && profile) {
+      profile.pointer('up', event, client.cssToPresentation(event.clientX, event.clientY))
+      return
+    }
     if (held?.id !== event.pointerId) return
     held.point = client.cssToPresentation(event.clientX, event.clientY) ?? held.point
     releasePointer(event.timeStamp)
@@ -119,6 +148,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     canvas.addEventListener(type, event => {
       if (held?.id === event.pointerId) releasePointer()
+      else profile?.lost(event.pointerId)
     }, options)
   }
   canvas.addEventListener('wheel', event => {

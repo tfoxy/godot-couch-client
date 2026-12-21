@@ -20,3 +20,47 @@ text = "Settings"
 
 [node name="Panel" parent="." instance=ExtResource("4")]
 visible = false
+
+[node name="Layers" type="ColorRect" parent="."]
+unique_name_in_owner = true
+visible = false
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.055, 0.075, 0.11, 1)
+
+[node name="SafeArea" type="Control" parent="Layers"]
+
+[node name="Picker" type="VBoxContainer" parent="Layers/SafeArea"]
+unique_name_in_owner = true
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Layers/SafeArea/Picker"]
+text = "Choose how to play"
+theme_override_font_sizes/font_size = 26
+
+[node name="Features" type="ScrollContainer" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+horizontal_scroll_mode = 0
+size_flags_vertical = 3
+follow_focus = true
+
+[node name="List" type="Label" parent="Layers/SafeArea/Picker/Features"]
+unique_name_in_owner = true
+auto_translate_mode = 2
+size_flags_horizontal = 3
+autowrap_mode = 3
+
+[node name="JoinProfile" type="Button" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+text = "Join with extra controls"
+
+[node name="JoinStream" type="Button" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+text = "Join with live view only"
+
+[node name="CancelJoin" type="Button" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+text = "Cancel"

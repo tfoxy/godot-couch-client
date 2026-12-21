@@ -1,0 +1,297 @@
+import { shallowRef } from 'vue'
+import { MovementReceiver, type MovementPicture, type MovementRow } from '@scenewire/render-stream-client'
+import type { Core } from '../core'
+import type { SettingsManifest } from './core-api'
+import type { Artifact, SessionHost } from './session-host'
+import { WasmSession } from './wasm-session'
+
+interface Label { id: string; label: string }
+interface Definition extends SettingsManifest {
+  actions: (Label & { kind: 'trigger' | 'confirm' })[]
+  seats: Label[]
+}
+interface Choices { revision: number; actions: string[]; seats: string[] }
+export interface InputResult { requestId: number; outcome: string; hostFrame: number }
+type Effects =
+  | { type: 'replace'; frame: number; sequence: number; rows: MovementRow[] }
+  | { type: 'clear' }
+  | { type: 'input'; action: { kind: string; pressed?: boolean }; token: number }
+  | { type: 'capture' | 'releasePointer'; pointer: number }
+interface Gesture {
+  consumed: boolean
+  capture: { handle: string; pointer: number } | null
+  activeIds: string[]
+  pendingIds: string[]
+  nextMs: number | null
+  effects: Effects[]
+}
+interface Routed {
+  route: 'control' | 'choices' | 'objects' | 'ignored'
+  ids?: string[]
+  choices?: Choices
+  expiresMs?: number
+}
+interface View {
+  canvas: HTMLCanvasElement
+  presentation: readonly [number, number]
+  send(action: object, bind: (id: number) => void, tapMs?: number): void
+  fallback(): void
+  switchSeat(id: string): void
+}
+
+export async function loadProfile(core: Core, host: SessionHost, viewGeneration: number, spec: Artifact,
+  signal: AbortSignal) {
+  const bytes = await host.artifact('profile', spec, signal)
+  signal.throwIfAborted()
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  return new SessionProfile(core, viewGeneration, text)
+}
+
+// One validated data profile per control generation. Rust owns the gesture,
+// choice and frame state. The browser supplies only displayed receiver evidence.
+export class SessionProfile {
+  readonly session: WasmSession
+  readonly definition: Definition
+  readonly choices = shallowRef<Choices>()
+  readonly pending = shallowRef(false)
+  readonly status = shallowRef('')
+  readonly awake = shallowRef(false)
+  readonly receiver: MovementReceiver
+  private view?: View
+  private started = performance.now()
+  private activeIds: string[] = []
+  private pendingIds: string[] = []
+  private capture: Gesture['capture'] = null
+  private pointers = new Map<number, number>()
+  private captured = new Set<number>()
+  private nextPointer = 0
+  private timer?: number
+  private choiceTimer?: number
+  private selection?: { kind: string; id: string; requestId: number }
+  private allowed = false
+  private disposed = false
+  private sawPicture = false
+
+  constructor(core: Core, private readonly viewGeneration: number, text: string) {
+    this.session = new WasmSession(core)
+    try {
+      this.definition = this.session.require<{ profile: Definition }>('profile_start', {
+        viewGeneration, text, platform: 'web', saved: null,
+      }).profile
+      this.receiver = new MovementReceiver(picture => this.applied(picture))
+    } catch (error) {
+      this.session.free()
+      throw error
+    }
+  }
+
+  attach(view: View) { this.view = view }
+
+  private now() { return Math.floor(performance.now() - this.started) }
+
+  private args() { return { viewGeneration: this.viewGeneration, nowMs: this.now() } }
+
+  get changingSeat() { return this.selection?.kind === 'seat' }
+
+  access(allowed: boolean) {
+    this.allowed = allowed
+    if (!allowed) {
+      this.choices.value = undefined
+      this.selection = undefined
+      this.pending.value = false
+      window.clearTimeout(this.choiceTimer)
+      this.cancel('accessLost')
+    }
+  }
+
+  select(kind: 'action' | 'seat', id: string) {
+    if (!this.allowed || !this.view || this.pending.value || this.disposed) return
+    const reply = this.session.call<{ selection: object }>('profile_select', {
+      ...this.args(), kind, id, revision: this.choices.value?.revision,
+    })
+    if ('error' in reply) {
+      this.status.value = 'That choice is no longer available.'
+      return
+    }
+    this.view.send(reply.selection, requestId => {
+      this.selection = { kind, id, requestId }
+      this.pending.value = true
+      this.status.value = kind === 'seat' ? 'Changing seats…' : 'Waiting for the host…'
+    })
+  }
+
+  result({ requestId, outcome, hostFrame }: InputResult) {
+    if (this.disposed) return
+    const selection = this.selection
+    if (selection?.requestId === requestId) {
+      this.pending.value = false
+      this.selection = undefined
+      this.status.value = outcome === 'ok' ? '' : 'The host declined this choice.'
+      if (selection.kind === 'seat' && outcome === 'ok') this.view?.switchSeat(selection.id)
+      return
+    }
+    this.event({ type: 'result', requestId, outcome, hostFrame })
+  }
+
+  route(text: string) {
+    const result = this.session.require<Routed>('profile_route', { ...this.args(), text })
+    if (result.route === 'control') return false
+    if (!this.allowed) {
+      // A late objects record cannot seed a grant after access returns.
+      this.cancel('accessLost')
+      return true
+    }
+    if (result.route === 'choices' && result.choices) {
+      this.choices.value = result.choices
+      window.clearTimeout(this.choiceTimer)
+      this.choiceTimer = window.setTimeout(() => { this.choices.value = undefined },
+        Math.max(0, result.expiresMs! - this.now()))
+    } else if (result.route === 'objects') {
+      this.pendingIds = result.ids!
+      if (this.view) this.sync()
+    }
+    return true
+  }
+
+  private applied(picture: MovementPicture | null) {
+    if (!this.view || this.disposed) return
+    if (!picture) {
+      this.cancel('invalidated')
+      // A resync can recover on the next full picture. Missing negotiated
+      // metadata on the initial session means movement isn't supported.
+      if (!this.sawPicture) queueMicrotask(() => this.view?.fallback())
+      return
+    }
+    this.sawPicture = true
+    if (this.allowed) this.sync()
+  }
+
+  private sync() {
+    const picture = this.receiver.movementPicture()
+    const priorPoses = this.receiver.movementPoses(this.activeIds)
+    const priorRoots = priorPoses.map(({ instanceId, root, itemGeneration }) => ({ instanceId, root, itemGeneration }))
+    const nextRoots = this.receiver.movementRoots(this.pendingIds)
+    const state = this.session.require<Gesture>('gesture_sync', { ...this.args(), picture, priorPoses, priorRoots, nextRoots })
+    this.process(state)
+  }
+
+  private event(event: object, tapMs?: number) {
+    const state = this.session.require<Gesture>('gesture_event', { ...this.args(), event })
+    this.process(state, tapMs)
+    return state.consumed
+  }
+
+  private process(state: Gesture, tapMs?: number) {
+    this.activeIds = state.activeIds
+    this.pendingIds = state.pendingIds
+    this.capture = state.capture
+    window.clearTimeout(this.timer)
+    if (state.nextMs != null) {
+      this.timer = window.setTimeout(() => {
+        if (!this.allowed || this.disposed) return
+        this.sync()
+        if (!this.disposed) this.event({ type: 'tick' })
+      }, Math.max(0, state.nextMs - this.now()))
+    }
+    let failed = false
+    for (const effect of state.effects) {
+      if (!this.view || this.disposed) return
+      const { canvas } = this.view
+      switch (effect.type) {
+        case 'clear': this.receiver.movementClear(); break
+        case 'replace': {
+          const picture = this.receiver.movementPicture()
+          if (picture?.frame !== effect.frame || picture.sequence !== effect.sequence ||
+            !this.receiver.movementApply(effect.frame, effect.rows)) failed = true
+          break
+        }
+        case 'input':
+          if (this.allowed) {
+            const release = effect.action.kind === 'button' && effect.action.pressed === false
+            this.view.send(effect.action, requestId => {
+              this.session.require('gesture_event', { ...this.args(), event: { type: 'sent', requestId, token: effect.token } })
+            }, release ? tapMs : undefined)
+          }
+          break
+        case 'capture':
+        case 'releasePointer': {
+          const id = Array.from(this.pointers).find(([, alias]) => alias === effect.pointer)?.[0]
+          if (id === undefined) break
+          if (effect.type === 'capture') {
+            this.captured.add(id)
+            try { canvas.setPointerCapture(id) } catch { failed = true }
+          } else {
+            this.captured.delete(id)
+            this.pointers.delete(id)
+            if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+          }
+          break
+        }
+      }
+    }
+    if (failed && !this.disposed) this.cancel('replaceFailed')
+  }
+
+  pointer(type: 'down' | 'move' | 'up', event: PointerEvent, point: { x: number; y: number } | null) {
+    if (!this.view || !this.allowed || this.disposed) return false
+    const mouse = event.pointerType === 'mouse'
+    const owned = this.pointers.has(event.pointerId)
+    if (!owned && type !== 'down' && !(mouse && type === 'move' && !event.buttons)) return false
+    if (type === 'down' && event.button !== 0) return false
+    this.sync()
+    if (owned && !this.pointers.has(event.pointerId)) return true
+    const pointer = this.pointers.get(event.pointerId) ?? ++this.nextPointer
+    if (type === 'down') this.pointers.set(event.pointerId, pointer)
+    const at = point ? [point.x, point.y] as const : null
+    let hit = at ? this.receiver.movementPick(at, this.capture?.pointer === pointer ? this.capture.handle : undefined) : null
+    // A lifted target can map a point inside the canvas past the host edge.
+    // A missing hit balances any press at its last valid mapped position.
+    const outside = !!hit && !hit.mapped.every((n, i) => n >= 0 && n < this.view!.presentation[i])
+    if (outside) hit = null
+    const consumed = this.event({
+      type, pointer, device: mouse ? 'mouse' : 'touch', logical: [event.clientX, event.clientY], at, hit,
+    }, type === 'up' ? event.timeStamp : undefined)
+    if (type === 'up' || (type === 'down' && !consumed)) this.pointers.delete(event.pointerId)
+    return consumed || owned || outside
+  }
+
+  owns(id: number) { return this.pointers.has(id) }
+
+  lost(id: number) {
+    const pointer = this.pointers.get(id)
+    if (pointer === undefined) return
+    if (this.captured.has(id)) {
+      // Both participants of a scroll own captures. Losing either ends it.
+      this.cancel('pointerLost')
+    } else {
+      // The core consumed this extra contact without granting it capture.
+      // Retire just that alias, preserving the primary drag.
+      this.pointers.delete(id)
+      this.event({ type: 'up', pointer, device: 'touch', at: null, logical: null, hit: null })
+    }
+  }
+
+  cancel(reason: string) {
+    if (this.disposed) return
+    this.event({ type: 'cancel', reason })
+    const canvas = this.view?.canvas
+    for (const id of this.pointers.keys()) {
+      this.pointers.delete(id)
+      this.captured.delete(id)
+      if (canvas?.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+    }
+    this.receiver.movementClear()
+  }
+
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.view = undefined
+    this.pointers.clear()
+    this.captured.clear()
+    window.clearTimeout(this.timer)
+    window.clearTimeout(this.choiceTimer)
+    this.receiver.dispose()
+    this.session.free()
+  }
+}

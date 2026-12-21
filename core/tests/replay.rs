@@ -165,3 +165,57 @@ fn ordered_motion_and_picture_evidence() {
         }
     }
 }
+
+// Pin the cross-binding calls to the shared receiver traces. In particular,
+// a changed fixture, deadline or release must change the executable vectors.
+#[test]
+fn gesture_vectors_follow_shared_traces() {
+    let trace = replay();
+    let vectors: Value =
+        serde_json::from_str(include_str!("../../docs/vectors/session/gestures.json")).unwrap();
+    for (name, steps) in trace["gestures"].as_object().unwrap() {
+        let calls = vectors[name].as_array().unwrap();
+        let snapshot: Value =
+            serde_json::from_str(calls[1]["input"]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(snapshot["objects"], trace["fixture"]["objects"]);
+        assert_eq!(calls[2]["input"]["nextRoots"], trace["fixture"]["roots"]);
+        for (step, call) in steps.as_array().unwrap().iter().zip(&calls[3..]) {
+            assert_eq!(step["ms"], call["input"]["nowMs"], "{name}");
+            if step.get("at").is_some() {
+                assert_eq!(step["at"], call["input"]["event"]["at"], "{name}");
+            }
+            let reply = &call["expected"];
+            if let Some(handle) = step.get("capture") {
+                assert_eq!(handle, &reply["capture"]["handle"], "{name}");
+            }
+            let buttons: Vec<&str> = reply["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|e| e["action"]["pressed"].as_bool())
+                .map(|pressed| if pressed { "press" } else { "release" })
+                .collect();
+            assert_eq!(
+                json!(buttons),
+                step.get("edges").cloned().unwrap_or_else(|| json!([])),
+                "{name}"
+            );
+        }
+        assert!(calls.len() >= steps.as_array().unwrap().len() + 3);
+    }
+    for (name, steps) in trace["prediction"].as_object().unwrap() {
+        let calls = vectors[name].as_array().unwrap();
+        let settled = calls
+            .iter()
+            .flat_map(|call| call["expected"]["settled"].as_array().into_iter().flatten())
+            .map(|row| row["requestId"].clone())
+            .collect::<Vec<_>>();
+        let expected = steps
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|step| step["settled"].as_array().into_iter().flatten().cloned())
+            .collect::<Vec<_>>();
+        assert_eq!(settled, expected, "{name}");
+    }
+}

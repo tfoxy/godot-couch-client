@@ -7,13 +7,24 @@ signal submitted
 signal receipt_sent
 signal access_changed
 signal settings_changed
+signal seat_selected(id: String)
+signal downgraded
 signal action_result(result: Dictionary)
 signal closed(reason: String, message: String)
 
 const Host = preload("host.gd")
+const Profile = preload("profile.gd")
 const Controls = preload("controls.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 
+var profile: Profile
+var _had_profile := false
+var _discarding := false
+var _seat := ""
+const INTERRUPTED_SEAT := "The seat change was interrupted. Choose the host again."
+var _seat_request := -1
+var _requested_seat := ""
+var _next_seat := ""
 var host: Host
 var generation: int
 var view: Host.View
@@ -36,7 +47,15 @@ var _pending := 0
 var _motion := {}
 
 
-func start(source: Host, offer: Dictionary, player: String) -> void:
+func start(source: Host, offer: Dictionary, player: String, active: Profile = null, seat := "") -> void:
+	_seat = seat
+	profile = active
+	if profile != null:
+		_had_profile = true
+		add_child(profile)
+		profile.choices_changed.connect(settings_changed.emit)
+		profile.input_requested.connect(_profile_input)
+		profile.unavailable.connect(fallback)
 	host = source
 	generation = offer.viewGeneration
 	_name = player
@@ -46,28 +65,40 @@ func start(source: Host, offer: Dictionary, player: String) -> void:
 		event({"type": "disconnect"})
 
 
+func _join_event() -> Dictionary:
+	var join := {"type": "join", "name": _name}
+	if not _seat.is_empty():
+		join.seatId = _seat
+	return join
+
+
 func _process(_delta: float) -> void:
 	_peer.poll()
 	if not _joined and _peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_joined = true
-		event({"type": "join", "name": _name})
+		event(_join_event())
 	while not _done and _peer.get_available_packet_count():
 		var bytes := _peer.get_packet()
 		var raw := bytes.get_string_from_ascii()
-		if not _peer.was_string_packet() or bytes.size() > 16384 or raw.length() != bytes.size() \
+		if not _peer.was_string_packet() or bytes.size() > (32768 if _had_profile else 16384) or raw.length() != bytes.size() \
 				or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
 			_reason = "Invalid session message."
 			event({"type": "disconnect"})
 			return
-		event({"type": "receive", "text": bytes.get_string_from_utf8()})
+		var text := bytes.get_string_from_utf8()
+		if profile == null or not profile.route(text):
+			event({"type": "receive", "text": text})
 	_flush_motion()
 	if _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED or (not displayed and Time.get_ticks_msec() > _deadline):
 		event({"type": "disconnect"})
 
 
-func event(data: Dictionary) -> void:
+func event(data: Dictionary, token: int = 0) -> void:
 	if _done:
 		return
+	if data.type == "disconnect" and _seat_request >= 0 and _next_seat.is_empty():
+		# A lost seat result cannot be retried as automatic assignment.
+		_reason = INTERRUPTED_SEAT
 	var request := {"viewGeneration": generation, "event": data}
 	var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify(request))
 	if reply.has("error"):
@@ -78,6 +109,13 @@ func event(data: Dictionary) -> void:
 	for effect: Dictionary in reply.effects:
 		match effect.type:
 			"send":
+				if effect.message.type == "input":
+					if token != 0 and (profile == null or not profile.sent(token, effect.message.requestId)):
+						event({"type": "disconnect"})
+						return
+					if effect.message.action.kind == "seat":
+						_seat_request = effect.message.requestId
+						_requested_seat = effect.message.action.id
 				if _peer.send_text(JSON.stringify(effect.message)) != OK:
 					if reply.ok:
 						event({"type": "disconnect"})
@@ -88,34 +126,68 @@ func event(data: Dictionary) -> void:
 					_pending += 1
 			"result":
 				_pending -= 1
+				if profile != null:
+					profile.result(effect)
 				action_result.emit(effect)
+				if effect.requestId == _seat_request:
+					_seat_request = -1
+					if effect.outcome == "ok":
+						_next_seat = _requested_seat
+						event({"type": "disconnect"})
+						return
+					settings_changed.emit()
 			"progress": progress.emit(effect.text)
 			"denied": _reason = effect.text
 			"access":
 				allowed = effect.allowed
+				if profile != null:
+					profile.access(allowed)
 				access_changed.emit()
 			"settings":
 				values.merge(effect.values, true)
+				if profile != null:
+					profile.acknowledge(effect.values)
 				settings_changed.emit()
+			"discardAbove":
+				if effect.layer == "C":
+					_drop_profile()
+					values.clear()
+					downgraded.emit()
 			"stream": _open_view(effect)
 			"release":
+				# The host owns cleanup once access is revoked or control closes.
+				allowed = false
+				if _seat_request >= 0:
+					_reason = INTERRUPTED_SEAT
+				_seat_request = -1
+				if profile != null:
+					profile.access(false)
 				_pending = 0
 				_motion.clear()
 				controls.release_all()
 			"close":
 				_done = true
+				_drop_profile()
 				if is_instance_valid(view):
 					view.set_process(false)
 				set_process(false)
 				_peer.poll()
 				_peer.close()
-				closed.emit(effect.reason, _reason)
+				if _next_seat.is_empty():
+					closed.emit(effect.reason, _reason)
+				else:
+					seat_selected.emit(_next_seat)
 
 
 func _open_view(effect: Dictionary) -> void:
 	var descriptor := host.relay(effect.descriptor)
 	if not descriptor.is_empty():
 		view = host.create_view()
+	if view != null and profile != null and not profile.attach(view):
+		fallback()
+		if _done:
+			view.free()
+			return
 	if view == null or view.live_client().connect_descriptor(descriptor) != OK:
 		if view != null:
 			view.free()
@@ -173,6 +245,10 @@ func forward(input: InputEvent) -> void:
 	if drawn.x > image.size.x:
 		drawn = Vector2(image.size.x, floorf(size.y * image.size.x / size.x))
 	var fit := Rect2((image.size - drawn) / 2, drawn)
+	if profile != null and not controls.held.has("left"):
+		var scale := minf(image.size.x / 440, image.size.y / 400) if OS.has_feature("mobile") else 1.0
+		if profile.forward(input, fit, view._host_content_rect, size, maxf(scale, 0.001)):
+			return
 	var action := controls.translate(input, fit, view._host_content_rect)
 	if not action.is_empty():
 		send_action(action)
@@ -203,11 +279,50 @@ func _send_input(action: Dictionary) -> void:
 
 func cancel_input() -> void:
 	_motion.clear()
+	if profile != null:
+		profile.cancel()
 	for release: Dictionary in controls.release_all():
 		send_action(release)
 
 
+func _profile_input(action: Dictionary, token: int) -> void:
+	if displayed and allowed and not _done:
+		_motion.clear()
+		event({"type": "input", "displayedRevision": revision, "action": action}, token)
+
+
+func select(kind: String, id: String, selection_revision: int) -> bool:
+	if profile == null or not displayed or not allowed or _done or _seat_request >= 0:
+		return false
+	var action := profile.selection(kind, id, selection_revision)
+	if action.is_empty():
+		return false
+	send_action(action)
+	return not _done
+
+
+func fallback() -> void:
+	if profile == null or _discarding or _done:
+		return
+	_discarding = true
+	cancel_input()
+	if not _seat.is_empty() or _seat_request >= 0:
+		_reason = "The selected seat is unavailable. Choose the host again."
+		event({"type": "disconnect"})
+		return
+	event({"type": "fallback", "layer": "C"})
+
+
+func _drop_profile() -> void:
+	if profile != null:
+		profile.shutdown()
+		profile.queue_free()
+		profile = null
+	_seat_request = -1
+
+
 func _exit_tree() -> void:
+	_drop_profile()
 	if is_instance_valid(view):
 		view.live_client().close(1000, "session ended")
 	if not _done:

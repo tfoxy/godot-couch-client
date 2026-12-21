@@ -1,5 +1,5 @@
 //! A data profile has its own handle and lifetime, independent of control and metrics.
-use super::{exact, id, movement::Movement, number, plain, wire, Object};
+use super::{exact, gesture::Gestures, id, movement::Movement, number, plain, wire, Object};
 use crate::{required, settings::SettingsSession, CoreResult};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -12,6 +12,7 @@ pub(crate) struct Profile {
     received: u32,
     now: u32,
     movement: Movement,
+    gestures: Gestures,
 }
 
 fn text(v: &Value) -> Option<()> {
@@ -88,32 +89,70 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         received: 0,
         now: 0,
         movement: Movement::default(),
+        gestures: Gestures::default(),
     };
     Ok((profile, settings, reply))
 }
 
+// Shape validation remains available after a downgrade, even after the
+// separate profile handle and its choices have been disposed.
+pub(super) fn choice_revision(view: u32, v: &Value) -> Option<u32> {
+    exact(
+        v,
+        &["type", "viewGeneration", "revision", "actions", "seats"],
+    )?;
+    (v["type"] == "choices" && number(&v["viewGeneration"])? == view).then_some(())?;
+    for key in ["actions", "seats"] {
+        let list = v[key].as_array()?;
+        (list.len() <= 32).then_some(())?;
+        let mut seen = BTreeSet::new();
+        for value in list {
+            seen.insert(id(value)?).then_some(())?;
+        }
+    }
+    number(&v["revision"]).filter(|n| *n > 0)
+}
+
 impl Profile {
-    fn choices(&self, raw: &str) -> Option<Value> {
-        let v = wire::parse(raw)?;
-        exact(
-            &v,
-            &["type", "viewGeneration", "revision", "actions", "seats"],
-        )?;
-        (v["type"] == "choices"
-            && number(&v["viewGeneration"])? == self.view
-            && number(&v["revision"])? > self.revision)
-            .then_some(())?;
+    fn choices(&mut self, now: u32, v: Value) -> Option<()> {
+        let revision = choice_revision(self.view, &v).filter(|n| *n > self.revision)?;
         for key in ["actions", "seats"] {
-            let mut seen = BTreeSet::new();
             for value in v[key].as_array()? {
-                seen.insert(id(value)?).then_some(())?;
                 self.definitions[key]
                     .as_array()?
                     .iter()
                     .find(|e| e["id"] == *value)?;
             }
         }
-        Some(v)
+        self.revision = revision;
+        self.received = now;
+        self.choices = Some(v);
+        Some(())
+    }
+
+    fn route(&mut self, raw: &str, now: u32) -> Value {
+        // Leave classification failures to the strict control decoder. In
+        // particular a duplicate type must never turn a denial into an update.
+        let Some(record) = wire::parse_bounded(raw, 32768) else {
+            return json!({"ok":true, "route":"control"});
+        };
+        match record["type"].as_str() {
+            Some("choices") => {
+                if raw.len() <= wire::MAX_BYTES && self.choices(now, record).is_some() {
+                    return json!({"ok":true,"route":"choices","choices":self.choices,
+                         "expiresMs":now.saturating_add(500)});
+                }
+            }
+            Some("objects") => {
+                if let Some((frame, sequence)) = self.movement.candidate(self.view, &record) {
+                    if let Some(reply) = self.gestures.queue(now, frame, sequence, raw, &record) {
+                        return reply;
+                    }
+                }
+            }
+            _ => return json!({"ok":true, "route":"control"}),
+        }
+        json!({"ok":true,"route":"ignored"})
     }
 
     pub(crate) fn call(&mut self, method: &str, args: &Object) -> CoreResult {
@@ -125,11 +164,31 @@ impl Profile {
             .ok_or("invalid_input")?;
         let raw = || required(args, "text")?.as_str().ok_or("invalid_input");
         let result = match method {
+            "profile_route" => self.route(raw()?, now),
+            "gesture_sync" | "gesture_event" => {
+                let event = args.get("event");
+                if now - self.received >= 500
+                    || event.is_some_and(|e| e["type"] == "cancel" && e["reason"] == "accessLost")
+                {
+                    self.choices = None;
+                }
+                let deadline = self
+                    .choices
+                    .as_ref()
+                    .map(|_| self.received.saturating_add(500));
+                self.gestures.call(
+                    method,
+                    args,
+                    self.view,
+                    now,
+                    &self.definitions["gestures"],
+                    &mut self.movement,
+                    deadline,
+                )?
+            }
             "profile_choices" => {
-                let v = self.choices(raw()?).ok_or("invalid_choices")?;
-                self.revision = number(&v["revision"]).unwrap();
-                self.received = now;
-                self.choices = Some(v);
+                let record = wire::parse(raw()?).ok_or("invalid_choices")?;
+                self.choices(now, record).ok_or("invalid_choices")?;
                 json!({"ok":true,"choices":self.choices})
             }
             "profile_select" => {
@@ -153,10 +212,12 @@ impl Profile {
             }
             "profile_clear" => {
                 self.choices = None;
+                self.gestures = Gestures::default();
                 self.movement.clear()
             }
             "movement_update" => self.movement.update(self.view, now, raw()?, args)?,
-            _ => self.movement.check(now, args)?,
+            "movement_check" => self.movement.check(now, args)?,
+            _ => return Err("unknown_method"),
         };
         self.now = now;
         Ok(result)

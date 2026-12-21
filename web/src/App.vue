@@ -2,12 +2,14 @@
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
+import SessionControls from './SessionControls.vue'
+import type { SessionProfile } from './session-profile'
 import SettingsPanel from './SettingsPanel.vue'
 import StatsPill from './StatsPill.vue'
 import StatsStrip from './StatsStrip.vue'
 import type { CoreAdapter, WebPack } from './core-api'
 
-const props = defineProps<{ pack?: WebPack; api: CoreAdapter; anchor?: string }>()
+const props = defineProps<{ pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile }>()
 const emit = defineEmits<{ blocked: [blocked: boolean] }>()
 const host = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
@@ -60,7 +62,10 @@ async function closeSettings() {
     <HealthCard v-if="healthOpen && !settingsOpen" :api="api" @close="closeHealth" @settings="openSettings" />
     <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" @close="closeSettings"
       @toggle-stats="statsPillOn = $event">
-      <template #stats><StatsStrip :api="api" /></template>
+      <template #stats>
+        <StatsStrip :api="api" />
+        <SessionControls v-if="profile" :profile="profile" :api="api" />
+      </template>
       <template v-if="!pack" #actions><button class="leave" @click="api.leave('left')">Leave session</button></template>
     </SettingsPanel>
   </main>
