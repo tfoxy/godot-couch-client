@@ -450,3 +450,165 @@ wire release and the shell performs only local cleanup.
 
 The [gesture vectors](vectors/session/gestures.json) replay these calls
 in all three bindings against the [shared traces](vectors/session/replay.json).
+
+## Layer A predictor ABI 1
+
+A predictor can suggest visual overrides for a single applied picture.
+B continues to own picking, capture, input, settings and action results.
+The two shells use the same module bytes, little-endian messages and
+validation rules. Keep A disabled unless the installed client supplies
+both admission and execution. On failure restore B immediately and
+discard the guest and its overrides. A redraw never counts as a picture.
+
+### Module and execution
+
+Validate the exact offered bytes before instantiation. The module is at
+most 524,288 bytes. Use WebAssembly 1.0 with sign extension, saturating
+float-to-integer conversion and bulk memory. Require exactly two exports,
+`memory` (the sole defined memory at index 0) and `step(i32) -> i32`.
+Memory is unshared, 32-bit, with identical declared minimum and maximum
+of 1…64 standard 65,536-byte pages. Reject imports, a start function,
+tables, element segments and every `memory.grow` instruction, including
+inside uncalled functions. Validate instructions as Wasm, including type
+and index checks. No host functions, system access or input synthesis.
+
+| Byte range | Use |
+| --- | --- |
+| [0, 32768) | Input snapshot, starting at 0 |
+| [32768, 40960) | Output batch, starting at 32768 |
+| [40960, memory size) | Guest stack and private data |
+
+Active data segments must fit entirely in the last region. Keep no
+shell state or references inside guest memory. Retain the submitted
+snapshot separately. Copy the exact input bytes to offset 0, then call
+`step(input_len)` with their byte length. The result is the output byte
+length. Reject a negative value or a length above 8192 before copying.
+Copy just that many bytes from 32768. Messages contain no pointers,
+variable offsets or trailing padding. Never use guest memory to recover
+the submitted snapshot, grants or application identity.
+
+Use a dedicated browser worker with a shell watchdog or a native
+background interpreter with 100,000 fuel per call. Allow 1 second for
+startup and 32 ms for a reply. Never wait for the guest on the render
+thread. Keep at most one call running and one latest waiting snapshot.
+Preserve its ordered unsent evidence. Drop stale replies. On overflow,
+timeout, trap or invalid output, terminate the worker or discard the
+fuel-bounded instance and continue B without interrupting input.
+
+### Input layout
+
+All fields are little-endian unsigned 32-bit words except geometry,
+which uses finite IEEE 754 binary32. Offsets below are bytes relative
+to the beginning of each row. IDs are local to this session. Reserve 0
+for absent references. Preserve exact receiver and instance strings
+outside the guest and issue numeric IDs without truncating or hashing
+them. Restart before a counter wraps. The host frame 4294967295 denotes
+unknown and is legal only in replies.
+
+| Header offset | Field |
+| --- | --- |
+| 0 | ABI version 1 |
+| 4, 8, 12 | Positive view generation, layout revision and call sequence |
+| 16, 20 | Applied transaction sequence and exact host capture frame |
+| 24 | Monotonic elapsed milliseconds at submission |
+| 28, 32 | Positive viewport width and height in presentation pixels |
+| 36 | Available operations, plus 16 if redraw is supported |
+| 40, 44, 48, 52 | Object, event, reply and picture record counts |
+| 56, 60 | Two zero words |
+
+Each count is 0…64. The following sections are packed in order
+immediately after the 64-byte header. The exact length is
+`64 + 112*objects + 48*events + 24*replies + 24*pictures` bytes, at
+most 13,376. Validate counts before computing offsets. Reject unknown
+flags, operations and enumeration values. Opaque game and evidence
+bits have no shell-defined interpretation.
+
+| Row | Offsets | Fields |
+| --- | --- | --- |
+| Object | 0, 4, 8, 12, 16 | Handle, generation, parent handle or 0, root, group or 0 |
+| | 20, 24, 28 | Draw order, B object flags, opaque game bits |
+| | 32, 48, 72 | Local bounds xywh, host affine[6], drawn affine[6] |
+| | 96, 104 | Focus xy and lift xy |
+| Event | 0, 4, 8, 12 | Gesture ID, pointer ID, edge kind, request ID or 0 |
+| | 16, 20, 24 | Handle and generation (both 0 if absent), elapsed ms |
+| | 28, 36, 44 | Drawn xy, mapped xy, event flags |
+| Reply | 0, 4, 8, 12, 16, 20 | Gesture ID, request ID, edge kind, outcome, host frame, elapsed ms |
+| Picture | 0, 4, 8, 12, 16, 20 | Applied transaction sequence, frame, handle, generation, parent or 0, opaque evidence bits |
+
+Only current B grants are objects. Use one row per bound handle, with
+a positive generation and unique positive root. Parents form an acyclic
+graph within this table. Apply B's geometry rules to both affines.
+
+Edge kinds are down (1), focus (2), press (3), drag start (4), ordered
+drag sample (5), release (6) and cancel (7). Flags are mouse (1),
+focused (2), peeking (4) and dragging (8). Emit events in nondecreasing
+time order, including multiple samples at the same millisecond. All
+event and reply times are at most the header time. For prediction drags,
+assign the request ID before sending each sample, even with metrics
+hidden. Preserve every sample until consumed. The guest classifies
+crossings from those samples. Never request an outcome retroactively.
+
+Reply outcomes are ok (1), refused (2) and accessDenied (3). Match by
+gesture and request even if the reply arrived first. Request IDs are
+unique within each section except the absent event ID 0. Keep the last
+64 applied pictures in the shell and send only relevant records. Use
+the applied picture at the reply frame plus one for reconciliation.
+Historical events and pictures can reference retired handles and grant
+no authority to draw them. On evidence overflow fall back to B without
+losing normal gesture delivery.
+
+### Output layout
+
+The first 24 bytes echo the six input identity words exactly. The
+command count at byte 24 is 0…64, and the redraw word at byte 28 is
+0 or 1. Require the redraw capability for 1. The exact length is
+`32 + 40*count`, at most 2592 bytes. Each 40-byte command has the
+following layout.
+
+| Offset | Field |
+| --- | --- |
+| 0, 4 | Current object handle and generation |
+| 8 | Nonempty subset of authorized operations |
+| 12 | Highlight palette index |
+| 16 | Absolute presentation affine[6] |
+
+Transform (1), raise (2) and highlight (4) may combine. Reset (8) must
+appear alone and removes the guest override. Supply the identity affine
+`[1,0,0,1,0,0]` when transform is absent. Use B's transform, inverse
+and corner checks. Palette is 1…255 for highlight and 0 otherwise.
+Advertise only operations the receiver can apply. Each handle may
+occur once. Check every command against the original grants, then use
+the batch only while all identities and authorizations remain current.
+One invalid command rejects the entire batch, including redraw.
+
+### Shared validation calls
+
+Use the stateless calls below with two hexadecimal digits per byte,
+without prefixes or separators. Keep the original input, bindings and
+current identity in the shell. No field of the current identity comes
+from the guest.
+
+* `guest_preflight` accepts `{module}` and returns `{ok:boolean}`.
+* `guest_snapshot` accepts `{input,bindings}`. It returns `{ok:true}`
+  or `invalid_input`. Validate before sending the snapshot.
+* `guest_batch` accepts `{input,bindings,output,current}`. Current is
+  `{viewGeneration,layout,call,sequence,frame,bindings}`. Use the latest
+  applied transaction and frame, the outstanding call and freshly
+  checked B bindings. A changed identity, revoked permission or replaced
+  visual yields `stale_picture`. Invalid guest bytes for a current call
+  yield `invalid_batch`. Success returns `{ok:true,redraw,commands}`
+  with a Boolean redraw and rows `{handle,generation,ops,palette,pose}`.
+
+Each binding has numeric `handle`, `generation`, `parent`, `root`
+matching the object, exact string `instanceId` and `visual` (the B
+receiver root), positive `itemGeneration` and `ops` (the authorized
+subset of header operation bits 1, 2, 4 and 8, possibly empty). Compare
+bindings by handle independent of row order. A layout change, including
+resize, advances the layout revision.
+
+The [module vectors](vectors/session/guest-module.json) include a
+`conformance` guest that copies the six identity words and writes an
+empty batch with redraw off. Its exact input and expected output are
+in the [batch vectors](vectors/session/guest-batch.json). The
+[snapshot vectors](vectors/session/guest-snapshot.json) include all
+four sections at maximum size.

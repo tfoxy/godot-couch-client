@@ -11,6 +11,8 @@ pub use metrics::Footprint;
 use metrics::{Caps, Metrics, MetricsSession};
 use schema::{parse_presets, parse_settings, Format};
 use serde_json::{json, Map, Value};
+#[cfg(feature = "guest")]
+pub use session::guest;
 use settings::SettingsSession;
 
 type CoreResult = Result<Value, &'static str>;
@@ -32,9 +34,17 @@ fn dispatch(input: &str, handler: impl FnOnce(&Map<String, Value>) -> CoreResult
     }
 }
 
+/// Separate entry point for the optional browser validator. It has no session state.
+#[cfg(feature = "guest")]
+pub fn guest_call(method: &str, input: &str) -> String {
+    dispatch(input, |args| guest::call(method, args))
+}
+
 /// Stateless JSON calls, as specified by the core contract.
 pub fn call(method: &str, input: &str) -> String {
     dispatch(input, |input| match method {
+        #[cfg(feature = "guest")]
+        "guest_preflight" | "guest_snapshot" | "guest_batch" => guest::call(method, input),
         "validate_settings" => {
             let format = Format::parse(required(input, "format")?);
             let schema = required(input, "settings")?;

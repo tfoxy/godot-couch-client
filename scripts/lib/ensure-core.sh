@@ -10,7 +10,8 @@ case "$1" in
   wasm)
     binding=wasm
     pkg="$repo/web/core/pkg/couch_client_core_wasm"
-    outputs=("$pkg.js" "${pkg}_bg.wasm" "$pkg.d.ts")
+    validator="$repo/web/core/pkg/guest_validator"
+    outputs=("$pkg.js" "${pkg}_bg.wasm" "$pkg.d.ts" "$validator.js" "${validator}_bg.wasm" "$validator.d.ts")
     ;;
   *) exit 2 ;;
 esac

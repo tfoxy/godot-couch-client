@@ -30,7 +30,8 @@ impl CouchCore {
     #[func]
     fn call_json(&mut self, name: String, json: String) -> String {
         match name.as_str() {
-            "validate_settings" | "validate_presets" | "resolve" => call(&name, &json),
+            "validate_settings" | "validate_presets" | "resolve" | "guest_preflight"
+            | "guest_snapshot" | "guest_batch" => call(&name, &json),
             _ => self.session.call(&name, &json),
         }
     }

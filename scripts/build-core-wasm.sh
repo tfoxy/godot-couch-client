@@ -32,3 +32,16 @@ if (( gzip_total > budget )); then
   echo "Core wasm exceeds the gzip budget" >&2
   exit 1
 fi
+
+# A separate installed module keeps module parsing off the baseline load path.
+export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/guest-validator"
+"$repo/scripts/heavy.sh" guest-validator -- cargo build --offline --locked --release \
+  --features validator --target wasm32-unknown-unknown --manifest-path "$repo/core/wasm/Cargo.toml"
+wasm-bindgen --target web --out-name guest_validator --out-dir "$out" \
+  "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/$name.wasm"
+validator="$out/guest_validator_bg.wasm"
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -Oz "$validator" -o "$validator"
+fi
+printf 'Optional predictor validator + glue: %s gzip bytes\n' \
+  "$(gzip -nc -9 "$validator" "$out/guest_validator.js" | wc -c)"

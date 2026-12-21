@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[features]
+default = ["guest"]
+guest = ["dep:wasmparser"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+wasmparser = { optional = true, version = "=0.245.1", default-features = false, features = ["validate", "features", "prefer-btree-collections"] }

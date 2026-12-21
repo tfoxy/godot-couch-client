@@ -216,3 +216,30 @@ fn session_gestures() {
         true,
     );
 }
+
+#[test]
+fn guest_module() {
+    replay(
+        "session/guest-module",
+        include_str!("../../docs/vectors/session/guest-module.json"),
+        true,
+    );
+}
+
+#[test]
+fn guest_snapshot() {
+    replay(
+        "session/guest-snapshot",
+        include_str!("../../docs/vectors/session/guest-snapshot.json"),
+        true,
+    );
+}
+
+#[test]
+fn guest_batch() {
+    replay(
+        "session/guest-batch",
+        include_str!("../../docs/vectors/session/guest-batch.json"),
+        true,
+    );
+}

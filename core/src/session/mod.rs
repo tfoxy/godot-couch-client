@@ -1,5 +1,7 @@
 //! Session v1 policy. Transport and receiver lifetimes belong to the shell.
 mod gesture;
+#[cfg(feature = "guest")]
+pub mod guest;
 mod movement;
 mod offer;
 pub(crate) mod profile;

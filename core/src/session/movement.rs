@@ -64,8 +64,10 @@ pub(super) fn object(v: &Value) -> Option<()> {
     (number(&v["flags"])? <= 15).then_some(())?;
     geometry::<2>(&v["focus"])?;
     geometry::<2>(&v["lift"])?;
-    let [x, y, w, h] = geometry(&v["bounds"])?;
-    let [a, b, c, d, e, f] = geometry(&v["pose"])?;
+    check_pose(geometry(&v["bounds"])?, geometry(&v["pose"])?)
+}
+
+pub(super) fn check_pose([x, y, w, h]: [f32; 4], [a, b, c, d, e, f]: [f32; 6]) -> Option<()> {
     let det = a * d - b * c;
     if w <= 0. || h <= 0. || det == 0. || !det.is_finite() {
         return None;

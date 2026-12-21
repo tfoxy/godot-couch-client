@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { loadCore } from '../web/core/index.ts'
 import { live_sessions } from '../web/core/pkg/couch_client_core_wasm.js'
+import initValidator, { call as validateGuest } from '../web/core/pkg/guest_validator.js'
+
+await initValidator({ module_or_path: readFileSync(new URL('../web/core/pkg/guest_validator_bg.wasm', import.meta.url)) })
 
 const vectors = new URL('../docs/vectors/', import.meta.url)
 const wasmBytes = readFileSync(new URL('../web/core/pkg/couch_client_core_wasm_bg.wasm', import.meta.url))
@@ -44,7 +47,7 @@ function replayCase(calls) {
       const input = JSON.stringify(step.input)
       assert.ok(step.target === 'free' || step.target === 'session', `unknown target: ${step.target}`)
       const response = step.target === 'free'
-        ? core.call(step.method, input)
+        ? (step.method.startsWith('guest_') ? validateGuest : core.call)(step.method, input)
         : session.call(step.method, input)
       assert.deepEqual(parseJson(response), step.expected, `call ${index + 1} ${step.method}`)
     }
@@ -82,7 +85,7 @@ for (const file of coreFiles) {
   }
 }
 
-for (const suite of ['v1', 'profile', 'movement', 'gestures']) {
+for (const suite of ['v1', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
   for (const [name, calls] of readVectors(`session/${suite}.json`)) {
     runCase(`session/${suite}/${name}`, () => replayCase(calls))
   }

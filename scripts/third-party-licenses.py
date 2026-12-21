@@ -75,6 +75,10 @@ def crate_section(pkg):
             and version == "0.5.6" and declared == "MPL-2.0":
         texts = [("MPL-2.0", "Copyright (c) godot-rust; Bromeon and contributors.\n\n"
                   + read_text(GDEXT / "licenses/MPL-2.0.txt"))]
+    # wasmparser omits the standalone licence files from the registry archive.
+    # Its crate root carries the Mozilla copyright and Apache 2.0 notice.
+    if not texts and name == "wasmparser" and version == "0.245.1" and "Apache-2.0" in declared.split(" OR "):
+        texts = [("Apache-2.0", "Copyright 2017 Mozilla Foundation\n\n" + read_text(REPO / "LICENSE"))]
     if not texts or not declared:
         raise ValueError(f"Crate {name} {version} has no licence text ({declared})")
     source = f"https://crates.io/crates/{name}/{version}"
