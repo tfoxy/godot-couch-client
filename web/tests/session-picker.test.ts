@@ -203,3 +203,52 @@ it.each([
   await socketAt(0, layer)
   expect(requests).toEqual(expected)
 })
+
+it('prefills a secure QR address without fetching or joining', async () => {
+  location.hash = '#host=https://192-168-1-5.local-ip.co:13337'
+  await import('../src/main')
+  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('https://192-168-1-5.local-ip.co:13337')
+  expect(location.hash).toBe('')
+  expect(requests).toEqual([])
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it.each(['http://host', 'https://user@host', 'https://host/path', 'https://host?seat=1',
+  'https://host#other', 'https://host&host=https://second', 'https://host:0', 'https://host%2fpath'])(
+  'rejects a malformed QR address %s without connecting', async host => {
+    location.hash = '#host=' + host
+    await import('../src/main')
+    expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('')
+    expect(location.hash).toBe('')
+    expect(requests).toEqual([])
+    expect(Control.sockets).toHaveLength(0)
+  },
+)
+
+it('discards the previous offer when a new QR link opens in the same tab', async () => {
+  await checkHost()
+  location.hash = '#host=https://second.example'
+  window.dispatchEvent(new Event('hashchange'))
+  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('https://second.example')
+  expect(button().textContent).toBe('Check host')
+  expect(location.hash).toBe('')
+  expect(requests).toEqual([offerPath])
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it('keeps the selected host when scanning another code during join and play', async () => {
+  await checkHost()
+  button().click()
+  function scan() {
+    location.hash = '#host=https://second.example'
+    window.dispatchEvent(new Event('hashchange'))
+    expect(location.hash).toBe('')
+    expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(origin)
+  }
+  scan()
+  const socket = await socketAt(0, 'A')
+  scan()
+  expect(socket.sent.some(record => record.type === 'leave')).toBe(false)
+  expect(requests).toEqual([offerPath, profilePath, predictorPath])
+  expect(Control.sockets).toHaveLength(1)
+})

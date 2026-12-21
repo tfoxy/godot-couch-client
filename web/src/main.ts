@@ -1,6 +1,6 @@
 import { loadCore, type CoreSession } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
-import { SessionHost } from './session-host'
+import { sessionOrigin, SessionHost } from './session-host'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import './style.css'
@@ -175,8 +175,27 @@ form.onsubmit = event => {
   else if (current) join()
   else void check()
 }
+// A QR link supplies only an editable address. Checking it still needs a player action.
+function prefillHost() {
+  if (!location.hash.startsWith('#host=')) return
+  const host = location.hash.slice('#host='.length)
+  history.replaceState(history.state, '', location.pathname + location.search)
+  if (joining || entry.hidden) return
+  reset()
+  try {
+    address.value = sessionOrigin(host)
+  } catch {
+    address.value = ''
+    status.textContent = 'Enter a separate HTTPS host address.'
+  }
+}
+
 address.addEventListener('input', reset)
+prefillHost()
+window.addEventListener('hashchange', prefillHost)
+window.addEventListener('pageshow', () => window.addEventListener('hashchange', prefillHost))
 window.addEventListener('pagehide', () => {
+  window.removeEventListener('hashchange', prefillHost)
   reset()
   session?.free()
   session = undefined

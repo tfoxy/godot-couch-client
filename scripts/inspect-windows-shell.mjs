@@ -7,6 +7,12 @@ const bytes = fs.readFileSync(process.argv[2]);
 const exportDir = dirname(process.argv[2]);
 const listing = listPck(bytes);
 const files = new Map(listing.files.map((entry) => [entry.path, entry]));
+const entry = process.env.COUCHCLIENT_LAYERED === "0" ? "shell/shell.gd" : "shell/session/entry.gd";
+for (const path of entry === "shell/shell.gd" ? ["shell.gd"] : ["shell.gd", entry]) {
+  assert(files.has(path), `missing entry script: ${path}`);
+  assert.deepEqual(Buffer.from(pckEntryBytes(bytes, listing, files.get(path))),
+    fs.readFileSync(new URL("../" + entry, import.meta.url)), "wrong entry in Windows export");
+}
 for (const path of [
   "project.binary",
   "shell.gd",

@@ -157,6 +157,9 @@ jobs:
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          # Keep this release on the legacy entry until the published receiver supports
+          # parameter-only shaders, redirect rejection and local movement.
+          COUCHCLIENT_LAYERED: '0'
           COUCHCLIENT_EXPECTED_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           COUCHCLIENT_VERSION_NAME: ${{ steps.version.outputs.name }}
           COUCHCLIENT_VERSION_CODE: ${{ steps.version.outputs.code }}

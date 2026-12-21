@@ -28,3 +28,20 @@ require_adapter() {
     exit 1
   fi
 }
+
+# A staged script can be newer than the already-built extension. Check the required
+# registered method names before shipping an adapter that can only play the base stream.
+require_session_adapter() {
+  local library="$RS/receiver/ext/build/$1" method
+  if [[ ${COUCHCLIENT_LAYERED:-1} == 0 ]]; then return; fi
+  for method in enable_parameters_only movement; do
+    if ! LC_ALL=C grep -azFxq "$method" "$library"; then
+      echo "Missing $method in $library. Rebuild the Scenewire adapter with $2." >&2
+      exit 1
+    fi
+  done
+  if ! grep -q 'var reject_resource_redirects:' "$RS/receiver/receiver.gd"; then
+    echo "The selected receiver lacks session resource redirect controls." >&2
+    exit 1
+  fi
+}

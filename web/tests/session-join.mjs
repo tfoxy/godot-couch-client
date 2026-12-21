@@ -6,10 +6,12 @@ import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { chromium, expect } from '@playwright/test'
 import { preview } from 'vite'
+import { siteHeaders } from './site-headers.mjs'
 
 const [out, rs, fixture, assembly] = process.argv.slice(2)
 const cert = out + '/cert.pem', key = out + '/key.pem'
-const server = await preview({ root: 'web', preview: { host: '127.0.0.1', port: 0, strictPort: true,
+const server = await preview({ root: 'web', build: { outDir: '../build/web' },
+  preview: { headers: siteHeaders('build/web/_headers'), host: '127.0.0.1', port: 0, strictPort: true,
   https: { cert: readFileSync(cert), key: readFileSync(key) } } })
 const origin = 'https://127.0.0.1:' + server.httpServer.address().port
 const children = []

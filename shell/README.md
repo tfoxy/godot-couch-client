@@ -1,6 +1,13 @@
 # Couch Client shell
 
-The shell opens on a hosts screen. Select a discovered or saved host, or enter a host address.
+Android and Windows exports and direct staging default to the layered session client.
+Enter the host's HTTPS address. A compatible offer selects prediction by default. The player
+can choose extra controls or live view only. See [layered connections](#layered-session-entry).
+
+## Legacy compatibility
+
+Set `COUCHCLIENT_LAYERED=0` on either native build or pass `--legacy` to `scripts/stage-shell.py`
+for the separate legacy client. Launch in a fresh process. The legacy shell opens on a hosts screen. Select a discovered or saved host, or enter a host address.
 The shell mounts the host's client pack after checking its signed manifest, SHA-256 digest, and
 PCK directory. See the [pack format](../docs/pack-format.md).
 The pack sources live in [pack-demo](../pack-demo/). The builds stage the receiver and its native
@@ -31,11 +38,11 @@ Build the shared client core extension with `scripts/build-core-ext.sh` (Linux) 
 core vectors through the Linux extension and builds it first when it is missing.
 
 ```sh
-scripts/build-android-shell.sh
+COUCHCLIENT_LAYERED=0 scripts/build-android-shell.sh
 scripts/check-desktop.sh
 ```
 
-The build writes `build/shell.apk` and `build/client-pack/manifest.json`. Pass `--debug` to export a
+The legacy build writes `build/shell.apk` and `build/client-pack/manifest.json`. Pass `--debug` to export a
 debug APK. The demo is signed with the public test key. The desktop check passes its fingerprint
 to the development editor, uses private headless gamescope, and writes its verdict to
 `artifacts/shell/desktop-summary.json`. It takes a screenshot at `artifacts/shell/desktop-hosts.png`
@@ -49,7 +56,7 @@ the expected release certificate. Without the release keystore variables, a rele
 the editor's debug keystore. Tagged releases are built in CI, as `docs/commit-and-release.md`
 describes.
 
-The release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
+The legacy release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
 The Android demo replay through `scripts/check-device.sh` requires publisher trust support.
 
 ## Windows export
@@ -60,19 +67,45 @@ Run `scripts/build-windows-shell.sh` to export to `build/windows/`. The build in
 Windows template when the cache is empty. Check the cache beforehand with
 `scripts/fetch-windows-template.sh --cached-only`.
 
+## Local native distribution
+
+With the Linux, Android and Windows extensions and adapters above built from compatible sources,
+run `scripts/prepare-native.sh --debug` for a debug APK or omit the argument for a release-mode APK.
+The existing Android keystore and certificate checks apply. Check the recorded signer before any
+distribution. A local release-mode build may still use a development key.
+
+`build/native/` contains the arm64 APK, Windows x86-64 ZIP, two build reports and SHA256SUMS.
+Verify with `(cd build/native && sha256sum -c SHA256SUMS)`. Keep the Windows executable, application
+resources, DLLs and notices together. The application resource file `shell.pck` belongs to the shell.
+Layered builds do not generate, download or mount an executable demo pack. An older legacy build
+may have left separately served files in `build/client-pack/`. Distribute only the prepared files.
+The Android variants share an application ID. They replace each other on installation.
+
+The release workflow explicitly builds the legacy entry while its published Scenewire dependency
+lacks session support. Local preparation neither changes that dependency nor publishes files.
+
 ## Layered session entry
 
-Set `COUCHCLIENT_LAYERED=1` when building a native shell, or pass `--layered` to
-`scripts/stage-shell.py` for a separate staged project. Start a fresh process for each client.
-The layered entry uses explicit HTTPS origins and keeps saved addresses in `session-hosts.json`.
-Legacy discovery advertisements contain HTTP addresses and cannot supply this endpoint.
+Use a separate process for each client. The layered entry uses explicit HTTPS origins and keeps
+saved addresses in `session-hosts.json`. Legacy discovery advertises HTTP addresses.
 
-Build the dedicated web entry with `scripts/build-core-wasm.sh`, then
-`mise exec -- pnpm --dir web install --frozen-lockfile` and `mise exec -- pnpm --dir web build`.
-The build stages the installed receiver from Scenewire under `receiver/` in `web/dist/`.
-Serve this directory from a dedicated HTTPS origin. Keep the legacy application and its service
-worker on a separate origin. The development fixture is available at `/fixture.html` under Vite.
+## Dedicated web site
 
-Both entries can check the [session offer](../docs/session.md). The stream host must allow
-the dedicated web origin on the session and relay routes. The client accepts only the selected
-host's seat relay and checks optional artifact sizes and digests on each download.
+Run `scripts/prepare-web.sh` from the repository root. It builds the shared core and receiver and
+prepares `build/web/` locally. Use `--from-dist` only to restage an already verified production build.
+The staging check rejects unexpected files, including development fixtures and service workers.
+It checks the receiver Wasm against the build manifest.
+
+Serve this directory at the root of a dedicated HTTPS origin with a valid certificate. Keep it
+separate from stream hosts, the legacy bootstrap and its service worker. Apply the response policy
+in `web/deploy/_headers` to every path, translating it to server configuration if needed. Serve JS
+as JavaScript and Wasm as `application/wasm`. Return an error for missing assets. Do not route them
+to the index or inject hosting scripts. Replace the whole site together to keep worker and core
+versions aligned. Retain the previous complete site for rollback.
+
+Configure the host to allow the site's exact HTTPS origin for the offer, control and seat relay.
+A link such as `https://client.example/#host=https://game.example:13337` fills in the host address
+and clears the fragment. Only **Check host** starts the connection. Before enabling QR links, check
+a fresh browser against a test host, confirm that scripts and workers come from the site, and try
+all available layers. A readable missing offer directs the player to the previous client. The
+layered entry never opens host application code automatically.

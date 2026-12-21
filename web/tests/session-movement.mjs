@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { chromium, expect } from '@playwright/test'
 import { preview } from 'vite'
+import { siteHeaders } from './site-headers.mjs'
 
 const prediction = process.env.SESSION_PREDICTION === '1'
 const [cert, key, dist, folder, size] = process.argv.slice(2)
 const [width, height] = size.split('x').map(Number)
 const server = await preview({
   root: 'web', build: { outDir: dist },
-  preview: { host: '127.0.0.1', port: 0, strictPort: true, https: { cert: readFileSync(cert), key: readFileSync(key) } },
+  preview: { headers: siteHeaders('web/deploy/_headers'), host: '127.0.0.1', port: 0, strictPort: true, https: { cert: readFileSync(cert), key: readFileSync(key) } },
 })
 const origin = 'https://127.0.0.1:' + server.httpServer.address().port
 const lines = createInterface({ input: process.stdin })
@@ -95,9 +96,11 @@ try {
       }
     }
   })
-  await page.goto(origin)
+  await page.goto(origin + '/#host=' + address)
+  await expect(page.getByLabel('Host address')).toHaveValue(address)
+  assert.equal(page.url(), origin + '/')
+  assert.deepEqual(remote, [])
   await page.getByLabel('Player name').fill('Alex')
-  await page.getByLabel('Host address').fill(address)
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
   const toggle = page.getByLabel('Use local prediction')

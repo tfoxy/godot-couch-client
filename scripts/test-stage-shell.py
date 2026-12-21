@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check shell staging of trust resources, the core extension and legal files."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -145,6 +146,27 @@ def main():
                     print(f"  exit {result.returncode}: {result.stderr.strip()}")
                 passed += ok
                 cases.append((label, None))
+        for name, mode, flags, entry in [
+            ("default", None, [], "session/entry"),
+            ("legacy environment", "0", [], "shell"),
+            ("explicit legacy", "1", ["--legacy"], "shell"),
+            ("explicit layered", "0", ["--layered"], "session/entry"),
+            ("invalid entry", "other", [], None),
+        ]:
+            env = dict(os.environ)
+            env.pop("COUCHCLIENT_LAYERED", None)
+            if mode is not None:
+                env["COUCHCLIENT_LAYERED"] = mode
+            project = fixture / name
+            result = subprocess.run([sys.executable, stage, receiver, project, *flags],
+                                    capture_output=True, text=True, timeout=20, env=env)
+            ok = result.returncode != 0 if entry is None else result.returncode == 0 and all(
+                (project / f"shell.{suffix}").read_bytes() == (fixture / f"shell/{entry}.{suffix}").read_bytes()
+                for suffix in ("gd", "tscn")
+            )
+            print(f"{'PASS ' if ok else 'FAIL '} {name}")
+            passed += ok
+            cases.append((name, None))
         print(f"Shell staging cases: {passed} passed, {len(cases) - passed} failed, 0 skipped")
         return int(passed != len(cases))
 

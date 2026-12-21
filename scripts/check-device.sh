@@ -5,6 +5,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 OUT="$REPO/artifacts/shell"
 : "${ANDROID_SERIAL:?set ANDROID_SERIAL to the leased device}"
+cmp -s "$REPO/build/shell/shell.gd" "$REPO/shell/shell.gd" || {
+  echo 'Run COUCHCLIENT_LAYERED=0 scripts/build-android-shell.sh and check-desktop.sh first' >&2; exit 1;
+}
 [[ -f "$OUT/desktop-summary.json" ]] || { echo 'run check-desktop.sh first' >&2; exit 1; }
 # A failed screenshot must not reuse evidence left by an earlier leg.
 rm -f "$OUT/device-summary.json" "$OUT/device/device-replay.png"

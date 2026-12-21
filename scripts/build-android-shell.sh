@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the non-mono Android shell and a native-code-free downloadable script pack.
+# Build the Android shell. COUCHCLIENT_LAYERED=0 also stages the legacy demo.
 #
 # Environment (all optional):
 #   COUCHCLIENT_GODOT          Godot 4.5.1 non-mono editor binary (default: the mise-managed one).
@@ -23,6 +23,7 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 require_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
+require_session_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
 require_adapter android/arm64/THIRD_PARTY_LICENSES.txt build-rs-core-ext-android.sh
 CORE_BUILD="$REPO/shell/core_ext/build"
 [[ -f "$CORE_BUILD/libcouch_core_ext.so" ]] || {
@@ -69,19 +70,25 @@ rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
 # Recreate only staging trees, leaving evidence and already-served content-addressed packs intact.
 PACKAGE="$(python3 - "$REPO" "$RS" "$OUT" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
 from pathlib import Path
+import os
 import re, shutil, subprocess, sys
 repo, rs, out = map(Path, sys.argv[1:4])
 version_name, version_code = sys.argv[4:6]
-for tree in ['shell', 'pack']:
+legacy = os.getenv('COUCHCLIENT_LAYERED') == '0'
+for tree in ['shell', 'pack'] if legacy else ['shell']:
     if (out / tree).exists():
         shutil.rmtree(out / tree)
     (out / tree).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
                 str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'android'],
                check=True, stdout=sys.stderr)
-shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
-                ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
+scene = repo / ('shell/shell.tscn' if legacy else 'shell/session/entry.tscn')
+if (out / 'shell/shell.tscn').read_bytes() != scene.read_bytes():
+    raise SystemExit('Unexpected launch scene')
+if legacy:
+    shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
+    shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
 ext = out / 'shell/ext'
 (ext / 'build/android/arm64').mkdir(parents=True)
 # The adapter is used at runtime, not inside the editor. An Android-only descriptor
@@ -141,16 +148,18 @@ run_editor() {
   if grep -E 'SCRIPT ERROR:|Parse Error:|Failed to load script' "$OUT/$log"; then return 1; fi
 }
 run_editor "$OUT/shell" godot-notices.log --script "$REPO/scripts/godot-notices.gd" -- "$OUT/shell/legal/godot"
-run_editor "$OUT/pack" pack-import.log --import
-run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
-mkdir -p "$OUT/client-pack"
-# The existing PCK directory reader also proves no native code sneaked into the pack.
-"${NODE[@]}" "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
-sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
-python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
-  --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
-  --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
-rm "$OUT/demo.pck"
+if [[ ${COUCHCLIENT_LAYERED:-1} == 0 ]]; then
+  run_editor "$OUT/pack" pack-import.log --import
+  run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
+  mkdir -p "$OUT/client-pack"
+  # The existing PCK directory reader also proves no native code sneaked into the pack.
+  "${NODE[@]}" "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
+  sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
+  python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
+    --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
+    --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
+  rm "$OUT/demo.pck"
+fi
 run_editor "$OUT/shell" shell-import.log --import
 # One editor run reads the JDK and Android SDK the export uses. Godot takes them from its editor
 # settings, which default to JAVA_HOME and ANDROID_HOME, so apksigner below checks the APK with the
@@ -171,6 +180,10 @@ func _init() -> void:
 	_configure.call_deferred()
 
 func _configure() -> void:
+	# Wait for the editor to join its initial scan thread before quitting.
+	var filesystem := EditorInterface.get_resource_filesystem()
+	if filesystem.is_scanning():
+		await filesystem.sources_changed
 	var settings: EditorSettings = EditorInterface.get_editor_settings()
 	var tools := FileAccess.open(OS.get_environment("COUCHCLIENT_EXPORT_TOOLS"), FileAccess.WRITE)
 	if tools == null:
@@ -227,14 +240,20 @@ template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.5
 python3 - "$template" "$OUT/shell.apk" "$OUT/build.json" "$mode" "$ADAPTER" "$STAGED_ADAPTER" \
   "$VERSION_NAME" "$VERSION_CODE" "$PACKAGE" "$cert" "$STAGED_CORE" <<'PYMETA'
 from pathlib import Path
+import os
 import hashlib, json, sys, zipfile
 template, apk, report = map(Path, sys.argv[1:4])
 adapter, stripped = map(Path, sys.argv[5:7])
 engine = 'lib/arm64-v8a/libgodot_android.so'
 with zipfile.ZipFile(template) as original, zipfile.ZipFile(apk) as exported:
+    source = 'shell/shell.gd' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'shell/session/entry.gd'
+    assert exported.read('assets/shell.gd') == Path(source).read_bytes(), 'wrong entry in APK'
+    if source == 'shell/session/entry.gd':
+        assert exported.read('assets/' + source) == Path(source).read_bytes(), 'wrong session script in APK'
     engine_bytes = original.read(engine)
     assert exported.read(engine) == engine_bytes, 'packaged Godot engine differs from template'
 metadata = {
+    'entry': 'legacy' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'layered',
     'mode': sys.argv[4], 'template': str(template),
     'receiver_sources': json.loads(report.with_name('receiver-sources.json').read_text()),
     'template_sha256': hashlib.sha256(template.read_bytes()).hexdigest(),
@@ -271,5 +290,7 @@ cp "$CORE_BUILD/libcouch_core_ext.so" "$OUT/shell/core_ext/build/libcouch_core_e
 # The desktop core must load at startup, while the adapter loads on demand.
 printf 'res://core_ext/couch_core.gdextension\n' > "$OUT/shell/.godot/extension_list.cfg"
 echo "android shell: $OUT/shell.apk"
-echo "script pack: $OUT/client-pack/$sha.pck"
-echo "manifest: $OUT/client-pack/manifest.json"
+if [[ ${COUCHCLIENT_LAYERED:-1} == 0 ]]; then
+  echo "script pack: $OUT/client-pack/$sha.pck"
+  echo "manifest: $OUT/client-pack/manifest.json"
+fi

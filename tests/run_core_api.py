@@ -16,7 +16,7 @@ def main():
     repo, receiver, scratch = map(Path, sys.argv[1:])
     project = scratch / "shell"
     subprocess.run(
-        [sys.executable, repo / "scripts/stage-shell.py", receiver, project],
+        [sys.executable, repo / "scripts/stage-shell.py", receiver, project, "--legacy"],
         check=True,
     )
     shutil.copytree(repo / "tests", project / "tests")

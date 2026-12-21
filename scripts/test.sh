@@ -22,6 +22,7 @@ tests=(
   ../tests/run_host_network.sh
   test-trust.sh
   test-stage-shell.py
+  test-prepare-web.py
   test-release-version.sh
   test-web.sh
 )

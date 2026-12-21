@@ -15,6 +15,7 @@ project=tests/CouchCoop.Mod.Tests
 [[ -d web/node_modules ]] || mise exec -- pnpm --dir web install --frozen-lockfile
 bash scripts/lib/ensure-core.sh wasm
 mise exec -- pnpm --dir web build
+scripts/prepare-web.sh --from-dist
 mkdir -p .local artifacts/web
 out=$(mktemp -d "$REPO/.local/web-session.XXXXXX")
 trap 'rm -rf "$out"' EXIT

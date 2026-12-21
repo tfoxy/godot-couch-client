@@ -94,7 +94,13 @@ def main():
     parser.add_argument("receiver", type=Path)
     parser.add_argument("project", type=Path)
     parser.add_argument("--core-target", choices=("linux", "android", "windows"), default="linux")
-    parser.add_argument("--layered", action="store_true", default=os.getenv("COUCHCLIENT_LAYERED") == "1")
+    entry = parser.add_mutually_exclusive_group()
+    entry.add_argument("--layered", dest="layered", action="store_true")
+    entry.add_argument("--legacy", dest="layered", action="store_false")
+    mode = os.getenv("COUCHCLIENT_LAYERED", "1")
+    if mode not in ("0", "1"):
+        parser.error("COUCHCLIENT_LAYERED must be 0 or 1")
+    parser.set_defaults(layered=mode == "1")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / "shell"
     receiver, project = args.receiver, args.project

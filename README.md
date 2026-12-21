@@ -1,9 +1,11 @@
 # godot-couch-client
 
-A native couch co-op client for Godot games. The app is a generic shell: it finds a host on the local
-network, downloads the host's signed client pack (GDScript, scenes and assets, never native code), verifies
-it, and runs it. The pack drives the shell's render-stream view, which draws the host's 2D canvas through
-[Scenewire](https://github.com/tfoxy/godot-scenewire)'s native receiver and sends input back.
+The native and web clients connect to a selected HTTPS host and draw its 2D canvas through
+[Scenewire](https://github.com/tfoxy/godot-scenewire). The [session client](docs/session.md)
+supports live view, extra controls and an optional confined WebAssembly predictor. The player
+chooses which features to use. A separate legacy shell runs signed client packs for older hosts.
+
+See the [build instructions](shell/README.md) for local Android, Windows and dedicated web bundles.
 
 Status: pre-release. The first target is a sideloaded Android APK.
 
