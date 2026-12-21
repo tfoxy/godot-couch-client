@@ -1,6 +1,6 @@
 extends SceneTree
-## A fixed applied picture drives the real shared gesture service. No socket,
-## rendering, input echo or frame metrics are required for these checks.
+## Fixed and advancing pictures drive the real shared gesture service without
+## a socket, rendered pixels, input echo or frame metrics.
 
 const Profile = preload("res://shell/session/profile.gd")
 const Fields = preload("res://shell/session/profile_fields.gd")
@@ -27,12 +27,21 @@ class OfflineAttempt extends "res://shell/session/attempt.gd":
 		events.append(data)
 
 
+class ScheduledAttempt extends OfflineAttempt:
+	var route_picture: Callable
+
+	func _process(delta: float) -> void:
+		route_picture.call()
+		super._process(delta)
+
+
 # The runner's own interpreter fixture covers the watchdog. Here we choose
 # exactly which tick completes a call, including a failure during capture.
 class DelayedRunner extends "res://shell/session/predictor.gd":
 	var submissions := []
 	var complete := false
 	var polls := 0
+	var rejected := 0
 
 	func _init() -> void:
 		_started = true
@@ -47,9 +56,15 @@ class DelayedRunner extends "res://shell/session/predictor.gd":
 		if not complete or not busy:
 			return {}
 		complete = false
+		if current is Callable:
+			current = (current as Callable).call()
+			if not busy:
+				return {}
 		var target: Dictionary = _pending.bindings[0]
+		var input: PackedByteArray = submissions.back()
 		_pending = {}
-		if current == null:
+		if current == null or current.frame != input.decode_u32(20) or current.sequence != input.decode_u32(16):
+			rejected += 1
 			return {"error": "stale_picture"}
 		return {"ok": true, "redraw": false, "commands": [
 			{"handle": target.handle, "generation": target.generation,
@@ -65,12 +80,14 @@ class Receiver extends Node:
 	var reject_once := false
 	var observed := []
 	var rows := []
+	var frame := 7
+	var sequence := 1
 
 	func enable_movement() -> void:
 		pass
 
 	func movement_picture() -> Dictionary:
-		return {"frame": 7, "sequence": 1} if applied else {}
+		return {"frame": frame, "sequence": sequence} if applied else {}
 
 	func movement_roots(ids: Array) -> Array:
 		var roots := []
@@ -91,11 +108,11 @@ class Receiver extends Node:
 			row.pose = [1, 0, 0, 1, 0, 0]
 		return roots
 
-	func movement_apply(frame: int, table: Array) -> bool:
+	func movement_apply(picture_frame: int, table: Array) -> bool:
 		if reject_once:
 			reject_once = false
 			return false
-		if frame != 7 or reject:
+		if picture_frame != frame or reject:
 			return false
 		rows = table
 		return true
@@ -110,11 +127,27 @@ class Receiver extends Node:
 		rows = []
 
 
+class AdvancingReceiver extends Receiver:
+	signal tick_finished
+	var advance := true
+
+	func _process(_delta: float) -> void:
+		if not advance:
+			return
+		frame += 1
+		sequence += 1
+		movement_applied.emit(frame, sequence)
+		tick_finished.emit.call_deferred()
+
+	func drawn_x() -> float:
+		return rows[0].drawn[4] if not rows.is_empty() else NAN
+
+
 var profile := Profile.new()
 var view := Receiver.new()
 var sent := []
 var checks := 0
-var failed := false
+var failures := 0
 
 
 func _initialize() -> void:
@@ -124,12 +157,12 @@ func _initialize() -> void:
 func check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok:
-		failed = true
+		failures += 1
 		printerr("FAIL ", label)
 
 
-func snapshot(sequence: int) -> void:
-	check(profile.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": 7,
+func snapshot(sequence: int, frame := 7) -> void:
+	check(profile.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": frame,
 		"sequence": sequence, "objects": [TARGET]})), "full snapshot routed")
 
 
@@ -262,9 +295,12 @@ func _run() -> void:
 	profile.free()
 	view.free()
 	prediction_cases()
-	if not failed:
+	await advancing_prediction()
+	if failures == 0:
 		print("PROFILE_OK ", checks)
-	quit(1 if failed else 0)
+	else:
+		printerr("Profile checks: %d passed, %d failed" % [checks - failures, failures])
+	quit(1 if failures else 0)
 
 
 func interrupted_seat() -> void:
@@ -301,6 +337,11 @@ func interrupted_seat() -> void:
 	pending.free()
 
 
+func prediction_step() -> void:
+	profile._drain_prediction()
+	profile._submit_prediction()
+
+
 func prediction_cases() -> void:
 	var saved := Input.use_accumulated_input
 	Input.use_accumulated_input = true
@@ -327,7 +368,7 @@ func prediction_cases() -> void:
 	touch(true)
 	drag(18)
 	drag(20)
-	profile.prediction_tick()
+	prediction_step()
 	check(view.observed == [evidence.instanceId] and view.rows.size() == 1,
 		"read-only bounds do not become movement rows")
 	check(runner.busy and runner.submissions.size() == 1, "one outstanding prediction")
@@ -341,15 +382,15 @@ func prediction_cases() -> void:
 				requests.append(request)
 		check(requests == [1, 2, 3], "all motion request IDs remain in order")
 	drag(22)
-	profile.prediction_tick()
+	prediction_step()
 	check(runner.submissions.size() == 1, "hold unsent evidence while busy")
 	runner.complete = true
-	profile.prediction_tick()
+	prediction_step()
 	check(runner.submissions.size() == 2 and runner.busy, "fresh call after stale picture")
 	var normal := view.rows.duplicate(true)
 	view.reject_once = true
 	runner.complete = true
-	profile.prediction_tick()
+	prediction_step()
 	check(attempt.events == [{"type": "fallback", "layer": "B"}] and view.rows == normal,
 		"failed prediction restores normal rows and downgrades once")
 	check(Input.use_accumulated_input and not profile.capture.is_empty() and sent.size() == 4,
@@ -357,7 +398,7 @@ func prediction_cases() -> void:
 	var polls := runner.polls
 	drag(24)
 	touch(false)
-	profile.prediction_tick()
+	prediction_step()
 	check(sent.size() == 6 and sent[4].kind == "move" and not sent[5].pressed
 		and runner.polls == polls, "B continues, releases once and stops prediction work")
 	profile.shutdown()
@@ -365,3 +406,68 @@ func prediction_cases() -> void:
 	profile.free()
 	view.free()
 	Input.use_accumulated_input = saved
+
+
+func advancing_prediction() -> void:
+	var attempt := ScheduledAttempt.new()
+	var receiver := AdvancingReceiver.new()
+	var runner := DelayedRunner.new()
+	profile = Profile.new()
+	view = receiver
+	attempt.profile = profile
+	attempt.route_picture = func() -> void:
+		snapshot(receiver.sequence + 1, receiver.frame + 1)
+	attempt.add_child(profile)
+	attempt.add_child(receiver)
+	root.add_child(attempt)
+	receiver.applied = true
+	check(profile.start(1, JSON.stringify(DEFINITION).to_utf8_buffer()), "advancing profile")
+	profile._predictor = runner
+	check(profile.attach(receiver, [100, 100]), "advancing receiver")
+	profile.access(true)
+	sent.clear()
+	profile.input_requested.connect(_sent)
+	snapshot(1)
+	touch(true)
+	drag(20)
+
+	# The deferred boundary runs after all node processing, including the receiver.
+	await receiver.tick_finished
+	var first_input: PackedByteArray = runner.submissions[0] if runner.busy else PackedByteArray()
+	check(runner.submissions.size() == 1 and not first_input.is_empty()
+		and first_input.decode_u32(20) == receiver.frame and first_input.decode_u32(16) == receiver.sequence,
+		"one call uses the picture applied by the receiver this tick")
+	var drawn := []
+	var observe_draw := func() -> void: drawn.append(receiver.drawn_x())
+	RenderingServer.frame_post_draw.connect(observe_draw)
+	runner.complete = true
+	RenderingServer.force_draw(false)
+	check(drawn == [35.0], "current predicted pose at draw boundary (drawn %s, expected [35.0])" % str(drawn))
+	print("Advancing picture %d drew x=%s presentation pixels" % [receiver.frame, str(drawn)])
+
+	# This completion crosses a picture boundary before it is available.
+	await receiver.tick_finished
+	var held := runner.submissions.size()
+	check(held == 2 and runner.busy, "next picture has one outstanding call")
+	drawn.clear()
+	RenderingServer.force_draw(false)
+	await receiver.tick_finished
+	var rejected := runner.rejected
+	var ordinary := receiver.drawn_x()
+	drawn.clear()
+	runner.complete = true
+	RenderingServer.force_draw(false)
+	check(runner.rejected == rejected + 1 and not runner.busy and runner.submissions.size() == held
+		and drawn == [ordinary] and ordinary != 35.0 and profile._predictor == runner,
+		"draw drains a stale completion without a replacement job, pose or downgrade")
+	print("Advancing picture %d drew x=%s presentation pixels with %d stale reply rejected" % [
+		receiver.frame, str(drawn), runner.rejected - rejected])
+	RenderingServer.frame_post_draw.disconnect(observe_draw)
+	await process_frame
+	attempt.remove_child(receiver)
+	RenderingServer.force_draw(false)
+	check(profile._predictor == null and not runner.ready
+		and not RenderingServer.frame_pre_draw.is_connected(profile._prediction_before_draw),
+		"detaching the receiver stops the runner and disconnects the draw callback")
+	receiver.free()
+	attempt.free()

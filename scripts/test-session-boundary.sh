@@ -5,13 +5,17 @@ bash "$REPO/scripts/lib/ensure-core.sh" ext
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
-cp "$REPO/tests/"{session_boundary_test,session_movement_native,session_picker_test}.gd "$dir/project/"
+cp "$REPO/tests/"{session_boundary_test,session_movement_native,session_picker_test,session_profile_test}.gd "$dir/project/"
 editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
 export XDG_DATA_HOME="$dir/data"
 unset DISPLAY WAYLAND_DISPLAY
 timeout 45 "$editor" --headless --path "$dir/project" --import >"$dir/import.log" 2>&1
 if grep -E "^(SCRIPT ERROR:|ERROR:)" "$dir/import.log"; then exit 1; fi
 if [[ ${1:-} != --picker-only ]]; then
+  timeout 40 "$editor" --headless --path "$dir/project" --script res://session_profile_test.gd \
+    2>&1 | tee "$dir/profile.log"
+  grep -Eq '^PROFILE_OK [1-9][0-9]*$' "$dir/profile.log"
+  if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/profile.log"; then exit 1; fi
   python3 "$REPO/tests/session_boundary.py" "$editor" "$dir" 2>&1 | tee "$dir/result.log"
   grep -Eq '^Session boundary: [1-9][0-9]* passed, 0 failed' "$dir/result.log"
   if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/result.log"; then exit 1; fi

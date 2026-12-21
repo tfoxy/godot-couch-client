@@ -658,6 +658,8 @@ its existing grant semantics.
    `itemGeneration` and `bounds`. If the reply has a `snapshot`, submit
    its `input` and `bindings` immediately. Failure to submit ends A.
    Otherwise wait for another tick. No call is needed while busy.
+   With ordinary native polling, take the snapshot after the receiver has
+   finished processing the tick and applied any new picture.
 3. To validate a completion synchronize again and issue
    `{type:"prediction_current"}`. A null `current` discards stale work,
    including replies overtaken by input. Otherwise supply `current` to
@@ -666,6 +668,9 @@ its existing grant semantics.
    previous overrides for this picture. Reset or omission restores B.
    The supported commands are transform, raise and exclusive reset.
    Redraw requests another tick without creating picture evidence.
+   The native shell checks for a reply once at pre-draw and can check
+   again at the start of the next tick. The pre-draw check only consumes
+   replies. Submission stays on the tick path.
 4. On `predictionFallback:true`, process the ordinary effects first.
    On that signal, runner failure or rejected predicted replacement,
    dispose the runner, issue `{type:"prediction_stop"}`, process its

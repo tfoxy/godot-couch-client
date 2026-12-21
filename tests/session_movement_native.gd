@@ -71,25 +71,38 @@ func touch(at: Vector2, pressed: bool) -> void:
 
 
 func drag_completed(profile: Node) -> bool:
-	var submitted := 0
-	for frame in 16:
-		await process_frame
-		if profile._predictor == null or profile._predictor.failed:
-			return false
-		var pending: Dictionary = profile._predictor._pending
-		if pending.is_empty():
-			if submitted != 0:
-				return true
-			continue
-		var bytes: PackedByteArray = String(pending.input).hex_decode()
-		var call_id := bytes.decode_u32(12)
-		if submitted != 0 and submitted != call_id:
-			return true
+	# The call can start and finish between two process_frame signals. During
+	# completion validation the profile still has the input being checked.
+	var drag_call: Array[int] = []
+	var observe := func() -> void:
+		if profile._predictor == null or not profile._predictor.busy or not drag_call.is_empty():
+			return
+		var bytes: PackedByteArray = String(profile._predictor._pending.input).hex_decode()
 		var offset := 64 + bytes.decode_u32(40) * 112
 		for i in bytes.decode_u32(44):
 			if bytes.decode_u32(offset + i * 48 + 8) == 4:
-				submitted = call_id
-	return false
+				drag_call.append(bytes.decode_u32(12))
+				return
+	profile.updated.connect(observe)
+	var completed := false
+	for frame in 16:
+		await process_frame
+		if not is_instance_valid(profile):
+			return false
+		if profile._predictor == null or profile._predictor.failed:
+			break
+		if drag_call.is_empty():
+			continue
+		var pending: Dictionary = profile._predictor._pending
+		if pending.is_empty():
+			completed = true
+			break
+		var bytes: PackedByteArray = String(pending.input).hex_decode()
+		if bytes.decode_u32(12) != drag_call[0]:
+			completed = true
+			break
+	profile.updated.disconnect(observe)
+	return completed
 
 
 func run() -> void:

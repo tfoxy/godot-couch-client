@@ -80,6 +80,8 @@ func attach(view: Node, presentation: Array = []) -> bool:
 		else:
 			_prediction_event({"type": "prediction_start", "presentation": presentation})
 			_update_accumulation()
+			if _predictor != null:
+				_view.tree_exiting.connect(_prediction_detached, CONNECT_ONE_SHOT)
 	return true
 
 
@@ -94,15 +96,24 @@ func _update_accumulation() -> void:
 		_restore_accumulation = false
 
 
-func stop_prediction() -> void:
+func stop_prediction(restore := true) -> void:
 	if _predictor == null:
 		return
+	if RenderingServer.frame_pre_draw.is_connected(_prediction_before_draw):
+		RenderingServer.frame_pre_draw.disconnect(_prediction_before_draw)
 	_predictor.stop()
 	_predictor = null
 	_evidence_ids = []
 	_update_accumulation()
-	if not _closed and is_instance_valid(_view):
-		_gesture({"type": "prediction_stop"})
+	if is_instance_valid(_view):
+		if _view.tree_exiting.is_connected(_prediction_detached):
+			_view.tree_exiting.disconnect(_prediction_detached)
+		if restore and not _closed:
+			_gesture({"type": "prediction_stop"})
+
+
+func _prediction_detached() -> void:
+	stop_prediction(false)
 
 
 func _prediction_failed() -> void:
@@ -125,33 +136,57 @@ func _prediction_event(data: Dictionary) -> Dictionary:
 
 
 func prediction_tick() -> void:
+	_drain_prediction()
+	if _predictor != null and _predictor.ready and _allowed and is_instance_valid(_view):
+		# Control is processed before the receiver. Defer the snapshot until all
+		# nodes have processed and the receiver has applied its latest picture.
+		_submit_prediction.call_deferred()
+
+
+func _prediction_before_draw() -> void:
+	if _predictor != null and _predictor.busy:
+		_drain_prediction()
+
+
+func _prediction_current() -> Variant:
+	if not _allowed or not is_instance_valid(_view) or not _view.is_inside_tree():
+		return null
+	sync_picture()
+	return _prediction_event({"type": "prediction_current"}).get("current") \
+		if _predictor != null and _allowed else null
+
+
+func _drain_prediction() -> void:
+	if _predictor == null or _predictor.ready:
+		return
+	var batch := _predictor.poll(_prediction_current)
 	if _predictor == null:
 		return
-	var active := _allowed and is_instance_valid(_view)
-	if active:
-		sync_picture()
-		if _predictor == null:
-			return
-	var current: Variant = null
-	if active and _predictor.busy:
-		current = _prediction_event({"type": "prediction_current"}).get("current")
-		if _predictor == null:
-			return
-	var batch := _predictor.poll(current)
 	if _predictor.failed:
 		_prediction_failed()
 		return
 	if batch.get("ok", false):
 		_prediction_event({"type": "prediction_apply", "batch": batch})
+
+
+func _submit_prediction() -> void:
 	# Taking a snapshot transfers its ordered evidence. Never take while a
 	# call is running, even when another picture arrives in the same tick.
-	if not active or _predictor == null or not _predictor.ready:
+	if _predictor == null or not _predictor.ready or not _allowed \
+			or not is_instance_valid(_view) or not _view.is_inside_tree():
+		return
+	sync_picture()
+	if _predictor == null or not _allowed:
 		return
 	var bounds: Array = [] if _evidence_ids.is_empty() else _view.call("movement_bounds", _evidence_ids)
 	var next := _prediction_event({"type": "prediction_take", "bounds": bounds})
 	if _predictor != null and next.has("snapshot"):
 		if not _predictor.submit(next.snapshot.input, next.snapshot.bindings):
 			_prediction_failed()
+		elif not RenderingServer.frame_pre_draw.is_connected(_prediction_before_draw):
+			# The view has already completed setup, including any diagnostic
+			# late-poll callback it registered for this signal.
+			RenderingServer.frame_pre_draw.connect(_prediction_before_draw)
 
 
 func _exit_tree() -> void:

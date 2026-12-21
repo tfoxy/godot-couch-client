@@ -1,6 +1,7 @@
 extends RefCounted
 ## The session owns its latest unsent state and ordered evidence while busy.
-## Poll once per frame, passing the currently applied identity and grants.
+## Read a reply without blocking. Resolve the applied identity and grants
+## only when there is output to validate.
 ## A terminal error discards the guest. The caller keeps ordinary input active.
 
 var ready: bool:
@@ -56,6 +57,10 @@ func poll(current: Variant = null) -> Dictionary:
 		return {}
 	if not busy or not response is PackedByteArray:
 		return _fail("predictor_failed")
+	if current is Callable:
+		current = (current as Callable).call()
+		if not busy:
+			return {}
 	var request := _pending
 	_pending = {}
 	# Transport invalidation can leave no current picture at all. Drain
