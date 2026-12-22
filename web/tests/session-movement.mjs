@@ -1,5 +1,4 @@
 // Render the production profile against the HTTPS fixture with the next picture withheld.
-import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -23,25 +22,44 @@ try {
   browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader'] })
   const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width, height }, hasTouch: true })
   const cdp = await page.context().newCDPSession(page)
-  const sent = [], received = [], errors = [], remote = []
+  const sent = [], received = []
   const first = Promise.withResolvers(), refreshed = Promise.withResolvers(), released = Promise.withResolvers()
   let releaseId, snapshots = 0
-  const moduleDigest = prediction ? page.waitForResponse(r => r.url() === address + '/client/session/predictor.wasm')
-    .then(async response => createHash('sha256').update(await response.body()).digest('hex')) : null
-  page.on('pageerror', error => errors.push(error.message))
+  const predictorUrl = address + '/client/session/predictor.wasm'
+  let pageErrors = 0, remoteRequests = 0, unexpectedRequests = 0
+  let profileRequests = 0, predictorRequests = 0, predictorResponses = 0, predictorSuccesses = 0
+  page.on('pageerror', () => pageErrors++)
   page.on('request', request => {
-    if (new URL(request.url()).origin !== origin) remote.push(request.url())
+    const url = request.url()
+    if (new URL(url).origin === origin) return
+    remoteRequests++
+    if (url === address + '/client/session/profile.json') profileRequests++
+    else if (url === predictorUrl) predictorRequests++
+    else if (url !== address + '/client/session/offer.json' && !url.startsWith(address + '/render-stream/'))
+      unexpectedRequests++
   })
+  page.on('response', response => {
+    if (response.url() !== predictorUrl) return
+    predictorResponses++
+    if (response.status() === 200) predictorSuccesses++
+  })
+  const parseControlFrame = (payload, direction) => {
+    try {
+      return JSON.parse(payload)
+    } catch {
+      throw new Error(`Malformed ${direction} control frame`)
+    }
+  }
   page.on('websocket', socket => {
     if (!socket.url().endsWith('/control')) return
     socket.on('framesent', ({ payload }) => {
-      const record = JSON.parse(payload)
+      const record = parseControlFrame(payload, 'sent')
       sent.push(record)
       if (record.type === 'firstFrame') first.resolve()
       if (record.action?.kind === 'button' && !record.action.pressed) releaseId = record.requestId
     })
     socket.on('framereceived', ({ payload }) => {
-      const record = JSON.parse(payload)
+      const record = parseControlFrame(payload, 'received')
       received.push(record)
       if (record.type === 'objects' && record.objects.length === 1 && ++snapshots === 2) refreshed.resolve()
       if (record.type === 'result' && record.requestId === releaseId) released.resolve()
@@ -75,7 +93,17 @@ try {
   if (prediction) await page.addInitScript(() => {
     const Installed = window.Worker
     window.Worker = class extends Installed {
+      #posted = false
+      #module
+
       postMessage(bytes, ...args) {
+        // The first message initializes this worker, and transfer detaches the original buffer.
+        if (!this.#posted) {
+          this.#posted = true
+          const transfer = args[0]?.transfer ?? args[0]
+          if (bytes instanceof ArrayBuffer && Array.isArray(transfer) && transfer.includes(bytes))
+            this.#module = bytes.slice(0)
+        }
         if (this === window.predictionWorker && bytes instanceof ArrayBuffer) {
           const data = new DataView(bytes)
           const offset = 64 + 112 * data.getUint32(40, true)
@@ -86,12 +114,19 @@ try {
         }
         super.postMessage(bytes, ...args)
       }
+
+      async moduleDigest() {
+        if (!this.#module) throw Error('Missing transferred prediction module')
+        const digest = await crypto.subtle.digest('SHA-256', this.#module)
+        return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('')
+      }
+
       constructor(...args) {
         super(...args)
         this.addEventListener('message', e => {
           if (e.data?.type === 'ready') window.predictionWorker = this
           if (e.data?.type === 'output' && this.dragCall && e.data.output.slice(24, 32) === this.dragCall)
-            window.predictorReplied = true
+            this.predictorReplied = true
         })
       }
     }
@@ -99,7 +134,7 @@ try {
   await page.goto(origin + '/#host=' + address)
   await expect(page.getByLabel('Host address')).toHaveValue(address)
   assert.equal(page.url(), origin + '/')
-  assert.deepEqual(remote, [])
+  assert.equal(remoteRequests, 0, 'Requests outside the fixture origin before host check')
   await page.getByLabel('Player name').fill('Alex')
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
@@ -126,15 +161,13 @@ try {
   await touch('touchStart')
   await touch('touchMove', 480)
   if (prediction) {
-    const servedDigest = await moduleDigest
-    assert.equal(servedDigest, process.env.SESSION_PREDICTOR_DIGEST)
-    console.log('MOVEMENT_PREDICTOR_SHA256 ' + servedDigest)
-    await page.waitForFunction(() => window.predictorReplied)
+    const worker = await page.waitForFunction(() =>
+      window.predictionWorker?.predictorReplied && window.predictionWorker)
+    const digest = await worker.evaluate(ready => ready.moduleDigest())
+    assert.equal(digest, process.env.SESSION_PREDICTOR_DIGEST, 'Transferred prediction module SHA-256 differs from replay')
+    console.log('MOVEMENT_PREDICTOR_SHA256 ' + digest)
     assert(!sent.some(record => record.type === 'fallback'))
-    await page.evaluate(() => {
-      if (!window.predictionWorker) throw Error('Missing prediction worker')
-      window.predictionWorker.dispatchEvent(new Event('error'))
-    })
+    await worker.evaluate(ready => ready.dispatchEvent(new Event('error')))
   }
   await shot('drag', [[1440, 420, true], [960, 480, false]])
   await touch('touchEnd')
@@ -154,18 +187,25 @@ try {
   await button('Settings').click()
   await button('Leave session').click()
   await page.getByText('Left session.', { exact: true }).waitFor()
-  assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.layer), [prediction ? 'A' : 'B'])
+  const checkSequence = (actual, expected, message) => {
+    assert.equal(actual.length, expected.length, `${message} count`)
+    assert(actual.every((value, index) => value === expected[index]), message)
+  }
+  checkSequence(sent.filter(m => m.type === 'join').map(m => m.layer), [prediction ? 'A' : 'B'], 'Join layer')
   assert.equal(sent.filter(m => m.type === 'firstFrame').length, 1)
-  assert.deepEqual(sent.filter(m => m.type === 'fallback').map(m => m.layer), prediction ? ['B'] : [])
+  checkSequence(sent.filter(m => m.type === 'fallback').map(m => m.layer), prediction ? ['B'] : [], 'Fallback layer')
   assert.equal(new Set(received.filter(m => m.type === 'objects').map(m => m.frame)).size, 1)
-  assert.deepEqual(inputs().filter(m => m.action.kind === 'button').map(m => m.action.pressed), [true, false])
+  checkSequence(inputs().filter(m => m.action.kind === 'button').map(m => m.action.pressed), [true, false], 'Button edges')
   assert(inputs().every(m => !m.inputEcho && m.displayedRevision === 5))
-  assert.deepEqual(received.filter(m => m.type === 'result').map(m => m.outcome), inputs().map(() => 'ok'))
-  assert(remote.includes(address + '/client/session/profile.json'))
-  assert.equal(remote.filter(url => url === address + '/client/session/predictor.wasm').length, prediction ? 1 : 0)
-  assert(remote.every(url => (prediction && url === address + '/client/session/predictor.wasm') || url === address + '/client/session/profile.json' ||
-    url === address + '/client/session/offer.json' || url.startsWith(address + '/render-stream/')))
-  assert.deepEqual(errors, [])
+  const results = received.filter(m => m.type === 'result')
+  assert.equal(results.length, inputs().length, 'Control result count')
+  assert(results.every(m => m.outcome === 'ok'), 'Unexpected control result outcome')
+  assert(profileRequests > 0, 'Missing session profile request')
+  assert.equal(predictorRequests, prediction ? 1 : 0, 'Prediction module request count')
+  assert.equal(predictorResponses, prediction ? 1 : 0, 'Prediction module response count')
+  assert.equal(predictorSuccesses, prediction ? 1 : 0, 'Successful prediction module response count')
+  assert.equal(unexpectedRequests, 0, 'Unexpected requests outside the fixture origin')
+  assert.equal(pageErrors, 0, 'Browser page errors')
   console.log('MOVEMENT_OK')
 } finally {
   lines.close()
