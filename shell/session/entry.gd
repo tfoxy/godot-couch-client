@@ -30,6 +30,7 @@ var _edge_start := Vector2.ZERO
 var _retrying := false
 var _host: SessionHost
 var _preference := ""
+var _local_join_confirmed := false
 var _selected_seat := ""
 var _offer := {}
 var _offered_generation := 0
@@ -68,6 +69,7 @@ func _ready() -> void:
 func return_to_hosts(reason: String) -> void:
 	_epoch += 1
 	_preference = ""
+	_local_join_confirmed = false
 	_selected_seat = ""
 	_abandon_offer()
 	_drop_attempt()
@@ -89,10 +91,11 @@ func _connect_host(origin: String, host_name: String) -> void:
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
 	_hosts.dismiss()
-	_connecting.present(host_name)
 	var host := SessionHost.new(origin)
 	_host = host
 	add_child(host)
+	%ConnectingWarning.visible = not host.is_secure()
+	_connecting.present(host_name)
 	_fetch(host)
 
 
@@ -101,7 +104,7 @@ func _fetch(host: SessionHost) -> void:
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
 	var maximum := "B" if enabled and _preference != "C" else "C"
-	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
+	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
 		if _preference.is_empty() or _preference == "A":
 			maximum = "A"
@@ -117,10 +120,15 @@ func _fetch(host: SessionHost) -> void:
 	_hosts.saved_hosts.remember(host.origin, _host_name)
 	_offer = offer
 	_offered_generation = offer.viewGeneration
-	if offer.selected != "C" and _preference.is_empty():
+	var show_picker: bool = offer.selected != "C" and _preference.is_empty()
+	if not host.is_secure():
+		show_picker = not _local_join_confirmed
+	if show_picker:
+		%LocalWarning.visible = not host.is_secure()
 		%JoinPrediction.visible = offer.selected == "A"
+		%JoinProfile.visible = offer.selected != "C"
 		var lines := PackedStringArray()
-		var selectable: Array = offer.available.slice(0, 3 if offer.selected == "A" else 2)
+		var selectable: Array = offer.available.slice(0, {"C": 1, "B": 2, "A": 3}[offer.selected])
 		for layer: Dictionary in selectable:
 			lines.append({"C": "Live view", "B": "Extra controls", "A": "Prediction"}[layer.layer])
 			for feature: Dictionary in layer.features:
@@ -131,7 +139,7 @@ func _fetch(host: SessionHost) -> void:
 		%Features.scroll_vertical = 0
 		%Layers.show()
 		_fit_layers()
-		var primary: Button = %JoinPrediction if offer.selected == "A" else %JoinProfile
+		var primary: Button = {"A": %JoinPrediction, "B": %JoinProfile, "C": %JoinStream}[offer.selected]
 		primary.grab_focus()
 	else:
 		_choose(offer.selected)
@@ -161,6 +169,10 @@ func _fit_layers() -> void:
 func _choose(layer: String) -> void:
 	if _offer.is_empty() or _suspended:
 		return
+	if not _host.is_secure():
+		if layer == "A" or (layer == "B" and _offer.selected == "C"):
+			return
+		_local_join_confirmed = true
 	var offer := _offer
 	_offer = {}
 	%Layers.hide()

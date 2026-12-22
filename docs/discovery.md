@@ -1,9 +1,21 @@
 # Host discovery and saved hosts
 
-The shell discovers hosts while the hosts screen is visible. Successful sessions add hosts
-to the Saved list. Use Forget to remove an entry or Enter address to connect by host name
-or IP address. Typed hosts are limited to 253 characters, and ports to five digits.
-The default port is 13337. Put brackets around a typed IPv6 address.
+The native shell discovers hosts while the hosts screen is visible. Select a nearby or saved
+host, or use **Enter address**. Use **Forget** to remove a saved entry.
+
+## Layered sessions
+
+Discovery suggests HTTP addresses. The layered client only shows suggestions that meet the
+[session transport rules](session.md#transport-and-host-identity). It accepts canonical IPv4
+addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`, plus
+`127.0.0.1`. Type `192.168.1.5:13337` or just `192.168.1.5` for the default port.
+An explicit `http://` defaults to port 80. All other addresses need `https://`, which defaults
+to port 443. Put brackets around an IPv6 address.
+
+The client waits for the player to select a host before requesting its offer. HTTP rows are
+marked **Unencrypted local connection**. The player must press **Join** even for live view
+alone. Extra controls are available over HTTP, and prediction requires HTTPS. A failed HTTPS
+connection never switches to HTTP.
 
 ## Discovery protocol v1
 
@@ -21,7 +33,7 @@ is taken. Probing the first four ports lets the client find hosts that moved to 
 A host unicasts a UTF-8 JSON reply to the probe's source address and port.
 
 ```json
-{"t":"couchcoop-host","v":1,"host":"192.0.2.10","port":13338,"url":null,"name":"Living room"}
+{"t":"couchcoop-host","v":1,"host":"192.168.1.5","port":13338,"url":null,"name":"Living room"}
 ```
 
 The client accepts a JSON object with these fields.
@@ -41,24 +53,32 @@ A literal backslash followed by the text `u0000` is allowed. The client ignores 
 The client connects using the advertised host and port. The URL and name are advisory.
 
 Discovery reports hosts by their HTTP origin, including an explicit port and brackets around an
-IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid origin
-under the same rule as a saved host. Discovery emits `host_found` once per origin, and each valid
+IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid legacy
+HTTP origin. The layered hosts screen applies the additional IPv4 rule above.
+Discovery emits `host_found` once per origin, and each valid
 repeat refreshes that origin's last-seen time. After 10 seconds without a reply for an origin,
 discovery emits `host_lost`.
 
 ## Saved hosts
 
-`user://hosts.json` contains a JSON array of up to 20 entries ordered from most to least recently
-used. The `last_used_unix` field is Unix time in whole seconds. Array order also preserves usage order
+After a valid offer the layered client saves the origin, including its scheme and port, in
+`user://session-hosts.json`. HTTP and HTTPS on the same host and port have separate entries.
+Advertisements never change saved names or order. The layered client leaves the legacy
+`user://hosts.json` file untouched.
+
+Each file contains a JSON array of up to 20 entries ordered from most to least recently used.
+The `last_used_unix` field is Unix time in whole seconds. Array order also preserves usage order
 when entries were used in the same second.
 
 ```json
 [
-  {"origin":"http://192.0.2.10:13338","name":"Living room","last_used_unix":1780675200}
+  {"origin":"http://192.168.1.5:13338","name":"Living room","last_used_unix":1780675200}
 ]
 ```
 
-Origins have the form `http://<host>:<port>` with one host and a port from 1 through 65535. Host names can
+Legacy manual entry accepts a host of up to 253 characters and an optional port of up to five
+digits, defaulting to 13337. Legacy origins have the form `http://<host>:<port>` with one host
+and a port from 1 through 65535. Host names can
 contain letters, numbers, combining marks, periods, underscores and hyphens. IPv6 addresses use brackets.
 Other schemes, paths, user info, queries and fragments are rejected. A single trailing slash is removed
 from saved origins. Remembering an origin moves it to the front and evicts the last entry if the list is full.

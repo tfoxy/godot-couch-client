@@ -1,8 +1,8 @@
 # Couch Client shell
 
 Android and Windows exports and direct staging default to the layered session client.
-Enter the host's HTTPS address. A compatible offer selects prediction by default. The player
-can choose extra controls or live view only. See [layered connections](#layered-session-entry).
+Select a nearby host or enter its address. The available options are live view, extra
+controls and, over HTTPS, prediction. See [layered connections](#layered-session-entry).
 
 ## Legacy compatibility
 
@@ -86,8 +86,17 @@ lacks session support. Local preparation neither changes that dependency nor pub
 
 ## Layered session entry
 
-Use a separate process for each client. The layered entry uses explicit HTTPS origins and keeps
-saved addresses in `session-hosts.json`. Legacy discovery advertises HTTP addresses.
+Use a separate process for each client. Select a nearby or saved host to check its offer, or
+enter a private IPv4 address such as `192.168.1.5:13337`. Omitting the scheme selects HTTP
+and omitting the port as well selects 13337. For host names, public addresses and IPv6,
+enter an HTTPS address such as `https://game.example:13337`. HTTPS requires a trusted
+certificate. A failed HTTPS connection never switches to HTTP.
+
+HTTP rows show **Unencrypted local connection**. Anyone on the network may be able to read
+or change traffic. Check the address before pressing **Join**, even for live view alone.
+HTTP supports live view and extra controls. The client only offers and downloads prediction
+over HTTPS. It saves HTTP and HTTPS addresses separately in `session-hosts.json`.
+See [discovery and saved hosts](../docs/discovery.md) for the accepted addresses.
 
 ## Dedicated web site
 
@@ -103,7 +112,12 @@ as JavaScript and Wasm as `application/wasm`. Return an error for missing assets
 to the index or inject hosting scripts. Replace the whole site together to keep worker and core
 versions aligned. Retain the previous complete site for rollback.
 
-Configure the host to allow the site's exact HTTPS origin for the offer, control and seat relay.
+Configure the host to allow the site's exact HTTPS origin for the offer, control and seat relay
+on both transports. In Chromium, grant local network access to connect to a private IPv4
+host over HTTP. The page stays on HTTPS. The same address and prediction limits as the
+native client apply. Firefox and WebKit block these HTTP connections. Use an HTTPS host
+or the native client there.
+
 A link such as `https://client.example/#host=https://game.example:13337` fills in the host address
 and clears the fragment. Only **Check host** starts the connection. Before enabling QR links, check
 a fresh browser against a test host, confirm that scripts and workers come from the site, and try

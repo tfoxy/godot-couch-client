@@ -69,6 +69,50 @@ profiles to check installation, offline restart, saved links, cache contents,
 eviction, updates, rollback and recovery. It also checks a legacy worker on
 another origin. The default runner adds a session against the standalone fixture.
 
+## Transport and host identity
+
+A host address selects one transport for the whole attempt. Offer, artifacts,
+control, stream and resources use that scheme and authority. Reject redirects.
+Automatic reconnect and seat changes reuse the exact origin. A failed HTTPS
+connection is never retried over HTTP.
+
+| Selected origin | Accepted hosts | Highest layer |
+| --- | --- | --- |
+| `https://` | Any valid host with a trusted certificate | A |
+| `http://` | A canonical dotted-quad IPv4 literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 169.254.0.0/16, or 127.0.0.1 | B |
+
+Host names, public and shared addresses, IPv6 literals and nonstandard IPv4
+spellings are refused over HTTP. An address typed without a scheme is HTTP on
+port 13337 by default and must meet the same rule. Other addresses need `https://`.
+[Origin vectors](vectors/session/origins.json) cover both clients.
+
+HTTP does not authenticate the host or protect traffic from others on the same
+network. They can read or change the player name, picture, input, settings and data
+profile. Label it as an unencrypted local connection before join. The client
+still enforces every size, schema and relay check and parameters-only shaders.
+Resource digests detect corruption only, since the stream names them.
+
+The predictor is host-supplied code, and its digest comes from the offer. Over
+HTTP neither has a verified source, so the client does not advertise `prediction`
+or request the predictor. The host omits layer A from an HTTP offer, returns 404 for the
+predictor and refuses an A join. Layers C and B carry data only.
+
+HTTP and HTTPS origins are separate saved hosts with separate resource caches, even
+on one machine. Never replace one with the other. Discovery is unauthenticated and
+only suggests an HTTP address. The player selects a host before any request.
+
+The host accepts session requests over HTTP only from a private or loopback peer
+addressing it by an accepted IPv4 literal in `Host`. Browser requests also need the
+exact configured client origin on both transports. The relay admits that origin over
+HTTP under the same rule. Its unguessable route, issued on an admitted control
+connection, remains the credential for each stream and resource request.
+
+A web client is an HTTPS page. Chromium permits its window to reach a private IPv4
+literal over HTTP after the player grants local network access. Dedicated workers
+cannot fetch such an address, so host requests stay in the window. WebKit and
+Firefox block these requests. Use an HTTPS host address, the native client or the
+game's own address there.
+
 ## Encoding and limits
 
 Each offer and each control text message is one UTF-8 JSON object, at most

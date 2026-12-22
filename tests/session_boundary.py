@@ -1,4 +1,4 @@
-"""Serve one sequence of HTTPS responses to a staged native session."""
+"""Serve HTTPS and local HTTP responses to a staged native session."""
 import http.server
 import json
 from pathlib import Path
@@ -9,6 +9,8 @@ import threading
 
 editor, directory = sys.argv[1:]
 project = Path(directory) / "project"
+vectors = Path(__file__).resolve().parents[1] / "docs/vectors/session/origins.json"
+(project / "origins.json").write_bytes(vectors.read_bytes())
 cert = project / "test.crt"
 key = Path(directory) / "test.key"
 subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -21,7 +23,8 @@ offer = json.dumps(dict(sessionVersion=1, gameId="example", streamVersions=[24],
                         hostLobby=False, layers=[dict(layer="C", features=[dict(id="stream", label="Stream")],
                                                      fallback="Stream required", requires=["stream"])])).encode()
 responses = [(404, b""), (410, b""), (403, b""), (302, b""), (200, b"<html>"),
-             (200, b"\xef\xbb\xbf" + offer), (200, b" " * 16385), (200, offer), (200, b"abc"), (200, b"xyz")]
+             (200, b"\xef\xbb\xbf" + offer), (200, b" " * 16385), (200, offer), (200, b"abc"), (200, b"xyz"),
+             (302, b""), (200, offer), (200, b"abc"), (200, offer)]
 paths = []
 
 
@@ -37,17 +40,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, \
+        http.server.HTTPServer(("127.0.0.1", 0), Handler) as local:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
+    local_thread = threading.Thread(target=local.serve_forever, daemon=True)
     thread.start()
+    local_thread.start()
     try:
         subprocess.run([editor, "--headless", "--path", project, "-s", "res://session_boundary_test.gd",
-                        "--", f"https://127.0.0.1:{server.server_port}"], check=True, timeout=40)
+                        "--", f"https://127.0.0.1:{server.server_port}", f"http://127.0.0.1:{local.server_port}"],
+                       check=True, timeout=40)
     finally:
         server.shutdown()
+        local.shutdown()
         thread.join()
-if paths != ["/client/session/offer.json"] * 8 + ["/client/session/profile.json"] * 2:
+        local_thread.join()
+if paths != (["/client/session/offer.json"] * 8 + ["/client/session/profile.json"] * 2
+             + ["/client/session/offer.json"] * 2 + ["/client/session/profile.json", "/client/session/offer.json"]):
     raise RuntimeError(f"Unexpected requests: {paths}")

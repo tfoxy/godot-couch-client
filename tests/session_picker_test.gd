@@ -12,17 +12,27 @@ var joined: Array[String] = []
 
 
 class FixtureHost extends "res://shell/session/host.gd":
-	const PROFILE := '{"schema":1,"settings":[],"presets":[],"actions":[],"seats":[],"gestures":{"peek":true,"drag":true,"scroll":true}}'
+	const PROFILE := '{"schema":1,"settings":[],"presets":[],"actions":[],"seats":[{"id":"02","label":"Second"}],"gestures":{"peek":true,"drag":true,"scroll":true}}'
 	# One fixed memory page and a step function that returns zero.
 	const MODULE := "0061736d0100000001060160017f017f03020100050401010101071102066d656d6f72790200047374657000000a0601040041000b"
 	var requests: Array[String] = []
 	var with_prediction := true
+	var stream_only := false
+	var capabilities: Array
+	var maximum: String
+	var control_calls := 0
 	var requirement := "prediction"
 	var missing := ""
 	var port: int
 
 	func control_url() -> String:
+		control_calls += 1
 		return "ws://127.0.0.1:%d" % port
+
+	func start(installed: Array = ["stream"], preference: String = "C", current := Callable()) -> Dictionary:
+		capabilities = installed
+		maximum = preference
+		return await super.start(installed, preference, current)
 
 	func _read(kind: String, _limit: int) -> Dictionary:
 		requests.append(kind)
@@ -40,7 +50,9 @@ class FixtureHost extends "res://shell/session/host.gd":
 				"fallback": "Live view only", "requires": ["profile", "movement"],
 				"schema": 1, "bytes": PROFILE.length(), "sha256": PROFILE.sha256_text()},
 		]
-		if with_prediction:
+		if stream_only:
+			layers.resize(1)
+		elif with_prediction:
 			var digest := HashingContext.new()
 			digest.start(HashingContext.HASH_SHA256)
 			digest.update(guest)
@@ -63,15 +75,19 @@ func check(value: bool, label: String) -> void:
 		printerr("FAIL ", label)
 
 
-func setup(with_prediction := true, missing := "", requirement := "prediction") -> void:
+func setup(with_prediction := true, missing := "", requirement := "prediction",
+		local_layer := "", remembered := "") -> void:
 	joined.clear()
 	entry = Scene.instantiate() as Entry
+	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, offer: Dictionary) -> void:
 		joined.append(offer.selected)
 		if entry._attempt != null:
 			entry._attempt.set_process(false))
-	host = FixtureHost.new("https://fixture.example")
+	host = FixtureHost.new("https://fixture.example" if local_layer.is_empty() else "http://192.168.1.5:13337")
+	host.stream_only = local_layer == "C"
+	entry._preference = remembered
 	host.port = listener.get_local_port()
 	host.with_prediction = with_prediction
 	host.requirement = requirement
@@ -104,6 +120,51 @@ func reconnect() -> void:
 	await create_timer(0.6).timeout
 
 
+func check_local(layer: String, remembered: String = "") -> void:
+	# A host can describe prediction with requirements also met by a B client.
+	await setup(true, "", "movement", layer, remembered)
+	check(host.maximum == "B" and "prediction" not in host.capabilities, "HTTP capped at B without prediction")
+	check(host.requests == ["offer"] and joined.is_empty() and host.control_calls == 0,
+		"HTTP %s waits for Join" % layer)
+	check(entry.get_node("%Layers").visible and not entry.get_node("%JoinPrediction").visible
+		and "Local aiming" not in entry.get_node("%List").text, "HTTP hides prediction")
+	check(entry.get_node("%JoinProfile").visible == (layer == "B"), "HTTP only shows available layers")
+	var warning := entry.get_node_or_null("%LocalWarning") as Label
+	check(warning != null and warning.is_visible_in_tree() and "Unencrypted local connection" in warning.text,
+		"HTTP warning before Join")
+	if entry._attempt == null:
+		entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		check(host.control_calls == 0 and entry.get_node("%Layers").visible, "resume still waits for Join")
+		choose(layer)
+		var expected: Array[String] = ["offer", "offer"]
+		if layer == "B":
+			expected.append("profile")
+		expect_join(layer, expected, "HTTP Join")
+		await reconnect()
+		expected.append("offer")
+		if layer == "B":
+			expected.append("profile")
+		expect_join(layer, expected, "HTTP reconnect")
+		check(host.control_calls == 2 and entry._host == host and host.origin == "http://192.168.1.5:13337",
+			"HTTP reconnect retains the chosen origin")
+		if layer == "B" and remembered.is_empty() and entry._attempt != null:
+			joined.clear()
+			entry._attempt._next_seat = "02"
+			entry._attempt.event({"type": "disconnect"})
+			await create_timer(0.6).timeout
+			expected.append_array(["offer", "profile"])
+			expect_join("B", expected, "HTTP seat change")
+			check(entry._host == host and entry._selected_seat == "02", "seat change retains the HTTP host")
+			joined.clear()
+			entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+			entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+			expected.append_array(["offer", "profile"])
+			expect_join("B", expected, "HTTP resume")
+			check(entry._host == host and host.origin == "http://192.168.1.5:13337", "resume retains the origin")
+	entry.free()
+
+
 func run() -> void:
 	if listener.listen(0, "127.0.0.1") != OK:
 		printerr("FAIL could not start picker fixture listener")
@@ -111,6 +172,9 @@ func run() -> void:
 		return
 	OS.unset_environment("COUCHCLIENT_SESSION_A")
 	OS.unset_environment("COUCHCLIENT_SESSION_B")
+	await check_local("C")
+	await check_local("B")
+	await check_local("B", "B")
 	await setup()
 	check(entry.get_node("%JoinPrediction").has_focus(), "A has default focus")
 	check(host.requests == ["offer"] and joined.is_empty(), "picker fetches only the offer")

@@ -52,24 +52,27 @@ func _notification(what: int) -> void:
 
 func present(reason: String) -> void:
 	%Packs.visible = not layered
-	_address.placeholder_text = "https://host.example" if layered else "host or host:port"
-	_nearby.visible = not layered
+	_address.placeholder_text = "192.168.1.5 or https://host" if layered else "host or host:port"
 	%SessionHint.visible = layered
 	%ShowSettings.visible = layered and mobile_controls
 	if layered:
+		# Keep nearby hosts in view on short landscape screens.
+		var sections := _nearby.get_parent()
+		sections.move_child(_nearby, 1)
+		sections.move_child(_saved, 2)
+		sections.move_child(%Manual, 3)
 		%SessionHint.text = "Ctrl+Shift+Alt+S for settings · Ctrl+Shift+Alt+F for fullscreen"
 		if mobile_controls:
 			%SessionHint.text = "Swipe in from the left edge for settings." if edge_settings else "Back opens settings."
 	if layered and reason.is_empty():
-		reason = "Enter the HTTPS address shown by your host."
+		reason = "Choose a host. Prediction needs HTTPS."
 	show()
 	_fit()
 	_status.text = ScreenLayout.display_text(reason)
 	_player_name.text = settings.player_name
 	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
-	if not layered:
-		_discovery.start()
+	_discovery.start()
 
 
 func dismiss() -> void:
@@ -84,12 +87,16 @@ func _fit() -> void:
 
 
 func _add_nearby(info: Dictionary) -> void:
+	if layered and (not info.origin.begins_with("http://") or HostOrigin.session_origin(info.origin).is_empty()):
+		return
 	var host_name: String = info.name if info.name is String else ""
 	_nearby_rows[info.origin] = _add_host(_nearby, info.origin, host_name, false)
 	%NoNearby.hide()
 
 
 func _remove_nearby(origin: String) -> void:
+	if not _nearby_rows.has(origin):
+		return
 	var row: Control = _nearby_rows[origin]
 	_nearby_rows.erase(origin)
 	_nearby.remove_child(row)
@@ -121,6 +128,11 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 	if show_title:
 		_add_line(choose, title, 4.0, 25.0, 17)
 	_add_line(choose, address, 26.0 if show_title else 8.0, 50.0 if show_title else 36.0, 15)
+	if layered and origin.begins_with("http://"):
+		var top := 48.0 if show_title else 30.0
+		choose.custom_minimum_size.y = top + 28.0
+		var warning := _add_line(choose, "Unencrypted local connection", top, top + 24.0, 15)
+		warning.add_theme_color_override("font_color", Color(1, 0.8, 0.47))
 	if can_forget:
 		var forget := Button.new()
 		forget.text = "Forget"
@@ -131,7 +143,7 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 	return row
 
 
-func _add_line(button: Button, value: String, top: float, bottom: float, font_size: int) -> void:
+func _add_line(button: Button, value: String, top: float, bottom: float, font_size: int) -> Label:
 	var line := Control.new()
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.clip_contents = true
@@ -150,6 +162,7 @@ func _add_line(button: Button, value: String, top: float, bottom: float, font_si
 	label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	label.offset_top = top - bottom
 	label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	return label
 
 
 func _forget(origin: String) -> void:
@@ -160,7 +173,7 @@ func _forget(origin: String) -> void:
 func _connect_address() -> void:
 	var origin: String = HostOrigin.session_origin(_address.text.strip_edges()) if layered else HostOrigin.from_address(_address.text)
 	if origin.is_empty():
-		_status.text = "Enter an HTTPS host address." if layered else "Enter a host or host:port."
+		_status.text = "Use private IPv4 or start with https://" if layered else "Enter a host or host:port."
 		return
 	_select(origin, origin)
 

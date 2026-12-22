@@ -18,8 +18,16 @@ func _init(address: String) -> void:
 	core = ClassDB.instantiate(&"CouchCore") as RefCounted
 
 
+func is_secure() -> bool:
+	return origin.begins_with("https://")
+
+
+func _socket_origin() -> String:
+	return "ws" + origin.trim_prefix("http")
+
+
 func control_url() -> String:
-	return origin.replace("https://", "wss://") + "/client/session/control" if not origin.is_empty() else ""
+	return _socket_origin() + "/client/session/control" if not origin.is_empty() else ""
 
 
 func relay(descriptor: Dictionary) -> Dictionary:
@@ -28,7 +36,7 @@ func relay(descriptor: Dictionary) -> Dictionary:
 		return {}
 	var result: Dictionary = descriptor.duplicate(true)
 	result["resourceBase"] = origin + base
-	result["url"] = origin.replace("https://", "wss://") + base + "/ws"
+	result["url"] = _socket_origin() + base + "/ws"
 	return result
 
 
@@ -72,7 +80,7 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 
 
 func artifact(kind: String, spec: Dictionary) -> Dictionary:
-	if kind not in ["profile", "predictor"]:
+	if kind != "profile" and not (kind == "predictor" and is_secure()):
 		return {"error": "invalid_artifact"}
 	var size: int = int(spec.get("bytes", 0))
 	var response: Dictionary = await _read(kind, size)

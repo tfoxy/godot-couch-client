@@ -20,15 +20,41 @@ static func normalize(origin: String) -> String:
 
 
 static func session_origin(address: String) -> String:
-	var authority: String = address.trim_suffix("/").trim_prefix("https://")
-	if not address.begins_with("https://") or authority.is_empty() or authority.contains("/"):
+	var secure := address.begins_with("https://")
+	var authority := address.trim_suffix("/")
+	var default_port := 13337
+	if secure:
+		authority = authority.trim_prefix("https://")
+		default_port = 443
+	elif address.begins_with("http://"):
+		authority = authority.trim_prefix("http://")
+		default_port = 80
+	if authority.is_empty() or authority.contains("/"):
 		return ""
 	if not authority.contains(":") or authority.ends_with("]"):
-		authority += ":443"
-	var checked: String = normalize("http://" + authority)
-	if checked.is_empty():
+		authority += ":%d" % default_port
+	if normalize("http://" + authority).is_empty():
 		return ""
-	return "https://" + checked.trim_prefix("http://")
+	if secure:
+		return "https://" + authority
+	var host := authority.get_slice(":", 0)
+	if not _local_ipv4(host):
+		return ""
+	return "http://%s:%d" % [host, authority.get_slice(":", 1).to_int()]
+
+
+static func _local_ipv4(host: String) -> bool:
+	var octets := host.split(".")
+	if octets.size() != 4:
+		return false
+	for octet: String in octets:
+		if octet.length() > 3:
+			return false
+		var value := octet.to_int()
+		if value < 0 or value > 255 or str(value) != octet:
+			return false
+	return octets[0] == "10" or (octets[0] == "172" and octets[1].to_int() in range(16, 32)) \
+		or host.begins_with("192.168.") or host.begins_with("169.254.") or host == "127.0.0.1"
 
 
 static func from_address(address: String) -> String:

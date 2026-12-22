@@ -14,6 +14,13 @@ visible = false
 [node name="ConnectingView" parent="." instance=ExtResource("3")]
 visible = false
 
+[node name="ConnectingWarning" type="Label" parent="ConnectingView/SafeArea/Margin/Center"]
+unique_name_in_owner = true
+visible = false
+horizontal_alignment = 1
+theme_override_colors/font_color = Color(1, 0.8, 0.47, 1)
+text = "Unencrypted local connection"
+
 [node name="Settings" type="Button" parent="."]
 visible = false
 text = "Settings"
@@ -37,6 +44,13 @@ theme_override_constants/separation = 10
 [node name="Title" type="Label" parent="Layers/SafeArea/Picker"]
 text = "Choose how to play"
 theme_override_font_sizes/font_size = 26
+
+[node name="LocalWarning" type="Label" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+visible = false
+theme_override_colors/font_color = Color(1, 0.8, 0.47, 1)
+text = "Unencrypted local connection
+Prediction needs HTTPS."
 
 [node name="Features" type="ScrollContainer" parent="Layers/SafeArea/Picker"]
 unique_name_in_owner = true
