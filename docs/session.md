@@ -7,6 +7,23 @@ sockets, receiver submission, artifact loading and resource cleanup. The
 [shared core](../core/CONTRACT.md) selects layers and drives control messages.
 [Executable examples](vectors/session/v1.json) use one handle per case.
 
+## Dedicated web entry
+
+Serve the staged client on its own HTTPS origin, separate from the stream host
+and any legacy service worker. A QR link such as
+`https://client.example/#host=https://game.example:13337` fills the editable host
+address and clears the fragment. Opening the saved link in a new page fills the
+address without contacting the host. **Check host** fetches the offer and **Join** opens
+the control socket once the player accepts the offer. Client scripts and workers
+come from the dedicated site.
+
+Run `scripts/test-session-web.sh --distribution-only` with an existing production
+`web/dist/` build and local Playwright Chromium. It stages the site with the
+deployment headers and serves it on loopback HTTPS. It checks the staged files,
+including Wasm and workers, in a fresh browser and exercises the QR flow both
+there and in a profile with an active legacy service worker on another origin.
+The default runner also checks a complete session against the standalone fixture.
+
 ## Encoding and limits
 
 Each offer and each control text message is one UTF-8 JSON object, at most
