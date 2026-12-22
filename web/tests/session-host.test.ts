@@ -15,14 +15,23 @@ const offer = JSON.stringify({
 const signal = new AbortController().signal
 
 beforeEach(() => vi.stubGlobal('location', new URL('https://client.example')))
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
 
 describe('installed session host', () => {
   it('pins control and both relay paths to the selected authority', () => {
+    const receiver = '/receiver/' + 'a'.repeat(64) + '/'
+    vi.stubEnv('RECEIVER_BASE', receiver)
     expect(new SessionHost(origin).control).toBe('wss://host.example:13337/client/session/control')
     expect(new SessionHost(origin).receiverOptions(descriptor)).toMatchObject({
       shaderMode: 'parametersOnly', rejectResourceRedirects: true, carrier: 'websocket',
-      core: { buildUrl: '/receiver/build.json' },
+      core: {
+        buildUrl: receiver + 'build.json',
+        wasmUrl: receiver + 'rs_gsw_wasm_bg.wasm',
+        glueUrl: receiver + 'rs_gsw_wasm_client.js',
+      },
     })
     expect(relay(origin, descriptor)).toEqual({
       ...descriptor, resourceBase: origin + address, url: 'wss://host.example:13337' + address + '/ws',

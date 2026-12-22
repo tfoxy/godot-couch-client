@@ -4,6 +4,7 @@ import { sessionOrigin, SessionHost } from './session-host'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
+import { appUpdates } from './app-update'
 import './style.css'
 
 type Layer = 'A' | 'B' | 'C'
@@ -20,6 +21,9 @@ let pending: AbortController | undefined
 let session: CoreSession | undefined
 let current: ReturnType<typeof play> | undefined
 let joining = false
+let reconnecting = false
+let updating = false
+let refreshUpdate = () => {}
 let begin: ((name: string) => Promise<void>) | undefined
 const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
 const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A !== '0'
@@ -69,16 +73,21 @@ function reset() {
   prediction.disabled = false
   extras.disabled = false
   player.readOnly = false
-  savedHosts.disabled = false
+  savedHosts.disabled = updating
   joining = false
+  reconnecting = false
   button.textContent = 'Check host'
   status.textContent = ''
   entry.hidden = false
+  refreshUpdate()
 }
 
 async function check(reconnect?: JoinTarget, maximum?: Layer) {
+  if (updating) return
   const seatId = reconnect?.seatId
   reset()
+  reconnecting = Boolean(reconnect)
+  refreshUpdate()
   const attempt = new AbortController()
   pending = attempt
   status.textContent = reconnect ? 'Reconnecting…' : 'Checking host…'
@@ -98,7 +107,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
     if (seatId && offer.selected === 'C') throw new Error('The requested seat is no longer available.')
     const connection = play(core, session, host, offer.viewGeneration, offer.settingsAnchor,
       text => { status.textContent = text },
-      () => { entry.hidden = true },
+      () => { entry.hidden = true; refreshUpdate() },
       (reason, message, retry) => {
         current = undefined
         if (attempt.signal.aborted) return
@@ -179,10 +188,16 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
   } catch (error) {
     if (!attempt.signal.aborted) status.textContent = error instanceof Error && !(error instanceof TypeError)
       ? error.message : 'Cannot reach this host. Check the address or update the host.'
+  } finally {
+    if (reconnect && !attempt.signal.aborted) {
+      reconnecting = false
+      refreshUpdate()
+    }
   }
 }
 
 function join(name = player.value.trim()) {
+  if (updating) return
   if (!name || /\p{Cc}/u.test(name)) {
     status.textContent = 'Enter a player name to join.'
     player.focus()
@@ -192,6 +207,7 @@ function join(name = player.value.trim()) {
   player.readOnly = true
   savedHosts.disabled = true
   joining = true
+  refreshUpdate()
   button.textContent = 'Cancel'
   status.textContent = 'Joining…'
   void begin?.(name)
@@ -199,6 +215,7 @@ function join(name = player.value.trim()) {
 
 form.onsubmit = event => {
   event.preventDefault()
+  if (updating) return
   if (joining) reset()
   else if (current) join()
   else void check()
@@ -208,7 +225,7 @@ function prefillHost() {
   if (!location.hash.startsWith('#host=')) return
   const host = location.hash.slice('#host='.length)
   history.replaceState(history.state, '', location.pathname + location.search)
-  if (joining || entry.hidden) return
+  if (joining || updating || entry.hidden) return
   reset()
   try {
     address.value = sessionOrigin(host)
@@ -219,6 +236,17 @@ function prefillHost() {
 }
 
 address.addEventListener('input', reset)
+if (import.meta.env.PROD) {
+  refreshUpdate = appUpdates(form.querySelector<HTMLButtonElement>('#update')!,
+    form.querySelector<HTMLElement>('#update-message')!, () => !joining && !reconnecting && !entry.hidden, value => {
+      updating = value
+      if (value) reset()
+      address.disabled = value
+      player.disabled = value
+      button.disabled = value
+      savedHosts.disabled = value
+    })
+}
 const refreshSavedHosts = () => renderSavedHosts(loadSavedHosts())
 refreshSavedHosts()
 prefillHost()
@@ -228,6 +256,7 @@ window.addEventListener('pageshow', () => {
   window.addEventListener('hashchange', prefillHost)
   window.addEventListener('storage', refreshSavedHosts)
   refreshSavedHosts()
+  refreshUpdate()
 })
 window.addEventListener('pagehide', () => {
   window.removeEventListener('hashchange', prefillHost)

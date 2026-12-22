@@ -76,15 +76,16 @@ export class SessionHost {
   }
 
   receiverOptions(descriptor: Descriptor) {
+    const receiver = import.meta.env.RECEIVER_BASE ?? '/receiver/'
     return {
       endpoint: relay(this.origin, descriptor),
       carrier: 'websocket' as const,
       shaderMode: 'parametersOnly' as const,
       rejectResourceRedirects: true,
       core: {
-        glueUrl: '/receiver/rs_gsw_wasm_client.js',
-        wasmUrl: '/receiver/rs_gsw_wasm_bg.wasm',
-        buildUrl: '/receiver/build.json',
+        glueUrl: receiver + 'rs_gsw_wasm_client.js',
+        wasmUrl: receiver + 'rs_gsw_wasm_bg.wasm',
+        buildUrl: receiver + 'build.json',
       },
     }
   }

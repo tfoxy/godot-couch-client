@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { receiverVersion } from '../receiver-version'
 
 let server: PreviewServer
 let origin: string
@@ -26,13 +27,14 @@ test('dedicated entry requests the offer without loading the host application', 
     } })
   })
   await page.goto(origin)
-  const files = await page.evaluate(async () => {
+  const version = receiverVersion(fileURLToPath(new URL('../public/receiver', import.meta.url)))
+  const files = await page.evaluate(async version => {
     const names = ['build.json', 'rs_gsw_wasm_client.js', 'rs_gsw_wasm_bg.wasm', 'basis-worker.js', 'basis_transcoder.wasm']
     return Promise.all(names.map(async name => {
-      const response = await fetch('/receiver/' + name)
+      const response = await fetch('/receiver/' + version + '/' + name)
       return response.ok && !response.headers.get('Content-Type')?.includes('html') && (await response.arrayBuffer()).byteLength > 0
     }))
-  })
+  }, version)
   expect(files).toEqual([true, true, true, true, true])
   await page.getByLabel('Host address').fill('https://host.example')
   await page.getByRole('button', { name: 'Check host' }).click()

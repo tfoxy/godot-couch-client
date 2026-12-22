@@ -17,6 +17,7 @@ if (!oldDir || !newDir || extra.length) {
 const contentTypes = new Map([
   ['.css', 'text/css'], ['.html', 'text/html'], ['.js', 'text/javascript'],
   ['.json', 'application/json'], ['.wasm', 'application/wasm'],
+  ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'],
 ])
 const offerPath = '/client/session/offer.json'
 const redirectPath = '/redirected-offer.json'
@@ -68,8 +69,11 @@ let active
 function activate(site) {
   // Keep hashed files from any version that could still have an open tab.
   for (const [path, file] of site.files) {
-    if (!path.startsWith('/assets/')) continue
-    assert(/^\/assets\/[\w-]+-[\w-]+\.(?:css|js|wasm)$/.test(path), `Cannot retain unhashed asset ${path}`)
+    if (path.startsWith('/assets/')) {
+      assert(/^\/assets\/[\w-]+-[\w-]+\.(?:css|js|wasm)$/.test(path), `Cannot retain unhashed asset ${path}`)
+    } else if (path.startsWith('/receiver/')) {
+      assert(/^\/receiver\/[0-9a-f]{64}\/[\w-]+\.(?:json|js|wasm)$/.test(path), `Cannot retain unversioned receiver ${path}`)
+    } else continue
     const earlier = retained.get(path)
     assert(!earlier || earlier.file.body.equals(file.body), `Content changed at hashed URL ${path}`)
     retained.set(path, { file, site })
@@ -133,7 +137,9 @@ async function verifyRollout(browser, tls) {
   }, upgrade => hostTraffic.push(upgrade))
 
   const savedLink = `${origin}/#host=${host}`
-  const context = await browser.newContext()
+  // This rehearsal exercises HTTP revalidation and cold lazy imports. The
+  // distribution suite covers installed clients with worker caching enabled.
+  const context = await browser.newContext({ serviceWorkers: 'block' })
   context.setDefaultTimeout(10000)
   context.on('page', page => {
     page.on('websocket', socket => sockets.push(socket.url()))
@@ -196,6 +202,20 @@ async function verifyRollout(browser, tls) {
     ])
     console.log(`Old tab: fetched ${lazyPath} and initialized ${lazyWasm} after upgrade`)
 
+    const receiver = [...oldSite.files.keys()].filter(path => path.startsWith('/receiver/'))
+    assert.equal(receiver.length, 5)
+    assert(receiver.every(path => !newSite.files.has(path)), 'Use different receiver versions to exercise retention')
+    assert(receiver.every(path => !wasFetched(path)), 'The OLD receiver must be cold before the upgrade')
+    for (const path of receiver) {
+      const [response] = await Promise.all([
+        oldTab.waitForResponse(origin + path),
+        oldTab.evaluate(async path => { await (await fetch(path)).arrayBuffer() }, path),
+      ])
+      assert.equal(response.status(), 200, path)
+      assert.deepEqual(await response.body(), oldSite.files.get(path).body, path)
+    }
+    console.log('Old tab: loaded all five receiver files after upgrade without a service worker')
+
     const expectedHostTraffic = []
     assert.deepEqual(hostTraffic, expectedHostTraffic, 'Saved links contacted the host before Check host')
     for (const location of [host + redirectPath, target + redirectPath]) {
@@ -233,7 +253,7 @@ async function verifyRollout(browser, tls) {
     assert.deepEqual(sockets, [])
     assert.deepEqual(errors, [])
     console.log(`Rollback: ${oldSite.entry}, NEW validator received HTTP 200 with OLD entry and explicit host check succeeded`)
-    console.log('Rollout: 5 passed, 0 failed, 0 skipped; 4 saved-link opens and 2 redirect refusals')
+    console.log('Rollout: 6 passed, 0 failed, 0 skipped; 4 saved-link opens and 2 redirect refusals')
   } finally {
     await context.close()
   }

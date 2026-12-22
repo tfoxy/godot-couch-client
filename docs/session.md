@@ -9,20 +9,65 @@ sockets, receiver submission, artifact loading and resource cleanup. The
 
 ## Dedicated web entry
 
-Serve the staged client on its own HTTPS origin, separate from the stream host
-and any legacy service worker. A QR link such as
-`https://client.example/#host=https://game.example:13337` fills the editable host
-address and clears the fragment. Opening the saved link in a new page fills the
-address without contacting the host. **Check host** fetches the offer and **Join** opens
-the control socket once the player accepts the offer. Client scripts and workers
-come from the dedicated site.
+Run `scripts/prepare-web.sh` and serve the complete `build/web/` tree with its
+`_headers` policy at the root of a dedicated HTTPS origin. Keep the stream host
+and any legacy service worker on separate origins. Use `--from-dist` to stage
+an existing production `web/dist/` build. On upgrade or rollback, keep serving
+the previous release's hashed `/assets/` files and its entire
+`/receiver/<version>/` directory for as long as its tabs may stay open.
+Browsers without service worker support can request these files for the first
+time after the switch.
 
-Run `scripts/test-session-web.sh --distribution-only` with an existing production
-`web/dist/` build and local Playwright Chromium. It stages the site with the
-deployment headers and serves it on loopback HTTPS. It checks the staged files,
-including Wasm and workers, in a fresh browser and exercises the QR flow both
-there and in a profile with an active legacy service worker on another origin.
-The default runner also checks a complete session against the standalone fixture.
+A QR link such as `https://client.example/#host=https://game.example:13337` fills
+the editable host address and clears the fragment. **Check host** fetches the
+offer. After a valid offer the client remembers up to 20 host origins and their
+last use in local storage. **Forget** removes an entry. Opening a saved link or
+selecting a saved host only fills the address. **Join** opens the control socket.
+
+After a successful first visit, the browser can install Couch Client as a
+standalone app. During installation the service worker verifies every listed
+client file against its staged SHA-256 digest before caching the release.
+It requests the entry page at `/` because Cloudflare Pages redirects
+`/index.html` to `/`. The release version covers both the file inventory and
+`_headers`, so a change to response headers alone triggers an update.
+
+On activation, the worker takes control of open client windows without
+reloading them, including the first tab that installed it. The hosts screen
+can then open offline at `/`, including links with a query or fragment.
+The worker leaves host traffic alone. Checking a host and playing still
+require a reachable HTTPS host.
+
+A downloaded release offers **Update** on the hosts screen. Close other client
+tabs and windows before selecting it. The client reloads after activation and
+never forces a reload during play. A failed download leaves the previous release
+in place.
+
+The worker serves the cached page at `/` without waiting for other files.
+If a cache lookup fails or misses, the worker requests that file from the
+site. It preserves the original query string for the page and checks the
+downloaded bytes against the installed digest for other listed files.
+Only installation writes to the cache. If the cache is lost while the worker
+remains installed, offline use resumes with the next successful installation.
+
+Browsers normally evict an entire origin, but in the rare case that a
+downloaded update loses a single file before activation, the app may fail to
+open offline until the site is reachable again.
+
+Each production entry uses `/receiver/<version>/`, where the version is the
+SHA-256 digest of the sorted receiver file names and their SHA-256 digests.
+This lets a new page load its own receiver while the previous worker still
+controls the tab.
+
+To roll back, serve the previous complete staged tree. To retire a broken
+installation, stage a working build with `scripts/prepare-web.sh --recovery`.
+Once activated, its replacement `/sw.js` removes only Couch Client site caches
+and unregisters itself. Serve a regular staged build to restore offline use.
+
+Run `scripts/test-session-web.sh --distribution-only` with a production
+`web/dist/` and local Playwright Chromium. It uses loopback HTTPS and temporary
+profiles to check installation, offline restart, saved links, cache contents,
+eviction, updates, rollback and recovery. It also checks a legacy worker on
+another origin. The default runner adds a session against the standalone fixture.
 
 ## Encoding and limits
 

@@ -22,6 +22,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #hosts input, #hosts button { min-width: 0; padding: 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
 #hosts button { background: var(--accent); color: var(--surface); font-weight: 650; }
 #hosts output { color: var(--muted); overflow-wrap: anywhere; }
+#hosts #update { color: var(--accent); background: var(--surface); }
+#update-message { margin: 0; color: var(--muted); }
 #saved-hosts { min-width: 0; padding: 0; margin: 0; border: 0; }
 #saved-hosts legend { padding: 0; font-weight: 650; }
 #saved-hosts ul { display: grid; gap: 8px; padding: 0; margin: 8px 0 0; list-style: none; }
