@@ -9,11 +9,15 @@ import './style.css'
 
 type Layer = 'A' | 'B' | 'C'
 
+const localConnectionHelp = 'Cannot reach this host. Allow local network access in your browser, ' +
+  'or use an HTTPS address, the native client or the game’s own address.'
 const form = document.querySelector<HTMLFormElement>('#hosts')!
 const entry = form.parentElement!
 const address = form.querySelector<HTMLInputElement>('input')!
 const player = form.querySelector<HTMLInputElement>('#player')!
 const button = form.querySelector('button')!
+const warning = form.querySelector<HTMLElement>('#unencrypted')!
+const action = warning.parentElement!
 const status = form.querySelector<HTMLOutputElement>('output')!
 const savedHosts = form.querySelector<HTMLFieldSetElement>('#saved-hosts')!
 const savedList = savedHosts.querySelector('ul')!
@@ -68,6 +72,7 @@ function reset() {
   current?.leave()
   current = undefined
   begin = undefined
+  warning.hidden = true
   preference.remove()
   predictionChoice.remove()
   prediction.disabled = false
@@ -82,7 +87,7 @@ function reset() {
   refreshUpdate()
 }
 
-async function check(reconnect?: JoinTarget, maximum?: Layer) {
+async function check(reconnect?: JoinTarget, maximum?: Layer, origin = address.value.trim()) {
   if (updating) return
   const seatId = reconnect?.seatId
   reset()
@@ -91,8 +96,11 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
   const attempt = new AbortController()
   pending = attempt
   status.textContent = reconnect ? 'Reconnecting…' : 'Checking host…'
+  let local = false
   try {
-    const host = new SessionHost(address.value.trim())
+    const host = new SessionHost(origin)
+    if (reconnect) address.value = host.origin
+    local = !host.secure
     const core = await loadCore(wasmUrl)
     attempt.signal.throwIfAborted()
     session ??= core.createSession()
@@ -113,11 +121,14 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
         if (attempt.signal.aborted) return
         reset()
         if (retry) {
-          void check(retry, selected)
+          void check(retry, selected, host.origin)
           return
         }
-        status.textContent = message || (reason === 'left' ? 'Left session.' : 'Session ended. Check the host and try again.')
-      }, target => { if (!attempt.signal.aborted) void check(target, selected) },
+        if (message) status.textContent = message
+        else if (reason === 'left') status.textContent = 'Left session.'
+        else if (local && reason === 'disconnected') status.textContent = localConnectionHelp
+        else status.textContent = 'Session ended. Check the host and try again.'
+      }, target => { if (!attempt.signal.aborted) void check(target, selected, host.origin) },
       layer => {
         if (attempt.signal.aborted) return
         selected = layer
@@ -133,15 +144,16 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
         : labels.join(' · ')
     }
     if (available && !reconnect) {
-      button.before(preference)
+      action.before(preference)
       // Preference changes start a fresh attempt. An earlier offer and its
       // artifact descriptors must never be reused for a newly selected layer.
       extras.onchange = () => {
         if (!extras.checked) prediction.checked = false
         void check()
       }
-      if (supportsPrediction && extras.checked && offer.available[2]?.layer === 'A') {
-        button.before(predictionChoice)
+      // A host can list layer A with only movement as a requirement.
+      if (host.secure && supportsPrediction && extras.checked && offer.available[2]?.layer === 'A') {
+        action.before(predictionChoice)
         prediction.onchange = () => { void check() }
       }
     }
@@ -183,11 +195,14 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
       }
       connection.join(name, profile, seatId)
     }
+    warning.hidden = host.secure
     button.textContent = 'Join'
     if (reconnect) join(reconnect.name)
   } catch (error) {
-    if (!attempt.signal.aborted) status.textContent = error instanceof Error && !(error instanceof TypeError)
-      ? error.message : 'Cannot reach this host. Check the address or update the host.'
+    if (attempt.signal.aborted) return
+    if (error instanceof Error && !(error instanceof TypeError) && !(local && error.name === 'TimeoutError'))
+      status.textContent = error.message
+    else status.textContent = local ? localConnectionHelp : 'Cannot reach this host. Check the address or update the host.'
   } finally {
     if (reconnect && !attempt.signal.aborted) {
       reconnecting = false
@@ -231,7 +246,7 @@ function prefillHost() {
     address.value = sessionOrigin(host)
   } catch {
     address.value = ''
-    status.textContent = 'Enter a separate HTTPS host address.'
+    status.textContent = 'Enter a separate HTTPS address or a private IPv4 address.'
   }
 }
 

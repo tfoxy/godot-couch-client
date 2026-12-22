@@ -73,7 +73,7 @@ class WebSite(unittest.TestCase):
                 self.assertEqual((self.site / path.relative_to(self.dist)).read_bytes(), path.read_bytes())
         headers = (self.site / "_headers").read_text()
         for value in ("script-src 'self' 'wasm-unsafe-eval';", "worker-src 'self' blob:;",
-                      "connect-src 'self' https: wss:;", "frame-ancestors 'none';",
+                      "connect-src 'self' https: wss: http: ws:;", "frame-ancestors 'none';",
                       "Referrer-Policy: no-referrer", "Cache-Control: no-cache", "X-Content-Type-Options: nosniff"):
             self.assertIn(value, headers)
 

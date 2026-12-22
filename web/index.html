@@ -14,10 +14,13 @@
       <form id="hosts">
         <h1>Hosts</h1>
         <label for="address">Host address</label>
-        <input id="address" type="url" placeholder="https://host.example" autocomplete="off" required />
+        <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
         <label for="player">Player name</label>
         <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
-        <button type="submit">Check host</button>
+        <div id="action">
+          <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
+          <button type="submit">Check host</button>
+        </div>
         <output aria-live="polite"></output>
         <fieldset id="saved-hosts" hidden>
           <legend>Saved hosts</legend>

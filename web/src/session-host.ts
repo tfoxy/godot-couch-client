@@ -16,12 +16,23 @@ export interface Descriptor {
   inputEcho?: boolean
 }
 
+function localAddress(address: string) {
+  const [a, b] = address.split('.').map(Number)
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 169 && b === 254) || address === '127.0.0.1'
+}
+
 export function sessionOrigin(value: string): string {
-  if (!/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/?$/i.test(value))
-    throw new Error('Enter an HTTPS host address.')
+  const local = /^(http:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\/?$/i.exec(value)
+  if (local && !local[1]) value = 'http://' + local[2] + ':' + (local[3] ?? '13337')
+  const https = /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/?$/i.test(value)
+  const invalid = 'Enter an HTTPS address or a private IPv4 address.'
+  if ((!local && !https) || !URL.canParse(value)) throw new Error(invalid)
   const url = new URL(value)
+  // Compare the literal before accepting any normalization (including octal IPv4).
+  if (local && (url.hostname !== local[2] || !localAddress(url.hostname))) throw new Error(invalid)
   if (url.port === '0' || url.origin === location.origin)
-    throw new Error('Choose a separate HTTPS host.')
+    throw new Error('Choose a separate host with a valid port.')
   return url.origin
 }
 
@@ -30,16 +41,18 @@ export function relay(origin: string, descriptor: Descriptor): Descriptor {
   const base = descriptor.resourceBase
   if (!/^\/render-stream\/[a-f0-9]{32}$/i.test(base) || descriptor.url !== base + '/ws')
     throw new Error('The host did not provide a seat relay.')
-  return { ...descriptor, url: 'wss:' + host.slice(6) + descriptor.url, resourceBase: host + base }
+  return { ...descriptor, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
 }
 
 export class SessionHost {
   readonly origin: string
+  readonly secure: boolean
   readonly control: string
 
   constructor(origin: string) {
     this.origin = sessionOrigin(origin)
-    this.control = 'wss:' + this.origin.slice(6) + '/client/session/control'
+    this.secure = this.origin.startsWith('https:')
+    this.control = this.origin.replace(/^http/, 'ws') + '/client/session/control'
   }
 
   private async read(kind: keyof typeof routes, signal: AbortSignal, exact?: number) {
@@ -82,6 +95,8 @@ export class SessionHost {
       carrier: 'websocket' as const,
       shaderMode: 'parametersOnly' as const,
       rejectResourceRedirects: true,
+      // The browser's local network grant applies to window fetches.
+      fetchInWorker: this.secure,
       core: {
         glueUrl: receiver + 'rs_gsw_wasm_client.js',
         wasmUrl: receiver + 'rs_gsw_wasm_bg.wasm',
@@ -94,6 +109,10 @@ export class SessionHost {
     const bytes = await this.read('offer', signal)
     const offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     signal.throwIfAborted()
+    if (!this.secure) {
+      installed = installed.filter(capability => capability !== 'prediction')
+      if (preference === 'A') preference = 'B'
+    }
     const result = JSON.parse(core.call('session_start', JSON.stringify({ offer, installed, preference })))
     if (!result.ok) throw new Error(result.error === 'seat_unavailable'
       ? 'The host needs a seat choice before joining.' : 'The host offer is invalid or incompatible.')
@@ -101,6 +120,7 @@ export class SessionHost {
   }
 
   async artifact(kind: 'profile' | 'predictor', spec: Artifact, signal: AbortSignal) {
+    if (kind === 'predictor' && !this.secure) throw new Error('Prediction requires HTTPS.')
     const bytes = await this.read(kind, signal, spec.bytes)
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     if (bytes.length !== spec.bytes || Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== spec.sha256)

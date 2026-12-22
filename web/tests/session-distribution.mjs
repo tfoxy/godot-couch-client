@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:https'
+import { networkInterfaces } from 'node:os'
 import { extname, join, relative } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 import { siteHeaders } from './site-headers.mjs'
@@ -63,7 +65,7 @@ function checkPolicy(headers, path) {
   assert.equal(headers['cache-control'], 'no-cache', path)
   const csp = headers['content-security-policy']?.split(';').map(directive => directive.trim())
   for (const directive of ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'",
-    "worker-src 'self' blob:", "connect-src 'self' https: wss:", "media-src 'self' blob:",
+    "worker-src 'self' blob:", "connect-src 'self' https: wss: http: ws:", "media-src 'self' blob:",
     "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'none'"]) {
     assert(csp?.includes(directive), path + ' is missing CSP directive ' + directive)
   }
@@ -188,6 +190,65 @@ async function verifyEntry(browser, mode, origin, hostOrigin, hostTraffic) {
     console.log(`Distribution ${mode}: 2 QR opens, 1 confirmed offer fetch, 1 confirmed control attempt, 0 host script requests`)
   } finally {
     await context.close()
+  }
+}
+
+async function verifyLocalHost(options, origin) {
+  const lan = Object.values(networkInterfaces()).flat().find(entry =>
+    !entry.internal && entry.family === 'IPv4' && /^(10|192\.168|172\.(1[6-9]|2\d|3[01])|169\.254)\./.test(entry.address))
+  assert(lan, 'The local network check needs a private non-loopback IPv4 address on this machine.')
+  let requests = 0
+  const fixture = createHttpServer((request, response) => {
+    requests++
+    if (request.method !== 'GET' || request.url !== offerPath || request.headers.origin !== origin) {
+      response.writeHead(403).end()
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': origin }).end(offer)
+  })
+  servers.push(fixture)
+  fixture.listen(0, lan.address)
+  await once(fixture, 'listening')
+  const address = lan.address + ':' + fixture.address().port
+
+  // Only classify the HTTPS site as public. The HTTP target is a real local interface.
+  const browser = await chromium.launch({ ...options, args: [
+    ...options.args, '--ip-address-space-overrides=' + new URL(origin).host + '=public',
+  ] })
+  try {
+    for (const grant of [false, true]) {
+      const context = await browser.newContext()
+      if (grant) await context.grantPermissions(['local-network-access'], { origin })
+      const page = await context.newPage()
+      const response = await page.goto(origin + '/#host=http://' + address)
+      assert.equal(response.fromServiceWorker(), false)
+      await expect(page.getByLabel('Host address')).toHaveValue('http://' + address)
+      assert.equal(requests, 0)
+      const check = page.getByRole('button', { name: 'Check host', exact: true })
+      const join = page.getByRole('button', { name: 'Join', exact: true })
+      await check.click()
+      if (!grant) {
+        await expect(page.getByRole('status')).toHaveText(/local network access.*HTTPS.*native client.*game’s own address/)
+        await expect(join).toBeHidden()
+        assert.equal(requests, 0, 'Without permission no request should reach the HTTP fixture')
+      } else {
+        await expect(join).toBeVisible()
+        await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+        assert.equal(requests, 1)
+        await page.evaluate(async () => { await navigator.serviceWorker.ready })
+        assert((await page.reload()).fromServiceWorker(), 'The cached client must also reach the HTTP host')
+        await page.getByLabel('Host address').fill(address)
+        await check.click()
+        await expect(join).toBeVisible()
+        await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+        assert.equal(requests, 2)
+      }
+      await context.close()
+    }
+    console.log('Local HTTP: 0 requests without permission, 1 offer each from network and worker-served pages with permission')
+  } finally {
+    await browser.close()
+    fixture.close()
   }
 }
 
@@ -601,6 +662,7 @@ try {
   const publicKey = new X509Certificate(tls.cert).publicKey.export({ type: 'spki', format: 'der' })
   const pin = createHash('sha256').update(publicKey).digest('base64')
   const options = { headless: true, args: ['--ignore-certificate-errors-spki-list=' + pin] }
+  await verifyLocalHost(options, origin)
   browser = await chromium.launch(options)
   for (const mode of ['clean', 'returning']) await verifyEntry(browser, mode, origin, hostOrigin, hostTraffic)
   for (const release of [site, next]) await verifyEviction(browser, origin, hostOrigin, release)
@@ -610,7 +672,7 @@ try {
   await verifyUpdates(browser, origin)
   await verifyServerError(browser, origin, hostOrigin)
   await verifyOffline(options, server, origin, hostOrigin, hostTraffic)
-  console.log(`Distribution: 15 passed, 0 failed, 0 skipped; ${assets.size} staged files and 2 missing paths checked`)
+  console.log(`Distribution: 18 passed, 0 failed, 0 skipped; ${assets.size} staged files and 2 missing paths checked`)
 } finally {
   await browser?.close()
   await Promise.all(servers.filter(server => server.listening).map(server => new Promise(resolve => server.close(resolve))))

@@ -18,11 +18,24 @@ the previous release's hashed `/assets/` files and its entire
 Browsers without service worker support can request these files for the first
 time after the switch.
 
-A QR link such as `https://client.example/#host=https://game.example:13337` fills
-the editable host address and clears the fragment. **Check host** fetches the
-offer. After a valid offer the client remembers up to 20 host origins and their
-last use in local storage. **Forget** removes an entry. Opening a saved link or
-selecting a saved host only fills the address. **Join** opens the control socket.
+Enter an HTTPS address or the host's private IPv4 address. For example,
+`192.168.1.5` selects `http://192.168.1.5:13337`. Include the port if the host
+uses a different one, as in `192.168.1.5:13338`. Host names and public addresses
+require HTTPS. A QR link such as `https://client.example/#host=192.168.1.5`
+accepts the same addresses, fills the editable field and clears the fragment.
+
+**Check host** fetches the offer. For HTTP, allow local network access in
+the browser when prompted. The host must allow the exact HTTPS origin of
+the client. Check for **Unencrypted local connection** before pressing
+**Join**. Others on the network can read or change this traffic. Live view
+and extra controls are available over HTTP. Local prediction requires HTTPS.
+If the browser cannot reach a local host, use an HTTPS address, the native
+client or the game's own address.
+
+After a valid offer the client remembers up to 20 host origins and their last
+use in local storage. HTTP and HTTPS entries stay separate. **Forget** removes
+an entry. Opening a link or selecting a saved host only fills the address.
+**Join** opens the control socket.
 
 After a successful first visit, the browser can install Couch Client as a
 standalone app. During installation the service worker verifies every listed
@@ -35,7 +48,7 @@ On activation, the worker takes control of open client windows without
 reloading them, including the first tab that installed it. The hosts screen
 can then open offline at `/`, including links with a query or fragment.
 The worker leaves host traffic alone. Checking a host and playing still
-require a reachable HTTPS host.
+require a reachable host.
 
 A downloaded release offers **Update** on the hosts screen. Close other client
 tabs and windows before selecting it. The client reloads after activation and
@@ -67,7 +80,10 @@ Run `scripts/test-session-web.sh --distribution-only` with a production
 `web/dist/` and local Playwright Chromium. It uses loopback HTTPS and temporary
 profiles to check installation, offline restart, saved links, cache contents,
 eviction, updates, rollback and recovery. It also checks a legacy worker on
-another origin. The default runner adds a session against the standalone fixture.
+another origin. The local network check needs a private non-loopback IPv4
+address on the test machine. It serves an HTTP offer there and tests browser
+permission from a client origin classified as public, including a cached page.
+The default runner adds a session against the standalone fixture.
 
 ## Transport and host identity
 

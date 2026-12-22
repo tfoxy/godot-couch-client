@@ -13,6 +13,7 @@ vi.mock('../core', async importOriginal => {
 vi.mock('../src/stream-view', () => ({ streamView: vi.fn() }))
 
 const origin = 'https://fixture.example'
+const local = 'http://192.168.1.5:13337'
 const profile = JSON.stringify({
   schema: 1, settings: [], presets: [], actions: [], seats: [], gestures: { peek: true, drag: true, scroll: true },
 })
@@ -42,7 +43,7 @@ class Control {
   onclose!: () => void
   onmessage!: (event: { data: string }) => void
   sent: { type: string; layer?: string; viewGeneration: number }[] = []
-  constructor() { Control.sockets.push(this) }
+  constructor(readonly url: string) { Control.sockets.push(this) }
   send(raw: string) { this.sent.push(JSON.parse(raw)) }
   close() {}
   receive(record: object) {
@@ -210,10 +211,94 @@ it.each([
   expect(requests).toEqual(expected)
 })
 
-it('prefills a secure QR address without fetching or joining', async () => {
-  location.hash = '#host=https://192-168-1-5.local-ip.co:13337'
+it.each(['prediction', 'movement'])('joins B without prediction on HTTP when A requires %s', async requirement => {
+  offeredLayers = layers.map(row => row.layer === 'A' ? { ...row, requires: [requirement] } : row)
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = local
+  await checkHost()
+  expect(prediction()).toBeUndefined()
+  expect(document.querySelector('output')!.textContent).not.toContain('Prediction')
+  const warning = document.querySelector<HTMLElement>('#unencrypted')!
+  expect(warning.hidden).toBe(false)
+  expect(warning.textContent).toContain('Unencrypted local connection')
+  const name = document.querySelector<HTMLInputElement>('#player')!
+  name.value = ''
+  button().click()
+  expect(button().textContent).toBe('Join')
+  expect(warning.hidden).toBe(false)
+  name.value = 'Alex'
+  button().click()
+  const first = await socketAt(0, 'B')
+  // An automatic recheck must keep the checked origin even if the field has changed.
+  address.value = origin
+  vi.mocked(streamView).mock.lastCall![9]()
+  first.onclose()
+  const second = await socketAt(1, 'C')
+  expect(second.url).toBe('ws://192.168.1.5:13337/client/session/control')
+  expect(requests).toEqual([offerPath, profilePath, offerPath])
+})
+
+it('pins HTTP seat changes and reconnects to the checked address', async () => {
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = local
+  await checkHost()
+  button().click()
+  const first = await socketAt(0, 'B')
+  address.value = origin
+  vi.mocked(streamView).mock.lastCall![11]!('two')
+  const second = await socketAt(1, 'B')
+  expect(second.sent[0]).toMatchObject({ seatId: 'two' })
+  expect(first.sent.at(-1)).toMatchObject({ type: 'leave' })
+  second.onclose()
+  await socketAt(2, 'B')
+  expect(Control.sockets.map(socket => socket.url)).toEqual(Array(3).fill('ws://192.168.1.5:13337/client/session/control'))
+  expect(requests).toEqual([offerPath, profilePath, offerPath, profilePath, offerPath, profilePath])
+})
+
+it('explains a synchronous local WebSocket failure and returns to Check host', async () => {
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  await checkHost()
+  vi.stubGlobal('WebSocket', class { constructor() { throw new DOMException('Unavailable', 'SecurityError') } })
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/local network access.*HTTPS/))
+  expect(button().textContent).toBe('Check host')
+  expect(requests).toEqual([offerPath, profilePath])
+})
+
+it('does not retry failed HTTPS over HTTP', async () => {
+  const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+  vi.stubGlobal('fetch', fetch)
+  const secure = local.replace('http:', 'https:')
+  document.querySelector<HTMLInputElement>('#address')!.value = secure
   await import('../src/main')
-  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('https://192-168-1-5.local-ip.co:13337')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/Cannot reach this host/))
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(secure + offerPath, expect.anything())
+})
+
+it('keeps HTTP and HTTPS saved separately and clears the warning when switching hosts', async () => {
+  const secure = local.replace('http:', 'https:')
+  localStorage.setItem(savedHostsKey, JSON.stringify([{ origin: secure, lastUse: 1 }]))
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  await checkHost()
+  expect(savedOrigins()).toEqual([local, secure])
+  window.dispatchEvent(new Event('storage'))
+  expect(savedOrigins()).toEqual([local, secure])
+  document.querySelector<HTMLButtonElement>('#saved-hosts li:last-child button')!.click()
+  expect(document.querySelector<HTMLElement>('#unencrypted')!.hidden).toBe(true)
+  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(secure)
+  expect(requests).toEqual([offerPath])
+  document.querySelector<HTMLButtonElement>('#saved-hosts li:first-child button:last-child')!.click()
+  expect(savedOrigins()).toEqual([secure])
+})
+
+it.each([
+  ['https://192-168-1-5.local-ip.co:13337', 'https://192-168-1-5.local-ip.co:13337'],
+  [local, local], ['192.168.1.5', local],
+])('prefills QR address %s without fetching or joining', async (host, expected) => {
+  location.hash = '#host=' + host
+  await import('../src/main')
+  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(expected)
   expect(location.hash).toBe('')
   expect(requests).toEqual([])
   expect(Control.sockets).toHaveLength(0)
