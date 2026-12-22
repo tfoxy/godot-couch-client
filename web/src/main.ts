@@ -3,6 +3,7 @@ import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
 import { sessionOrigin, SessionHost } from './session-host'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
+import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
 import './style.css'
 
 type Layer = 'A' | 'B' | 'C'
@@ -13,6 +14,8 @@ const address = form.querySelector<HTMLInputElement>('input')!
 const player = form.querySelector<HTMLInputElement>('#player')!
 const button = form.querySelector('button')!
 const status = form.querySelector<HTMLOutputElement>('output')!
+const savedHosts = form.querySelector<HTMLFieldSetElement>('#saved-hosts')!
+const savedList = savedHosts.querySelector('ul')!
 let pending: AbortController | undefined
 let session: CoreSession | undefined
 let current: ReturnType<typeof play> | undefined
@@ -33,6 +36,28 @@ extras.checked = true
 preference.className = 'extra-controls'
 preference.append(extras, 'Use extra controls and local movement')
 
+function renderSavedHosts(hosts: SavedHost[]) {
+  savedHosts.hidden = hosts.length === 0
+  savedList.replaceChildren(...hosts.map(host => {
+    const row = document.createElement('li')
+    const choose = document.createElement('button')
+    choose.type = 'button'
+    choose.textContent = host.origin
+    choose.onclick = () => {
+      if (joining || entry.hidden) return
+      reset()
+      address.value = host.origin
+    }
+    const forget = document.createElement('button')
+    forget.type = 'button'
+    forget.textContent = 'Forget'
+    forget.setAttribute('aria-label', 'Forget ' + host.origin)
+    forget.onclick = () => renderSavedHosts(forgetHost(host.origin))
+    row.append(choose, forget)
+    return row
+  }))
+}
+
 function reset() {
   pending?.abort()
   pending = undefined
@@ -44,6 +69,7 @@ function reset() {
   prediction.disabled = false
   extras.disabled = false
   player.readOnly = false
+  savedHosts.disabled = false
   joining = false
   button.textContent = 'Check host'
   status.textContent = ''
@@ -66,6 +92,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
     const offer = await host.start(session, attempt.signal, installed, tier)
     attempt.signal.throwIfAborted()
+    renderSavedHosts(rememberHost(host.origin))
     let selected: Layer = offer.selected
     const available = supportsMovement && offer.available[1]?.layer === 'B'
     if (seatId && offer.selected === 'C') throw new Error('The requested seat is no longer available.')
@@ -163,6 +190,7 @@ function join(name = player.value.trim()) {
   }
   player.value = name
   player.readOnly = true
+  savedHosts.disabled = true
   joining = true
   button.textContent = 'Cancel'
   status.textContent = 'Joining…'
@@ -191,11 +219,19 @@ function prefillHost() {
 }
 
 address.addEventListener('input', reset)
+const refreshSavedHosts = () => renderSavedHosts(loadSavedHosts())
+refreshSavedHosts()
 prefillHost()
 window.addEventListener('hashchange', prefillHost)
-window.addEventListener('pageshow', () => window.addEventListener('hashchange', prefillHost))
+window.addEventListener('storage', refreshSavedHosts)
+window.addEventListener('pageshow', () => {
+  window.addEventListener('hashchange', prefillHost)
+  window.addEventListener('storage', refreshSavedHosts)
+  refreshSavedHosts()
+})
 window.addEventListener('pagehide', () => {
   window.removeEventListener('hashchange', prefillHost)
+  window.removeEventListener('storage', refreshSavedHosts)
   reset()
   session?.free()
   session = undefined

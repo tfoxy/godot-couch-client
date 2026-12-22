@@ -28,6 +28,11 @@ const layers = [
 const offerPath = '/client/session/offer.json'
 const profilePath = '/client/session/profile.json'
 const predictorPath = '/client/session/predictor.wasm'
+const savedHostsKey = 'couch-client.saved-hosts'
+
+function savedOrigins() {
+  return [...document.querySelectorAll('#saved-hosts li button:first-child')].map(button => button.textContent)
+}
 
 class Control {
   static OPEN = 1
@@ -56,6 +61,7 @@ const prediction = () => [...document.querySelectorAll<HTMLInputElement>('.extra
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  localStorage.clear()
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_A', undefined)
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_B', undefined)
   requests = []
@@ -210,6 +216,102 @@ it('prefills a secure QR address without fetching or joining', async () => {
   expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('https://192-168-1-5.local-ip.co:13337')
   expect(location.hash).toBe('')
   expect(requests).toEqual([])
+  expect(Control.sockets).toHaveLength(0)
+  expect(localStorage.getItem(savedHostsKey)).toBeNull()
+})
+
+it('loads recent hosts in order, normalizes origins and keeps at most 20', async () => {
+  const entries = Array.from({ length: 21 }, (_, i) => ({ origin: `https://host${i}.example`, lastUse: i }))
+  entries.push({ origin: 'https://HOST20.example:443/', lastUse: 21 })
+  localStorage.setItem(savedHostsKey, JSON.stringify(entries))
+  await import('../src/main')
+  expect(savedOrigins()).toEqual(entries.slice(1, 21).reverse().map(entry => entry.origin))
+  expect(requests).toEqual([])
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it('remembers valid offers, moves returning hosts first and evicts the oldest', async () => {
+  const entries = Array.from({ length: 20 }, (_, i) => ({ origin: `https://host${i}.example`, lastUse: i }))
+  localStorage.setItem(savedHostsKey, JSON.stringify(entries))
+  await checkHost()
+  expect(savedOrigins()).toEqual([origin, ...entries.slice(1).reverse().map(entry => entry.origin)])
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = 'https://host1.example/'
+  address.dispatchEvent(new Event('input'))
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(savedOrigins()).toEqual(['https://host1.example', origin, ...entries.slice(2).reverse().map(entry => entry.origin)])
+  const saved = JSON.parse(localStorage.getItem(savedHostsKey)!)
+  expect(saved.map((entry: { origin: string }) => entry.origin)).toEqual(savedOrigins())
+  expect(saved[0]).toEqual({ origin: 'https://host1.example', lastUse: expect.any(Number) })
+  expect(saved[0].lastUse).toBeGreaterThanOrEqual(saved[1].lastUse)
+  expect(saved).toHaveLength(20)
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it('does not remember an invalid offer', async () => {
+  offered = 0
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')?.textContent).toMatch(/invalid or incompatible/))
+  expect(localStorage.getItem(savedHostsKey)).toBeNull()
+  expect(savedOrigins()).toEqual([])
+})
+
+it('chooses a saved address without contacting it and forgets it persistently', async () => {
+  const saved = { origin: 'https://second.example', lastUse: 1 }
+  localStorage.setItem(savedHostsKey, JSON.stringify([saved]))
+  await checkHost()
+  const rows = document.querySelectorAll('#saved-hosts li')
+  expect(rows).toHaveLength(2)
+  rows[1].querySelector('button')!.click()
+  expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(saved.origin)
+  expect(button().textContent).toBe('Check host')
+  expect(document.querySelector('output')?.textContent).toBe('')
+  expect(requests).toEqual([offerPath])
+  expect(Control.sockets).toHaveLength(0)
+  expect(JSON.parse(localStorage.getItem(savedHostsKey)!)[1]).toEqual(saved)
+  rows[1].querySelector<HTMLButtonElement>('button:last-child')!.click()
+  expect(savedOrigins()).toEqual([origin])
+  expect(JSON.parse(localStorage.getItem(savedHostsKey)!)).toEqual([{ origin, lastUse: expect.any(Number) }])
+  expect(requests).toEqual([offerPath])
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it.each([
+  '{', '{}', 'null', '[null]',
+  JSON.stringify([{ origin: 'https://host.example', lastUse: 'yesterday' }]),
+  JSON.stringify([{ origin: 'http://host.example', lastUse: 1 }]),
+  JSON.stringify([{ origin: 'https://host.example/path', lastUse: 1 }]),
+  JSON.stringify([{ origin: 'https://host.example/<img>', lastUse: 1 }]),
+  JSON.stringify([{ origin: 'https://host.example', lastUse: -1 }]),
+])('treats corrupt saved hosts as empty (%s)', async data => {
+  localStorage.setItem(savedHostsKey, data)
+  await import('../src/main')
+  expect(savedOrigins()).toEqual([])
+  expect(document.querySelector<HTMLElement>('#saved-hosts')?.hidden).toBe(true)
+  expect(requests).toEqual([])
+})
+
+it('can still check and join when storage is unavailable', async () => {
+  const denied = () => { throw new DOMException('Storage denied', 'SecurityError') }
+  vi.stubGlobal('localStorage', { getItem: denied, setItem: denied })
+  await checkHost()
+  expect(savedOrigins()).toEqual([])
+  expect(document.querySelector<HTMLElement>('#saved-hosts')?.hidden).toBe(true)
+  button().click()
+  await socketAt(0, 'A')
+})
+
+it('can still check when storage is absent or a write fails', async () => {
+  vi.stubGlobal('localStorage', undefined)
+  await import('../src/main')
+  expect(savedOrigins()).toEqual([])
+  const denied = () => { throw new DOMException('Storage full', 'QuotaExceededError') }
+  vi.stubGlobal('localStorage', { getItem: () => '[]', setItem: denied })
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(savedOrigins()).toEqual([])
   expect(Control.sockets).toHaveLength(0)
 })
 

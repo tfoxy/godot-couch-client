@@ -16,6 +16,10 @@
         <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
         <button type="submit">Check host</button>
         <output aria-live="polite"></output>
+        <fieldset id="saved-hosts" hidden>
+          <legend>Saved hosts</legend>
+          <ul></ul>
+        </fieldset>
       </form>
     </main>
     <script type="module" src="/src/main.ts"></script>
