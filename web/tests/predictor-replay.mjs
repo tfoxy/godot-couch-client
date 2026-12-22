@@ -25,7 +25,7 @@ try {
       constructor(...args) {
         super(...args)
         this.addEventListener('message', ({ data }) => {
-          if (data.type === 'output') outputs.push(data.output)
+          if (data.type === 'output') outputs.push(...data.outputs)
         })
       }
     }
@@ -49,7 +49,7 @@ try {
         }
         pending = Promise.withResolvers()
         current = row.current
-        if (++calls !== row.call || !runner.submit(row.input, row.bindings)) throw Error('Invalid replay order')
+        if (++calls !== row.call || !runner.submit([row])) throw Error('Invalid replay order')
         await pending.promise
         if (outputs.at(-1) !== row.output) throw Error('Output mismatch at ' + row.name + ' call ' + row.call)
       }

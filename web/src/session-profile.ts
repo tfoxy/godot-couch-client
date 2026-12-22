@@ -3,7 +3,7 @@ import { MovementReceiver, type MovementPicture, type MovementRow } from '@scene
 import type { Core } from '../core'
 import type { SettingsManifest } from './core-api'
 import type { Artifact, SessionHost } from './session-host'
-import { Predictor, type GuestBinding, type GuestCurrent } from './predictor'
+import { Predictor, type GuestInput, type GuestCurrent } from './predictor'
 import { WasmSession } from './wasm-session'
 
 interface Label { id: string; label: string }
@@ -26,9 +26,11 @@ interface Gesture {
   nextMs: number | null
   effects: Effects[]
   predictionFallback?: boolean
+  predictionReason?: string
   evidenceIds?: string[]
   current?: GuestCurrent | null
-  snapshot?: { input: string; bindings: GuestBinding[] }
+  snapshot?: GuestInput
+  replay?: GuestInput[]
 }
 interface Routed {
   route: 'control' | 'choices' | 'objects' | 'ignored'
@@ -78,6 +80,7 @@ export class SessionProfile {
   private disposed = false
   private sawPicture = false
   private module?: Uint8Array
+  predictionReason?: string
   private predictor?: Predictor
   private evidenceIds: string[] = []
 
@@ -115,8 +118,11 @@ export class SessionProfile {
       apply: batch => {
         if (this.predictor === runner && this.allowed) this.step({ type: 'prediction_apply', batch })
       },
-      fallback: () => {
-        if (this.predictor === runner) view.disablePrediction()
+      suspended: () => {
+        if (this.predictor === runner) this.cancel('suspended')
+      },
+      fallback: reason => {
+        if (this.predictor === runner) this.predictionFailed(reason)
       },
     })
     this.predictor = runner
@@ -135,13 +141,18 @@ export class SessionProfile {
       this.sync()
       if (this.predictor !== runner) return
       const bounds = this.evidenceIds.length ? this.receiver.movementBounds(this.evidenceIds) : []
-      const { snapshot } = this.step({ type: 'prediction_take', bounds })
+      const { snapshot, replay = [] } = this.step({ type: 'prediction_take', bounds })
       if (!snapshot || this.predictor !== runner) return
-      const sent = runner.submit(snapshot.input, snapshot.bindings)
-      if (!sent && this.predictor === runner) this.view?.disablePrediction()
+      const sent = runner.submit([...replay, snapshot])
+      if (!sent && this.predictor === runner) this.predictionFailed('submit_failed')
     } catch {
-      if (this.predictor === runner) this.view?.disablePrediction()
+      if (this.predictor === runner) this.predictionFailed('predictor_failed')
     }
+  }
+
+  private predictionFailed(reason: string) {
+    this.predictionReason = reason
+    this.view?.disablePrediction()
   }
 
   stopPrediction() {
@@ -252,7 +263,7 @@ export class SessionProfile {
       try {
         event = { ...event, bounds: this.evidenceIds.length ? this.receiver.movementBounds(this.evidenceIds) : [] }
       } catch {
-        this.view?.disablePrediction()
+        this.predictionFailed('bounds_failed')
       }
     }
     return this.step(event, tapMs).consumed
@@ -310,8 +321,9 @@ export class SessionProfile {
     }
     // A failed speculative replacement first restores the B rows. Only
     // failure of that restoration (or lost capture) balances the held press.
-    if (this.predictor && (rejected || state.predictionFallback)) this.view?.disablePrediction()
-    else if (rejected) failed = true
+    if (this.predictor && (rejected || state.predictionFallback)) {
+      this.predictionFailed(state.predictionReason ?? 'replace_failed')
+    } else if (rejected) failed = true
     if (failed && !this.disposed) this.cancel('replaceFailed')
   }
 

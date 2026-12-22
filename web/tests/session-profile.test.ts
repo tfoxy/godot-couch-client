@@ -5,7 +5,7 @@ import replay from '../../docs/vectors/session/replay.json'
 import { SessionHost } from '../src/session-host'
 import { loadProfile, SessionProfile } from '../src/session-profile'
 import { play } from '../src/session'
-import type { GuestBinding, Predictor } from '../src/predictor'
+import type { GuestInput, Predictor } from '../src/predictor'
 import { core, live_sessions } from './test-core'
 import { IntersectionDouble } from './intersection-double'
 
@@ -19,7 +19,7 @@ vi.mock('@scenewire/render-stream-client', async importOriginal => ({
 class ControlledRunner {
   ready = true
   startup = vi.fn()
-  submit = vi.fn((_input: string, _bindings: readonly GuestBinding[]) => {
+  submit = vi.fn((_inputs: readonly GuestInput[]) => {
     this.ready = false
     return true
   })
@@ -416,7 +416,7 @@ it('submits ordered coalesced drag samples and their request IDs on input frames
   socket.receive({ type: 'result', requestId: 1, outcome: 'ok', hostFrame: frame })
   frames.shift()!(0)
   expect(runner.submit).toHaveBeenCalledTimes(1)
-  const read = words(runner.submit.mock.calls[0][0])
+  const read = words(runner.submit.mock.calls[0][0][0].input)
   const events = 64 + 112 * read(40)
   expect(read(44)).toBe(5)
   expect(Array.from({ length: 5 }, (_, i) => [read(events + i * 48 + 8), read(events + i * 48 + 12)]))
@@ -432,7 +432,7 @@ it('submits ordered coalesced drag samples and their request IDs on input frames
   runner.ready = true
   frames.shift()!(32)
   expect(runner.submit).toHaveBeenCalledTimes(2)
-  const next = words(runner.submit.mock.calls[1][0])
+  const next = words(runner.submit.mock.calls[1][0][0].input)
   expect(next(44)).toBe(2)
   expect([next(events + 12), next(events + 60)]).toEqual([5, 6])
   expect(receiver.nextTapEcho).not.toHaveBeenCalled()
@@ -440,18 +440,89 @@ it('submits ordered coalesced drag samples and their request IDs on input frames
   expect(socket.sent.filter(m => m.type === 'firstFrame')).toHaveLength(1)
 })
 
-it.each(['worker', 'replace', 'bounds'])('keeps a held drag and seat in B after %s failure', failure => {
-  const { socket, touch, inputs, movement, profile, apply, attempt } = start('01', 'A')
+it('submits sealed motion and the current picture together when a target moves', () => {
+  const { socket, touch, movement, profile, apply } = start('01', 'A')
+  const extra = { ...roots[0], instanceId: '9007199254740995', root: 'rc' }
+  vi.mocked(movement.movementRoots).mockImplementation(ids => [...roots, extra].filter(r => ids.includes(r.instanceId)))
+  const bounds = vi.spyOn(movement, 'movementBounds').mockReturnValue([{ ...extra, bounds: [0, 0, 20, 20] }])
+  socket.receive({ ...grant, objects: [...objects, { ...objects[0], instanceId: extra.instanceId, handle: 'c', group: null, flags: 0 }] })
+  touch('pointerdown')
+  touch('pointermove', 54)
+  bounds.mockReturnValue([{ ...extra, bounds: [1, 0, 20, 20] }])
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  const job = runner.submit.mock.calls[0][0]
+  expect(job).toHaveLength(2)
+  const [sealed, live] = job.map(entry => words(entry.input))
+  expect([sealed(44), live(44)]).toEqual([3, 0])
+  expect(live(12)).toBe(sealed(12) + 1)
+  const current = runner.hooks.current()!
+  expect(current.call).toBe(live(12))
+  const target = current.bindings.find(b => b.instanceId === objects[1].instanceId)!
+  runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: target.handle, generation: target.generation,
+    ops: 3, palette: 0, pose: [0, 1, -1, 0, 98, 38] }] })
+  expect(apply.mock.lastCall![1].find(r => r.handle === 'b')!.drawn).toEqual([0, 1, -1, 0, 98, 38])
+  expect(profile.predictionReason).toBeUndefined()
+})
+
+it('retires missing bounds and re-anchors the held drag when evidence returns', () => {
+  const { socket, touch, movement, profile } = start('01', 'A')
   const extra = { ...roots[0], instanceId: '9007199254740995', root: 'rc' }
   vi.mocked(movement.movementRoots).mockImplementation(ids => [...roots, extra].filter(r => ids.includes(r.instanceId)))
   const bounds = vi.spyOn(movement, 'movementBounds').mockReturnValue([])
+  socket.receive({ ...grant, objects: [...objects, { ...objects[0], instanceId: extra.instanceId, handle: 'c', group: null, flags: 0 }] })
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  expect(runner.submit).not.toHaveBeenCalled()
+  expect(profile.owns(7)).toBe(true)
+  bounds.mockReturnValue([{ ...extra, bounds: [0, 0, 20, 20] }])
+  touch('pointermove', 56)
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  expect(profile.predicting).toBe(true)
+  expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
+})
+
+it('cancels the old layout on suspension without disabling prediction', () => {
+  const { socket, touch, profile } = start('01', 'A')
+  socket.receive(grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  const layout = runner.hooks.current()!.layout
+  runner.hooks.suspended!()
+  expect(profile.owns(7)).toBe(false)
+  expect(profile.predicting).toBe(true)
+  expect(runner.dispose).not.toHaveBeenCalled()
+  socket.receive({ ...grant, sequence: sequence + 1 })
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  runner.ready = true
+  profile.predictionFrame()
+  expect(runner.hooks.current()!.layout).toBeGreaterThan(layout)
+  expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
+})
+
+it.each(['worker', 'replace', 'bounds', 'invalid_batch'])('keeps a held drag and seat in B after %s failure', failure => {
+  const { socket, touch, inputs, movement, profile, apply, attempt } = start('01', 'A')
+  const extra = { ...roots[0], instanceId: '9007199254740995', root: 'rc' }
+  vi.mocked(movement.movementRoots).mockImplementation(ids => [...roots, extra].filter(r => ids.includes(r.instanceId)))
+  const bounds = vi.spyOn(movement, 'movementBounds').mockImplementation(() => { throw Error() })
   socket.receive(failure === 'bounds'
     ? { ...grant, objects: [...objects, { ...objects[0], instanceId: extra.instanceId, handle: 'c', group: null, flags: 0 }] }
     : grant)
   touch('pointerdown')
   touch('pointermove', 54)
   profile.predictionFrame()
-  if (failure === 'worker') runner.hooks.fallback()
+  if (failure === 'worker') runner.hooks.fallback('predictor_failed')
+  if (failure === 'invalid_batch') {
+    runner.hooks.current()
+    runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: 99, generation: 1,
+      ops: 1, palette: 0, pose: [1, 0, 0, 1, 0, 0] }] })
+  }
   if (failure === 'replace') {
     const grant = runner.hooks.current()!.bindings.find(b => b.instanceId === objects[1].instanceId)!
     apply.mockReturnValueOnce(false)
@@ -464,8 +535,10 @@ it.each(['worker', 'replace', 'bounds'])('keeps a held drag and seat in B after 
   expect(runner.dispose).toHaveBeenCalledTimes(1)
   expect(profile.predicting).toBe(false)
   expect(profile.owns(7)).toBe(true)
-  runner.hooks.fallback()
+  runner.hooks.fallback('timeout')
   attempt.disablePrediction()
+  expect(profile.predictionReason).toBe(({ worker: 'predictor_failed', replace: 'replace_failed',
+    bounds: 'bounds_failed', invalid_batch: 'invalid_batch' } as Record<string, string>)[failure])
   expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([{ type: 'fallback', viewGeneration, layer: 'B' }])
   expect(socket.sent.filter(m => m.type === 'join')).toHaveLength(1)
   expect(inputs()).not.toContainEqual(expect.objectContaining({ pressed: false }))

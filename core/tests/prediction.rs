@@ -83,14 +83,25 @@ impl Fixture {
                 next.push(root("2"));
             }
         }
-        let message = json!({"type":"objects","frame":seq*10,"viewGeneration":1,"sequence":seq,"objects":objects});
+        self.grant_table(seq, seq * 10, seq, objects, next)
+    }
+
+    fn grant_table(
+        &mut self,
+        seq: u32,
+        frame: u32,
+        picture: u32,
+        objects: Vec<Value>,
+        next: Vec<Value>,
+    ) -> Value {
+        let message = json!({"type":"objects","frame":frame,"viewGeneration":1,"sequence":seq,"objects":objects});
         let queued = self.invoke("profile_route", json!({"text":message.to_string()}));
         assert_eq!(queued["route"], "objects");
         let mut pose = root("1");
         pose["pose"] = json!([1, 0, 0, 1, 0, 0]);
         self.invoke(
             "gesture_sync",
-            json!({"picture":{"frame":seq*10,"sequence":seq},
+            json!({"picture":{"frame":frame,"sequence":picture},
             "priorRoots":[root("1")],"priorPoses":[pose],"nextRoots":next}),
         )
     }
@@ -131,6 +142,64 @@ impl Fixture {
             .collect();
         self.event(json!({"type":"prediction_apply","batch":{"ok":true,"redraw":false,"commands":commands}}))
     }
+}
+
+fn job(f: &mut Fixture) -> Vec<Vec<u32>> {
+    let result = f.take();
+    assert!(result.get("predictionFallback").is_none(), "{result}");
+    let submitted = f.now;
+    let current = f.event(json!({"type":"prediction_current"}));
+    let mut inputs = result["replay"].as_array().cloned().unwrap_or_default();
+    if result.get("replay").is_some() {
+        assert!(!inputs.is_empty());
+    }
+    inputs.push(result["snapshot"].clone());
+    let decoded: Vec<_> = inputs.iter().map(words).collect();
+    let last = decoded.last().unwrap();
+    assert!(decoded.len() <= 8);
+    assert_eq!(last[6], submitted);
+    assert_eq!(current["current"]["call"], last[3]);
+    assert_eq!(
+        current["current"]["bindings"],
+        result["snapshot"]["bindings"]
+    );
+    for (input, data) in inputs.iter().zip(&decoded).take(inputs.len() - 1) {
+        assert_eq!(&data[12..14], &[0, 0]);
+        let event_start = 16 + 28 * data[10] as usize;
+        assert_eq!(
+            data[6],
+            data[event_start + 12 * (data[11] as usize - 1) + 6]
+        );
+        let output: String = data[..6]
+            .iter()
+            .chain(&[0, 0])
+            .flat_map(|word| word.to_le_bytes())
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let reply: Value = serde_json::from_str(&call(
+            "guest_batch",
+            &json!({
+                "input":input["input"],"bindings":input["bindings"],
+                "current":current["current"],"output":output
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(reply, json!({"error":"stale_picture"}));
+    }
+    for pair in decoded.windows(2) {
+        assert_eq!(pair[0][2], pair[1][2]);
+        assert_eq!(pair[0][3] + 1, pair[1][3]);
+    }
+    decoded
+}
+
+fn events(data: &[u32]) -> Vec<(u32, u32)> {
+    data[16 + 28 * data[10] as usize..]
+        .chunks_exact(12)
+        .take(data[11] as usize)
+        .map(|row| (row[2], row[3]))
+        .collect()
 }
 
 #[test]
@@ -199,7 +268,18 @@ fn no_partial_write_or_press_cancellation_when_a_fails() {
             "bounds" => f.event(json!({"type":"prediction_take","bounds":[]})),
             _ => f.grant(2, true, false),
         };
-        assert_eq!(reply["predictionFallback"], true, "{failure}");
+        if failure == "readonly" {
+            assert_eq!(reply["predictionFallback"], true, "{failure}");
+            assert_eq!(reply["predictionReason"], "invalid_batch");
+            assert!(f.apply(&[1]).get("predictionFallback").is_none());
+        } else {
+            assert!(reply.get("predictionFallback").is_none(), "{failure}");
+            assert!(reply.get("snapshot").is_none());
+            assert_eq!(reply["evidenceIds"], json!(["2"]));
+            let data = words(&f.take()["snapshot"]);
+            assert_eq!(events(&data), [(1, 0), (3, 1)]);
+            assert_eq!(data[10], 2);
+        }
         assert_eq!(reply["capture"]["handle"], "h1");
         assert_eq!(reply["effects"], json!([]));
         let restored = f.event(json!({"type":"prediction_stop"}));
@@ -214,21 +294,272 @@ fn no_partial_write_or_press_cancellation_when_a_fails() {
 }
 
 #[test]
-fn evidence_overflow_disables_prediction_and_preserves_normal_input() {
+fn evidence_overflow_retires_prediction_and_preserves_normal_input() {
+    for timely in [false, true] {
+        let mut f = Fixture::new(true);
+        f.input("down", 10, 10);
+        f.input("move", 20, 20);
+        let old = words(&f.take()["snapshot"]);
+        if timely {
+            for request in 1..=2 {
+                f.event(json!({"type":"result","requestId":request,"outcome":"ok","hostFrame":u32::MAX}));
+            }
+        }
+        for _ in 0..66 {
+            let r = f.input("move", 20, 10);
+            assert!(r.get("predictionFallback").is_none());
+            assert_eq!(r["capture"]["pointer"], 1);
+            if timely {
+                f.event(json!({"type":"result","requestId":f.request,"outcome":"ok","hostFrame":u32::MAX}));
+            }
+        }
+        assert!(
+            f.take().get("snapshot").is_none(),
+            "backlog retires queued work"
+        );
+        let moved = f.input("move", 30, 20);
+        assert_eq!(moved["capture"]["pointer"], 1);
+        let data = words(&f.take()["snapshot"]);
+        assert_eq!(data[2], old[2] + 1);
+        assert_eq!(&data[10..14], &[2, 2, 0, 0]);
+        assert_eq!(events(&data), [(1, 0), (4, 69)]);
+        assert_eq!(data[16 + 28 + 8], 3f32.to_bits());
+        balanced(&f.input("up", 30, 10));
+        assert_eq!(f.request, 70);
+    }
+}
+
+#[test]
+fn missing_sample_bounds_retire_and_resume_on_the_next_valid_move() {
+    for losses in [1, 2] {
+        let mut f = Fixture::new(true);
+        let original = f.input("down", 10, 10);
+        let inputs: Vec<_> = original["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "input")
+            .collect();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["action"]["pressed"], true);
+        f.input("move", 20, 20);
+        let old = words(&f.take()["snapshot"]);
+        let bounds = std::mem::replace(&mut f.bounds, json!([]));
+        for i in 0..losses {
+            let lost = f.input("move", 30 + i * 10, 20);
+            assert!(lost.get("predictionFallback").is_none());
+            assert_eq!(lost["capture"]["pointer"], 1);
+            assert_eq!(lost["evidenceIds"], json!(["2"]));
+            assert!(f.take().get("snapshot").is_none());
+        }
+        assert_eq!(
+            f.event(json!({"type":"prediction_current"}))["current"],
+            Value::Null
+        );
+        assert_eq!(f.apply(&[1])["effects"], json!([]));
+        f.event(json!({"type":"result","requestId":2,"outcome":"ok","hostFrame":19}));
+        f.bounds = bounds;
+        let x = 30 + losses * 10;
+        let resumed = f.input("move", x, 20);
+        assert!(resumed.get("predictionFallback").is_none());
+        let data = words(&f.take()["snapshot"]);
+        assert_eq!(&data[2..4], &[old[2] + 1, old[3] + 1]);
+        assert_eq!(&data[10..14], &[2, 2, 0, 0]);
+        assert_eq!(events(&data), [(1, 0), (4, 3 + losses)]);
+        assert_eq!(data[16 + 28 + 8], 3f32.to_bits());
+        let anchor = &data[16 + 56..];
+        assert_eq!(f32::from_bits(anchor[7]), (x - 10) as f32);
+        assert_eq!(f32::from_bits(anchor[9]), 10.);
+        balanced(&f.input("up", x, 10));
+        assert_eq!(f.request, 4 + losses);
+    }
+}
+
+#[test]
+fn four_reanchors_are_available_until_the_next_down() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    let old = words(&f.take()["snapshot"]);
+    let bounds = f.bounds.clone();
+    for loss in 1..=5 {
+        f.bounds = json!([]);
+        let lost = f.input("move", 20, 10);
+        assert!(lost.get("predictionFallback").is_none());
+        assert!(f.take().get("snapshot").is_none());
+        f.bounds = bounds.clone();
+        f.input("move", 20, 10);
+        let job = f.take();
+        if loss <= 4 {
+            let data = words(&job["snapshot"]);
+            assert_eq!(data[2], old[2] + loss);
+            assert_eq!(events(&data), [(1, 0), (4, 2 + 2 * loss)]);
+        } else {
+            assert!(job.get("snapshot").is_none());
+        }
+    }
+    balanced(&f.input("up", 20, 10));
+    assert!(f.take().get("snapshot").is_none());
+    f.input("down", 10, 10);
+    let data = words(&f.take()["snapshot"]);
+    assert_eq!(data[2], old[2] + 5);
+    assert_eq!(events(&data), [(1, 0), (3, 14)]);
+    balanced(&f.input("up", 10, 10));
+}
+
+#[test]
+fn ninth_input_retires_even_when_only_the_submission_table_changed() {
+    for change_at_take in [false, true] {
+        let mut f = Fixture::new(true);
+        f.input("down", 10, 10);
+        let old = words(&f.take()["snapshot"]);
+        let moves = if change_at_take { 8 } else { 9 };
+        for i in 0..moves {
+            f.bounds[0]["bounds"][0] = (4 + i).into();
+            let r = f.input("move", 20, if i == 0 { 20 } else { 10 });
+            assert!(r.get("predictionFallback").is_none());
+        }
+        if change_at_take {
+            f.bounds[0]["bounds"][0] = 12.into();
+        }
+        let retired = f.take();
+        assert!(retired.get("predictionFallback").is_none());
+        assert!(retired.get("snapshot").is_none());
+        // For retirement during take, a subsequent ready take unblocks collection.
+        if change_at_take {
+            f.input("move", 20, 10);
+            assert!(f.take().get("snapshot").is_none());
+        }
+        f.input("move", 20, 10);
+        let data = words(&f.take()["snapshot"]);
+        assert_eq!(data[2], old[2] + 1);
+        assert_eq!(events(&data), [(1, 0), (4, f.request)]);
+        assert_eq!(data[16 + 28 + 8], 12f32.to_bits());
+        balanced(&f.input("up", 20, 10));
+    }
+}
+
+#[test]
+fn full_root_dictionary_retires_then_predicts_again() {
     let mut f = Fixture::new(false);
     f.input("down", 10, 10);
-    let mut failures = 0;
-    for _ in 0..66 {
-        let r = f.input("move", 20, if f.request == 1 { 20 } else { 10 });
-        if r["predictionFallback"] == true {
-            failures += 1;
+    let old = words(&f.take()["snapshot"]);
+    f.event(json!({"type":"result","requestId":1,"outcome":"ok","hostFrame":u32::MAX}));
+    for seq in 2..=67 {
+        let mut objects = vec![object("1", 15)];
+        let mut roots = vec![root("1")];
+        let mut bounds = Vec::new();
+        // 63 distinct read-only roots per submission. 65 submissions fill
+        // the dictionary while keeping the view's handle budget unchanged.
+        for i in 2..=64 {
+            let id = i.to_string();
+            let mut item = object(&id, 0);
+            item["generation"] = seq.into();
+            objects.push(item);
+            let mut binding = root(&id);
+            binding["root"] = format!("r{seq}-{i}").into();
+            roots.push(binding.clone());
+            binding["bounds"] = json!([3, 4, 200, 300]);
+            bounds.push(binding);
         }
-        assert_eq!(r["capture"]["pointer"], 1);
+        f.now += 20;
+        f.grant_table(seq, seq * 10, seq, objects, roots);
+        f.bounds = Value::Array(bounds);
+        f.input("move", 20, if seq == 2 { 20 } else { 10 });
+        f.event(json!({"type":"result","requestId":f.request,"outcome":"ok","hostFrame":u32::MAX}));
+        let taken = f.take();
+        assert!(taken.get("predictionFallback").is_none(), "sequence {seq}");
+        if seq <= 66 {
+            let data = words(&taken["snapshot"]);
+            assert_eq!(data[2], old[2]);
+            assert_eq!(data[10], 64);
+        } else {
+            assert!(taken.get("snapshot").is_none(), "dictionary full");
+        }
     }
-    assert_eq!(failures, 1);
-    f.input("up", 20, 10);
-    assert_eq!(f.request, 68);
+    f.input("move", 20, 10);
+    let data = words(&f.take()["snapshot"]);
+    assert_eq!(data[2], old[2] + 1);
+    assert_eq!(data[10], 64);
+    assert_eq!(events(&data), [(1, 0), (4, f.request)]);
+    balanced(&f.input("up", 20, 10));
+}
+
+#[test]
+fn picture_backlog_waits_for_a_ready_take() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    let old = words(&f.take()["snapshot"]);
+    for seq in 2..=66 {
+        f.now += 20;
+        let shown = f.grant(seq, true, true);
+        assert!(shown.get("predictionFallback").is_none(), "sequence {seq}");
+        assert_eq!(shown["capture"]["pointer"], 1);
+    }
+    f.input("move", 20, 10);
     assert!(f.take().get("snapshot").is_none());
+    f.input("move", 20, 10);
+    let data = words(&f.take()["snapshot"]);
+    assert_eq!(data[2], old[2] + 1);
+    assert_eq!(events(&data), [(1, 0), (4, 4)]);
+    assert_eq!(&data[12..14], &[0, 0]);
+}
+
+#[test]
+fn request_and_reply_backlogs_retire_independently_of_sample_count() {
+    for replies in [false, true] {
+        let mut f = Fixture::new(false);
+        f.input("down", 10, 10);
+        let old = words(&f.take()["snapshot"]);
+        for i in 0..63 {
+            f.input("move", 20, if i == 0 { 20 } else { 10 });
+            words(&f.take()["snapshot"]);
+        }
+        assert_eq!(f.request, 64);
+        if replies {
+            for request in 1..=64 {
+                f.event(json!({"type":"result","requestId":request,"outcome":"ok","hostFrame":u32::MAX}));
+            }
+        }
+        f.input("move", 20, 10);
+        if replies {
+            f.event(json!({"type":"result","requestId":65,"outcome":"ok","hostFrame":u32::MAX}));
+        }
+        let retired = f.take();
+        assert!(retired.get("predictionFallback").is_none());
+        assert!(retired.get("snapshot").is_none());
+        f.input("move", 20, 10);
+        let data = words(&f.take()["snapshot"]);
+        assert_eq!(data[2], old[2] + 1);
+        assert_eq!(&data[11..14], &[2, 0, 0]);
+        assert_eq!(events(&data), [(1, 0), (4, 66)]);
+        balanced(&f.input("up", 20, 10));
+    }
+}
+
+#[test]
+fn suspended_cancel_retires_the_layout() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    let old = words(&f.take()["snapshot"]);
+    f.input("move", 20, 20);
+    let cancelled = f.event(json!({"type":"cancel","reason":"suspended"}));
+    balanced(&cancelled);
+    let release = cancelled["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "input")
+        .unwrap();
+    f.event(json!({"type":"sent","token":release["token"],"requestId":3}));
+    f.request = 3;
+    assert!(f.take().get("snapshot").is_none());
+    f.grant(2, true, true);
+    f.input("down", 10, 10);
+    let data = words(&f.take()["snapshot"]);
+    assert_eq!(data[2], old[2] + 1);
+    assert_eq!(events(&data), [(1, 0), (3, 4)]);
 }
 
 #[test]
@@ -252,9 +583,14 @@ fn cancel_and_release_have_one_matching_request_and_no_idle_picture_work() {
             assert!(f.take().get("snapshot").is_none(), "wait for sent");
             f.event(json!({"type":"sent","token":inputs[0]["token"],"requestId":3}));
         }
-        let data = words(&f.take()["snapshot"]);
+        let inputs = job(&mut f);
+        assert_eq!(inputs.len(), if end == 6 { 1 } else { 2 });
+        let data = &inputs[0];
         let offset = 16 + 28 * data[10] as usize + 3 * 12;
         assert_eq!(data[11], 4);
+        if end == 7 {
+            assert_eq!(&inputs[1][10..14], &[0, 0, 0, 0]);
+        }
         assert_eq!(&data[offset + 2..offset + 6], &[end, 3, 1, 1]);
         f.apply(&[]);
         if end == 7 {
@@ -332,25 +668,283 @@ fn delayed_samples_cannot_use_new_or_missing_bounds() {
         f.input("down", 10, 10);
         f.take();
         f.input("move", 20, 20);
-        let r = match change {
+        let captured = f.now - 1;
+        match change {
             "between samples" => {
                 f.bounds[0]["bounds"][0] = 11.into();
-                f.input("move", 30, 20)
+                f.input("move", 30, 20);
             }
             "before submit" => {
                 f.bounds[0]["bounds"][0] = 11.into();
-                f.take()
             }
-            _ => f.grant(2, false, true),
-        };
-        assert_eq!(r["predictionFallback"], true, "{change}");
-        assert_eq!(r["capture"]["pointer"], 1);
-        assert!(r.get("snapshot").is_none());
-        let restore = f.event(json!({"type":"prediction_stop"}));
-        assert_eq!(restore["effects"][0]["rows"][0]["handle"], "h1");
+            _ => {
+                f.grant(2, false, true);
+            }
+        }
+        let inputs = job(&mut f);
+        assert_eq!(inputs.len(), 2, "{change}");
+        assert_eq!(inputs[0][6], captured);
+        assert_eq!(&inputs[0][4..6], &[1, 10]);
+        assert_eq!(inputs[0][16 + 28 + 8], 3f32.to_bits());
+        assert_eq!(events(&inputs[0]), [(4, 2)]);
+        assert_eq!(&inputs[0][12..14], &[0, 0]);
+        if change == "disappeared" {
+            assert_eq!(inputs[1][10], 1);
+            assert_eq!(&inputs[1][4..6], &[2, 20]);
+        } else {
+            assert_eq!(inputs[1][16 + 28 + 8], 11f32.to_bits());
+        }
+        assert_eq!(
+            events(&inputs[1]),
+            if change == "between samples" {
+                vec![(5, 3)]
+            } else {
+                vec![]
+            }
+        );
         let x = if change == "between samples" { 30 } else { 20 };
         f.input("up", x, 10);
         assert_eq!(f.request, if change == "between samples" { 4 } else { 3 });
+    }
+}
+
+#[test]
+fn readonly_table_changes_preserve_queued_samples() {
+    for change in ["bits", "removed", "added"] {
+        let mut f = Fixture::new(change != "added");
+        f.input("down", 10, 10);
+        f.input("move", 20, 20);
+        let captured = f.now - 1;
+        let mut objects = vec![object("1", 15)];
+        let mut roots = vec![root("1")];
+        if change != "removed" {
+            let mut observed = object("2", 0);
+            observed["bits"] = 44.into();
+            objects.push(observed);
+            roots.push(root("2"));
+            f.bounds =
+                json!([{"instanceId":"2","root":"r2","itemGeneration":1,"bounds":[3,4,200,300]}]);
+        } else {
+            f.bounds = json!([]);
+        }
+        let shown = f.grant_table(2, 10, 1, objects, roots);
+        assert!(shown.get("predictionFallback").is_none(), "{change}");
+        let moved = f.input("move", 30, 20);
+        assert!(moved.get("predictionFallback").is_none(), "{change}");
+        let inputs = job(&mut f);
+        assert_eq!(inputs.len(), 2, "{change}");
+        assert_eq!(inputs[0][6], captured);
+        assert_eq!(events(&inputs[0]), [(1, 0), (3, 1), (4, 2)]);
+        assert_eq!(events(&inputs[1]), [(5, 3)]);
+        assert_eq!(inputs[0][10], if change == "added" { 1 } else { 2 });
+        assert_eq!(inputs[1][10], if change == "removed" { 1 } else { 2 });
+        if change != "added" {
+            assert_eq!(inputs[0][16 + 28 + 7], 43);
+            assert_eq!(inputs[0][16 + 28 + 8], 3f32.to_bits());
+        }
+        if change != "removed" {
+            assert_eq!(inputs[1][16 + 28 + 7], 44);
+            assert_eq!(inputs[1][16 + 28 + 8], 3f32.to_bits());
+        }
+        f.input("up", 30, 10);
+        assert_eq!(f.request, 4);
+    }
+}
+
+#[test]
+fn readonly_bits_change_invalidates_a_reply_on_the_same_picture() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    words(&f.take()["snapshot"]);
+    let mut observed = object("2", 0);
+    observed["bits"] = 44.into();
+    f.grant_table(
+        2,
+        10,
+        1,
+        vec![object("1", 15), observed],
+        vec![root("1"), root("2")],
+    );
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        Value::Null
+    );
+    assert_eq!(f.apply(&[1])["effects"], json!([]));
+}
+
+#[test]
+fn geometry_comparison_preserves_signed_zero_bits() {
+    let mut f = Fixture::new(true);
+    f.bounds[0]["bounds"][0] = json!(-0.0);
+    f.input("down", 10, 10);
+    f.bounds[0]["bounds"][0] = json!(0.0);
+    f.input("move", 20, 20);
+    let inputs = job(&mut f);
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0][16 + 28 + 8], (-0.0f32).to_bits());
+    assert_eq!(inputs[1][16 + 28 + 8], 0f32.to_bits());
+    let mut observed = object("2", 0);
+    observed["focus"][0] = json!(-0.0);
+    f.grant_table(
+        2,
+        10,
+        1,
+        vec![object("1", 15), observed],
+        vec![root("1"), root("2")],
+    );
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        Value::Null
+    );
+}
+
+#[test]
+fn replay_keeps_captured_picture_and_drawn_pose_after_cancel() {
+    for cancel in [false, true] {
+        let mut f = Fixture::new(false);
+        f.input("down", 10, 10);
+        f.input("move", 20, 20);
+        f.input("move", 30, 20);
+        if cancel {
+            f.grant(2, false, true);
+            let result = f.event(json!({"type":"cancel","reason":"pointerLost"}));
+            let release = result["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["type"] == "input")
+                .unwrap();
+            f.event(json!({"type":"sent","token":release["token"],"requestId":4}));
+        }
+        let inputs = job(&mut f);
+        if cancel {
+            assert_eq!(inputs.len(), 2);
+            assert_eq!(&inputs[0][4..6], &[1, 10]);
+            assert_eq!(inputs[0][16 + 22], 10f32.to_bits());
+            assert_eq!(events(&inputs[0]), [(1, 0), (3, 1), (4, 2), (5, 3), (7, 4)]);
+            assert_eq!(&inputs[1][4..6], &[2, 20]);
+        } else {
+            assert_eq!(inputs.len(), 1);
+            assert_eq!(inputs[0][16 + 22], 20f32.to_bits());
+            assert_eq!(events(&inputs[0]), [(1, 0), (3, 1), (4, 2), (5, 3)]);
+        }
+    }
+}
+
+#[test]
+fn picture_only_reflow_preserves_signed_zero_bits() {
+    let mut f = Fixture::new(false);
+    f.input("down", 10, 10);
+    f.invoke(
+        "gesture_sync",
+        json!({"picture":{"frame":20,"sequence":2},"priorRoots":[root("1")],
+            "priorPoses":[{"instanceId":"1","root":"r1","itemGeneration":1,
+                "pose":[1,0,0,1,0,-0.0]}],"nextRoots":[]}),
+    );
+    f.input("move", 20, 20);
+    let inputs = job(&mut f);
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(&inputs[0][4..6], &[1, 10]);
+    assert_eq!(&inputs[1][4..6], &[2, 20]);
+    assert_eq!(inputs[0][16 + 17], 0f32.to_bits());
+    assert_eq!(inputs[1][16 + 17], (-0.0f32).to_bits());
+    assert_eq!(events(&inputs[0]), [(1, 0), (3, 1)]);
+    assert_eq!(events(&inputs[1]), [(4, 2)]);
+}
+
+#[test]
+fn equivalent_numeric_spellings_keep_twenty_moves_in_one_input() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    for i in 0..20 {
+        let mut writable = object("1", 15);
+        let mut observed = object("2", 0);
+        if i % 2 == 0 {
+            writable["pose"] = json!([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+            writable["generation"] = json!(1.0);
+            observed["order"] = json!(0.0);
+            observed["flags"] = json!(0.0);
+            observed["bits"] = json!(43.0);
+            observed["focus"] = json!([0.0, 0.0]);
+        }
+        f.grant_table(
+            i + 2,
+            10,
+            1,
+            vec![writable, observed],
+            vec![root("1"), root("2")],
+        );
+        f.input("move", 20, if i == 0 { 20 } else { 10 });
+    }
+    let inputs = job(&mut f);
+    assert_eq!(inputs.len(), 1);
+    let mut expected = vec![(1, 0), (3, 1), (4, 2)];
+    expected.extend((3..=21).map(|request| (5, request)));
+    assert_eq!(events(&inputs[0]), expected);
+}
+
+#[test]
+fn equivalent_numeric_spellings_keep_a_submitted_reply_current() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    words(&f.take()["snapshot"]);
+    let current = f.event(json!({"type":"prediction_current"}))["current"].clone();
+    let mut observed = object("2", 0);
+    observed["focus"] = json!([0.0, 0.0]);
+    observed["bits"] = json!(43.0);
+    f.grant_table(
+        2,
+        10,
+        1,
+        vec![object("1", 15), observed],
+        vec![root("1"), root("2")],
+    );
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        current
+    );
+}
+
+#[test]
+fn released_card_disappears_before_submission() {
+    let mut f = Fixture::new(false);
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    f.input("up", 20, 10);
+    f.grant_table(2, 20, 2, vec![], vec![]);
+    let inputs = job(&mut f);
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0][10], 1);
+    assert_eq!(events(&inputs[0]), [(1, 0), (3, 1), (4, 2), (6, 3)]);
+    assert_eq!(inputs[1][10..12], [0, 0]);
+}
+
+#[test]
+fn eight_inputs_include_the_table_at_submission() {
+    for change_at_take in [false, true] {
+        let mut f = Fixture::new(true);
+        f.input("down", 10, 10);
+        let moves = if change_at_take { 6 } else { 7 };
+        for i in 0..moves {
+            f.bounds[0]["bounds"][0] = (4 + i).into();
+            let r = f.input("move", 20, if i == 0 { 20 } else { 10 });
+            assert!(r.get("predictionFallback").is_none());
+        }
+        if change_at_take {
+            f.bounds[0]["bounds"][0] = 10.into();
+        }
+        let inputs = job(&mut f);
+        assert_eq!(inputs.len(), 8);
+        for (i, data) in inputs.iter().enumerate() {
+            assert_eq!(data[16 + 28 + 8], ((3 + i) as f32).to_bits());
+            if i == 0 {
+                assert_eq!(events(data), [(1, 0), (3, 1)]);
+            } else if i == 7 && change_at_take {
+                assert!(events(data).is_empty());
+            } else {
+                assert_eq!(events(data), [(if i == 1 { 4 } else { 5 }, i as u32 + 1)]);
+            }
+        }
     }
 }
 
@@ -450,14 +1044,18 @@ fn ambiguous_missing_replaced_or_expired_roots_cannot_retire_queued_geometry() {
         f.input("down", 10, 10);
         f.now += delay;
         change_roots(&mut f, roots);
-        let failure = f.event(json!({"type":"prediction_take","bounds":[]}));
-        assert_eq!(failure["predictionFallback"], true);
-        assert!(failure.get("snapshot").is_none());
+        f.bounds = json!([]);
+        let inputs = job(&mut f);
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0][10], 2);
+        assert_eq!(inputs[0][16 + 28 + 8], 3f32.to_bits());
+        assert_eq!(events(&inputs[0]), [(1, 0), (3, 1), (7, 2)]);
+        assert_eq!(&inputs[1][10..14], &[0, 0, 0, 0]);
     }
 }
 
 #[test]
-fn generation_change_cannot_mask_overflow_on_cancel() {
+fn generation_change_retires_overflow_and_balances_cancel() {
     let mut f = Fixture::new(true);
     f.input("down", 10, 10);
     // Down and press occupy two slots. Cancel will be event 65.
@@ -468,8 +1066,15 @@ fn generation_change_cannot_mask_overflow_on_cancel() {
     let mut changed = root("1");
     changed["itemGeneration"] = 2.into();
     let result = change_roots(&mut f, json!([changed]));
-    assert_eq!(result["predictionFallback"], true);
+    assert!(result.get("predictionFallback").is_none());
     assert_eq!(f.request, 64);
+    assert!(f.take().get("snapshot").is_none());
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        Value::Null
+    );
+    f.input("up", 20, 10);
+    assert_eq!(f.request, 64, "no second release");
 }
 
 // The receiver and control channel can advance in either order. Keep a

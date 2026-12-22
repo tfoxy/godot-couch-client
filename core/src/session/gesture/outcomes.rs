@@ -29,6 +29,9 @@ struct Edge {
 impl Outcomes {
     pub fn begin(&mut self) {
         self.gesture = self.gesture.saturating_add(1);
+        if let Some(p) = &mut self.prediction {
+            p.begin();
+        }
     }
 
     pub fn input(

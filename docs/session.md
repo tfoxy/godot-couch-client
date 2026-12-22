@@ -474,9 +474,9 @@ when they precede crossing classification. Ignore canceled or mismatched
 identities. Retain the last 64 applied pictures with transaction sequence
 and host frame. Settle against matching picture evidence at reply frame
 plus one. Unknown frame (4294967295), missing evidence and redraw cannot
-establish success. On overflow of the 64-event prediction queue discard
-prediction and continue B gesture delivery. The independent control limit
-of 64 outstanding requests still applies.
+establish success. When the prediction queue fills, retire the layout and
+continue ordinary gesture delivery. The independent control limit of 64
+outstanding requests still applies.
 
 ### Receiver replay examples
 
@@ -605,12 +605,27 @@ variable offsets or trailing padding. Never use guest memory to recover
 the submitted snapshot, grants or application identity.
 
 Use a dedicated browser worker with a shell watchdog or a native
-background interpreter with 100,000 fuel per call. Allow 1 second for
-startup and 32 ms for a reply. Never wait for the guest on the render
-thread. Keep at most one call running and one latest waiting snapshot.
-Preserve its ordered unsent evidence. Drop stale replies. On overflow,
-timeout, trap or invalid output, terminate the worker or discard the
-fuel-bounded instance and continue B without interrupting input.
+background interpreter. Allow 1 second for startup. Never wait for
+the guest on the render thread. Keep at most one job in flight.
+Each job contains one to eight ordinary ABI calls on the same instance.
+Run them in order, resetting native fuel to 100,000 for each call.
+Return one output per input in the same order under a single 32 ms
+deadline for the entire job. A trap, fuel exhaustion, invalid length
+or incomplete reply fails the whole job. Preserve ordered unsent
+evidence within the bounded queues. Drop stale replies. On counter
+exhaustion, timeout, trap or invalid output, terminate the worker or
+discard the fuel-bounded instance and continue B without interrupting
+input.
+
+On the web, retain the verified module bytes for the attempt. When the
+page becomes hidden, terminate the worker, cancel its watchdog, discard
+pending work and send the gesture service a `cancel` with reason
+`suspended`. This retires the layout and keeps A available. If startup
+is requested while hidden, wait for visibility. On return to visibility,
+start one worker from the retained bytes with the usual one-second
+startup deadline. Ignore callbacks from the old worker. Wait for readiness
+before taking another job. A visible failure permanently ends prediction
+for this attempt. So does `pagehide`. Never restart after failure or disposal.
 
 ### Input layout
 
@@ -627,7 +642,7 @@ unknown and is legal only in replies.
 | 0 | ABI version 1 |
 | 4, 8, 12 | Positive view generation, layout revision and call sequence |
 | 16, 20 | Applied transaction sequence and exact host capture frame |
-| 24 | Monotonic elapsed milliseconds at submission |
+| 24 | Monotonic elapsed milliseconds at submission (latest sample time for a replay input) |
 | 28, 32 | Positive viewport width and height in presentation pixels |
 | 36 | Available operations, plus 16 if redraw is supported |
 | 40, 44, 48, 52 | Object, event, reply and picture record counts |
@@ -652,9 +667,11 @@ bits have no shell-defined interpretation.
 | Reply | 0, 4, 8, 12, 16, 20 | Gesture ID, request ID, edge kind, outcome, host frame, elapsed ms |
 | Picture | 0, 4, 8, 12, 16, 20 | Applied transaction sequence, frame, handle, generation, parent or 0, opaque evidence bits |
 
-Only current B grants are objects. Use one row per bound handle, with
-a positive generation and unique positive root. Parents form an acyclic
-graph within this table. Apply B's geometry rules to both affines.
+Objects are the grants for that input's geometry table. A replay input
+uses the table captured with its samples. The live snapshot uses the
+current B grants. Use one row per bound handle, with a positive generation
+and unique positive root. Parents form an acyclic graph within this table.
+Apply B's geometry rules to both affines.
 
 Edge kinds are down (1), focus (2), press (3), drag start (4), ordered
 drag sample (5), release (6) and cancel (7). Flags are mouse (1),
@@ -662,8 +679,9 @@ focused (2), peeking (4) and dragging (8). Emit events in nondecreasing
 time order, including multiple samples at the same millisecond. All
 event and reply times are at most the header time. For prediction drags,
 assign the request ID before sending each sample, even with metrics
-hidden. Preserve every sample until consumed. The guest classifies
-crossings from those samples. Never request an outcome retroactively.
+hidden. Preserve every sample until consumed or until its layout is
+retired. The guest classifies crossings from those samples. Never
+request an outcome retroactively.
 
 Reply outcomes are ok (1), refused (2) and accessDenied (3). Match by
 gesture and request even if the reply arrived first. Request IDs are
@@ -671,7 +689,7 @@ unique within each section except the absent event ID 0. Keep the last
 64 applied pictures in the shell and send only relevant records. Use
 the applied picture at the reply frame plus one for reconciliation.
 Historical events and pictures can reference retired handles and grant
-no authority to draw them. On evidence overflow fall back to B without
+no authority to draw them. Evidence overflow retires the layout without
 losing normal gesture delivery.
 
 ### Output layout
@@ -737,7 +755,8 @@ prediction. Keep the same monotonic clock, view generation and pointer
 IDs. Send `{type:"prediction_start",presentation:[width,height]}` before
 the first picture sync. An earlier queued update retains its original
 arrival deadline. Access loss, invalidation and resize retire the current
-layout. Start again with new dimensions if the presentation changes.
+layout, as does a cancel with reason `suspended`. Start again with new
+dimensions if the presentation changes.
 
 In an A snapshot an ungrouped object with flags 0 or 1 supplies read-only
 drawing evidence. Resolve `pendingIds` together on the displayed picture.
@@ -745,52 +764,95 @@ drawing evidence. Resolve `pendingIds` together on the displayed picture.
 for the receiver's subtree bounds query. The latter never enter movement
 or picking. Their snapshot pose is identity, their bounds are presentation
 pixels and their authorized operations are zero. A missing required
-rectangle disables prediction. Both roles share one generation and binding
+rectangle at an event that needs geometry retires the layout. A missing
+rectangle at submission delays the job. Both roles share one generation and binding
 history for the view, including after downgrade. Switching roles requires
 a higher generation. Game bits remain opaque. A B-only connection keeps
 its existing grant semantics.
 
-1. Preserve every drag sample. After synchronizing, include the current
-   `bounds` for `evidenceIds` on each A pointer down, move and up. These
-   are the same receiver rows used for `prediction_take`. One ABI call
-   has a single geometry table. If queued samples refer to different
-   rectangles or bindings, or the table changes before submission, fall
-   back to B without replaying the samples against the new table.
+1. After synchronizing, include the current `bounds` for `evidenceIds` on
+   each A pointer down, move and up. These are the same receiver rows used
+   for `prediction_take`. Keep ordered samples with the geometry table
+   captured at each event that requires bounds. Extend the open segment
+   only when the complete host and receiver table is equal, including
+   bindings, rectangles, flags, opaque bits, order, group, parent, poses
+   and offsets. Compare numeric values including their sign bits, regardless
+   of equivalent JSON number spellings. Only the local drawn pose may differ.
+   Seal the segment when the table changes. Focus and cancel events need no
+   bounds and join the open segment or wait for the next table. When they join
+   a segment, they advance its time and preserve its captured picture and table.
 
-   A canceled layout has no samples left to submit. On a new picture, if
-   the unexpired interactive grant still resolves completely to the same
-   unique roots and instances, with at least one receiver item generation
-   increasing and none decreasing, revoke the grant as usual. Clear pending
-   grants, capture and overrides, and balance any sent press exactly once.
-   Retire the predictor layout, including queued samples, outcomes and
-   picture history. Reject outstanding completions and advance the layout
-   revision before any new prediction. A stays selected. Resuming requires
-   a fresh full grant with valid generations. Without a verified drag
-   handoff it also requires a new gesture. This reset cannot clear a prediction
-   failure, including overflow during cancellation. Missing or changed
-   required rectangles for a live gesture still require B.
+   If an event lacks required bounds, any pending evidence queue is full,
+   a ninth input would be required, or an identity dictionary is full,
+   retire the layout. Clear queued samples, replies, requests, pictures,
+   identity mappings, predicted overrides and outstanding completion
+   identity. Advance the layout revision if it has been submitted to the
+   guest. Keep current grants and physical pointer capture. After backlog
+   retirement, wait for a later ready `prediction_take` before recording
+   again. While unanchored, record no prediction samples.
 
-   After a verified handoff the first actual move starts prediction under
-   the new layout. A local down anchor with request ID zero preserves the
-   original mapped grab and the last checked drawn point. The drag start
-   carries the new motion request. No wire press is synthesized. Never
-   reuse queued positions, replies or geometry from the old layout.
+   A new down with complete bounds can start prediction. An unanchored held
+   drag with a valid grant and complete bounds can restart on an actual
+   move. First record a local down anchor with request ID zero, using the
+   original mapped grab and last checked drawn point. The drag start
+   carries the motion request. No wire press is synthesized. Allow at
+   most four such re-anchors per gesture, and reset the allowance on the
+   next down. Release and cancel while unanchored still balance the wire
+   press.
 
-   Process each input effect's `sent` binding
-   before writing its control message. No `sent` call produces effects.
-   Continue delivering `result` records even while the runner is busy.
+   On a new picture, if the unexpired interactive grant resolves completely
+   to the same unique roots and instances, with at least one receiver item
+   generation increasing and none decreasing, revoke the grant and retire
+   the prediction layout. Balance any sent press once unless a verified
+   drag handoff preserves capture. Resuming requires a fresh full grant
+   with valid generations and follows the same anchor rule. Retirement
+   cannot clear a genuine predictor failure. A waiting full snapshot with
+   invalid binding evidence does not disturb the prior prediction grant
+   or extend its deadline.
+
+   Process each input effect's `sent` binding before writing its control
+   message. No `sent` call produces effects. Continue delivering `result`
+   records even while the runner is busy.
 2. Synchronize the displayed picture. Only when the runner is ready,
    at most once per render tick, issue `{type:"prediction_take",bounds}`
    with the bound rows for `evidenceIds`. Each has `instanceId`, `root`,
-   `itemGeneration` and `bounds`. If the reply has a `snapshot`, submit
-   its `input` and `bindings` immediately. Failure to submit ends A.
-   Otherwise wait for another tick. No call is needed while busy.
-   With ordinary native polling, take the snapshot after the receiver has
-   finished processing the tick and applied any new picture.
+   `itemGeneration` and `bounds`. Missing rectangles at submission or an
+   event awaiting its `sent` binding delay the job and preserve queued
+   evidence.
+
+   The response may contain a `snapshot:{input,bindings}` for the live
+   picture, accompanied by a nonempty `replay:[{input,bindings},...]`.
+   Run the replay inputs in order before the snapshot, as a single job.
+   The open segment joins the snapshot if its table still matches.
+   Otherwise seal it too and submit the live snapshot with no events.
+   Each replay entry uses the table, including drawn rows, and picture of
+   its latest sample that captured geometry. Its time follows its latest
+   sample, including focus and cancel events. The snapshot uses the displayed
+   picture, its current published drawn rows and submission time even when
+   it carries samples. It alone carries results and picture records. Each
+   input has its own call number within the same layout. Count the snapshot
+   toward the eight-input limit.
+
+   Validate all inputs with `guest_snapshot` before dispatching any of
+   them. Retain each submitted input and its private bindings outside
+   guest memory. For each replay output, call `guest_batch` with that
+   entry's input and bindings. Construct `current` from the six fields
+   in the shared validation contract, using the five identity words at
+   input offsets 4 through 20 and that entry's bindings. Do this even
+   when the live picture has changed or disappeared. Any replay error
+   ends A. Discard replay commands and redraw requests. Only the last
+   batch can reach `prediction_apply`. Invalid input or failure to submit
+   also ends A.
+   With no snapshot, wait for another tick. With ordinary native polling,
+   take the snapshot after the receiver has finished processing the tick
+   and applied any new picture.
 3. To validate a completion synchronize again and issue
-   `{type:"prediction_current"}`. A null `current` discards stale work,
-   including replies overtaken by input. Otherwise supply `current` to
-   `guest_batch`. Feed the validated result back immediately with
+   `{type:"prediction_current"}`. Current identifies only the live
+   snapshot. A null `current` discards stale work, including replies
+   overtaken by input or any change to the read-only table, even opaque
+   bits alone. Otherwise supply `current` to `guest_batch` with the
+   snapshot and its output. Replay identities cannot match the current
+   call. Feed the validated snapshot result back immediately with
    `{type:"prediction_apply",batch}`. A complete batch replaces the
    previous overrides for this picture. Reset or omission restores B.
    The supported commands are transform, raise and exclusive reset.
@@ -799,13 +861,19 @@ its existing grant semantics.
    again at the start of the next tick. The pre-draw check only consumes
    replies. Submission stays on the tick path.
 4. On `predictionFallback:true`, process the ordinary effects first.
-   On that signal, runner failure or rejected predicted replacement,
-   dispose the runner, issue `{type:"prediction_stop"}`, process its
-   restore and downgrade to B. A failed B restore follows normal receiver
-   failure handling. Switching off A alone never synthesizes a press or
+   Its sibling `predictionReason` is one of `limit` (counter exhaustion),
+   `invariant` (invalid core evidence or state) or `invalid_batch` (invalid
+   predicted write set). Retain the last failure code locally on the
+   profile (`prediction_reason` on native, `predictionReason` on web).
+   Use the core reason when supplied and the local failure code otherwise.
+   Never log or transmit it. On that signal, runner failure or rejected
+   predicted replacement, dispose the runner, issue `{type:"prediction_stop"}`,
+   process its restore and downgrade to B. A failed B restore follows
+   normal receiver failure handling. Switching off A alone never synthesizes a press or
    releases a held pointer.
 
-The pending event and reply queues each hold 64 rows. The picture ring
-retains only matched, applied evidence for the gesture target. A refresh
-of the same transaction cannot record a second picture. Overflow drops
-prediction once and leaves the control path running.
+The pending event, request and reply queues each hold 64 rows. The
+picture ring retains only matched, applied evidence for the gesture
+target and permits at most 64 unsent pictures. A refresh of the same
+transaction cannot record a second picture. Identity dictionaries each
+hold at most 4,096 entries per layout.

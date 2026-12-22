@@ -49,19 +49,20 @@ func run() -> void:
 	await start("conformance")
 	check(predictor.ready, "prepared")
 	var copy: Array = fixture.bindings.duplicate(true)
-	check(predictor.submit(fixture.input, copy), "submit")
+	var first := {"input": fixture.input, "bindings": copy}
+	check(predictor.submit([first]), "submit")
 	copy[0].generation += 1
-	check(predictor.busy and not predictor.ready and not predictor.submit(fixture.input, copy),
+	check(predictor.busy and not predictor.ready and not predictor.submit([first]),
 		"no second call while waiting")
 	var reply := await result(fixture.current)
 	check(reply == batches.conformance[0].expected, "exact batch from immutable snapshot")
 	check(predictor.ready, "idle after reply")
 	for missing: Variant in [null, {}]:
-		check(predictor.submit(fixture.input, fixture.bindings), "start before invalidation")
+		check(predictor.submit([fixture]), "start before invalidation")
 		reply = await result(missing)
 		check(reply == {"error": "stale_picture"} and predictor.ready and not predictor.failed,
 			"missing picture drains the pending reply")
-		check(predictor.submit(fixture.input, fixture.bindings), "resubmit after invalidation")
+		check(predictor.submit([fixture]), "resubmit after invalidation")
 		reply = await result(fixture.current)
 		check(reply == batches.conformance[0].expected, "fresh snapshot after invalidation")
 	for key: String in ["sequence", "frame", "layout", "viewGeneration", "call", "bindings"]:
@@ -70,29 +71,49 @@ func run() -> void:
 			changed.bindings[0].ops = 0
 		else:
 			changed[key] += 1
-		check(predictor.submit(fixture.input, fixture.bindings), "submit before " + key)
+		check(predictor.submit([fixture]), "submit before " + key)
 		reply = await result(changed)
 		check(reply.get("error") == "stale_picture" and predictor.ready, "ignore stale " + key)
-	check(not predictor.submit("00", []) and predictor.failed, "invalid snapshot disables prediction")
+	var earlier := String(fixture.input).hex_decode()
+	earlier.encode_u32(12, 3)
+	var replay := {"input": earlier.hex_encode(), "bindings": fixture.bindings}
+	check(predictor.submit([replay, fixture]), "one ordered job")
+	reply = await result(fixture.current)
+	check(reply == batches.conformance[0].expected and predictor.ready, "only live snapshot returned")
+	check(not predictor.submit([fixture, {"input": "00", "bindings": []}]) and predictor.failed
+		and predictor.failure_reason == "invalid_input", "invalid second input rejects the entire job")
 	for name: String in ["import", "memory64", "fixed memory growth instruction"]:
 		await start(name)
 		check(predictor.failed and not predictor.ready, name + " rejected before execution")
 	# Same valid step body, except the result truncates the last header word.
 	var normal: String = modules.conformance[0].input.module
 	modules.short = [{"input": {"module": normal.replace("41200b", "411f0b")}}]
-	for name: String in ["trap at runtime", "loop at runtime", "short"]:
-		await start(name)
-		check(predictor.ready and predictor.submit(fixture.input, fixture.bindings), name + " dispatched")
-		reply = await result(fixture.current)
-		check(reply.has("error") and predictor.failed and not predictor.busy, name + " disables prediction")
+	# Guard a fault by call number (i32.load offset=12). Exercise both
+	# positions with a valid conformance step for the other input.
+	var faults := {"trap": "00", "fuel": "03400c000b", "length": "417f0f"}
+	for name: String in faults:
+		for call_id in [3, 4]:
+			var guard := "410028020c41%02x460440%s0b" % [call_id, faults[name]]
+			var size := guard.length() >> 1
+			var module := normal.replace("0a1e021900", "0a%02x02%02x00%s" % [30 + size, 25 + size, guard])
+			modules[name] = [{"input": {"module": module}}]
+			await start(name)
+			check(predictor.ready and predictor.submit([replay, fixture]), name + " dispatched")
+			reply = await result(fixture.current)
+			check(reply.get("error") == "predictor_failed" and predictor.failed and not predictor.busy,
+				"%s at call %d rejects whole job" % [name, call_id])
+	await start("short")
+	check(predictor.submit([replay, fixture]), "short replay dispatched")
+	reply = await result(null)
+	check(reply.get("error") == "invalid_batch" and predictor.failed, "invalid replay precedes stale check")
 	await start("conformance")
-	check(predictor.submit(fixture.input, fixture.bindings), "restart")
+	check(predictor.submit([fixture]), "restart")
 	predictor.stop()
 	await process_frame
 	check(not predictor.busy and not predictor.ready and predictor.poll(fixture.current).is_empty(),
 		"no reply after cancellation")
 	await start("conformance")
-	check(predictor.ready and predictor.submit(fixture.input, fixture.bindings), "fresh guest")
+	check(predictor.ready and predictor.submit([fixture]), "fresh guest")
 	reply = await result(fixture.current)
 	check(reply == batches.conformance[0].expected, "fresh guest has no stale work")
 	predictor.stop()

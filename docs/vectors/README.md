@@ -28,6 +28,14 @@ same interfaces in order and checks the whole response. The earlier
 `settings.json` and `settings-3.json` validation cases also apply to the core.
 Run `scripts/test-core.sh` to replay these vectors.
 
+The session suites under `session/` use the same call format. The gesture
+vectors exercise the control and presentation handoff, and the guest
+snapshot and batch vectors exercise ABI 1 input and output validation.
+Each replay entry and the live snapshot are ordinary ABI 1 inputs with
+separate call identities. The prediction integration tests in
+`core/tests/prediction.rs` also decode and validate segmented jobs, including
+historical geometry, current identity, retirement and re-anchoring.
+
 ## Core API negotiation
 
 `core-api/negotiation.json` defines the demo pack's version negotiation fixtures. The

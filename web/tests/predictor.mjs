@@ -10,7 +10,8 @@ import { build, preview } from 'vite'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const fixture = name => JSON.parse(readFileSync(join(root, '../docs/vectors/session', name + '.json'), 'utf8'))
 const modules = fixture('guest-module')
-const conformance = fixture('guest-batch').conformance[0]
+const batches = fixture('guest-batch')
+const conformance = batches.conformance[0]
 const moduleHex = name => modules[name][0].input.module
 const valid = moduleHex('conformance')
 // Change the valid step's result length from 32 to 31, leaving a legal module.
@@ -38,15 +39,21 @@ try {
   })
   await page.goto(origin + '/tests/predictor.html')
   await page.evaluate(({ input, bindings, current }) => {
-    const stats = window.stats = { active: 0, sent: 0, outputs: [], hold: false }
+    const stats = window.stats = { active: 0, starts: 0, sent: 0, outputs: [], hold: false }
     const InstalledWorker = window.Worker
     window.Worker = class extends InstalledWorker {
       constructor(...args) {
         super(...args)
         stats.active++
+        stats.starts++
         this.addEventListener('message', event => {
           if (event.data.type !== 'output') return
-          stats.outputs.push(event.data.output)
+          stats.outputs.push(...event.data.outputs)
+          if (stats.replayPose) {
+            const identity = event.data.outputs[0].slice(0, 48)
+            event.data.outputs[0] = identity + stats.replayPose.slice(48)
+          }
+          if (stats.corruptReplay) event.data.outputs[0] = '00'
           if (stats.late) event.data.completed += 100
           // Hold the main thread after the real worker posted its reply.
           // This listener runs before the runner's message handler.
@@ -67,6 +74,10 @@ try {
         super.terminate()
       }
     }
+    window.hidden = value => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
     window.begin = hex => {
       const events = []
       let next = Promise.withResolvers()
@@ -77,7 +88,7 @@ try {
       }
       const state = window.state = {
         events, batches: [], current: structuredClone(current), bindings: structuredClone(bindings),
-        mode: 'A', input, next: async () => {
+        pauses: 0, fallbacks: 0, mode: 'A', input, next: async () => {
           if (!events.length) await next.promise
           next = Promise.withResolvers()
           return events.shift()
@@ -87,7 +98,10 @@ try {
         current: () => state.current,
         apply: batch => state.batches.push(batch),
         ready: () => signal('ready'),
-        fallback: () => {
+        suspended: () => state.pauses++,
+        fallback: reason => {
+          state.fallbacks++
+          state.reason = reason
           state.elapsed = performance.now() - state.sent
           state.mode = 'B'
           signal('fallback')
@@ -98,9 +112,14 @@ try {
       runner.startup(bytes)
       bytes.fill(0)
     }
-    window.send = () => {
+    window.send = (count = 1) => {
+      const { input, bindings, runner } = window.state
+      const job = Array.from({ length: count }, (_, i) => {
+        const call = current.call + i + 1 - count
+        return { input: input.slice(0, 24) + call.toString(16).padStart(2, '0') + input.slice(26), bindings }
+      })
       window.state.sent = performance.now()
-      return window.state.runner.submit(window.state.input, window.state.bindings)
+      return runner.submit(job)
     }
   }, conformance.input)
 
@@ -112,8 +131,8 @@ try {
     assert.equal(await page.evaluate(() => window.state.next()), 'ready')
     assert.equal(await page.evaluate(() => window.state.runner.ready), true)
   }
-  async function submit() {
-    assert.equal(await page.evaluate(() => window.send()), true)
+  async function submit(count = 1) {
+    assert.equal(await page.evaluate(n => window.send(n), count), true)
   }
   async function finish(failed = false) {
     if (failed) assert.equal(await page.evaluate(() => window.state.next()), 'fallback')
@@ -122,9 +141,11 @@ try {
       const failed = runner.failed
       runner.dispose()
       runner.dispose()
-      return { failed, events, mode, active: window.stats.active, accepted: window.send() }
+      return { failed, events, mode, fallbacks: window.state.fallbacks, active: window.stats.active, accepted: window.send() }
     })
-    assert.deepEqual(stopped, { failed, events: [], mode: failed ? 'B' : 'A', active: 0, accepted: false })
+    assert.deepEqual(stopped, {
+      failed, events: [], mode: failed ? 'B' : 'A', fallbacks: failed ? 1 : 0, active: 0, accepted: false,
+    })
     checks++
   }
 
@@ -158,6 +179,34 @@ try {
   assert.deepEqual(await page.evaluate(() => window.state.batches), [conformance.expected])
   await finish()
 
+  await begin()
+  await ready()
+  const sent = await page.evaluate(pose => {
+    window.stats.replayPose = pose
+    return window.stats.sent
+  }, batches['transform raise highlight'][0].input.output)
+  await submit(2)
+  await ready()
+  await page.evaluate(() => { window.stats.replayPose = undefined })
+  assert.equal(await page.evaluate(() => window.stats.sent), sent + 1)
+  assert.deepEqual(await page.evaluate(() => window.stats.outputs.slice(-2).map(output => output.slice(24, 32))),
+    ['03000000', '04000000'])
+  assert.deepEqual(await page.evaluate(() => window.state.batches), [conformance.expected])
+  await finish()
+
+  // Replay validation cannot be skipped even when live evidence is gone.
+  await begin()
+  await ready()
+  await page.evaluate(() => {
+    window.stats.corruptReplay = true
+    window.state.current = null
+  })
+  await submit(2)
+  await finish(true)
+  assert.equal(await page.evaluate(() => window.state.reason), 'invalid_batch')
+  assert.deepEqual(await page.evaluate(() => window.state.batches), [])
+  await page.evaluate(() => { window.stats.corruptReplay = false })
+
   // Delivery and validation can happen long after a timely completion.
   await begin()
   await ready()
@@ -172,7 +221,7 @@ try {
   await begin()
   await ready()
   await page.evaluate(() => { window.stats.late = true })
-  await submit()
+  await submit(2)
   await finish(true)
   await page.evaluate(() => { window.stats.late = false })
   assert.deepEqual(await page.evaluate(() => window.state.batches), [])
@@ -181,15 +230,31 @@ try {
   await finish(true)
   await begin()
   await ready()
-  assert.equal(await page.evaluate(() => window.state.runner.submit('00', [])), false)
+  assert.deepEqual(await page.evaluate(() => {
+    const before = window.stats.sent
+    const { input, bindings, runner } = window.state
+    return [runner.submit([{ input, bindings }, { input: '00', bindings: [] }]), window.stats.sent - before]
+  }), [false, 0])
   await finish(true)
-  for (const code of [moduleHex('trap at runtime'), short]) {
-    await begin(code)
-    await ready()
-    await submit()
-    await finish(true)
-    assert.deepEqual(await page.evaluate(() => window.state.batches), [])
+  // Insert a trap or negative length into just one step, selected by the
+  // submitted call number at offset 12. The other step is valid.
+  for (const call of [3, 4]) {
+    for (const fault of ['00', '417f0f']) {
+      const guard = '410028020c410' + call + '460440' + fault + '0b'
+      const size = guard.length / 2
+      const code = valid.replace('0a1e021900', '0a' + (30 + size).toString(16) + '02' + (25 + size).toString(16) + '00' + guard)
+      await begin(code)
+      await ready()
+      await submit(2)
+      await finish(true)
+      assert.equal(await page.evaluate(() => window.state.reason), 'predictor_failed')
+      assert.deepEqual(await page.evaluate(() => window.state.batches), [])
+    }
   }
+  await begin(short)
+  await ready()
+  await submit()
+  await finish(true)
 
   // A worker that never receives initialization cannot disarm the startup timer.
   await page.evaluate(() => { window.stats.hold = true })
@@ -198,23 +263,74 @@ try {
   assert.ok(await page.evaluate(() => window.state.elapsed >= 999))
   await page.evaluate(() => { window.stats.hold = false })
 
+  // Hidden at startup, hidden during startup, then hidden during a job.
+  // Repeated transitions do not duplicate workers or cancellation.
+  await page.evaluate(() => window.hidden(true))
+  await begin()
+  assert.deepEqual(await page.evaluate(() => [window.stats.active, window.send()]), [0, false])
+  assert.deepEqual(await page.evaluate(() => {
+    const starts = window.stats.starts
+    window.hidden(false)
+    window.hidden(true)
+    window.hidden(true)
+    const paused = [window.stats.active, window.send()]
+    window.hidden(false)
+    window.hidden(false)
+    return [...paused, window.stats.starts - starts, window.stats.active, window.send()]
+  }), [0, false, 2, 1, false])
+  await ready()
+  const expected = []
+  async function checkResumedJob() {
+    await submit(2)
+    await ready()
+    expected.push(conformance.expected)
+    assert.deepEqual(await page.evaluate(() => window.state.batches), expected)
+  }
+  await checkResumedJob()
+  for (let cycle = 0; cycle < 2; cycle++) {
+    // Hide in the same task as submission, before the reply can be delivered.
+    assert.deepEqual(await page.evaluate(() => {
+      const pauses = window.state.pauses
+      const starts = window.stats.starts
+      const sent = window.send(2)
+      window.hidden(true)
+      window.hidden(true)
+      const paused = [window.stats.active, window.send(), window.state.pauses - pauses]
+      window.hidden(false)
+      window.hidden(false)
+      return [sent, ...paused, window.stats.starts - starts, window.stats.active, window.send()]
+    }), [true, 0, false, 1, 1, 1, false])
+    await ready()
+    assert.deepEqual(await page.evaluate(() => window.state.batches), expected)
+    await checkResumedJob()
+  }
+  await finish()
+
   await begin(moduleHex('loop at runtime'))
   await ready()
-  await submit()
-  await finish(true)
-  assert.ok(await page.evaluate(() => window.state.elapsed >= 31))
-
-  await begin()
-  await ready()
-  await page.evaluate(() => {
-    window.send()
-    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
-    document.dispatchEvent(new Event('visibilitychange'))
-    delete document.hidden
-    document.dispatchEvent(new Event('visibilitychange'))
+  const beforeResume = await page.evaluate(() => {
+    const starts = window.stats.starts
+    window.hidden(true)
+    window.hidden(false)
+    return starts
   })
-  await finish(true)
-  assert.deepEqual(await page.evaluate(() => window.state.batches), [])
+  await ready()
+  await submit(2)
+  assert.equal(await page.evaluate(() => window.state.next()), 'fallback')
+  assert.ok(await page.evaluate(() => window.state.elapsed >= 31))
+  assert.deepEqual(await page.evaluate(() => {
+    window.hidden(true)
+    window.hidden(false)
+    return [window.stats.starts, window.stats.active, window.state.reason, window.state.fallbacks,
+      window.state.events, window.state.batches, window.send()]
+  }), [beforeResume + 1, 0, 'timeout', 1, [], [], false])
+  await page.evaluate(() => window.state.runner.dispose())
+  checks++
+
+  await page.evaluate(() => window.hidden(true))
+  await begin()
+  await page.evaluate(() => { window.state.runner.dispose(); window.hidden(false) })
+  await finish()
 
   await begin()
   await ready()

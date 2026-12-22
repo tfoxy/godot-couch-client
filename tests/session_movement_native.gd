@@ -77,12 +77,14 @@ func drag_completed(profile: Node) -> bool:
 	var observe := func() -> void:
 		if profile._predictor == null or not profile._predictor.busy or not drag_call.is_empty():
 			return
-		var bytes: PackedByteArray = String(profile._predictor._pending.input).hex_decode()
-		var offset := 64 + bytes.decode_u32(40) * 112
-		for i in bytes.decode_u32(44):
-			if bytes.decode_u32(offset + i * 48 + 8) == 4:
-				drag_call.append(bytes.decode_u32(12))
-				return
+		var job: Array = profile._predictor._pending
+		for entry: Dictionary in job:
+			var bytes := String(entry.input).hex_decode()
+			var offset := 64 + bytes.decode_u32(40) * 112
+			for i in bytes.decode_u32(44):
+				if bytes.decode_u32(offset + i * 48 + 8) == 4:
+					drag_call.append(String(job.back().input).left(32).hex_decode().decode_u32(12))
+					return
 	profile.updated.connect(observe)
 	var completed := false
 	for frame in 16:
@@ -93,11 +95,11 @@ func drag_completed(profile: Node) -> bool:
 			break
 		if drag_call.is_empty():
 			continue
-		var pending: Dictionary = profile._predictor._pending
+		var pending: Array = profile._predictor._pending
 		if pending.is_empty():
 			completed = true
 			break
-		var bytes: PackedByteArray = String(pending.input).hex_decode()
+		var bytes: PackedByteArray = String(pending.back().input).hex_decode()
 		if bytes.decode_u32(12) != drag_call[0]:
 			completed = true
 			break

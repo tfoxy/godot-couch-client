@@ -31,7 +31,7 @@ func run() -> void:
 				runner.poll()
 			startup = maxi(startup, Time.get_ticks_usec() - started)
 		calls += 1
-		if row["call"] != calls or not runner.submit(row.input, row.bindings):
+		if row["call"] != calls or not runner.submit([row]):
 			break
 		var reply := {}
 		while runner.busy:

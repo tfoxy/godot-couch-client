@@ -47,7 +47,7 @@ struct Transfer {
 enum Phase {
     Source,
     Waiting(Value),
-    Held { anchor: bool },
+    Held,
 }
 
 impl Transfer {
@@ -109,6 +109,20 @@ impl Press {
                 flags,
             );
         }
+    }
+
+    fn reanchor(&self, state: &mut Outcomes, bounds: &Value) -> bool {
+        if state
+            .prediction
+            .as_mut()
+            .is_some_and(|p| p.reanchor(bounds))
+        {
+            // Preserve the last checked contact and original mapped grab.
+            // This local down never synthesizes a wire press.
+            self.record(state, 1, false);
+            return true;
+        }
+        false
     }
 
     fn button(&mut self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
@@ -329,7 +343,7 @@ impl Pointers {
             return false;
         }
         p.generation = generation;
-        t.phase = Phase::Held { anchor: true };
+        t.phase = Phase::Held;
         true
     }
 
@@ -339,7 +353,7 @@ impl Pointers {
                 let Some(item) = objects.iter().find(|o| o["handle"] == p.handle) else {
                     return false;
                 };
-                if matches!(t.phase, Phase::Held { .. }) {
+                if matches!(t.phase, Phase::Held) {
                     return number(&item["generation"]) == Some(p.generation)
                         && t.matches(item, true);
                 }
@@ -528,16 +542,11 @@ impl Pointers {
                     self.cancel(state, effects);
                     return Ok(true);
                 }
-                let Phase::Held { anchor } = &mut t.phase else {
+                if !matches!(t.phase, Phase::Held) {
                     // Preserve physical ownership, without replaying these moves.
                     return Ok(true);
-                };
-                let start = kind == "move" && std::mem::take(anchor);
-                if start {
-                    // Seed the new layout from the last known contact. The mapped
-                    // grab remains the original press. There is no new wire down.
-                    p.record(state, 1, false);
                 }
+                let start = kind == "move" && p.reanchor(state, &event["bounds"]);
                 p.at = at.unwrap();
                 p.mapped = p.at;
                 if kind == "move" {
@@ -622,8 +631,6 @@ impl Pointers {
             return Ok(true);
         }
         let mut p = self.held.take().unwrap();
-        p.at = at;
-        p.mapped = mapped;
         let travelled = distance(logical, p.logical) > 8.;
         let started = !p.dragging;
         if travelled && !p.dragging {
@@ -632,10 +639,13 @@ impl Pointers {
                 p.dragging = true;
                 p.peeking = false;
                 self.focus = None;
-                if !p.mouse {
-                    p.button(state, effects, 3);
-                }
             }
+        }
+        let reanchored = kind == "move" && p.dragging && p.reanchor(state, &event["bounds"]);
+        p.at = at;
+        p.mapped = mapped;
+        if started && p.dragging && !p.mouse {
+            p.button(state, effects, 3);
         }
         if kind == "move" {
             if p.dragging || p.mouse {
@@ -643,7 +653,7 @@ impl Pointers {
                     state,
                     effects,
                     if p.dragging {
-                        if started {
+                        if started || reanchored {
                             4
                         } else {
                             5

@@ -104,12 +104,14 @@ try {
           if (bytes instanceof ArrayBuffer && Array.isArray(transfer) && transfer.includes(bytes))
             this.#module = bytes.slice(0)
         }
-        if (this === window.predictionWorker && bytes instanceof ArrayBuffer) {
-          const data = new DataView(bytes)
-          const offset = 64 + 112 * data.getUint32(40, true)
-          for (let i = 0; i < data.getUint32(44, true); i++) {
-            if (data.getUint32(offset + 48 * i + 8, true) === 4)
-              this.dragCall = Array.from(new Uint8Array(bytes, 12, 4), n => n.toString(16).padStart(2, '0')).join('')
+        if (this === window.predictionWorker && Array.isArray(bytes)) {
+          for (const input of bytes) {
+            const data = new DataView(input)
+            const offset = 64 + 112 * data.getUint32(40, true)
+            for (let i = 0; i < data.getUint32(44, true); i++) {
+              if (data.getUint32(offset + 48 * i + 8, true) === 4)
+                this.dragCall = Array.from(new Uint8Array(input, 12, 4), n => n.toString(16).padStart(2, '0')).join('')
+            }
           }
         }
         super.postMessage(bytes, ...args)
@@ -125,7 +127,7 @@ try {
         super(...args)
         this.addEventListener('message', e => {
           if (e.data?.type === 'ready') window.predictionWorker = this
-          if (e.data?.type === 'output' && this.dragCall && e.data.output.slice(24, 32) === this.dragCall)
+          if (e.data?.type === 'output' && this.dragCall && e.data.outputs.some(output => output.slice(24, 32) === this.dragCall))
             this.predictorReplied = true
         })
       }

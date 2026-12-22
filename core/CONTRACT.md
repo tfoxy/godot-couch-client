@@ -324,3 +324,35 @@ Only unique matches qualify. Omit any ambiguous or missing instance.
 The shell must check existing grants separately even when a new record
 is invalid. Only the receiver can attest to retained identity. Host
 records cannot supply these local fields.
+
+
+## Prediction handoff
+
+The prediction events on `gesture_event` use the same profile handle,
+`viewGeneration` and `nowMs` as B. Follow the [handoff contract](../docs/session.md#prediction-handoff)
+for per-event bounds, grants, and the ABI 1 input and output layouts.
+
+* `prediction_take` takes `bounds`. A job returns `snapshot:{input,bindings}`
+  and may include a nonempty ordered `replay:[{input,bindings},...]`.
+  Submit the replay entries first, then the snapshot, at most eight
+  ordinary ABI calls in one layout. Replay entries retain their captured
+  tables and latest sample picture and time. Only the snapshot carries
+  replies and picture evidence, using the displayed picture and
+  submission time. Missing bounds at submission or an unsent sample
+  token leaves queued evidence intact and returns no snapshot.
+* `prediction_current` returns `current` (null when stale), describing
+  only the snapshot. A changed read-only object table also invalidates
+  current, including bits alone. Validate each replay output against
+  its own identity and discard it. Only the snapshot output may be
+  validated against current and passed to `prediction_apply`.
+* Missing geometry on a sample or full evidence queues, segments or
+  identity dictionaries retire the layout, keeping current grants and
+  ordinary input. New down or a valid held drag move can anchor the next
+  layout, subject to the four-reanchor limit per gesture. Backlog
+  retirement waits for a subsequent ready take. A cancel with reason
+  `suspended` resets the layout.
+* A genuine failure returns `predictionFallback:true` once with
+  `predictionReason` equal to `limit`, `invariant` or `invalid_batch`.
+  Apply ordinary effects before stopping prediction. No such fallback
+  is produced by sealing a table, waiting for bounds or retiring queued
+  evidence.

@@ -35,40 +35,63 @@ class ScheduledAttempt extends OfflineAttempt:
 		super._process(delta)
 
 
-# The runner's own interpreter fixture covers the watchdog. Here we choose
-# exactly which tick completes a call, including a failure during capture.
-class DelayedRunner extends "res://shell/session/predictor.gd":
-	var submissions := []
+# Hold the worker reply until a chosen tick. Run real input and batch
+# validation, including replay checks before live picture synchronization.
+class DelayedWorker extends RefCounted:
+	var jobs := []
 	var complete := false
+	var corrupt_replay := false
+
+	func submit(inputs: Array[PackedByteArray]) -> bool:
+		jobs.append(inputs)
+		return true
+
+	func take_reply() -> Variant:
+		if not complete:
+			return null
+		complete = false
+		var outputs: Array[PackedByteArray] = []
+		var inputs: Array = jobs.back()
+		for input: PackedByteArray in inputs:
+			var live := outputs.size() == inputs.size() - 1
+			var output := PackedByteArray()
+			output.resize(72)
+			output.fill(0)
+			for offset in range(0, 24, 4):
+				output.encode_u32(offset, input.decode_u32(offset))
+			output.encode_u32(24, 1)
+			output.encode_u32(32, input.decode_u32(64))
+			output.encode_u32(36, input.decode_u32(68))
+			output.encode_u32(40, 0 if corrupt_replay and not live else 1)
+			output.encode_float(48, 1.0)
+			output.encode_float(60, 1.0)
+			output.encode_float(64, 35.0 if live else 15.0)
+			outputs.append(output)
+		return outputs
+
+	func stop() -> void:
+		pass
+
+
+class DelayedRunner extends "res://shell/session/predictor.gd":
+	var worker := DelayedWorker.new()
+	var submissions: Array = worker.jobs
+	var complete: bool:
+		set(value): worker.complete = value
 	var polls := 0
 	var rejected := 0
 
 	func _init() -> void:
 		_started = true
-
-	func submit(input: String, bindings: Array) -> bool:
-		submissions.append(input.hex_decode())
-		_pending = {"bindings": bindings}
-		return true
+		_runner = worker
+		_core = ClassDB.instantiate(&"CouchCore") as RefCounted
 
 	func poll(current: Variant = null) -> Dictionary:
 		polls += 1
-		if not complete or not busy:
-			return {}
-		complete = false
-		if current is Callable:
-			current = (current as Callable).call()
-			if not busy:
-				return {}
-		var target: Dictionary = _pending.bindings[0]
-		var input: PackedByteArray = submissions.back()
-		_pending = {}
-		if current == null or current.frame != input.decode_u32(20) or current.sequence != input.decode_u32(16):
+		var reply := super.poll(current)
+		if reply.get("error") == "stale_picture":
 			rejected += 1
-			return {"error": "stale_picture"}
-		return {"ok": true, "redraw": false, "commands": [
-			{"handle": target.handle, "generation": target.generation,
-				"ops": 1, "palette": 0, "pose": [1, 0, 0, 1, 35, 0]}]}
+		return reply
 
 
 class Receiver extends Node:
@@ -79,6 +102,8 @@ class Receiver extends Node:
 	var reject := false
 	var reject_once := false
 	var observed := []
+	var bounds_x := 0
+	var applied_x := []
 	var target_generation := 1
 	var rows := []
 	var frame := 7
@@ -101,7 +126,7 @@ class Receiver extends Node:
 		observed = ids
 		var roots := movement_roots(ids)
 		for row: Dictionary in roots:
-			row.bounds = [0, 0, 20, 20]
+			row.bounds = [bounds_x, 0, 20, 20]
 		return roots
 
 	func movement_poses(ids: Array) -> Array:
@@ -116,6 +141,8 @@ class Receiver extends Node:
 			return false
 		if picture_frame != frame or reject:
 			return false
+		if not table.is_empty():
+			applied_x.append(table[0].drawn[4])
 		rows = table
 		return true
 
@@ -298,6 +325,8 @@ func _run() -> void:
 	view.free()
 	prediction_cases()
 	prediction_cases(true)
+	prediction_cases(false, true)
+	prediction_cases(false, true, true)
 	continued_drag(false)
 	continued_drag(true)
 	await advancing_prediction()
@@ -347,7 +376,7 @@ func prediction_step() -> void:
 	profile._submit_prediction()
 
 
-func prediction_cases(change_generation := false) -> void:
+func prediction_cases(change_generation := false, moving := false, corrupt := false) -> void:
 	var saved := Input.use_accumulated_input
 	Input.use_accumulated_input = true
 	profile = Profile.new()
@@ -373,12 +402,14 @@ func prediction_cases(change_generation := false) -> void:
 	touch(true)
 	drag(18)
 	drag(20)
+	if moving:
+		view.bounds_x += 1
 	prediction_step()
 	check(view.observed == [evidence.instanceId] and view.rows.size() == 1,
 		"read-only bounds do not become movement rows")
 	check(runner.busy and runner.submissions.size() == 1, "one outstanding prediction")
 	if runner.busy:
-		var bytes: PackedByteArray = runner.submissions.front()
+		var bytes: PackedByteArray = runner.submissions.front().front()
 		var events := 64 + bytes.decode_u32(40) * 112
 		var requests := []
 		for i in range(bytes.decode_u32(44)):
@@ -386,13 +417,30 @@ func prediction_cases(change_generation := false) -> void:
 			if request != 0:
 				requests.append(request)
 		check(requests == [1, 2, 3], "all motion request IDs remain in order")
-	drag(22)
-	prediction_step()
-	check(runner.submissions.size() == 1, "hold unsent evidence while busy")
-	if change_generation:
-		regrant_prediction(runner, attempt, evidence)
+	if moving:
+		check(runner.busy and runner.submissions[0].size() == 2
+			and runner.submissions[0][1].decode_u32(44) == 0, "moving target seals samples before live input")
+		runner.worker.corrupt_replay = corrupt
+		if corrupt:
+			drag(22) # Even a stale live reply must validate the replay.
+		runner.complete = true
+		profile._drain_prediction()
+		profile._drain_prediction()
+		check(not view.applied_x.has(15.0), "replay pose never applied")
+		if corrupt:
+			check(profile.prediction_reason == "invalid_batch" and attempt.events == [{"type": "fallback", "layer": "B"}]
+				and not view.applied_x.has(35.0), "invalid replay falls back once before live validation")
+		else:
+			check(attempt.events.is_empty() and view.rows[0].drawn[4] == 35, "only the live pose applied")
+		touch(false)
 	else:
-		reject_replacement(runner, attempt)
+		drag(22)
+		prediction_step()
+		check(runner.submissions.size() == 1, "hold unsent evidence while busy")
+		if change_generation:
+			regrant_prediction(runner, attempt, evidence)
+		else:
+			reject_replacement(runner, attempt)
 	profile.shutdown()
 	attempt.free()
 	profile.free()
@@ -408,7 +456,8 @@ func reject_replacement(runner: DelayedRunner, attempt: OfflineAttempt) -> void:
 	view.reject_once = true
 	runner.complete = true
 	prediction_step()
-	check(attempt.events == [{"type": "fallback", "layer": "B"}] and view.rows == normal,
+	check(attempt.events == [{"type": "fallback", "layer": "B"}] and view.rows == normal
+		and profile.prediction_reason == "replace_failed",
 		"failed prediction restores normal rows and downgrades once")
 	check(Input.use_accumulated_input and not profile.capture.is_empty() and sent.size() == 4,
 		"fallback keeps active drag without an early release")
@@ -542,7 +591,7 @@ func advancing_prediction() -> void:
 
 	# The deferred boundary runs after all node processing, including the receiver.
 	await receiver.tick_finished
-	var first_input: PackedByteArray = runner.submissions[0] if runner.busy else PackedByteArray()
+	var first_input: PackedByteArray = runner.submissions[0].back() if runner.busy else PackedByteArray()
 	check(runner.submissions.size() == 1 and not first_input.is_empty()
 		and first_input.decode_u32(20) == receiver.frame and first_input.decode_u32(16) == receiver.sequence,
 		"one call uses the picture applied by the receiver this tick")

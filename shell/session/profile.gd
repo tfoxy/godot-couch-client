@@ -19,6 +19,7 @@ var active_ids := []
 var pending_ids := []
 var capture := {}
 var rows := []
+var prediction_reason := ""
 var _generation: int
 var _core: RefCounted
 var _start_ms: int
@@ -62,6 +63,7 @@ func enable_prediction(bytes: PackedByteArray) -> bool:
 		return false
 	var runner := Predictor.new()
 	if not runner.startup(bytes):
+		prediction_reason = runner.failure_reason
 		return false
 	_predictor = runner
 	return true
@@ -76,7 +78,7 @@ func attach(view: Node, presentation: Array = []) -> bool:
 	_view.connect("movement_invalidated", cancel.bind("invalidated"))
 	if _predictor != null:
 		if not view.has_method("movement_bounds"):
-			_prediction_failed()
+			_prediction_failed("bounds_unavailable")
 		else:
 			_prediction_event({"type": "prediction_start", "presentation": presentation})
 			_update_accumulation()
@@ -116,9 +118,10 @@ func _prediction_detached() -> void:
 	stop_prediction(false)
 
 
-func _prediction_failed() -> void:
+func _prediction_failed(reason := "predictor_failed") -> void:
 	if _predictor == null:
 		return
+	prediction_reason = reason
 	# Restore the normal pose table before notifying control. The profile
 	# still owns its capture, including the release for a hold in progress.
 	stop_prediction()
@@ -163,7 +166,7 @@ func _drain_prediction() -> void:
 	if _predictor == null:
 		return
 	if _predictor.failed:
-		_prediction_failed()
+		_prediction_failed(_predictor.failure_reason)
 		return
 	if batch.get("ok", false):
 		_prediction_event({"type": "prediction_apply", "batch": batch})
@@ -181,8 +184,8 @@ func _submit_prediction() -> void:
 	var bounds: Array = [] if _evidence_ids.is_empty() else _view.call("movement_bounds", _evidence_ids)
 	var next := _prediction_event({"type": "prediction_take", "bounds": bounds})
 	if _predictor != null and next.has("snapshot"):
-		if not _predictor.submit(next.snapshot.input, next.snapshot.bindings):
-			_prediction_failed()
+		if not _predictor.submit(next.get("replay", []) + [next.snapshot]):
+			_prediction_failed(_predictor.failure_reason)
 		elif not RenderingServer.frame_pre_draw.is_connected(_prediction_before_draw):
 			# The view has already completed setup, including any diagnostic
 			# late-poll callback it registered for this signal.
@@ -368,7 +371,7 @@ func _apply(reply: Dictionary) -> bool:
 			"releasePointer":
 				_owned.erase(effect.pointer)
 	if _predictor != null and (failed or reply.get("predictionFallback", false)):
-		_prediction_failed()
+		_prediction_failed(reply.get("predictionReason", "replace_failed"))
 		return failed or reply.consumed
 	if failed:
 		_view.call("movement_clear")

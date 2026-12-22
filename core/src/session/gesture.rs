@@ -130,9 +130,9 @@ impl Gestures {
                 return None;
             }
             // Godot reserializes integer components with a decimal part.
-            // Compare effective geometry so equal transforms don't redraw.
+            // Compare the binary32 components, including signed zeros.
             let pose = geometry::<6>(&row["pose"])?;
-            if pose != geometry::<6>(&item["pose"])? {
+            if pose.map(f32::to_bits) != geometry::<6>(&item["pose"])?.map(f32::to_bits) {
                 item["pose"] = row["pose"].clone();
                 object(item)?;
             }
@@ -195,6 +195,9 @@ impl Gestures {
         }
         let changed = self.picture != Some((frame, seq));
         self.picture = Some((frame, seq));
+        if let Some(p) = &mut self.outcomes.prediction {
+            p.displayed = self.picture;
+        }
         if changed {
             if let Some(p) = &mut self.outcomes.prediction {
                 p.invalidate();
@@ -231,7 +234,7 @@ impl Gestures {
             }
             if advanced {
                 if let Some(p) = &mut self.outcomes.prediction {
-                    if !p.failed {
+                    if p.failure.is_none() {
                         p.reset();
                     }
                 }
@@ -249,11 +252,6 @@ impl Gestures {
                 // Validate the complete picture once. A rejected candidate
                 // cannot overwrite or prolong an unaffected B drag.
                 let accepted = movement.update(view, now, &pending.text, next.as_object().unwrap());
-                if matches!(accepted, Err("invalid_binding")) {
-                    if let Some(p) = &mut self.outcomes.prediction {
-                        p.failed = true;
-                    }
-                }
                 if let Ok(mut accepted) = accepted {
                     let mut objects = std::mem::take(accepted["objects"].as_array_mut().unwrap());
                     let mut bindings = std::mem::take(accepted["bindings"].as_array_mut().unwrap());
@@ -268,7 +266,9 @@ impl Gestures {
                     self.expires = (!objects.is_empty() || !observed.is_empty())
                         .then_some(pending.received.saturating_add(500));
                     if let Some(p) = &mut self.outcomes.prediction {
-                        if self.objects != objects {
+                        if !prediction::same_objects(&self.objects, &objects)
+                            || self.bindings != bindings
+                        {
                             p.invalidate();
                         }
                         p.observe(observed, observed_bindings);
@@ -375,6 +375,7 @@ impl Gestures {
         let mut current = None;
         if let Some(p) = &mut self.outcomes.prediction {
             p.now = now;
+            p.displayed = self.picture;
         }
         if method == "gesture_sync" {
             let prior = self.picture;
@@ -401,7 +402,7 @@ impl Gestures {
                     if let Some(p) = &mut self.outcomes.prediction {
                         if matches!(
                             event["reason"].as_str(),
-                            Some("accessLost" | "resize" | "invalidated")
+                            Some("accessLost" | "resize" | "invalidated" | "suspended")
                         ) {
                             p.reset();
                         }
@@ -430,6 +431,11 @@ impl Gestures {
                     self.publish(movement, &mut effects);
                 }
                 "prediction_take" | "prediction_current" | "prediction_apply" => {
+                    if event["type"] == "prediction_take" {
+                        if let Some(p) = &mut self.outcomes.prediction {
+                            p.ready();
+                        }
+                    }
                     self.expire(now, movement, &mut effects);
                     if let Some(p) = &mut self.outcomes.prediction {
                         match event["type"].as_str() {
@@ -442,14 +448,14 @@ impl Gestures {
                                     &self.published,
                                     &event["bounds"],
                                 ) {
-                                    Some(s) => snapshot = s,
-                                    None => p.failed = true,
+                                    Ok(s) => snapshot = s,
+                                    Err(reason) => p.problem(reason),
                                 }
                             }
                             Some("prediction_current") => current = Some(p.current()),
                             _ => {
                                 if p.apply(&event["batch"], &self.objects).is_none() {
-                                    p.failed = true;
+                                    p.problem("invalid_batch");
                                 } else {
                                     self.publish(movement, &mut effects);
                                 }
@@ -470,7 +476,14 @@ impl Gestures {
                         &mut effects,
                     )?;
                     if let Some(p) = &mut self.outcomes.prediction {
-                        p.capture_geometry(&event["bounds"]);
+                        if let Err(reason) = p.capture_geometry(
+                            &self.objects,
+                            &self.bindings,
+                            &self.published,
+                            &event["bounds"],
+                        ) {
+                            p.problem(reason);
+                        }
                     }
                     if self.pointers.motion(&self.objects) != before
                         || self.outcomes.prediction.is_some()
@@ -480,9 +493,23 @@ impl Gestures {
                 }
             }
         }
-        let fallback = self.outcomes.prediction.as_ref().is_some_and(|p| p.failed)
-            && !args.get("event").is_some_and(|e| e["type"] == "sent");
-        if fallback {
+        let sent = args.get("event").is_some_and(|e| e["type"] == "sent");
+        if !sent
+            && self
+                .outcomes
+                .prediction
+                .as_mut()
+                .is_some_and(|p| std::mem::take(&mut p.restore))
+        {
+            self.publish(movement, &mut effects);
+        }
+        let fallback = self
+            .outcomes
+            .prediction
+            .as_ref()
+            .and_then(|p| p.failure)
+            .filter(|_| !sent);
+        if fallback.is_some() {
             self.outcomes.prediction = None;
             self.publish(movement, &mut effects);
         }
@@ -504,13 +531,17 @@ impl Gestures {
         );
         let mut response = json!({"ok":true,"consumed":consumed,"capture":self.pointers.capture(),
             "activeIds":active_ids,"pendingIds":pending_ids,"nextMs":next,"effects":effects});
-        if fallback {
+        if let Some(reason) = fallback {
             response["predictionFallback"] = true.into();
+            response["predictionReason"] = reason.into();
         }
         if let Some(p) = &self.outcomes.prediction {
             response["evidenceIds"] = Value::Array(p.evidence_ids());
-            if let Some(value) = snapshot {
-                response["snapshot"] = value;
+            if let Some(mut job) = snapshot {
+                response["snapshot"] = job["snapshot"].take();
+                if let Some(replay) = job.as_object_mut().unwrap().remove("replay") {
+                    response["replay"] = replay;
+                }
             }
             if let Some(value) = current {
                 response["current"] = value;

@@ -13,10 +13,11 @@ function hex(bytes: Uint8Array) {
 let guest: { memory: WebAssembly.Memory; step: (length: number) => number } | undefined
 let starting = false
 
-self.onmessage = async ({ data }: MessageEvent<ArrayBuffer>) => {
+self.onmessage = async ({ data }: MessageEvent<ArrayBuffer | ArrayBuffer[]>) => {
   try {
-    const bytes = new Uint8Array(data)
     if (!guest) {
+      if (!(data instanceof ArrayBuffer)) throw new Error()
+      const bytes = new Uint8Array(data)
       if (starting || !bytes.length || bytes.length > 524288) throw new Error()
       starting = true
       await init()
@@ -30,13 +31,17 @@ self.onmessage = async ({ data }: MessageEvent<ArrayBuffer>) => {
       return
     }
 
-    if (bytes.length > 32768) throw new Error()
+    if (!Array.isArray(data) || !data.length || data.length > 8) throw new Error()
     const memory = new Uint8Array(guest.memory.buffer)
-    memory.set(bytes, 0)
-    const size = guest.step(bytes.length)
-    if (size < 0 || size > 8192) throw new Error()
-    const output = hex(memory.subarray(32768, 32768 + size))
-    self.postMessage({ type: 'output', output, completed: performance.timeOrigin + performance.now() })
+    const outputs: string[] = []
+    for (const buffer of data) {
+      if (!(buffer instanceof ArrayBuffer) || buffer.byteLength > 32768) throw new Error()
+      memory.set(new Uint8Array(buffer), 0)
+      const size = guest.step(buffer.byteLength)
+      if (size < 0 || size > 8192) throw new Error()
+      outputs.push(hex(memory.subarray(32768, 32768 + size)))
+    }
+    self.postMessage({ type: 'output', outputs, completed: performance.timeOrigin + performance.now() })
   } catch {
     self.postMessage({ type: 'failed' })
   }

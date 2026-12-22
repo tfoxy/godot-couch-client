@@ -15,6 +15,7 @@ use wasmi::{CompilationMode, Config, Engine, Linker, Memory, Module, Store, Type
 
 const STARTUP: Duration = Duration::from_secs(1);
 const RESPONSE: Duration = Duration::from_millis(32);
+const MAX_INPUTS: usize = 8;
 const FUEL: u64 = 100_000;
 
 struct Guest {
@@ -66,12 +67,30 @@ impl Guest {
 
 struct Job {
     deadline: Instant,
-    input: Vec<u8>,
+    inputs: Vec<Vec<u8>>,
+}
+
+impl Job {
+    fn run(
+        &self,
+        guest: &mut Guest,
+        stopped: &AtomicBool,
+        mut now: impl FnMut() -> Instant,
+    ) -> Option<Vec<Vec<u8>>> {
+        let mut outputs = Vec::with_capacity(self.inputs.len());
+        for input in &self.inputs {
+            if stopped.load(Ordering::Acquire) || now() > self.deadline {
+                return None;
+            }
+            outputs.push(guest.run(input)?);
+        }
+        Some(outputs)
+    }
 }
 
 enum Reply {
     Started,
-    Output(Vec<u8>),
+    Output(Vec<Vec<u8>>),
 }
 
 struct Completion {
@@ -129,10 +148,8 @@ fn worker(
     drop(module);
     complete(startup, Reply::Started)?;
     while let Ok(Some(job)) = jobs.recv() {
-        if stopped.load(Ordering::Acquire) || Instant::now() > job.deadline {
-            break;
-        }
-        complete(job.deadline, Reply::Output(guest.run(&job.input)?))?;
+        let outputs = job.run(&mut guest, &stopped, Instant::now)?;
+        complete(job.deadline, Reply::Output(outputs))?;
     }
     Some(())
 }
@@ -173,15 +190,15 @@ impl Runner {
         })
     }
 
-    fn submit(&mut self, input: &[u8]) -> bool {
-        if self.deadline.is_some() || input.len() > INPUT_LIMIT {
+    fn submit(&mut self, inputs: Vec<Vec<u8>>) -> bool {
+        if self.deadline.is_some()
+            || !(1..=MAX_INPUTS).contains(&inputs.len())
+            || inputs.iter().any(|input| input.len() > INPUT_LIMIT)
+        {
             return false;
         }
         let deadline = Instant::now() + RESPONSE;
-        let job = Job {
-            deadline,
-            input: input.to_vec(),
-        };
+        let job = Job { deadline, inputs };
         if self.control.jobs.try_send(Some(job)).is_err() {
             return false;
         }
@@ -230,10 +247,19 @@ impl CouchPredictor {
     }
 
     #[func]
-    fn submit(&mut self, input: PackedByteArray) -> bool {
-        self.runner
-            .as_mut()
-            .is_some_and(|r| r.submit(input.as_slice()))
+    fn submit(&mut self, inputs: Array<PackedByteArray>) -> bool {
+        if inputs.len() > MAX_INPUTS || inputs.iter_shared().any(|bytes| bytes.len() > INPUT_LIMIT)
+        {
+            return false;
+        }
+        self.runner.as_mut().is_some_and(|r| {
+            r.submit(
+                inputs
+                    .iter_shared()
+                    .map(|bytes| bytes.as_slice().to_vec())
+                    .collect(),
+            )
+        })
     }
 
     #[func]
@@ -241,7 +267,11 @@ impl CouchPredictor {
         match self.runner.as_mut().ok_or(()).and_then(Runner::poll) {
             Ok(None) => Variant::nil(),
             Ok(Some(Reply::Started)) => true.to_variant(),
-            Ok(Some(Reply::Output(bytes))) => PackedByteArray::from(bytes.as_slice()).to_variant(),
+            Ok(Some(Reply::Output(outputs))) => outputs
+                .iter()
+                .map(|bytes| PackedByteArray::from(bytes.as_slice()))
+                .collect::<Array<_>>()
+                .to_variant(),
             Err(()) => {
                 self.stop();
                 false.to_variant()
@@ -283,7 +313,7 @@ mod tests {
         // implementation would hang here, including on shutdown with a full queue.
         let (mut runner, tx, _queued) = pending(Instant::now() + STARTUP);
         assert!(matches!(runner.poll(), Ok(None)));
-        assert!(!runner.submit(&[1]));
+        assert!(!runner.submit(vec![vec![1]]));
         assert!(tx
             .try_send(Completion {
                 finished: Instant::now(),
@@ -291,8 +321,11 @@ mod tests {
             })
             .is_ok());
         assert!(matches!(runner.poll(), Ok(Some(Reply::Started))));
-        assert!(runner.submit(&[2]));
-        assert!(!runner.submit(&[3]));
+        assert!(!runner.submit(vec![]));
+        assert!(!runner.submit(vec![vec![2]; MAX_INPUTS + 1]));
+        assert!(!runner.submit(vec![vec![2], vec![0; INPUT_LIMIT + 1]]));
+        assert!(runner.submit(vec![vec![2]; MAX_INPUTS]));
+        assert!(!runner.submit(vec![vec![3]]));
         let stopped = runner.control.stopped.clone();
         drop(runner);
         assert!(stopped.load(Ordering::Acquire));
@@ -308,7 +341,7 @@ mod tests {
             let (mut runner, tx, _queued) = pending(deadline);
             let late = Completion {
                 finished: deadline + Duration::from_nanos(1),
-                reply: Reply::Output(vec![1]),
+                reply: Reply::Output(vec![vec![1], vec![2]]),
             };
             assert!(tx.try_send(late).is_ok());
             assert!(runner.poll().is_err());
@@ -317,15 +350,14 @@ mod tests {
             assert!(tx
                 .try_send(Completion {
                     finished: deadline,
-                    reply: Reply::Output(vec![2])
+                    reply: Reply::Output(vec![vec![2]])
                 })
                 .is_ok());
-            assert!(matches!(runner.poll(), Ok(Some(Reply::Output(bytes))) if bytes == [2]));
+            assert!(matches!(runner.poll(), Ok(Some(Reply::Output(bytes))) if bytes == [vec![2]]));
         }
     }
 
-    #[test]
-    fn extension_shutdown_reaps_idle_and_cancelled_workers() {
+    fn conformance() -> Vec<u8> {
         let modules: serde_json::Value = serde_json::from_str(include_str!(
             "../../../docs/vectors/session/guest-module.json"
         ))
@@ -333,10 +365,32 @@ mod tests {
         let module = modules["conformance"][0]["input"]["module"]
             .as_str()
             .unwrap();
-        let bytes: Vec<u8> = (0..module.len())
+        (0..module.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&module[i..i + 2], 16).unwrap())
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn one_deadline_for_all_inputs() {
+        let mut guest = Guest::load(&conformance()).unwrap();
+        let deadline = Instant::now() + RESPONSE;
+        let job = Job {
+            deadline,
+            inputs: vec![vec![1; 24], vec![2; 24]],
+        };
+        let stopped = AtomicBool::new(false);
+        let outputs = job.run(&mut guest, &stopped, || deadline).unwrap();
+        assert_eq!((outputs[0][0], outputs[1][0]), (1, 2));
+        let mut clock = [deadline, deadline + Duration::from_nanos(1)].into_iter();
+        assert!(job
+            .run(&mut guest, &stopped, || clock.next().unwrap())
+            .is_none());
+    }
+
+    #[test]
+    fn extension_shutdown_reaps_idle_and_cancelled_workers() {
+        let bytes = conformance();
         let idle = Runner::start(&bytes).unwrap();
         let startup = idle.replies.recv_timeout(STARTUP).unwrap();
         assert!(matches!(startup.reply, Reply::Started));
