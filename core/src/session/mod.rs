@@ -142,6 +142,7 @@ struct Attempt {
     selected: usize,
     joined: bool,
     draining_profile: bool,
+    drag_continuity: bool,
     seated: bool,
     allowed: bool,
     stream_revision: Option<u32>,
@@ -174,6 +175,7 @@ impl Control {
                 .ok_or("generation_exhausted")?;
             self.active = Some(Attempt {
                 selected,
+                drag_continuity: result["dragContinuity"] == true,
                 ..Attempt::default()
             });
             result["ok"] = true.into();
@@ -254,6 +256,9 @@ impl Attempt {
                 self.joined = true;
                 let mut message = json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
                     "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"});
+                if self.drag_continuity && TIERS[self.selected] != "C" {
+                    message["dragContinuity"] = true.into();
+                }
                 if let Some(value) = seat {
                     message["seatId"] = value.clone();
                 }
@@ -272,7 +277,7 @@ impl Attempt {
                 // A seat relay may already have sent a final full update when
                 // the client downgrades. This exception never applies to C joins.
                 let discard = self.draining_profile
-                    && (movement::snapshot(generation, &message).is_some()
+                    && (movement::snapshot(generation, &message, self.drag_continuity).is_some()
                         || (text.len() <= wire::MAX_BYTES
                             && profile::choice_revision(generation, &message).is_some()));
                 if !discard {

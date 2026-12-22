@@ -40,7 +40,7 @@ func _init() -> void:
 	add_child(_deadline)
 
 
-func start(generation: int, bytes: PackedByteArray) -> bool:
+func start(generation: int, bytes: PackedByteArray, drag_continuity := false) -> bool:
 	var raw := bytes.get_string_from_ascii()
 	if bytes.is_empty() or bytes.size() > 65536 or raw.length() != bytes.size() \
 			or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
@@ -49,7 +49,7 @@ func start(generation: int, bytes: PackedByteArray) -> bool:
 	_generation = generation
 	_start_ms = Time.get_ticks_msec()
 	var reply := _invoke("profile_start", {"viewGeneration": generation, "platform": "native",
-		"text": bytes.get_string_from_utf8(), "saved": null})
+		"text": bytes.get_string_from_utf8(), "saved": null, "dragContinuity": drag_continuity})
 	if not reply.get("ok", false):
 		return false
 	definitions = reply.profile
@@ -430,7 +430,7 @@ func forward(event: InputEvent, fit: Rect2, content: Rect2, presentation: Vector
 		and mapped[1] >= 0 and mapped[1] < presentation.y
 	var consumed := _gesture({"type": kind, "device": device, "pointer": pointer,
 		"logical": [point.x / scale, point.y / scale], "at": [at.x, at.y] if inside else null,
-		"hit": hit if valid else null})
+		"presentation": [presentation.x, presentation.y], "hit": hit if valid else null})
 	if not hit.is_empty() and not valid:
 		consumed = true
 	if consumed and kind == "down":

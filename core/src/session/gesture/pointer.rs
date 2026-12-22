@@ -30,16 +30,69 @@ struct Press {
     can_peek: bool,
     peeking: bool,
     dragging: bool,
+    transfer: Option<Transfer>,
+}
+
+// Only a press on an opted-in source can become a held-only drag.
+// Neither a receiver generation nor a host handle proves continuity alone.
+struct Transfer {
+    id: String,
+    group: String,
+    presentation: Point,
+    press_token: Option<u32>,
+    request: Option<u32>,
+    phase: Phase,
+}
+
+enum Phase {
+    Source,
+    Waiting(Value),
+    Held { anchor: bool },
+}
+
+impl Transfer {
+    fn source(item: &Value, event: &Value) -> Option<Self> {
+        let drag = item.get("drag")?;
+        (drag["held"] == false).then_some(())?;
+        let presentation = point(&event["presentation"])?;
+        inside(point(&event["at"])?, presentation).then_some(())?;
+        Some(Self {
+            id: id(&drag["id"])?.into(),
+            group: id(&item["group"])?.into(),
+            presentation,
+            press_token: None,
+            request: None,
+            phase: Phase::Source,
+        })
+    }
+
+    fn matches(&self, item: &Value, held: bool) -> bool {
+        item["group"] == self.group && item["drag"]["id"] == self.id && item["drag"]["held"] == held
+    }
+}
+
+fn inside(at: Point, size: Point) -> bool {
+    (0.0..size[0]).contains(&at[0]) && (0.0..size[1]).contains(&at[1])
 }
 
 impl Press {
     fn record(&self, state: &mut Outcomes, kind: u32, sent: bool) {
+        if self
+            .transfer
+            .as_ref()
+            .is_some_and(|t| matches!(t.phase, Phase::Waiting(_)))
+        {
+            // No prediction or release evidence belongs to an unbound layout.
+            return;
+        }
         if let Some(p) = &mut state.prediction {
             let flags = self.mouse as u32
                 | (self.focused as u32) << 1
                 | (self.peeking as u32) << 2
                 | (self.dragging as u32) << 3;
-            let (drawn, mapped) = if kind == 3 {
+            let (drawn, mapped) = if kind == 1 {
+                (self.at, self.grab)
+            } else if kind == 3 {
                 (self.original, self.grab)
             } else {
                 (self.at, self.mapped)
@@ -58,7 +111,7 @@ impl Press {
         }
     }
 
-    fn button(&self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
+    fn button(&mut self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
         let pressed = kind == 3;
         let [x, y] = if pressed { self.grab } else { self.mapped };
         state.input(
@@ -68,6 +121,11 @@ impl Press {
             if pressed { "press" } else { "release" },
             json!({"kind":"button","button":"left","pressed":pressed,"x":x,"y":y}),
         );
+        if pressed {
+            if let Some(t) = &mut self.transfer {
+                t.press_token = Some(state.token);
+            }
+        }
         self.record(state, kind, true);
     }
     fn hover(&self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
@@ -179,9 +237,116 @@ fn hit<'a>(
     Some((item, mapped))
 }
 
+pub(super) fn matches_root(row: &Value, other: &Value) -> bool {
+    row["root"] == other["root"]
+        && row["instanceId"] == other["instanceId"]
+        && number(&row["itemGeneration"]) == number(&other["itemGeneration"])
+}
+
 impl Pointers {
+    pub fn sent(&mut self, event: &Value) {
+        if let Some(t) = self.held.as_mut().and_then(|p| p.transfer.as_mut()) {
+            if t.press_token.is_some() && t.press_token == number(&event["token"]) {
+                t.press_token = None;
+                t.request = number(&event["requestId"]);
+            }
+        }
+    }
+
+    pub fn refused_press(&self, event: &Value) -> bool {
+        self.held
+            .as_ref()
+            .and_then(|p| p.transfer.as_ref())
+            .is_some_and(|t| {
+                t.request.is_some()
+                    && t.request == number(&event["requestId"])
+                    && event["outcome"] != "ok"
+            })
+    }
+
+    // The caller has established complete, unique roots with no regressions.
+    // Only the pressed root may have advanced. Retain no drawing authority.
+    pub fn suspend(&mut self, bindings: &[Value], roots: &Value) -> bool {
+        let Some(p) = self.held.as_mut().filter(|p| p.dragging) else {
+            return false;
+        };
+        let Some(t) = p
+            .transfer
+            .as_mut()
+            .filter(|t| matches!(t.phase, Phase::Source) && t.request.is_some())
+        else {
+            return false;
+        };
+        let mut watch = None;
+        for row in roots.as_array().unwrap() {
+            let old = bindings
+                .iter()
+                .find(|b| b["instanceId"] == row["instanceId"])
+                .unwrap();
+            if number(&old["itemGeneration"]) != number(&row["itemGeneration"]) {
+                if old["handle"] != p.handle || number(&old["generation"]) != Some(p.generation) {
+                    return false;
+                }
+                watch = Some(row.clone());
+            }
+        }
+        let Some(row) = watch else {
+            return false;
+        };
+        t.phase = Phase::Waiting(row);
+        self.focus = None;
+        true
+    }
+
+    pub fn watch(&self) -> Option<&Value> {
+        match &self.held.as_ref()?.transfer.as_ref()?.phase {
+            Phase::Waiting(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    pub fn resume(&mut self, objects: &[Value], bindings: &[Value]) -> bool {
+        let Some(p) = self.held.as_mut() else {
+            return false;
+        };
+        let Some(t) = p.transfer.as_mut() else {
+            return false;
+        };
+        let Phase::Waiting(row) = &t.phase else {
+            return false;
+        };
+        let Some((item, binding)) = objects
+            .iter()
+            .zip(bindings)
+            .find(|(o, _)| o["handle"] == p.handle)
+        else {
+            return false;
+        };
+        let Some(generation) = number(&item["generation"]).filter(|g| *g > p.generation) else {
+            return false;
+        };
+        if !t.matches(item, true) || !matches_root(row, binding) {
+            return false;
+        }
+        p.generation = generation;
+        t.phase = Phase::Held { anchor: true };
+        true
+    }
+
     pub fn eligible(&self, objects: &[Value]) -> bool {
         self.held.as_ref().is_none_or(|p| {
+            if let Some(t) = &p.transfer {
+                let Some(item) = objects.iter().find(|o| o["handle"] == p.handle) else {
+                    return false;
+                };
+                if matches!(t.phase, Phase::Held { .. }) {
+                    return number(&item["generation"]) == Some(p.generation)
+                        && t.matches(item, true);
+                }
+                if !t.matches(item, false) {
+                    return false;
+                }
+            }
             target(objects, &p.handle).is_some_and(|o| {
                 number(&o["generation"]) == Some(p.generation)
                     && (!p.dragging || flags(o) & 8 != 0)
@@ -232,7 +397,7 @@ impl Pointers {
     }
 
     pub fn cancel(&mut self, state: &mut Outcomes, effects: &mut Vec<Value>) {
-        if let Some(p) = self.held.take() {
+        if let Some(mut p) = self.held.take() {
             if p.dragging || p.mouse {
                 p.button(state, effects, 7);
             } else {
@@ -272,6 +437,7 @@ impl Pointers {
         now: u32,
         config: &Value,
         objects: &[Value],
+        grants: &[Value],
         state: &mut Outcomes,
         effects: &mut Vec<Value>,
     ) -> Result<bool, &'static str> {
@@ -346,6 +512,44 @@ impl Pointers {
                 return Ok(true);
             }
         }
+        if let Some(p) = self.held.as_mut() {
+            if let Some(t) = p
+                .transfer
+                .as_mut()
+                .filter(|t| !matches!(t.phase, Phase::Source))
+            {
+                let valid = mouse == p.mouse
+                    && point(&event["presentation"]) == Some(t.presentation)
+                    && logical.is_some()
+                    && at.is_some_and(|xy| inside(xy, t.presentation))
+                    && (event["hit"].is_null()
+                        || event["hit"].as_object().is_some_and(|h| h.is_empty()));
+                if !valid || matches!(t.phase, Phase::Waiting(_)) && kind == "up" {
+                    self.cancel(state, effects);
+                    return Ok(true);
+                }
+                let Phase::Held { anchor } = &mut t.phase else {
+                    // Preserve physical ownership, without replaying these moves.
+                    return Ok(true);
+                };
+                let start = kind == "move" && std::mem::take(anchor);
+                if start {
+                    // Seed the new layout from the last known contact. The mapped
+                    // grab remains the original press. There is no new wire down.
+                    p.record(state, 1, false);
+                }
+                p.at = at.unwrap();
+                p.mapped = p.at;
+                if kind == "move" {
+                    p.hover(state, effects, if start { 4 } else { 5 });
+                } else {
+                    p.button(state, effects, 6);
+                    effects.push(json!({"type":"releasePointer","pointer":pointer}));
+                    self.held = None;
+                }
+                return Ok(true);
+            }
+        }
         let Some((at, logical, (item, mapped))) = at.zip(logical).and_then(|(at, logical)| {
             hit(event, objects, at, self.held.as_ref()).map(|h| (at, logical, h))
         }) else {
@@ -387,7 +591,7 @@ impl Pointers {
             if !focused {
                 self.focus = None;
             }
-            let press = Press {
+            let mut press = Press {
                 pointer,
                 handle: handle.into(),
                 generation,
@@ -403,6 +607,10 @@ impl Pointers {
                 can_peek: config["peek"] == true && flags(item) & 4 != 0,
                 peeking: false,
                 dragging: false,
+                transfer: grants
+                    .iter()
+                    .find(|o| o["handle"] == handle)
+                    .and_then(|o| Transfer::source(o, event)),
             };
             state.begin();
             press.record(state, 1, false);

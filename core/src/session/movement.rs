@@ -21,6 +21,7 @@ pub(super) struct Movement {
     current: Vec<Value>,
     writable: usize,
     evidence_enabled: bool,
+    drag_continuity: bool,
     active: bool,
 }
 
@@ -40,23 +41,34 @@ pub(super) fn geometry<const N: usize>(v: &Value) -> Option<[f32; N]> {
 }
 
 pub(super) fn object(v: &Value) -> Option<()> {
-    exact(
-        v,
-        &[
-            "handle",
-            "generation",
-            "instanceId",
-            "parent",
-            "group",
-            "order",
-            "bounds",
-            "pose",
-            "flags",
-            "bits",
-            "focus",
-            "lift",
-        ],
-    )?;
+    const FIELDS: &[&str] = &[
+        "handle",
+        "generation",
+        "instanceId",
+        "parent",
+        "group",
+        "order",
+        "bounds",
+        "pose",
+        "flags",
+        "bits",
+        "focus",
+        "lift",
+    ];
+    if let Some(drag) = v.get("drag") {
+        let row = v.as_object()?;
+        (row.len() == FIELDS.len() + 1 && FIELDS.iter().all(|k| row.contains_key(*k)))
+            .then_some(())?;
+        exact(drag, &["id", "held"])?;
+        id(&drag["id"])?;
+        id(&v["group"])?;
+        match (drag["held"].as_bool()?, number(&v["flags"])?) {
+            (false, 11 | 15) | (true, 1) => {}
+            _ => return None,
+        }
+    } else {
+        exact(v, FIELDS)?;
+    }
     id(&v["handle"])?;
     positive(&v["generation"])?;
     id(&v["instanceId"])?;
@@ -87,11 +99,15 @@ pub(super) fn check_pose([x, y, w, h]: [f32; 4], [a, b, c, d, e, f]: [f32; 6]) -
     Some(())
 }
 
-fn validate(objects: &[Value]) -> Option<()> {
+fn validate(objects: &[Value], drag_continuity: bool) -> Option<()> {
+    let mut drags = BTreeSet::new();
     let mut parents = BTreeMap::new();
     let mut instances = BTreeSet::new();
     for item in objects {
         object(item)?;
+        if let Some(drag) = item.get("drag") {
+            (drag_continuity && drags.insert(id(&drag["id"])?)).then_some(())?;
+        }
         instances.insert(id(&item["instanceId"])?).then_some(())?;
         let parent = &item["parent"];
         let parent = if parent.is_null() {
@@ -168,13 +184,13 @@ pub(super) fn generations_advanced(bindings: &[Value], roots: &Value) -> bool {
     advanced
 }
 
-pub(super) fn snapshot(view: u32, v: &Value) -> Option<(u32, u32)> {
+pub(super) fn snapshot(view: u32, v: &Value, drag_continuity: bool) -> Option<(u32, u32)> {
     exact(
         v,
         &["type", "viewGeneration", "sequence", "frame", "objects"],
     )?;
     (v["type"] == "objects" && number(&v["viewGeneration"])? == view).then_some(())?;
-    validate(v["objects"].as_array()?)?;
+    validate(v["objects"].as_array()?, drag_continuity)?;
     Some((
         number(&v["frame"]).filter(|n| *n < u32::MAX)?,
         positive(&v["sequence"])?,
@@ -186,6 +202,10 @@ pub(super) fn evidence(o: &Value) -> bool {
 }
 
 impl Movement {
+    pub(super) fn enable_drag_continuity(&mut self) {
+        self.drag_continuity = true;
+    }
+
     pub(super) fn enable_evidence(&mut self) {
         // In-flight A frames can still arrive after the downgrade to B.
         self.evidence_enabled = true;
@@ -202,7 +222,7 @@ impl Movement {
     // Reject impossible candidates before they can evict a waiting full picture.
     // Root and item-generation evidence is deliberately deferred until apply.
     pub(super) fn candidate(&self, view: u32, v: &Value) -> Option<(u32, u32)> {
-        let (frame, sequence) = snapshot(view, v)?;
+        let (frame, sequence) = snapshot(view, v, self.drag_continuity)?;
         if frame < self.frame || sequence <= self.sequence {
             return None;
         }
@@ -295,15 +315,15 @@ impl Movement {
             return Err("stale_frame");
         }
         let objects = v["objects"].as_array_mut().ok_or("invalid_snapshot")?;
-        validate(objects).ok_or("invalid_snapshot")?;
+        validate(objects, self.drag_continuity).ok_or("invalid_snapshot")?;
         let mut writable = objects.len();
         if self.evidence_enabled {
             objects.sort_by_key(evidence);
             writable = objects.partition_point(|o| !evidence(o));
             if writable != objects.len() {
                 // Neither role may depend on a parent from the other set.
-                validate(&objects[..writable]).ok_or("invalid_snapshot")?;
-                validate(&objects[writable..]).ok_or("invalid_snapshot")?;
+                validate(&objects[..writable], self.drag_continuity).ok_or("invalid_snapshot")?;
+                validate(&objects[writable..], self.drag_continuity).ok_or("invalid_snapshot")?;
             }
         }
         let bindings = resolve(objects, roots).ok_or("invalid_binding")?;

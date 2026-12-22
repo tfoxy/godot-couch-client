@@ -81,14 +81,19 @@ afterEach(() => {
   expect(live_sessions()).toBe(0)
 })
 
-function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B') {
+function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false) {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   const installed = ['stream', 'profile', 'movement']
   if (layer !== 'B') installed.push('prediction')
-  const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed })))
+  const advertised = JSON.parse(offer)
+  if (dragContinuity) {
+    installed.push('dragContinuity')
+    advertised.layers[1].features.push({ id: 'dragContinuity', label: 'Continuous drag' })
+  }
+  const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer: JSON.stringify(advertised), installed })))
   expect(negotiated.selected).toBe(layer === 'B' ? 'B' : 'A')
-  const profile = new SessionProfile(core, viewGeneration, definition)
+  const profile = new SessionProfile(core, viewGeneration, definition, negotiated.dragContinuity)
   const shown = { frame, sequence }
   const movement = profile.receiver
   vi.spyOn(movement, 'movementPicture').mockReturnValue(shown)
@@ -522,5 +527,64 @@ it('keeps A for a new drag after an interactive generation changes with a queued
   expect(inputs().filter(x => (x as { kind: string }).kind === 'button').map(x => (x as { pressed: boolean }).pressed))
     .toEqual([true, false, true, false])
   expect(runner.dispose).not.toHaveBeenCalled()
+  expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
+})
+
+it.each(['A', 'B'] as const)('keeps one physical drag across a verified hierarchy change in %s', layer => {
+  const { socket, touch, inputs, movement, profile, apply, clear, pick, options } = start('01', layer, true)
+  expect(socket.sent[0]).toMatchObject({ dragContinuity: true })
+  const source = { ...objects[1], parent: null, drag: { id: 'd1', held: false } }
+  const target = { ...roots[1] }
+  const current = [roots[0], target]
+  vi.mocked(movement.movementRoots).mockImplementation(ids => current.filter(r => ids.includes(r.instanceId)))
+  vi.mocked(movement.movementPoses).mockImplementation(ids => current.flatMap((r, i) =>
+    ids.includes(r.instanceId) ? [{ ...r, pose: objects[i].pose as [number, number, number, number, number, number] }] : []))
+  socket.receive({ ...grant, objects: [objects[0], source] })
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  touch('pointermove', 56)
+  expect(inputs()).toMatchObject([{ kind: 'button', pressed: true }, { kind: 'move' }, { kind: 'move' }])
+  const held = { ...source, generation: source.generation + 1, flags: 1, drag: { id: 'd1', held: true } }
+  const update = { ...grant, frame: frame + 3, sequence: sequence + 1, objects: [objects[0], held] }
+  if (layer === 'B') socket.receive(update)
+  target.itemGeneration++
+  vi.mocked(movement.movementPicture).mockReturnValue({ frame: update.frame, sequence: sequence + 2 })
+  // A receiver cannot pick a visible-only held row, even with a captured handle.
+  pick.mockReturnValue(null)
+  if (layer === 'A') {
+    expect(runner.hooks.current()).toBeNull()
+    expect(clear).toHaveBeenCalled()
+    expect(profile.owns(7)).toBe(true)
+    runner.ready = true
+    touch('pointermove', 64, 36)
+    profile.predictionFrame()
+    expect(runner.submit).toHaveBeenCalledTimes(1)
+    expect(inputs()).toHaveLength(3)
+    socket.receive(update)
+  }
+  touch('pointermove', 71, 38)
+  expect(inputs()).toHaveLength(4)
+  expect(inputs().at(-1)).toMatchObject({ kind: 'move', x: 71, y: 38 })
+  expect(profile.owns(7)).toBe(true)
+  expect(options.canvas.setPointerCapture).toHaveBeenCalledTimes(1)
+  expect(apply.mock.lastCall![1].find(row => row.handle === held.handle))
+    .toMatchObject({ generation: held.generation, flags: 1 })
+  if (layer === 'A') {
+    profile.predictionFrame()
+    expect(runner.submit).toHaveBeenCalledTimes(2)
+    const binding = runner.hooks.current()!.bindings.find(b => b.instanceId === target.instanceId)!
+    expect(binding).toMatchObject({ generation: held.generation, itemGeneration: target.itemGeneration })
+    const pose: [number, number, number, number, number, number] = [0, 1, -1, 0, 98, 38]
+    runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: binding.handle, generation: binding.generation,
+      ops: 3, palette: 0, pose }] })
+    expect(apply.mock.lastCall![1].find(row => row.handle === held.handle)!.drawn).toEqual(pose)
+    expect(runner.dispose).not.toHaveBeenCalled()
+  }
+  touch('pointerup', 78, 44)
+  touch('lostpointercapture')
+  expect(inputs()).toHaveLength(5)
+  expect(inputs().at(-1)).toMatchObject({ kind: 'button', pressed: false, x: 78, y: 44 })
+  expect(profile.owns(7)).toBe(false)
   expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
 })

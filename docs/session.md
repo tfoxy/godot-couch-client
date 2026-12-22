@@ -96,6 +96,19 @@ Players can still choose B or C when A is offered. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
 
+### Optional drag continuity
+
+A B feature with ID `dragContinuity` advertises support for handing an
+existing drag to a new binding. Include `dragContinuity` in `installed`
+only when the shell supports this extension. If both sides support it
+and the selected layer is B or A, `session_start` also returns
+`dragContinuity:true`. Pass that result to the separate profile handle.
+Only in this case include `dragContinuity:true` on the wire join, and
+omit it if the client has already fallen back to C. A legacy join has
+no such member and receives unextended records. A downgrade to B keeps
+the negotiation. When draining in-flight records after a downgrade to C
+use the negotiated shape without acting on the discarded records.
+
 ## Control
 
 Open one control WebSocket at `/client/session/control` for the attempt.
@@ -343,6 +356,38 @@ Refresh active state at least every 250 ms even with no picture changes.
   refresh, on resize, replacement or access loss, clear overrides, focus
   and capture and balance a sent press exactly once. A repeated cleanup
   has no input effect. Clear pending snapshots as well on invalidation.
+
+### Continuing a drag on a fresh binding
+
+Only negotiated views may include an optional `drag` member on an
+object. Omit absent members. Its exact shape is
+`{"id":"d1","held":false}`. Use a unique ID for each logical drag source
+within the view. The host must retire that ID on replacement, loss of
+permission, disappearance or uncertain identity. It may transfer the ID
+once from an enabled draggable source to the **same** object held by the
+host. A held row has `held:true`, flags 1 and a non-null group. It is
+visible but unavailable for new picks. The marker grants no permission
+to press, select another object or keep an old transform.
+
+On a new applied picture, only an already pressed, dragging contact may
+wait for this transfer. All interactive instances must still resolve
+uniquely to their original roots. Only the dragged item generation may
+advance. Revoke the old visual grant and prediction layout immediately.
+Keep the physical pointer reserved until the original deadline at most.
+Do not move a target, issue a new press or submit prediction while
+waiting. A release or cancellation in the gap balances the press once
+at its last checked position. No waiting period extends grant lifetime.
+
+Resume only with a fresh, fully validated grant for the applied frame,
+including one already waiting for that picture. Require the same drag ID,
+handle, instance, root and group, the advanced receiver item generation
+and a higher host generation. Retain capture for that pointer alone.
+For this host-held phase use the current in-presentation pointer position
+for moves and release, as for stream input. The disabled hitbox cannot
+be used to start a new gesture. Loss of the held grant, expiry, invalid
+geometry, access loss or interruption ends continuity. Ordinary cancellation
+and release rules still apply. Without negotiated evidence, keep the
+normal identity-change cancellation path.
 
 ### Draw, pick and input order
 
@@ -675,10 +720,16 @@ its existing grant semantics.
    Retire the predictor layout, including queued samples, outcomes and
    picture history. Reject outstanding completions and advance the layout
    revision before any new prediction. A stays selected. Resuming requires
-   a fresh full grant with valid generations and a new gesture. Never transfer
-   a held pointer to the new binding. This reset cannot clear a prediction
+   a fresh full grant with valid generations. Without a verified drag
+   handoff it also requires a new gesture. This reset cannot clear a prediction
    failure, including overflow during cancellation. Missing or changed
    required rectangles for a live gesture still require B.
+
+   After a verified handoff the first actual move starts prediction under
+   the new layout. A local down anchor with request ID zero preserves the
+   original mapped grab and the last checked drawn point. The drag start
+   carries the new motion request. No wire press is synthesized. Never
+   reuse queued positions, replies or geometry from the old layout.
 
    Process each input effect's `sent` binding
    before writing its control message. No `sent` call produces effects.

@@ -82,12 +82,16 @@ impl Gestures {
 
     fn clear(&mut self, movement: &mut Movement, effects: &mut Vec<Value>) {
         self.pointers.cancel(&mut self.outcomes, effects);
+        self.pending = None;
+        self.expires = None;
+        self.revoke(movement, effects);
+    }
+
+    fn revoke(&mut self, movement: &mut Movement, effects: &mut Vec<Value>) {
         if let Some(p) = &mut self.outcomes.prediction {
             p.invalidate();
             p.clear_grants();
         }
-        self.pending = None;
-        self.expires = None;
         self.objects.clear();
         self.bindings.clear();
         movement.clear();
@@ -136,6 +140,31 @@ impl Gestures {
         Some(())
     }
 
+    // Waiting preserves a single receiver identity for observation only.
+    // A missing pose or another hierarchy change withdraws even that reservation.
+    fn watch_valid(&self, roots: &Value, poses: &Value, first: bool) -> bool {
+        let Some(watch) = self.pointers.watch() else {
+            return true;
+        };
+        let (Some(roots), Some(poses)) = (roots.as_array(), poses.as_array()) else {
+            return false;
+        };
+        if (!first && roots.len() != 1) || poses.len() != roots.len() {
+            return false;
+        }
+        let Some(row) = roots.iter().find(|row| pointer::matches_root(watch, row)) else {
+            return false;
+        };
+        let Some(pose) = poses.iter().find(|row| pointer::matches_root(watch, row)) else {
+            return false;
+        };
+        exact(row, &["instanceId", "root", "itemGeneration"]).is_some()
+            && exact(pose, &["instanceId", "root", "itemGeneration", "pose"]).is_some()
+            && geometry(&pose["pose"])
+                .and_then(|a| super::movement::check_pose([0., 0., 1., 1.], a))
+                .is_some()
+    }
+
     fn sync(
         &mut self,
         args: &Object,
@@ -172,6 +201,12 @@ impl Gestures {
             }
         }
         let roots = required(args, "priorRoots")?;
+        if self.pointers.watch().is_some()
+            && !self.watch_valid(roots, required(args, "priorPoses")?, false)
+        {
+            self.clear(movement, effects);
+            return Ok(());
+        }
         let prior = json!({"appliedFrame":frame,"roots":roots});
         let checked = movement.check(now, prior.as_object().unwrap())?;
         if checked["cancel"] == true
@@ -179,23 +214,31 @@ impl Gestures {
                 && !self.objects.is_empty()
                 && self.reflow(required(args, "priorPoses")?).is_none())
         {
-            let retire_layout = changed
+            let advanced = changed
                 && checked["cancel"] == true
-                && self.outcomes.prediction.is_some()
                 && self.expires.is_some_and(|deadline| now < deadline)
                 && generations_advanced(&self.bindings, roots);
-            self.clear(movement, effects);
-            // The canceled gesture has no valid geometry to submit. Discard
-            // its entire layout, keeping the balancing release and any failure
-            // (including overflow while recording that release) intact.
-            if retire_layout {
+            let suspended = advanced
+                && self.pointers.suspend(&self.bindings, roots)
+                && self.watch_valid(roots, required(args, "priorPoses")?, true);
+            if suspended {
+                // Revoke all visual grants now. Only the original deadline and
+                // a pending full update may survive until the exact frame.
+                self.outcomes.clear();
+                self.revoke(movement, effects);
+            } else {
+                self.clear(movement, effects);
+            }
+            if advanced {
                 if let Some(p) = &mut self.outcomes.prediction {
                     if !p.failed {
                         p.reset();
                     }
                 }
             }
-            return Ok(());
+            if !suspended {
+                return Ok(());
+            }
         }
         self.expire(now, movement, effects);
         if self.pending.as_ref().is_some_and(|w| w.frame <= frame) {
@@ -216,7 +259,10 @@ impl Gestures {
                     let mut bindings = std::mem::take(accepted["bindings"].as_array_mut().unwrap());
                     let observed = objects.split_off(movement.writable());
                     let observed_bindings = bindings.split_off(movement.writable());
-                    if accepted["cancel"] == true || !self.pointers.eligible(&objects) {
+                    let confirmed = self.pointers.watch().is_none()
+                        || self.pointers.resume(&objects, &bindings);
+                    if !confirmed || accepted["cancel"] == true || !self.pointers.eligible(&objects)
+                    {
                         self.pointers.cancel(&mut self.outcomes, effects);
                     }
                     self.expires = (!objects.is_empty() || !observed.is_empty())
@@ -230,6 +276,8 @@ impl Gestures {
                     }
                     self.objects = objects;
                     self.bindings = bindings;
+                } else if self.pointers.watch().is_some() {
+                    self.clear(movement, effects);
                 }
             }
         }
@@ -338,8 +386,16 @@ impl Gestures {
         } else {
             let event = required(args, "event")?;
             match event["type"].as_str().ok_or("invalid_input")? {
-                "sent" => self.outcomes.sent(event)?,
-                "result" => self.outcomes.result(event)?,
+                "sent" => {
+                    self.outcomes.sent(event)?;
+                    self.pointers.sent(event);
+                }
+                "result" => {
+                    self.outcomes.result(event)?;
+                    if self.pointers.refused_press(event) {
+                        self.clear(movement, &mut effects);
+                    }
+                }
                 "cancel" => {
                     self.clear(movement, &mut effects);
                     if let Some(p) = &mut self.outcomes.prediction {
@@ -409,6 +465,7 @@ impl Gestures {
                         now,
                         flags,
                         &self.published,
+                        &self.objects,
                         &mut self.outcomes,
                         &mut effects,
                     )?;
@@ -441,8 +498,12 @@ impl Gestures {
         .into_iter()
         .flatten()
         .min();
+        let active_ids = self.pointers.watch().map_or_else(
+            || ids(&self.objects),
+            |watch| vec![watch["instanceId"].clone()],
+        );
         let mut response = json!({"ok":true,"consumed":consumed,"capture":self.pointers.capture(),
-            "activeIds":ids(&self.objects),"pendingIds":pending_ids,"nextMs":next,"effects":effects});
+            "activeIds":active_ids,"pendingIds":pending_ids,"nextMs":next,"effects":effects});
         if fallback {
             response["predictionFallback"] = true.into();
         }

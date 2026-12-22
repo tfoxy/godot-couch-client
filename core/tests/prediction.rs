@@ -101,7 +101,7 @@ impl Fixture {
 
     fn input(&mut self, kind: &str, x: u32, mapped: u32) -> Value {
         let result = self.event(
-            json!({"type":kind,"pointer":1,"device":"mouse","bounds":self.bounds,"logical":[x,10],"at":[x,10],
+            json!({"type":kind,"pointer":1,"device":"mouse","presentation":[1280,720],"bounds":self.bounds,"logical":[x,10],"at":[x,10],
             "hit":{"handle":"h1","drawn":[x,10],"mapped":[mapped,10],"local":[mapped,10]}}),
         );
         assert_eq!(result["consumed"], true);
@@ -470,4 +470,261 @@ fn generation_change_cannot_mask_overflow_on_cancel() {
     let result = change_roots(&mut f, json!([changed]));
     assert_eq!(result["predictionFallback"], true);
     assert_eq!(f.request, 64);
+}
+
+// The receiver and control channel can advance in either order. Keep a
+// single host press through a verified handoff, never through a failed one.
+fn draggable(held: bool) -> Value {
+    let mut item = object("1", if held { 1 } else { 15 });
+    item["generation"] = if held { 2.into() } else { 1.into() };
+    item["group"] = "g".into();
+    item["drag"] = json!({"id":"d1","held":held});
+    item
+}
+
+fn offer_drag(f: &mut Fixture, seq: u32, objects: Value) -> Value {
+    let message = json!({"type":"objects","frame":seq*10,"viewGeneration":1,"sequence":seq,
+        "objects":objects});
+    f.invoke("profile_route", json!({"text":message.to_string()}))
+}
+
+fn show_drag(f: &mut Fixture, seq: u32, generation: u32, grant: bool) -> Value {
+    let mut current = root("1");
+    current["itemGeneration"] = generation.into();
+    let mut pose = current.clone();
+    pose["pose"] = json!([1, 0, 0, 1, 0, 0]);
+    let next = if grant {
+        json!([current, root("2")])
+    } else {
+        json!([])
+    };
+    f.invoke(
+        "gesture_sync",
+        json!({
+            "picture":{"frame":seq*10,"sequence":seq},
+            "priorRoots":[current],"priorPoses":[pose],"nextRoots":next
+        }),
+    )
+}
+
+fn start_drag() -> Fixture {
+    let mut f = Fixture::new(true);
+    let input = json!({"schema":1,"settings":[],"presets":[],"actions":[],"seats":[],
+        "gestures":{"peek":true,"drag":true,"scroll":true}});
+    f.invoke(
+        "profile_start",
+        json!({"platform":"web","saved":null,"text":input.to_string(),"dragContinuity":true}),
+    );
+    f.event(json!({"type":"prediction_start","presentation":[1280,720]}));
+    assert_eq!(
+        offer_drag(&mut f, 1, json!([draggable(false), object("2", 0)]))["route"],
+        "objects"
+    );
+    let shown = show_drag(&mut f, 1, 1, true);
+    assert_eq!(shown["activeIds"], json!(["1"]));
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    f
+}
+
+fn raw(kind: &str) -> Value {
+    json!({"type":kind,"pointer":1,"device":"mouse","presentation":[1280,720],
+        "logical":[80,90],"at":[80,90],"hit":null,
+        "bounds":[{"instanceId":"2","root":"r2","itemGeneration":1,"bounds":[3,4,200,300]}]})
+}
+
+fn balanced(r: &Value) {
+    assert_eq!(r["capture"], Value::Null, "{r}");
+    let effects = r["effects"].as_array().unwrap();
+    let inputs: Vec<_> = effects.iter().filter(|e| e["type"] == "input").collect();
+    assert_eq!(inputs.len(), 1, "{r}");
+    assert_eq!(inputs[0]["action"]["pressed"], false);
+    assert!(effects
+        .iter()
+        .any(|e| e["type"] == "releasePointer" && e["pointer"] == 1));
+}
+
+#[test]
+fn fresh_drag_layout_reanchors_only_on_real_motion() {
+    let mut f = start_drag();
+    let old = words(&f.take()["snapshot"]);
+    f.input("move", 30, 20);
+    assert_eq!(
+        offer_drag(&mut f, 3, json!([draggable(true), object("2", 0)]))["route"],
+        "objects"
+    );
+    let reserved = show_drag(&mut f, 2, 2, false);
+    assert_eq!(reserved["capture"]["pointer"], 1);
+    assert_eq!(reserved["activeIds"], json!(["1"]));
+    assert_eq!(reserved["effects"], json!([{"type":"clear"}]));
+    assert_eq!(reserved["pendingIds"], json!(["1", "2"]));
+    assert_eq!(f.event(raw("move"))["effects"], json!([]));
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        Value::Null
+    );
+    assert!(f.take().get("snapshot").is_none());
+    let confirmed = show_drag(&mut f, 3, 2, true);
+    assert_eq!(confirmed["capture"]["generation"], 2);
+    assert!(f.take().get("snapshot").is_none());
+    let motion = f.event(raw("move"));
+    assert_eq!(motion["effects"].as_array().unwrap().len(), 1);
+    let sent = &motion["effects"][0];
+    assert_eq!(sent["action"], json!({"kind":"move","x":80.0,"y":90.0}));
+    f.event(json!({"type":"sent","token":sent["token"],"requestId":4}));
+    f.event(json!({"type":"result","requestId":3,"outcome":"ok","hostFrame":30}));
+    let data = words(&f.take()["snapshot"]);
+    assert_eq!(data[2], old[2] + 1);
+    assert_eq!(&data[10..14], &[2, 2, 0, 0]);
+    let events = &data[16 + 2 * 28..];
+    assert_eq!(&events[2..6], &[1, 0, 1, 2]);
+    assert_eq!(f32::from_bits(events[7]), 30.);
+    assert_eq!(f32::from_bits(events[9]), 10.);
+    assert_eq!(&events[14..18], &[4, 4, 1, 2]);
+    balanced(&f.event(raw("up")));
+    // Cancel still clears the active visual table, without sending a second release.
+    assert_eq!(
+        f.event(json!({"type":"cancel"}))["effects"],
+        json!([{"type":"clear"}])
+    );
+}
+
+#[test]
+fn lost_transfer_balances_once_and_never_replays_the_release() {
+    for failure in [
+        "up",
+        "cancel",
+        "press refused",
+        "expiry",
+        "second change",
+        "lost root",
+        "wrong id",
+        "wrong root",
+        "other group",
+        "not held",
+        "out of bounds",
+        "resize",
+        "stale hit",
+    ] {
+        let mut f = start_drag();
+        let reserved = show_drag(&mut f, 2, 2, false);
+        assert_eq!(reserved["capture"]["pointer"], 1);
+        let mut held = draggable(true);
+        match failure {
+            "wrong id" => held["drag"]["id"] = "different".into(),
+            "other group" => held["group"] = "other".into(),
+            "not held" => {
+                held["drag"]["held"] = false.into();
+                held["flags"] = 15.into();
+            }
+            _ => {}
+        }
+        let reply = match failure {
+            "up" => f.event(raw("up")),
+            "cancel" => f.event(json!({"type":"cancel","reason":"accessLost"})),
+            "press refused" => f.event(json!({"type":"result","requestId":1,"outcome":"refused","hostFrame":21})),
+            "expiry" => {
+                f.now = reserved["nextMs"].as_u64().unwrap() as u32 - 1;
+                f.event(json!({"type":"tick"}))
+            }
+            "second change" => show_drag(&mut f,3,3,false),
+            "lost root" => f.invoke("gesture_sync",json!({"picture":{"frame":30,"sequence":3},"priorRoots":[],"priorPoses":[],"nextRoots":[]})),
+            _ => {
+                assert_eq!(offer_drag(&mut f,3,json!([held,object("2",0)]))["route"],"objects");
+                if failure == "wrong root" {
+                    let mut changed = root("1");
+                    changed["itemGeneration"] = 2.into();
+                    let mut pose = changed.clone();
+                    pose["pose"] = json!([1,0,0,1,0,0]);
+                    let mut replacement = changed.clone();
+                    replacement["root"] = "other".into();
+                    f.invoke("gesture_sync",json!({"picture":{"frame":30,"sequence":3},"priorRoots":[changed],
+                        "priorPoses":[pose],"nextRoots":[replacement,root("2")]}))
+                } else {
+                    let checked = show_drag(&mut f,3,2,true);
+                    if matches!(failure,"out of bounds"|"resize"|"stale hit") {
+                        assert_eq!(checked["capture"]["generation"],2);
+                        let mut event = raw("move");
+                        match failure {
+                            "resize" => event["presentation"]=json!([100,100]),
+                            "stale hit" => event["hit"]=json!({"handle":"h1"}),
+                            _ => event["at"]=json!([1280,20]),
+                        }
+                        f.event(event)
+                    } else { checked }
+                }
+            }
+        };
+        balanced(&reply);
+        assert_eq!(f.event(raw("up"))["effects"], json!([]), "{failure}");
+    }
+}
+
+#[test]
+fn continuity_metadata_requires_negotiation_and_unambiguous_permissions() {
+    let mut f = Fixture::new(false);
+    assert_eq!(
+        offer_drag(&mut f, 2, json!([draggable(false)]))["route"],
+        "ignored"
+    );
+    let mut f = start_drag();
+    for (field, value) in [
+        ("drag", Value::Null),
+        ("drag", json!({"id":"","held":true})),
+        ("drag", json!({"id":"d1","held":true,"extra":0})),
+        ("drag", json!({"id":"d1","held":1})),
+        ("flags", 15.into()),
+        ("group", Value::Null),
+    ] {
+        let mut bad = draggable(true);
+        bad[field] = value;
+        assert_eq!(offer_drag(&mut f, 2, json!([bad]))["route"], "ignored");
+    }
+    let mut duplicate = object("3", 15);
+    duplicate["group"] = "g".into();
+    duplicate["drag"] = draggable(false)["drag"].clone();
+    assert_eq!(
+        offer_drag(&mut f, 2, json!([draggable(true), duplicate]))["route"],
+        "ignored"
+    );
+}
+
+#[test]
+fn another_advancing_writable_root_disqualifies_the_entire_transfer() {
+    let mut f = start_drag();
+    let other = object("3", 15);
+    let rows = json!([draggable(false), other, object("2", 0)]);
+    assert_eq!(offer_drag(&mut f, 2, rows)["route"], "objects");
+    let mut first = root("1");
+    first["pose"] = json!([1, 0, 0, 1, 0, 0]);
+    let granted = f.invoke(
+        "gesture_sync",
+        json!({
+            "picture":{"frame":20,"sequence":2},"priorRoots":[root("1")],"priorPoses":[first],
+            "nextRoots":[root("1"),root("3"),root("2")]
+        }),
+    );
+    assert_eq!(granted["capture"]["generation"], 1);
+    assert_eq!(granted["activeIds"], json!(["1", "3"]));
+
+    let mut advanced = vec![root("1"), root("3")];
+    for row in &mut advanced {
+        row["itemGeneration"] = 2.into();
+    }
+    let mut poses = advanced.clone();
+    for row in &mut poses {
+        row["pose"] = json!([1, 0, 0, 1, 0, 0]);
+    }
+    let canceled = f.invoke("gesture_sync", json!({
+        "picture":{"frame":30,"sequence":3},"priorRoots":advanced,"priorPoses":poses,"nextRoots":[]
+    }));
+    balanced(&canceled);
+    let later = json!([draggable(true), object("2", 0)]);
+    assert_eq!(offer_drag(&mut f, 4, later)["route"], "objects");
+    let shown = show_drag(&mut f, 4, 2, true);
+    assert_eq!(shown["activeIds"], json!(["1"]));
+    assert!(shown["capture"].is_null());
+    for kind in ["move", "up"] {
+        assert_eq!(f.event(raw(kind))["effects"], json!([]));
+    }
 }

@@ -61,7 +61,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
     const core = await loadCore(wasmUrl)
     attempt.signal.throwIfAborted()
     session ??= core.createSession()
-    const installed = supportsMovement ? ['stream', 'profile', 'movement'] : ['stream']
+    const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity'] : ['stream']
     if (supportsPrediction) installed.push('prediction')
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
     const offer = await host.start(session, attempt.signal, installed, tier)
@@ -116,7 +116,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer) {
       let profile
       if (offer.selected !== 'C') {
         try {
-          profile = await loadProfile(core, host, offer.viewGeneration, offer.available[1], attempt.signal)
+          profile = await loadProfile(core, host, offer.viewGeneration, offer.available[1], attempt.signal, offer.dragContinuity)
         } catch {
           if (attempt.signal.aborted) return
         }

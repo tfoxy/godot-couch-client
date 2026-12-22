@@ -99,7 +99,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 func _fetch(host: SessionHost) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
-	var installed := ["stream", "profile", "movement"] if enabled else ["stream"]
+	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
@@ -173,7 +173,8 @@ func _choose(layer: String) -> void:
 		if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 			return
 		var active := Profile.new()
-		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray())):
+		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray()),
+				offer.get("dragContinuity", false)):
 			active.free()
 			active = null
 		elif layer == "A":

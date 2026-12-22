@@ -115,9 +115,15 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
         .filter(|s| anchors.contains(s))
         .unwrap_or("top-right");
     let selected = preference.min(available - 1);
-    Ok((
-        selected,
-        json!({"gameId":game,"settingsAnchor":anchor,"available":&layers[..available],
-        "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}}),
-    ))
+    let mut result = json!({"gameId":game,"settingsAnchor":anchor,"available":&layers[..available],
+        "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}});
+    if selected > 0
+        && installed.contains("dragContinuity")
+        && layers[1]["features"]
+            .as_array()
+            .is_some_and(|features| features.iter().any(|f| f["id"] == "dragContinuity"))
+    {
+        result["dragContinuity"] = true.into();
+    }
+    Ok((selected, result))
 }

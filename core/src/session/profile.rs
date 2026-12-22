@@ -81,6 +81,12 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         "platform":required(args,"platform")?,"saved":required(args,"saved")?});
     let settings = SettingsSession::start(input.as_object().unwrap())?;
     let reply = json!({"ok":true,"profile":v,"state":settings.state()});
+    let mut movement = Movement::default();
+    if let Some(enabled) = args.get("dragContinuity") {
+        if enabled.as_bool().ok_or("invalid_input")? {
+            movement.enable_drag_continuity();
+        }
+    }
     let profile = Profile {
         view,
         definitions: v,
@@ -88,7 +94,7 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         revision: 0,
         received: 0,
         now: 0,
-        movement: Movement::default(),
+        movement,
         gestures: Gestures::default(),
     };
     Ok((profile, settings, reply))

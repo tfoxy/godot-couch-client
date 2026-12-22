@@ -120,7 +120,7 @@ class Receiver extends Node:
 		return true
 
 	func movement_pick(at: Vector2, _handle: String) -> Dictionary:
-		if rows.is_empty():
+		if rows.is_empty() or (int(rows[0].flags) & 2) == 0:
 			return {}
 		var local := at - Vector2(rows[0].drawn[4], rows[0].drawn[5])
 		return {"handle": "a", "drawn": [at.x, at.y], "local": [local.x, local.y], "mapped": [local.x, local.y]}
@@ -298,6 +298,8 @@ func _run() -> void:
 	view.free()
 	prediction_cases()
 	prediction_cases(true)
+	continued_drag(false)
+	continued_drag(true)
 	await advancing_prediction()
 	if failures == 0:
 		print("PROFILE_OK ", checks)
@@ -446,6 +448,73 @@ func regrant_prediction(runner: DelayedRunner, attempt: OfflineAttempt, evidence
 		and attempt.events.is_empty(), "fresh gesture uses a predicted pose on the new generation")
 	touch(false)
 	check(sent.size() == 8 and sent[5].pressed and not sent[7].pressed, "fresh drag balances separately")
+
+
+func continued_drag(predicting: bool) -> void:
+	profile = Profile.new()
+	view = Receiver.new()
+	root.add_child(profile)
+	root.add_child(view)
+	view.applied = true
+	sent.clear()
+	var runner := DelayedRunner.new()
+	var attempt := OfflineAttempt.new()
+	check(profile.start(1, JSON.stringify(DEFINITION).to_utf8_buffer(), true), "continuity profile")
+	if predicting:
+		profile._predictor = runner
+	attempt.profile = profile
+	profile.prediction_unavailable.connect(attempt._disable_prediction)
+	profile.input_requested.connect(_sent)
+	check(profile.attach(view, [100, 100]), "continuity receiver")
+	profile.access(true)
+	var source := TARGET.merged({"drag": {"id": "d1", "held": false}})
+	var held := TARGET.merged({"generation": 2, "flags": 1, "drag": {"id": "d1", "held": true}}, true)
+	var evidence := TARGET.merged({"handle": "b", "instanceId": "9007199254740994", "group": null, "flags": 0}, true)
+	var old := [source, evidence] if predicting else [source]
+	var fresh := [held, evidence] if predicting else [held]
+	check(profile.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": 7,
+		"sequence": 1, "objects": old})), "drag source grant")
+	touch(true)
+	drag(18)
+	prediction_step()
+	drag(20)
+	check(sent.size() == 3 and sent.front().pressed, "one press and two motions before handoff")
+	var update := JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": 10,
+		"sequence": 2, "objects": fresh})
+	if not predicting:
+		check(profile.route(update), "held grant queued before the receiver advances")
+	view.target_generation = 2
+	view.sequence = 3
+	view.frame = 10
+	view.movement_applied.emit(view.frame, view.sequence)
+	if predicting:
+		drag(24)
+		runner.complete = true
+		prediction_step()
+		check(runner.rejected == 1 and runner.submissions.size() == 1 and view.rows.is_empty()
+			and sent.size() == 3, "waiting clears old visuals and rejects stale work without forwarding")
+		check(profile.route(update), "held grant received after the receiver advances")
+	check(profile._owned.has(2) and sent.size() == 3 and view.rows.size() == 1
+		and view.rows[0].generation == 2 and view.rows[0].flags == 1, "held grant keeps only the prior contact")
+	drag(30, 90)
+	check(sent.size() == 4 and sent.back().kind == "move" and sent.back().x == 65
+		and sent.back().y == 40, "continued motion uses the pointer in presentation space")
+	if predicting:
+		prediction_step()
+		check(runner.busy and runner.submissions.size() == 2, "same drag submits a fresh prediction")
+		runner.complete = true
+		prediction_step()
+		check(view.rows.size() == 1 and view.rows[0].drawn[4] == 35 and profile._predictor == runner,
+			"prediction can move the newly authorized holder")
+	touch(false, 0, false, Vector2(156, 86))
+	check(sent.size() == 5 and sent.back().kind == "button" and not sent.back().pressed
+		and sent.back().x == 68 and sent.back().y == 38 and profile.capture.is_empty()
+		and not profile._owned.has(2), "only physical up releases the continued drag")
+	profile.shutdown()
+	check(sent.size() == 5 and attempt.events.is_empty(), "no repeated release or downgrade")
+	attempt.free()
+	profile.free()
+	view.free()
 
 
 func advancing_prediction() -> void:

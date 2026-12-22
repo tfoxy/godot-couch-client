@@ -278,7 +278,9 @@ See the [profile](../docs/vectors/session/profile.json) and
 [movement](../docs/vectors/session/movement.json) replays.
 
 * `profile_start` takes `{viewGeneration,text,platform,saved}` with positive
-  generation and original profile text. It validates the full definition
+  generation and original profile text. Pass the optional Boolean
+  `dragContinuity` from the negotiated attempt (default false).
+  It validates the full definition
   and starts format-3 settings atomically. Returns
   `{ok:true,profile,state}` with decoded profile and the usual
   `settings_state` reply. On `invalid_profile`, `invalid_schema`,
