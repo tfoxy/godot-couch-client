@@ -79,6 +79,7 @@ class Receiver extends Node:
 	var reject := false
 	var reject_once := false
 	var observed := []
+	var target_generation := 1
 	var rows := []
 	var frame := 7
 	var sequence := 1
@@ -92,7 +93,8 @@ class Receiver extends Node:
 	func movement_roots(ids: Array) -> Array:
 		var roots := []
 		for id: String in ids:
-			roots.append({"instanceId": id, "root": "r" + id, "itemGeneration": 1})
+			roots.append({"instanceId": id, "root": "r" + id,
+				"itemGeneration": target_generation if id == TARGET.instanceId else 1})
 		return roots
 
 	func movement_bounds(ids: Array) -> Array:
@@ -295,6 +297,7 @@ func _run() -> void:
 	profile.free()
 	view.free()
 	prediction_cases()
+	prediction_cases(true)
 	await advancing_prediction()
 	if failures == 0:
 		print("PROFILE_OK ", checks)
@@ -342,7 +345,7 @@ func prediction_step() -> void:
 	profile._submit_prediction()
 
 
-func prediction_cases() -> void:
+func prediction_cases(change_generation := false) -> void:
 	var saved := Input.use_accumulated_input
 	Input.use_accumulated_input = true
 	profile = Profile.new()
@@ -384,6 +387,18 @@ func prediction_cases() -> void:
 	drag(22)
 	prediction_step()
 	check(runner.submissions.size() == 1, "hold unsent evidence while busy")
+	if change_generation:
+		regrant_prediction(runner, attempt, evidence)
+	else:
+		reject_replacement(runner, attempt)
+	profile.shutdown()
+	attempt.free()
+	profile.free()
+	view.free()
+	Input.use_accumulated_input = saved
+
+
+func reject_replacement(runner: DelayedRunner, attempt: OfflineAttempt) -> void:
 	runner.complete = true
 	prediction_step()
 	check(runner.submissions.size() == 2 and runner.busy, "fresh call after stale picture")
@@ -401,11 +416,36 @@ func prediction_cases() -> void:
 	prediction_step()
 	check(sent.size() == 6 and sent[4].kind == "move" and not sent[5].pressed
 		and runner.polls == polls, "B continues, releases once and stops prediction work")
-	profile.shutdown()
-	attempt.free()
-	profile.free()
-	view.free()
-	Input.use_accumulated_input = saved
+
+
+func regrant_prediction(runner: DelayedRunner, attempt: OfflineAttempt, evidence: Dictionary) -> void:
+	# A move is queued against the old evidence while the first call is busy.
+	view.target_generation += 1
+	view.sequence += 2
+	view.frame += 3
+	view.movement_applied.emit(view.frame, view.sequence)
+	check(view.rows.is_empty() and profile.capture.is_empty() and sent.size() == 5
+		and sent.back().kind == "button" and not sent.back().pressed, "generation change balances drag")
+	runner.complete = true
+	prediction_step()
+	check(runner.rejected == 1 and runner.submissions.size() == 1 and view.rows.is_empty(),
+		"discard stale reply and withhold prediction until a new grant")
+	check(attempt.events.is_empty() and profile._predictor == runner, "generation change keeps A")
+	var fresh := TARGET.merged({"generation": 2}, true)
+	check(profile.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": view.frame,
+		"sequence": 2, "objects": [fresh, evidence]})), "fresh full grant")
+	prediction_step()
+	check(runner.submissions.size() == 1 and profile.capture.is_empty(), "grant cannot revive canceled drag")
+	touch(true)
+	drag(20)
+	prediction_step()
+	check(runner.busy and runner.submissions.size() == 2, "new drag starts prediction")
+	runner.complete = true
+	prediction_step()
+	check(view.rows.size() == 1 and view.rows[0].generation == 2 and view.rows[0].drawn[4] == 35
+		and attempt.events.is_empty(), "fresh gesture uses a predicted pose on the new generation")
+	touch(false)
+	check(sent.size() == 8 and sent[5].pressed and not sent[7].pressed, "fresh drag balances separately")
 
 
 func advancing_prediction() -> void:

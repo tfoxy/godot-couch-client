@@ -149,6 +149,25 @@ fn resolve(objects: &[Value], roots: &[Value]) -> Option<Vec<Value>> {
         .collect()
 }
 
+// Classify an already revoked grant. Complete resolution also rules out
+// missing, duplicated or ambiguous roots. A higher receiver generation is
+// evidence of a hierarchy change, never authority to keep the old binding.
+pub(super) fn generations_advanced(bindings: &[Value], roots: &Value) -> bool {
+    let Some(next) = roots.as_array().and_then(|rows| resolve(bindings, rows)) else {
+        return false;
+    };
+    let mut advanced = false;
+    for (old, new) in bindings.iter().zip(next) {
+        let before = positive(&old["itemGeneration"]);
+        let after = positive(&new["itemGeneration"]);
+        if old["root"] != new["root"] || after < before {
+            return false;
+        }
+        advanced |= after > before;
+    }
+    advanced
+}
+
 pub(super) fn snapshot(view: u32, v: &Value) -> Option<(u32, u32)> {
     exact(
         v,
@@ -334,6 +353,21 @@ impl Movement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_advancing_root_cannot_hide_a_regressing_sibling() {
+        let bindings = [
+            json!({"instanceId":"a","handle":"first","root":"r1","itemGeneration":2,"generation":1,"parent":null}),
+            json!({"instanceId":"b","handle":"second","root":"r2","itemGeneration":2,"generation":1,"parent":null}),
+        ];
+        let mut roots = json!([
+            {"instanceId":"b","root":"r2","itemGeneration":2},
+            {"instanceId":"a","root":"r1","itemGeneration":3}
+        ]);
+        assert!(generations_advanced(&bindings, &roots));
+        roots[0]["itemGeneration"] = 1.into();
+        assert!(!generations_advanced(&bindings, &roots));
+    }
 
     #[test]
     fn bounded_history_never_evicts_an_old_handle() {

@@ -6,7 +6,7 @@ mod prediction;
 
 use super::{
     exact, id,
-    movement::{geometry, object, Movement},
+    movement::{generations_advanced, geometry, object, Movement},
     number,
     wire::LIMIT,
     Object,
@@ -171,14 +171,30 @@ impl Gestures {
                 p.invalidate();
             }
         }
-        let prior = json!({"appliedFrame":frame,"roots":required(args,"priorRoots")?});
+        let roots = required(args, "priorRoots")?;
+        let prior = json!({"appliedFrame":frame,"roots":roots});
         let checked = movement.check(now, prior.as_object().unwrap())?;
         if checked["cancel"] == true
             || (changed
                 && !self.objects.is_empty()
                 && self.reflow(required(args, "priorPoses")?).is_none())
         {
+            let retire_layout = changed
+                && checked["cancel"] == true
+                && self.outcomes.prediction.is_some()
+                && self.expires.is_some_and(|deadline| now < deadline)
+                && generations_advanced(&self.bindings, roots);
             self.clear(movement, effects);
+            // The canceled gesture has no valid geometry to submit. Discard
+            // its entire layout, keeping the balancing release and any failure
+            // (including overflow while recording that release) intact.
+            if retire_layout {
+                if let Some(p) = &mut self.outcomes.prediction {
+                    if !p.failed {
+                        p.reset();
+                    }
+                }
+            }
             return Ok(());
         }
         self.expire(now, movement, effects);

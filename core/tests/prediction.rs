@@ -353,3 +353,121 @@ fn delayed_samples_cannot_use_new_or_missing_bounds() {
         assert_eq!(f.request, if change == "between samples" { 4 } else { 3 });
     }
 }
+
+fn change_roots(f: &mut Fixture, roots: Value) -> Value {
+    let result = f.invoke(
+        "gesture_sync",
+        json!({
+            "picture":{"frame":20,"sequence":2},"priorRoots":roots,"priorPoses":[],"nextRoots":[]
+        }),
+    );
+    assert_eq!(result["activeIds"], json!([]));
+    assert_eq!(result["capture"], Value::Null);
+    let effects = result["effects"].as_array().unwrap();
+    assert_eq!(effects.len(), 3);
+    assert_eq!(effects[0]["type"], "input");
+    assert_eq!(effects[0]["action"]["pressed"], false);
+    assert_eq!(effects[1]["type"], "releasePointer");
+    assert_eq!(effects[2]["type"], "clear");
+    f.request += 1;
+    f.event(json!({"type":"sent","token":effects[0]["token"],"requestId":f.request}));
+    result
+}
+
+#[test]
+fn writable_generation_change_retires_the_drag_and_predicts_only_with_a_fresh_grant() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    let old = words(&f.take()["snapshot"]);
+    f.input("move", 20, 20);
+    let mut changed = root("1");
+    changed["itemGeneration"] = 94.into();
+    let cleared = change_roots(&mut f, json!([changed]));
+    assert_eq!(cleared["evidenceIds"], json!([]));
+    assert!(cleared.get("predictionFallback").is_none());
+    assert_eq!(
+        f.event(json!({"type":"prediction_current"}))["current"],
+        Value::Null
+    );
+    assert_eq!(f.apply(&[1])["effects"], json!([]));
+    f.input("up", 20, 10);
+    assert_eq!(f.request, 3, "no second release");
+    let idle = f.event(json!({"type":"prediction_take","bounds":[]}));
+    assert!(idle.get("snapshot").is_none());
+    assert!(idle.get("predictionFallback").is_none());
+
+    let mut message = json!({"type":"objects","frame":30,"sequence":3,"viewGeneration":1,
+        "objects":[object("1",15),object("2",0)]});
+    let rejected = f.invoke("profile_route", json!({"text":message.to_string()}));
+    assert_eq!(rejected["route"], "ignored");
+    message["objects"][0]["generation"] = 2.into();
+    let queued = f.invoke("profile_route", json!({"text":message.to_string()}));
+    assert_eq!(queued["route"], "objects");
+    let fresh = f.invoke(
+        "gesture_sync",
+        json!({"picture":{"frame":30,"sequence":3},
+        "priorRoots":[],"priorPoses":[],"nextRoots":[changed, root("2")]}),
+    );
+    assert_eq!(fresh["activeIds"], json!(["1"]));
+    assert_eq!(fresh["evidenceIds"], json!(["2"]));
+    assert!(f.take().get("snapshot").is_none());
+    f.input("down", 10, 10);
+    f.event(json!({"type":"result","requestId":2,"outcome":"ok","hostFrame":29}));
+    let next = f.take();
+    let data = words(&next["snapshot"]);
+    assert_eq!(&data[2..4], &[old[2] + 1, old[3] + 1]);
+    assert_eq!(
+        &data[10..14],
+        &[2, 2, 0, 0],
+        "no retired events, replies or pictures"
+    );
+    assert_eq!(data[16 + 56 + 12 + 3], 4, "only the new press");
+    let drawn = f.event(
+        json!({"type":"prediction_apply","batch":{"ok":true,"redraw":false,
+        "commands":[{"handle":1,"generation":2,"ops":1,"palette":0,"pose":[1,0,0,1,70,0]}]}}),
+    );
+    let row = &drawn["effects"][0]["rows"][0];
+    assert_eq!(row["itemGeneration"], 94);
+    assert_eq!(row["drawn"][4], 70);
+}
+
+#[test]
+fn ambiguous_missing_replaced_or_expired_roots_cannot_retire_queued_geometry() {
+    let mut changed = root("1");
+    changed["itemGeneration"] = 2.into();
+    let mut replaced = changed.clone();
+    replaced["root"] = "r3".into();
+    let mut malformed = changed.clone();
+    malformed["extra"] = true.into();
+    for (roots, delay) in [
+        (json!([]), 0),
+        (json!([changed, changed]), 0),
+        (json!([replaced]), 0),
+        (json!([malformed]), 0),
+        (json!([changed]), 500),
+    ] {
+        let mut f = Fixture::new(true);
+        f.input("down", 10, 10);
+        f.now += delay;
+        change_roots(&mut f, roots);
+        let failure = f.event(json!({"type":"prediction_take","bounds":[]}));
+        assert_eq!(failure["predictionFallback"], true);
+        assert!(failure.get("snapshot").is_none());
+    }
+}
+
+#[test]
+fn generation_change_cannot_mask_overflow_on_cancel() {
+    let mut f = Fixture::new(true);
+    f.input("down", 10, 10);
+    // Down and press occupy two slots. Cancel will be event 65.
+    for i in 0..62 {
+        let reply = f.input("move", 20, if i == 0 { 20 } else { 10 });
+        assert!(reply.get("predictionFallback").is_none());
+    }
+    let mut changed = root("1");
+    changed["itemGeneration"] = 2.into();
+    let result = change_roots(&mut f, json!([changed]));
+    assert_eq!(result["predictionFallback"], true);
+    assert_eq!(f.request, 64);
+}

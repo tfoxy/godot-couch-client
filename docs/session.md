@@ -666,6 +666,20 @@ its existing grant semantics.
    has a single geometry table. If queued samples refer to different
    rectangles or bindings, or the table changes before submission, fall
    back to B without replaying the samples against the new table.
+
+   A canceled layout has no samples left to submit. On a new picture, if
+   the unexpired interactive grant still resolves completely to the same
+   unique roots and instances, with at least one receiver item generation
+   increasing and none decreasing, revoke the grant as usual. Clear pending
+   grants, capture and overrides, and balance any sent press exactly once.
+   Retire the predictor layout, including queued samples, outcomes and
+   picture history. Reject outstanding completions and advance the layout
+   revision before any new prediction. A stays selected. Resuming requires
+   a fresh full grant with valid generations and a new gesture. Never transfer
+   a held pointer to the new binding. This reset cannot clear a prediction
+   failure, including overflow during cancellation. Missing or changed
+   required rectangles for a live gesture still require B.
+
    Process each input effect's `sent` binding
    before writing its control message. No `sent` call produces effects.
    Continue delivering `result` records even while the runner is busy.

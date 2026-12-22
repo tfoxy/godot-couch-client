@@ -471,3 +471,56 @@ it.each(['worker', 'replace', 'bounds'])('keeps a held drag and seat in B after 
   socket.receive({ type: 'choices', seats: ['01'], actions: ['ok'], revision: 1 })
   expect(profile.choices.value?.seats).toEqual(['01'])
 })
+
+it('keeps A for a new drag after an interactive generation changes with a queued move', () => {
+  const { socket, touch, inputs, movement, profile, apply, clear } = start('01', 'A')
+  const extra = { ...roots[0], instanceId: '9007199254740995', root: 'rc' }
+  const evidence = { ...objects[0], instanceId: extra.instanceId, handle: 'c', group: null, flags: 0 }
+  const target = { ...roots[1] }
+  const current = [roots[0], target, extra]
+  vi.mocked(movement.movementRoots).mockImplementation(ids => current.filter(r => ids.includes(r.instanceId)))
+  vi.mocked(movement.movementPoses).mockImplementation(ids => current.slice(0, 2).flatMap((r, i) =>
+    ids.includes(r.instanceId) ? [{ ...r, pose: objects[i].pose as [number, number, number, number, number, number] }] : []))
+  const bounds = vi.spyOn(movement, 'movementBounds').mockReturnValue([{ ...extra, bounds: [0, 0, 20, 20] }])
+  socket.receive({ ...grant, objects: [...objects, evidence] })
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  touch('pointermove', 56)
+  expect(bounds).toHaveBeenLastCalledWith([extra.instanceId])
+
+  // Checking the delayed completion synchronizes the newly displayed picture.
+  target.itemGeneration++
+  const picture = { frame: frame + 3, sequence: sequence + 2 }
+  vi.mocked(movement.movementPicture).mockReturnValue(picture)
+  expect(runner.hooks.current()).toBeNull()
+  expect(clear).toHaveBeenCalled()
+  expect(profile.owns(7)).toBe(false)
+  expect(inputs().at(-1)).toMatchObject({ kind: 'button', pressed: false })
+  runner.ready = true
+  profile.predictionFrame()
+  expect(profile.predicting).toBe(true)
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  touch('pointerup')
+
+  const fresh = { ...objects[1], generation: objects[1].generation + 1 }
+  socket.receive({ ...grant, frame: picture.frame, sequence: sequence + 1, objects: [objects[0], fresh, evidence] })
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(1)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  expect(runner.submit).toHaveBeenCalledTimes(2)
+  const binding = runner.hooks.current()!.bindings.find(b => b.instanceId === target.instanceId)!
+  expect(binding).toMatchObject({ generation: fresh.generation, itemGeneration: target.itemGeneration })
+  const pose: [number, number, number, number, number, number] = [0, 1, -1, 0, 98, 38]
+  runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: binding.handle, generation: binding.generation,
+    ops: 3, palette: 0, pose }] })
+  expect(apply.mock.lastCall![1].find(row => row.handle === fresh.handle)!.drawn).toEqual(pose)
+  touch('pointerup')
+  expect(inputs().filter(x => (x as { kind: string }).kind === 'button').map(x => (x as { pressed: boolean }).pressed))
+    .toEqual([true, false, true, false])
+  expect(runner.dispose).not.toHaveBeenCalled()
+  expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
+})
