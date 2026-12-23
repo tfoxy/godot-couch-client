@@ -17,7 +17,7 @@ if (!oldDir || !newDir || extra.length) {
 const contentTypes = new Map([
   ['.css', 'text/css'], ['.html', 'text/html'], ['.js', 'text/javascript'],
   ['.json', 'application/json'], ['.wasm', 'application/wasm'],
-  ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'],
+  ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'], ['.txt', 'text/plain'],
 ])
 const offerPath = '/client/session/offer.json'
 const redirectPath = '/redirected-offer.json'

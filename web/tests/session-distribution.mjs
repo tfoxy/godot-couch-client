@@ -14,7 +14,7 @@ const tls = { cert: readFileSync(join(out, 'cert.pem')), key: readFileSync(join(
 const contentTypes = new Map([
   ['.css', 'text/css'], ['.html', 'text/html'], ['.js', 'text/javascript'],
   ['.json', 'application/json'], ['.wasm', 'application/wasm'],
-  ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'],
+  ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'], ['.txt', 'text/plain'],
 ])
 const inventory = root => new Map(readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && entry.name !== '_headers')

@@ -12,7 +12,7 @@ for arg in "$@"; do
   esac
 done
 if [[ $from_dist == 0 ]]; then
-  [[ ! -L web && ! -L web/dist && ! -L web/public && ! -L web/public/receiver && ! -L web/public/icons && ! -L web/public/manifest.webmanifest ]] || {
+  [[ ! -L web && ! -L web/dist && ! -L web/public && ! -L web/public/receiver && ! -L web/public/icons && ! -L web/public/manifest.webmanifest && ! -L web/public/licenses.txt ]] || {
     echo 'Refusing linked web build directories' >&2
     exit 1
   }

@@ -106,3 +106,9 @@ build as a development build and uploads the same three files as a workflow arti
 The version is stamped into the staged preset only. The tracked `shell/export_presets.cfg` and
 `shell/project.godot` stay at `0.0.0`. To build against a newer Scenewire, update the commit in
 `release-dependencies.json` to one on Scenewire's `main`.
+
+## Web site
+
+The release workflow does not publish the web site. Build it with `scripts/prepare-web.sh`, then
+upload it with `scripts/deploy-web.sh`. [The shell README](../shell/README.md#dedicated-web-site)
+describes the licence notices and what an upload retains from the previous release.

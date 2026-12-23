@@ -129,6 +129,18 @@ prepares `build/web/` locally. Use `--from-dist` only to restage an already veri
 The staging check rejects unexpected files, including development fixtures and service workers.
 It checks the receiver Wasm against the build manifest.
 
+The site ships `/licenses.txt`, the licence texts of everything it distributes. The web build writes
+it to `web/public/` with `scripts/third-party-licenses.py --web`, which reads:
+
+- the Scenewire checkout (`COUCHCLIENT_SCENEWIRE_ROOT`, default `../godot-scenewire`);
+- the installed npm packages and the Rust crates of the Wasm modules;
+- the Emscripten install of the receiver build (`EMSDK_DIR`, default
+  `~/.cache/godot-render-stream/emsdk`). The notices need it even when that build reuses a cached
+  transcoder.
+
+A component without a licence text fails the build. Staging requires the file and the entry page's
+`rel="license"` link.
+
 Serve this directory at the root of a dedicated HTTPS origin with a valid certificate. Keep it
 separate from stream hosts, the legacy bootstrap and its service worker. Apply the response policy
 in `web/deploy/_headers` to every path, translating it to server configuration if needed. Serve JS
@@ -147,3 +159,31 @@ and clears the fragment. Only **Check host** starts the connection. Before enabl
 a fresh browser against a test host, confirm that scripts and workers come from the site, and try
 all available layers. A readable missing offer directs the player to the previous client. The
 layered entry never opens host application code automatically.
+
+### Upload to Cloudflare Pages
+
+```sh
+scripts/deploy-web.sh --dry-run   # check build/web and list what an upload would retain
+scripts/deploy-web.sh             # upload to the godot-couch Pages project, branch main
+```
+
+An upload needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment; a dry run
+needs neither. The script runs a pinned Wrangler through `npx` and records the checked-out commit,
+so upload from the checkout that built the site.
+
+Pages serves only the files of the latest upload, but a tab opened earlier still loads the previous
+release's hashed files. The script reads the live worker's inventory and also uploads each live
+`/assets/` and `/receiver/` file that the new site lacks, after checking its SHA-256. When it retains
+any, the live `/licenses.txt` goes up as `/licenses-previous.txt`. `build/web/` and the new worker's
+inventory stay unchanged.
+
+Only the previous release is retained, so the next upload drops older files. Uploading the release
+that is already live would drop the retained files too, so it is refused. A release is the worker's
+version, which covers the files and `_headers`: a change to the worker's code alone counts as the
+same release.
+
+Nothing is uploaded when `build/web/` differs from its worker inventory, a retained file fails its
+digest, a path has different contents in the two releases, or the live site already runs this
+release, is unreachable or runs a recovery worker. `--no-retain` uploads without reading the live
+site. The script refuses a
+`--recovery` build, which has no inventory to check; upload that one with Wrangler directly.

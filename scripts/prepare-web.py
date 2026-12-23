@@ -1,6 +1,7 @@
 """Stage the production Vite entry and its installed receiver at the root of a dedicated site."""
 import argparse
 import hashlib
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
@@ -25,6 +26,22 @@ ICONS = (
     ("icons/maskable-512.png", "512x512", "maskable"),
 )
 PWA_FILES = {"manifest.webmanifest", "icons/apple-touch-180.png", *(path for path, _, _ in ICONS)}
+# The licence texts of everything the site distributes (scripts/third-party-licenses.py --web).
+NOTICES = "licenses.txt"
+
+
+class LicenceLinks(HTMLParser):
+    """The targets of a page's rel="license" link elements."""
+
+    def __init__(self):
+        super().__init__()
+        self.targets = set()
+
+    def handle_starttag(self, tag, attrs):
+        # As in a browser, the first of repeated attributes wins.
+        values = dict(reversed(attrs))
+        if tag == "link" and "license" in (values.get("rel") or "").lower().split():
+            self.targets.add(values.get("href"))
 
 
 def inventory_json(directory, files):
@@ -44,7 +61,7 @@ def check_dist(dist):
         raise ValueError("Expected one versioned receiver")
     receiver = "receiver/" + versions[0]
     names = {"build.json", *RECEIVER.values()}
-    expected = {"index.html", *(receiver + "/" + name for name in names), *PWA_FILES}
+    expected = {"index.html", NOTICES, *(receiver + "/" + name for name in names), *PWA_FILES}
     html = (dist / "index.html").read_text(encoding="utf-8")
     for asset in ASSETS:
         name, ext = asset.split(".")
@@ -66,6 +83,11 @@ def check_dist(dist):
     for path in ("manifest.webmanifest", "icons/apple-touch-180.png"):
         if f'"/{path}"' not in html:
             raise ValueError(f"Entry does not reference {path}")
+    links = LicenceLinks()
+    links.feed(html)
+    links.close()
+    if "/" + NOTICES not in links.targets:
+        raise ValueError(f"Entry has no license link to {NOTICES}")
     app = json.loads((dist / "manifest.webmanifest").read_text(encoding="utf-8"))
     if (not isinstance(app, dict) or any(app.get(key) != value for key, value in
             (("id", "/"), ("start_url", "/"), ("scope", "/"), ("display", "standalone")))

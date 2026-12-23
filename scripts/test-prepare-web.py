@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Exercise deployment staging with a small production-layout fixture and no network."""
+"""Exercise deployment staging and the site notices' checks with small fixtures and no network."""
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("third_party_licenses", REPO / "scripts/third-party-licenses.py")
+notices = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(notices)
 
 
 class WebSite(unittest.TestCase):
@@ -29,7 +37,9 @@ class WebSite(unittest.TestCase):
         (self.dist / "index.html").write_text(
             '<script type="module" src="/assets/index-abc.js"></script><link rel="stylesheet" href="/assets/index-abc.css">'
             '<link rel="manifest" href="/manifest.webmanifest">'
-            '<link rel="apple-touch-icon" href="/icons/apple-touch-180.png">')
+            '<link rel="apple-touch-icon" href="/icons/apple-touch-180.png">'
+            '<link rel="license" href="/licenses.txt">')
+        (self.dist / "licenses.txt").write_text("licence texts")
         shutil.copy2(repo / "web/public/manifest.webmanifest", self.dist)
         shutil.copytree(repo / "web/public/icons", self.dist / "icons")
         for name in ("index-abc.js", "index-abc.css", "couch_client_core_wasm_bg-abc.wasm",
@@ -162,6 +172,28 @@ class WebSite(unittest.TestCase):
                 self.assertFalse(self.site.exists())
                 path.write_bytes(contents)
 
+    def test_missing_or_empty_notices(self):
+        path = self.dist / "licenses.txt"
+        for contents in (None, b""):
+            with self.subTest(contents=contents):
+                path.unlink() if contents is None else path.write_bytes(contents)
+                self.stage(False)
+                self.assertFalse(self.site.exists())
+                path.write_text("licence texts")
+
+    def test_unreferenced_notices(self):
+        entry = self.dist / "index.html"
+        page = entry.read_text()
+        link = '<link rel="license" href="/licenses.txt">'
+        for replacement in ("", f"<!-- {link} -->", '<link rel="prefetch" href="/licenses.txt">',
+                            '<a href="/licenses.txt">Licences</a>', '<link rel="license" href="/other.txt">'):
+            with self.subTest(replacement=replacement):
+                entry.write_text(page.replace(link, replacement))
+                self.stage(False)
+                self.assertFalse(self.site.exists())
+        entry.write_text(page.replace(link, '<link href="/licenses.txt" rel="License" />'))
+        self.stage()
+
     def test_wrong_manifest(self):
         path = self.dist / "manifest.webmanifest"
         manifest = json.loads(path.read_text())
@@ -198,6 +230,61 @@ class WebSite(unittest.TestCase):
         self.site.symlink_to(self.dist)
         self.stage(False)
         self.assertTrue(worker.is_file())
+
+
+class Notices(unittest.TestCase):
+    ALLOCATOR = ("/*\n This is a version (aka dlmalloc) of malloc/free/realloc written by\n"
+                 " Doug Lea and released to the public domain, as explained at\n"
+                 " http://creativecommons.org/publicdomain/zero/1.0/\n \n * Version 2.8.6\n*/\n")
+
+    def test_transcoder_allocator_declaration(self):
+        scratch = REPO / ".local"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            scenewire, emsdk = Path(tmp) / "scenewire", Path(tmp) / "emsdk"
+            emscripten = emsdk / "upstream/emscripten"
+
+            def write(path, text="licence\n"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+
+            write(scenewire / "render-stream/scripts/build-basis-transcoder.sh", 'EXPECTED_EMCC="4.0.11"\n')
+            write(scenewire / "render-stream/third_party/basis_universal/transcoder/basisu_transcoder.h",
+                  "// Copyright (C) Example\n")
+            write(scenewire / "render-stream/third_party/basis_universal/LICENSE")
+            write(scenewire / "render-stream/capture/vendor/zstd/LICENSE")
+            write(emscripten / "emscripten-version.txt", '"4.0.11"\n')
+            write(emscripten / "LICENSE")
+            for name in ("libc/musl/COPYRIGHT", "libcxx/LICENSE.TXT", "libcxxabi/LICENSE.TXT",
+                         "compiler-rt/LICENSE.TXT", "llvm-libc/LICENSE.TXT"):
+                write(emscripten / "system/lib" / name)
+            allocator = emscripten / "system/lib/dlmalloc.c"
+            with mock.patch.dict(os.environ, {"EMSDK_DIR": str(emsdk)}):
+                write(allocator, self.ALLOCATOR)
+                text = "".join(notices.transcoder_sections(scenewire))
+                self.assertIn("Doug Lea and released to the public domain", text)
+                self.assertNotIn("Version 2.8.6", text)
+                for source in ("/* another allocator */\n", self.ALLOCATOR.replace("public domain,", "somewhere,")):
+                    with self.subTest(source=source):
+                        write(allocator, source)
+                        with self.assertRaisesRegex(ValueError, "public domain declaration"):
+                            notices.transcoder_sections(scenewire)
+                allocator.unlink()
+                with self.assertRaises(OSError):
+                    notices.transcoder_sections(scenewire)
+
+    def test_vite_own_licence(self):
+        own = "# Vite core license\nVite is released under the MIT license."
+        bundled = f"{notices.VITE_BUNDLED}\nMIT License of a build tool"
+        self.assertEqual(notices.vite_own_licence(f"{own}\n\n{bundled}"), own)
+        for text in (bundled, f" \n\n{bundled}"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "no licence of its own"):
+                notices.vite_own_licence(text)
+
+    @unittest.skipUnless((REPO / "web/node_modules/vite/LICENSE.md").is_file(), "web packages are not installed")
+    def test_installed_vite_licence(self):
+        text = (REPO / "web/node_modules/vite/LICENSE.md").read_text(encoding="utf-8")
+        self.assertIn("MIT", notices.vite_own_licence(text))
 
 
 if __name__ == "__main__":

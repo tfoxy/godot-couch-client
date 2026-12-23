@@ -30,6 +30,7 @@ artifacts/
 /web/node_modules/
 /web/dist/
 /web/public/receiver/
+/web/public/licenses.txt
 /web/test-results/
 /web/playwright-report/
 /web/core/pkg/
