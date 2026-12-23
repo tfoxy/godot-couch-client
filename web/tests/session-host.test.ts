@@ -15,6 +15,7 @@ const offer = JSON.stringify({
   sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false, streamVersions: [24],
   layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }], fallback: 'Stream required', requires: ['stream'] }],
 })
+const offerBody = offer
 const signal = new AbortController().signal
 
 beforeEach(() => vi.stubGlobal('location', new URL('https://client.example')))
@@ -154,7 +155,7 @@ describe('installed session host', () => {
       const session = new SessionHost(host)
       return { ended, async offer() {
         const handle = core.createSession()
-        session.start(handle, signal).finally(() => handle.free()).catch(error => ended(error.name))
+        session.start(handle, signal).finally(() => handle.free()).then(() => ended(), error => ended(error.name))
         await vi.advanceTimersByTimeAsync(0)
       }, async artifact() {
         session.artifact('profile', { bytes: 3, sha256: '0'.repeat(64) }, signal).catch(error => ended(error.name))
@@ -213,6 +214,38 @@ describe('installed session host', () => {
       const { ended, offer } = await begin(origin, {}, stalled)
       await offer()
       await endsAfter(ended, 15_000)
+    })
+
+    it.each([
+      ['granted', 0, 2], ['granted', 500, 2], ['denied', 0, 1], ['denied', 500, 1], ['prompt', 0, 1],
+    ] as const)('after a failed request, permission %s %i ms later makes %i requests', async (state, delay, requests) => {
+      const permission = new Permission('prompt')
+      const { ended, offer } = await begin(local, { 'local-network': permission })
+      const request = vi.fn(async () => { throw new TypeError('Failed to fetch') })
+      vi.stubGlobal('fetch', request)
+      const answer = () => {
+        permission.state = state
+        if (state !== 'prompt') permission.dispatchEvent(new Event('change'))
+      }
+      if (delay) setTimeout(answer, delay)
+      else request.mockImplementationOnce(async () => { answer(); throw new TypeError('Failed to fetch') })
+      await offer()
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(ended).toHaveBeenCalledExactlyOnceWith('TypeError')
+      expect(request).toHaveBeenCalledTimes(requests)
+    })
+
+    it('completes the check when the second request succeeds', async () => {
+      const permission = new Permission('prompt')
+      const { ended, offer } = await begin(local, { 'local-network': permission })
+      const request = vi.fn(async () => new Response(offerBody)).mockImplementationOnce(async () => {
+        permission.state = 'granted'
+        throw new TypeError('Failed to fetch')
+      })
+      vi.stubGlobal('fetch', request)
+      await offer()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(ended).toHaveBeenCalledExactlyOnceWith()
     })
   })
 })

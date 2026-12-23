@@ -92,6 +92,20 @@ function deadline(permission?: PermissionStatus) {
   return { signal: expired.signal, settled, clear }
 }
 
+/** Whether the player allowed access. The answer can arrive just after the request it failed. */
+async function allowed(permission: PermissionStatus) {
+  if (permission.state === 'prompt') await new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      permission.removeEventListener('change', done)
+      resolve()
+    }
+    const timer = setTimeout(done, 1000)
+    permission.addEventListener('change', done)
+  })
+  return permission.state === 'granted'
+}
+
 export class SessionHost {
   readonly origin: string
   readonly secure: boolean
@@ -108,10 +122,19 @@ export class SessionHost {
     const max = exact ?? limit
     if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
     // Only the first request of a check can open the prompt.
-    const limited = deadline(kind === 'offer' ? await undecidedAccess(this.origin) : undefined)
+    const permission = kind === 'offer' ? await undecidedAccess(this.origin) : undefined
+    const limited = deadline(permission)
+    const either = AbortSignal.any([signal, limited.signal])
     try {
       signal.throwIfAborted()
-      return await this.download(kind, path, max, AbortSignal.any([signal, limited.signal]), limited.settled)
+      try {
+        return await this.download(kind, path, max, either, limited.settled)
+      } catch (error) {
+        // Chromium can fail a request that waited at the prompt even though the player allowed it.
+        if (!permission || !(error instanceof TypeError) || !await allowed(permission)) throw error
+        either.throwIfAborted()
+        return await this.download(kind, path, max, either, limited.settled)
+      }
     } finally {
       limited.clear()
     }
