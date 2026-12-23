@@ -137,4 +137,82 @@ describe('installed session host', () => {
     await expect(host.artifact('profile', { ...spec, bytes: 2 }, signal)).rejects.toThrow(/too large/)
     await expect(host.artifact('profile', { ...spec, bytes: 65537 }, signal)).rejects.toThrow(/size/)
   })
+
+  describe('waiting for a silent host', () => {
+    class Permission extends EventTarget { constructor(public state: PermissionState) { super() } }
+    const loopback = 'https://127.0.0.1:13337'
+    // Every other name exists and stays undecided, as the old one does in current Chromium.
+    const begin = async (host: string, known: Record<string, Permission | undefined>, respond?: (signal: AbortSignal) => Response) => {
+      vi.useFakeTimers()
+      vi.stubGlobal('navigator', { permissions: { query: async ({ name }: { name: string }) => {
+        if (name in known && !known[name]) throw new TypeError(name)
+        return known[name] ?? new Permission('prompt')
+      } } })
+      vi.stubGlobal('fetch', (_: string, { signal }: RequestInit) => respond ? Promise.resolve(respond(signal!))
+        : new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))))
+      const ended = vi.fn()
+      const session = new SessionHost(host)
+      return { ended, async offer() {
+        const handle = core.createSession()
+        session.start(handle, signal).finally(() => handle.free()).catch(error => ended(error.name))
+        await vi.advanceTimersByTimeAsync(0)
+      }, async artifact() {
+        session.artifact('profile', { bytes: 3, sha256: '0'.repeat(64) }, signal).catch(error => ended(error.name))
+        await vi.advanceTimersByTimeAsync(0)
+      } }
+    }
+    const endsAfter = async (ended: ReturnType<typeof vi.fn>, ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms - 100)
+      expect(ended).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(ended).toHaveBeenCalledExactlyOnceWith('TimeoutError')
+    }
+    afterEach(() => vi.useRealTimers())
+
+    it.each([
+      [local, { 'local-network': new Permission('granted') }],
+      [origin, { 'local-network': new Permission('denied') }],
+      [loopback, { 'loopback-network': new Permission('granted') }],
+      [local, { 'local-network': undefined, 'local-network-access': new Permission('granted') }],
+      [local, { 'local-network': undefined, 'local-network-access': undefined }],
+    ])('stops after 15 s on %s when no prompt can open', async (host, known) => {
+      const { ended, offer } = await begin(host, known)
+      await offer()
+      await endsAfter(ended, 15_000)
+    })
+
+    it.each([
+      [local, 'local-network', {}], [loopback, 'loopback-network', {}],
+      [local, 'local-network-access', { 'local-network': undefined }],
+    ])('gives %s its full 15 s once the player answers for %s', async (host, name, others) => {
+      const permission = new Permission('prompt')
+      const { ended, offer } = await begin(host, { ...others, [name]: permission })
+      await offer()
+      await vi.advanceTimersByTimeAsync(40_000)
+      permission.state = 'granted'
+      permission.dispatchEvent(new Event('change'))
+      await endsAfter(ended, 15_000)
+    })
+
+    it('stops after 60 s without an answer', async () => {
+      const { ended, offer } = await begin(local, {})
+      await offer()
+      await endsAfter(ended, 60_000)
+    })
+
+    it('limits later downloads to 15 s while the permission stays undecided', async () => {
+      const { ended, artifact } = await begin(origin, {})
+      await artifact()
+      await endsAfter(ended, 15_000)
+    })
+
+    it('leaves the prompt behind once the host responds', async () => {
+      const stalled = (signal: AbortSignal) => new Response(new ReadableStream({
+        start: body => signal.addEventListener('abort', () => body.error(signal.reason)),
+      }))
+      const { ended, offer } = await begin(origin, {}, stalled)
+      await offer()
+      await endsAfter(ended, 15_000)
+    })
+  })
 })

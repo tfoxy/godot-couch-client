@@ -126,7 +126,10 @@ connection, remains the credential for each stream and resource request.
 
 A web client is an HTTPS page. Chromium permits its window to reach a private IPv4
 literal over HTTP after the player grants local network access. Dedicated workers
-cannot fetch such an address, so host requests stay in the window. WebKit and
+cannot fetch such an address, so host requests stay in the window. While the
+permission is undecided, a request may be waiting for the player's answer: the
+client asks the player to allow access and waits up to 60 seconds. The usual
+15-second limit starts when the player answers or the host responds. WebKit and
 Firefox block these requests. Use an HTTPS host address, the native client or the
 game's own address there.
 

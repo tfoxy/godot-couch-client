@@ -1,6 +1,6 @@
 import { loadCore, type CoreSession } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
-import { enteredAddress, sessionOrigin, SessionHost } from './session-host'
+import { enteredAddress, sessionOrigin, SessionHost, undecidedAccess } from './session-host'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
@@ -108,6 +108,8 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity'] : ['stream']
     if (supportsPrediction) installed.push('prediction')
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
+    if (!reconnect && await undecidedAccess(host.origin) && !attempt.signal.aborted)
+      status.textContent = 'Checking host… If your browser asks, allow local network access.'
     const offer = await host.start(session, attempt.signal, installed, tier)
     attempt.signal.throwIfAborted()
     renderSavedHosts(rememberHost(host.origin))

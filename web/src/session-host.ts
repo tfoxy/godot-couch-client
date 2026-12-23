@@ -52,6 +52,46 @@ export function relay(origin: string, descriptor: Descriptor): Descriptor {
   return { ...descriptor, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
 }
 
+/** The permission that guards this host while it is undecided. The first request may then wait for the player's answer. */
+export async function undecidedAccess(origin: string) {
+  const { hostname } = new URL(origin)
+  const loopback = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.')
+  // Older Chromium versions have one permission for both kinds of address.
+  for (const name of [loopback ? 'loopback-network' : 'local-network', 'local-network-access']) {
+    try {
+      const permission = await navigator.permissions.query({ name: name as PermissionName })
+      return permission.state === 'prompt' ? permission : undefined
+    } catch {
+      // This browser does not know the name.
+    }
+  }
+  return undefined
+}
+
+const requestLimit = 15_000
+const promptLimit = 60_000
+
+/** Ends a request after the limit. Time the player spends on a permission prompt does not count against it. */
+function deadline(permission?: PermissionStatus) {
+  const expired = new AbortController()
+  const start = (ms: number) =>
+    setTimeout(() => expired.abort(new DOMException('The host took too long.', 'TimeoutError')), ms)
+  let timer = start(permission ? promptLimit : requestLimit)
+  const clear = () => {
+    clearTimeout(timer)
+    permission?.removeEventListener('change', settled)
+  }
+  // The prompt is over once the player answers or the host responds.
+  const settled = () => {
+    if (!permission) return
+    clear()
+    permission = undefined
+    timer = start(requestLimit)
+  }
+  permission?.addEventListener('change', settled)
+  return { signal: expired.signal, settled, clear }
+}
+
 export class SessionHost {
   readonly origin: string
   readonly secure: boolean
@@ -67,10 +107,22 @@ export class SessionHost {
     const [path, limit] = routes[kind]
     const max = exact ?? limit
     if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
+    // Only the first request of a check can open the prompt.
+    const limited = deadline(kind === 'offer' ? await undecidedAccess(this.origin) : undefined)
+    try {
+      signal.throwIfAborted()
+      return await this.download(kind, path, max, AbortSignal.any([signal, limited.signal]), limited.settled)
+    } finally {
+      limited.clear()
+    }
+  }
+
+  private async download(kind: keyof typeof routes, path: string, max: number, signal: AbortSignal, responded: () => void) {
     const response = await fetch(this.origin + path, {
       redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      signal,
     })
+    responded()
     if (kind === 'offer' && [404, 410].includes(response.status)) {
       await response.body?.cancel()
       throw new Error('Use the previous client or update the host.')

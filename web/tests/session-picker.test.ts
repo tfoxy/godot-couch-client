@@ -265,6 +265,16 @@ it('explains a synchronous local WebSocket failure and returns to Check host', a
   expect(requests).toEqual([offerPath, profilePath])
 })
 
+it('points the player to the permission prompt while it is undecided', async () => {
+  vi.stubGlobal('fetch', () => new Promise(() => {}))
+  vi.stubGlobal('navigator', { permissions: { query: async ({ name }: { name: string }) =>
+    Object.assign(new EventTarget(), { state: name === 'local-network' ? 'prompt' : 'granted' }) } })
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/allow local network access/))
+})
+
 it('does not retry failed HTTPS over HTTP', async () => {
   const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
   vi.stubGlobal('fetch', fetch)
