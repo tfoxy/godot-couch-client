@@ -7,6 +7,7 @@ const Controls = preload("res://shell/session/controls.gd")
 var entry: Entry
 var passed := 0
 var folder: String
+var address: String
 var results := []
 var receipts := []
 var denying := false
@@ -54,7 +55,37 @@ func shortcut(code: Key) -> void:
 	key(code, false)
 
 
+func confirm_local() -> void:
+	if not address.begins_with("http://"):
+		return
+	var layers := entry.get_node("%Layers") as Control
+	await layers.visibility_changed
+	await process_frame
+	var join := entry.get_node("%JoinStream") as Button
+	check(layers.visible and join.is_visible_in_tree() and not join.disabled, "explicit local Join")
+	check(entry.get_node("%LocalWarning").visible, "unencrypted warning")
+	check(not entry.get_node("%JoinPrediction").visible and not entry.get_node("%JoinProfile").visible,
+		"live view only")
+	print("fixture before_join")
+	check(OS.read_string_from_stdin() == "J", "host checked before Join")
+	join.pressed.emit()
+
+
+func check_transport() -> void:
+	var live := entry._attempt.view.live_client()
+	var socket := address.replace("http://", "ws://")
+	check(live.origin == address and live.resource_base.begins_with(address + "/render-stream/"),
+		"local resource origin")
+	check(live.peer.get_requested_url() == socket + live.resource_base.trim_prefix(address) + "/ws",
+		"local stream socket")
+
+
 func on_offer(_host: Node, _offer: Dictionary) -> void:
+	if address.begins_with("http://"):
+		check(entry._host.origin == address and _offer.selected == "C", "local live view offer")
+		check(entry._attempt._peer.get_requested_url() == address.replace("http://", "ws://") + "/client/session/control",
+			"local control socket")
+		entry._attempt.submitted.connect(check_transport)
 	print("offer ", entry._attempt.generation)
 	entry._attempt.closed.connect(func(reason: String, message: String) -> void: print("closed ", reason, " ", message))
 	entry._attempt.receipt_sent.connect(func() -> void: receipts.append(_offer.viewGeneration))
@@ -92,6 +123,7 @@ func pointer_checks() -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
+	address = args[0]
 	folder = args[1]
 	pointer_checks()
 	Saved.new(true).remember(args[0], "Stream fixture")
@@ -117,6 +149,7 @@ func run() -> void:
 	check(entry._attempt == null and entry._suspended, "suspend during pending offer")
 	entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	check(root.mode == original_mode, "Hosts unchanged during join")
+	await confirm_local()
 	await playing
 	print("fixture submitted")
 	var attempt := entry._attempt
@@ -214,6 +247,14 @@ func run() -> void:
 	check(attempt._motion.size() == 2 and attempt._motion.move.x == 199, "burst keeps newest move and wheel")
 	await create_timer(0.3).timeout
 	check(results.size() == 13 and attempt._pending == 0, "motion paced and acknowledged")
+	# Finish one gesture under the same grant, separate from the held key at revocation.
+	var before := results.size()
+	key(KEY_C)
+	key(KEY_C, false)
+	while attempt._pending > 0:
+		await attempt.action_result
+	check(attempt.allowed and attempt.controls.held.is_empty() and results.size() == before + 2
+		and results[before].outcome == "ok" and results[before + 1].outcome == "ok", "balanced key acknowledged")
 	hosts.edge_settings = true
 	var edge := InputEventScreenTouch.new()
 	edge.position = Vector2(1, root.size.y / 2)
@@ -240,10 +281,14 @@ func run() -> void:
 	attempt = entry._attempt
 	check(attempt.generation == 3 and attempt.revision == 6 and root.mode == Window.MODE_WINDOWED, "resume with manual mode")
 	key(KEY_A)
-	await attempt.action_result
+	var result: Dictionary = await attempt.action_result
+	check(attempt.allowed and result.outcome == "ok" and attempt.controls.held.has("KeyA"),
+		"key acknowledged and held at revocation")
 	print("fixture revoke")
 	await attempt.access_changed
 	check(not attempt.allowed and attempt.controls.held.is_empty(), "revocation clears controls")
+	print("fixture revoked")
+	check(OS.read_string_from_stdin() == "R", "host cancelled held input")
 	key(KEY_B)
 	check(attempt.controls.held.is_empty(), "revoked input blocked")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
@@ -254,6 +299,7 @@ func run() -> void:
 	print("fixture grant")
 	await create_timer(0.3).timeout
 	hosts._saved.get_child(-1).get_child(0).pressed.emit()
+	await confirm_local()
 	await playing
 	check(entry._attempt.generation == 1 and root.mode == Window.MODE_FULLSCREEN, "fresh session restores fullscreen default")
 	await create_timer(0.3).timeout
@@ -263,6 +309,7 @@ func run() -> void:
 	print("fixture deny")
 	await create_timer(0.25).timeout
 	hosts._saved.get_child(-1).get_child(0).pressed.emit()
+	await confirm_local()
 	await hosts.visibility_changed
 	await process_frame
 	check(hosts.visible and not entry._playing and entry._host == null and root.mode == original_mode, "denial preserves Hosts and window mode")

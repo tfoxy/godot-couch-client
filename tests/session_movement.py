@@ -14,6 +14,9 @@ import sys
 from threading import Thread
 from urllib.request import urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/lib"))
+from session_http import before_join, lan_address, native_http, probe_offers, requests
+
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 for name in list(os.environ):
     if name.startswith(("GRC_", "RS_")) or name in ("DISPLAY", "WAYLAND_DISPLAY"):
@@ -31,21 +34,24 @@ def deadline(*_):
 
 
 @contextlib.contextmanager
-def launch(path, command, **env):
+def launch(path, command, *, redact=None, **env):
     with path.open("w", buffering=1) as log, subprocess.Popen(
         command, env=dict(os.environ, **env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, start_new_session=True,
     ) as child:
+        def record(line):
+            log.write(line.replace(redact, "<local host>") if redact else line)
+
         def read(pattern):
             for line in child.stdout:
-                log.write(line)
+                record(line)
                 if match := re.search(pattern, line):
                     return match
             raise RuntimeError(f"Missing {pattern} in {path}")
 
         def drain():
             for line in child.stdout:
-                log.write(line)
+                record(line)
 
         worker = Thread(target=drain, daemon=True)
         try:
@@ -68,11 +74,11 @@ def send(child, command):
     child.stdin.flush()
 
 
-def player(stack, folder, size, address=None):
+def player(stack, folder, size, address=None, *, redact=None):
     width, height = size.split("x")
     if address is None:
         args = ["node", "web/tests/session-movement.mjs", cert, key, dist, folder, size]
-        return stack.enter_context(launch(folder / "client.log", args))
+        return stack.enter_context(launch(folder / "client.log", args, redact=redact))
     args = ["gamescope", "--backend", "headless", "-W", width, "-H", height, "-w", width, "-h", height,
             "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", folder / "exit",
             editor, "--display-driver", "x11", "--path", project, "--max-fps", "30", "--resolution", size,
@@ -87,7 +93,7 @@ def check_host(folder):
     assert "session pack requests 0" in transcript, folder
     actions = [json.loads(line) for line in re.findall(r"^session delivered (.+)$", transcript, re.M)]
     edges = [action for action in actions if action["kind"] == "button"]
-    assert [action["pressed"] for action in edges] == [True, False], actions
+    assert [(action["button"], action["pressed"]) for action in edges] == [("left", True), ("left", False)], actions
     assert any(action["kind"] == "move" for action in actions), actions
     assert all(action["kind"] in ("move", "button") for action in actions), actions
     # Press at the original center, release through the inverse lifted pose.
@@ -95,8 +101,10 @@ def check_host(folder):
         assert abs(action["x"] - 960) <= 4 and abs(action["y"] - y) <= 4, edges
 
 
-def run(platform, size):
-    folder = out / platform / size
+def run(platform, size, *, http=False):
+    folder = out / ("http-" + platform if http else platform) / size
+    bind = lan_address() if http and platform == "web" else "127.0.0.1"
+    redact = bind if http and platform == "web" else None
     evidence = folder / "hub"
     evidence.mkdir(parents=True)
     with socket.socket() as reservation:
@@ -118,14 +126,20 @@ def run(platform, size):
             with contextlib.ExitStack() as stack:
                 origin = ""
                 if platform == "web":
-                    client, read_client, drain_client = player(stack, folder, size)
+                    client, read_client, drain_client = player(stack, folder, size, redact=redact)
                     origin = read_client(r"^MOVEMENT_ORIGIN (https://127.0.0.1:\d+)")[1]
                 args = ["dotnet", assembly, "session-host", cert, key, str(port), evidence / "live-token", "1920", "1080"]
                 host, read_host, drain_host = stack.enter_context(launch(
-                    folder / "host.log", args, COUCHCOOP_CLIENT_ORIGIN=origin,
-                    GRC_LIVE_ALLOWED_ORIGINS=allowed))
-                address = "https://localhost:" + read_host(r"session ready (\d+)")[1]
-                drain_host.start()
+                    folder / "host.log", args, redact=redact, COUCHCOOP_CLIENT_ORIGIN=origin,
+                    COUCHCOOP_SESSION_HOST_BIND=bind, GRC_LIVE_ALLOWED_ORIGINS=allowed))
+                listener = read_host(r"session ready (\d+)")[1]
+                address = (f"http://{bind}:" if http else "https://localhost:") + listener
+                if not http:
+                    drain_host.start()
+                elif platform == "native":
+                    probe_offers(int(listener), cert, profile=True)
+                    address = stack.enter_context(native_http(int(listener), profile=True))
+                    print("Raw offers on one port: HTTP C+B, HTTPS C+B+A", flush=True)
                 if platform == "web":
                     send(client, address)
                 else:
@@ -136,6 +150,9 @@ def run(platform, size):
                         assert digest == os.environ["SESSION_PREDICTOR_DIGEST"], (folder, digest)
                         print(f"native {size} served predictor SHA-256 {digest} matches replay", flush=True)
                     client, read_client, drain_client = player(stack, folder, size, address)
+                    if http:
+                        read_client(r"^MOVEMENT_BEFORE_JOIN$")
+                        before_join(host, read_host, client, 0)
                 frame, instance, seq = read_hub(r"^MOVEMENT_PICTURE (\d+) (\d+) (\d+)").groups()
                 assert seq == "1", seq
                 drain_hub.start()
@@ -147,6 +164,12 @@ def run(platform, size):
                 if platform == "native":
                     status = int((folder / "exit").read_text())
                 assert status == 0, folder
+                if http:
+                    counts = requests(host, read_host)
+                    if (not counts["offer"] or not counts["profile"] or counts["predictor"]
+                            or counts["control"] != 1 or not counts["relay"]):
+                        raise RuntimeError(f"Unexpected HTTP movement requests: {counts}")
+                    drain_host.start()
                 send(host, "stop")
                 assert host.wait() == 0, folder
         finally:
@@ -155,6 +178,9 @@ def run(platform, size):
     signal.alarm(0)
     assert (folder / "capture.log").read_text().count("MOVEMENT_PICTURE ") == 1
     check_host(folder)
+    if http:
+        print(f"HTTP B {platform} {size} receipts=1 drags=1 releases=1 predictors=0 packs=0", flush=True)
+        return
     print(f"{platform} {size} frame={frame} receipts=1 drags=1 releases=1 packs=0", flush=True)
 
 
@@ -162,5 +188,9 @@ signal.signal(signal.SIGALRM, deadline)
 for name in ("native", "web"):
     for resolution in ("1280x720", "2400x1080", "1080x2400"):
         run(name, resolution)
+if not prediction:
+    os.environ.pop("SESSION_REQUIRE_PREDICTION", None)
+    for name in ("native", "web"):
+        run(name, "1280x720", http=True)
 layer = "A" if prediction else "B"
 print(f"Layer {layer} movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs")

@@ -9,6 +9,9 @@ import socket
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/lib"))
+from session_http import before_join, check_key_edges, native_http, probe_offers, requests
+
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 for name in list(os.environ):
     if name.startswith(("GRC_", "RS_")) or name in ("DISPLAY", "WAYLAND_DISPLAY"):
@@ -55,15 +58,27 @@ def timed_out(*_):
     raise TimeoutError("Native session fixture exceeded its deadline")
 
 
-def run(size, late, port, evidence):
-    logdir = out / size
-    logdir.mkdir()
+def run(size, late, port, evidence, *, http=False):
+    logdir = (out / "http" if http else out) / size
+    logdir.mkdir(parents=True)
     width, height = size.split("x")
     args = ["dotnet", fixture, "session-host", cert, key, str(port), evidence / "live-token", "1920", "1080"]
     if late:
         args.append("late")
-    with process(args) as host, (logdir / "host.log").open("w") as log:
-        address = "https://localhost:" + read_until(host, log, r"session ready (\d+)")[1]
+    with process(args) as host, (logdir / "host.log").open("w") as log, contextlib.ExitStack() as stack:
+        def read(pattern):
+            return read_until(host, log, pattern)
+
+        listener = int(read(r"session ready (\d+)")[1])
+        # A selected picture enables delivered-action logging. C never publishes profile objects.
+        host.stdin.write("picture 1 1\n")
+        host.stdin.flush()
+        address = f"https://localhost:{listener}"
+        if http:
+            probe_offers(listener, cert, profile=False)
+            address = stack.enter_context(native_http(listener, profile=False))
+            joins = iter([0, 3, 4])  # Replacement and resume reuse the confirmed host.
+
         command = ["gamescope", "--backend", "headless", "-W", width, "-H", height, "-w", width, "-h", height,
                    "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", logdir / "exit",
                    editor, "--display-driver", "x11", "--path", project, "--max-fps", "30", "--resolution", size,
@@ -78,10 +93,25 @@ def run(size, late, port, evidence):
                     raise RuntimeError(f"{line.strip()} in {rendered.name}")
                 if line.startswith("fixture "):
                     action = line.split()[1]
+                    if action == "before_join":
+                        before_join(host, read, client, next(joins))
+                        continue
                     if action == "submitted":
                         if not late:
                             continue
                         action = "attempt"
+                    if action in ("revoke", "revoked"):
+                        # Sample immediately around access loss, before Leave can cancel anything.
+                        host.stdin.write("allow\n")
+                        host.stdin.flush()
+                        count = int(read(r"^session allow .* cancellations=(\d+)")[1])
+                        if action == "revoked":
+                            if count != previous + 1:
+                                raise RuntimeError("Revocation did not cancel held input")
+                            client.stdin.write("R\n")
+                            client.stdin.flush()
+                            continue
+                        previous = count
                     host.stdin.write(action + "\n")
                     host.stdin.flush()
                 if line.startswith("Native session passed "):
@@ -91,17 +121,28 @@ def run(size, late, port, evidence):
             client.wait()
             if not passed or (logdir / "exit").read_text().strip() != "0":
                 raise RuntimeError(f"Native checks failed in {rendered.name}")
+        if http:
+            counts = requests(host, read)
+            if (next(joins, None) is not None or counts["control"] != 5 or counts["offer"] < 7
+                    or counts["profile"] or counts["predictor"] or not counts["relay"]):
+                raise RuntimeError(f"Unexpected HTTP playback requests: {counts}")
         host.stdin.write("stop\n")
         host.stdin.flush()
         log.write(host.stdout.read())
         if host.wait():
             raise RuntimeError(f"Host failed in {log.name}")
     transcript = (logdir / "host.log").read_text()
+    check_key_edges(transcript.partition("session replace ")[0], "KeyC", [True, False])
+    resumed = transcript.partition("session receipt 3")[2].partition("session allow ")[0]
+    check_key_edges(resumed, "KeyA", [True])
     receipts = re.findall(r"session receipt (\d+)", transcript)
     if "session pack requests 0" not in transcript:
         raise RuntimeError(f"Expected zero pack requests in {log.name}")
     if receipts != ["1", "2", "3", "4"] or "session release 4" not in transcript:
         raise RuntimeError(f"Expected one receipt and release per generation in {log.name}: {transcript}")
+    if http:
+        print(f"HTTP C native {size} checks={passed} receipts=4 balanced=1 predictors=0 packs=0", flush=True)
+        return
     print(f"{size} late={late} checks={passed} receipts={len(receipts)} packs=0", flush=True)
 
 
@@ -130,6 +171,8 @@ try:
         for size in ("1280x720", "2400x1080", "1080x2400"):
             signal.alarm(75)
             run(size, size == "2400x1080", port, evidence)
+        signal.alarm(75)
+        run("1280x720", False, port, evidence, http=True)
 finally:
     signal.alarm(0)
     (evidence / "resources.jsonl").unlink(missing_ok=True)

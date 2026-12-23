@@ -17,9 +17,8 @@ mkdir -p .local
 out=$(mktemp -d "$REPO/.local/session-movement.XXXXXX")
 echo "Movement evidence $out"
 trap 'rm -f "$out/key.pem" "$out"/*/*/hub/{live-token,resources.jsonl}' EXIT
-if [[ ${SESSION_PREDICTION:-} == 1 || ${SESSION_REQUIRE_PREDICTION:-} == 1 ]]; then
-  unset CouchClientPredictor COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A VITE_COUCHCLIENT_SESSION_A
-fi
+# B also probes the predictor-enabled fixture over both transports.
+unset CouchClientPredictor COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A VITE_COUCHCLIENT_SESSION_A
 if [[ ${SESSION_PREDICTION:-} == 1 ]]; then
   : "${SESSION_PREDICTOR_WASM:?Set the path to the compiled guest}"
   : "${SESSION_PREDICTOR_REPLAY:?Set the path to its replay JSON}"

@@ -98,6 +98,30 @@ HTTP supports live view and extra controls. The client only offers and downloads
 over HTTPS. It saves HTTP and HTTPS addresses separately in `session-hosts.json`.
 See [discovery and saved hosts](../docs/discovery.md) for the accepted addresses.
 
+### Joint session suite
+
+Set `COUCHCLIENT_SESSION_HOST_ROOT` to the standalone session host checkout and
+`COUCHCLIENT_SCENEWIRE_ROOT` to the matching receiver checkout. Build the native receiver
+adapter and capture fixture first. The web checks need Chromium and an up interface
+with a private IPv4 address in 10/8, 172.16/12 or 192.168/16. The web fixture listens on
+that interface for the HTTP checks. Use a trusted test network.
+
+Run `scripts/test-session.sh --through C` for live view or `--through B` to include
+local movement. Both clients run HTTPS at 1280×720, 2400×1080 and 1080×2400, plus
+HTTP at 1280×720. The suite checks explicit Join, balanced input, relay URLs and
+zero pack requests. It also checks that the browser shows guidance without local
+network permission and that no requests reach the host in that attempt.
+
+Keep the host predictor enabled for B. The runner reads both raw offers on one port,
+requiring A over HTTPS and excluding A over HTTP. HTTP legs require zero predictor
+requests at the host. For the final HTTPS prediction checks, set `SESSION_PREDICTOR_WASM`
+and `SESSION_PREDICTOR_REPLAY` to the matching guest and replay JSON paths and run
+`scripts/test-session.sh --through A`.
+
+As a negative check, `scripts/test-session-web.sh --http-unbound` starts the host
+on loopback only and targets the private address with permission granted. Expect a
+nonzero exit with `Check host failed before Join` and zero host requests.
+
 ## Dedicated web site
 
 Run `scripts/prepare-web.sh` from the repository root. It builds the shared core and receiver and

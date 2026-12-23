@@ -1,10 +1,11 @@
-// Render the production profile against the HTTPS fixture with the next picture withheld.
+// Render the production profile against the session fixture with the next picture withheld.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { chromium, expect } from '@playwright/test'
 import { preview } from 'vite'
 import { siteHeaders } from './site-headers.mjs'
+import { sessionMask, sessionOptions, sessionPage } from '../../scripts/lib/session-http.mjs'
 
 const prediction = process.env.SESSION_PREDICTION === '1'
 const [cert, key, dist, folder, size] = process.argv.slice(2)
@@ -19,10 +20,12 @@ let browser
 try {
   console.log('MOVEMENT_ORIGIN ' + origin)
   const address = await new Promise(resolve => lines.once('line', resolve))
-  browser = await chromium.launch({ headless: true, args: ['--enable-unsafe-swiftshader'] })
-  const page = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width, height }, hasTouch: true })
+  const local = address.startsWith('http://')
+  browser = await chromium.launch(sessionOptions(origin, local))
+  const page = await sessionPage(browser, origin, local, { viewport: { width, height }, hasTouch: true })
+  const mask = sessionMask(page, local)
   const cdp = await page.context().newCDPSession(page)
-  const sent = [], received = []
+  const sent = [], received = [], sockets = []
   const first = Promise.withResolvers(), refreshed = Promise.withResolvers(), released = Promise.withResolvers()
   let releaseId, snapshots = 0
   const predictorUrl = address + '/client/session/predictor.wasm'
@@ -51,6 +54,7 @@ try {
     }
   }
   page.on('websocket', socket => {
+    sockets.push(socket.url())
     if (!socket.url().endsWith('/control')) return
     socket.on('framesent', ({ payload }) => {
       const record = parseControlFrame(payload, 'sent')
@@ -73,7 +77,7 @@ try {
   })
   async function shot(label, probes) {
     await frames()
-    const image = await page.screenshot({ path: folder + '/' + label + '.png' })
+    const image = await page.screenshot({ path: folder + '/' + label + '.png', mask })
     if (!probes) return
     // Sample the composited screenshot. Reading the canvas directly can miss a cleared back buffer.
     const values = await page.evaluate(async ({ png, points }) => {
@@ -141,7 +145,10 @@ try {
   await button('Check host').click()
   await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
   const toggle = page.getByLabel('Use local prediction')
-  if (prediction || process.env.SESSION_REQUIRE_PREDICTION === '1')
+  if (local) {
+    await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+    await expect(toggle).toHaveCount(0)
+  } else if (prediction || process.env.SESSION_REQUIRE_PREDICTION === '1')
     await expect(toggle).toBeChecked()
   if (!prediction && await toggle.count()) {
     await toggle.uncheck()
@@ -197,7 +204,7 @@ try {
   assert.equal(sent.filter(m => m.type === 'firstFrame').length, 1)
   checkSequence(sent.filter(m => m.type === 'fallback').map(m => m.layer), prediction ? ['B'] : [], 'Fallback layer')
   assert.equal(new Set(received.filter(m => m.type === 'objects').map(m => m.frame)).size, 1)
-  checkSequence(inputs().filter(m => m.action.kind === 'button').map(m => m.action.pressed), [true, false], 'Button edges')
+  checkSequence(inputs().filter(m => m.action.kind === 'button').map(m => m.action.button + ':' + m.action.pressed), ['left:true', 'left:false'], 'Button edges')
   assert(inputs().every(m => !m.inputEcho && m.displayedRevision === 5))
   const results = received.filter(m => m.type === 'result')
   assert.equal(results.length, inputs().length, 'Control result count')
@@ -206,6 +213,9 @@ try {
   assert.equal(predictorRequests, prediction ? 1 : 0, 'Prediction module request count')
   assert.equal(predictorResponses, prediction ? 1 : 0, 'Prediction module response count')
   assert.equal(predictorSuccesses, prediction ? 1 : 0, 'Successful prediction module response count')
+  assert(sockets.every(url => url.startsWith(address.replace(/^http/, 'ws') + '/')), 'Unexpected host socket')
+  assert.equal(sockets.filter(url => url.endsWith('/control')).length, 1)
+  assert.equal(sockets.filter(url => url.endsWith('/ws')).length, 1)
   assert.equal(unexpectedRequests, 0, 'Unexpected requests outside the fixture origin')
   assert.equal(pageErrors, 0, 'Browser page errors')
   console.log('MOVEMENT_OK')

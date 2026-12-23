@@ -112,6 +112,8 @@ func run() -> void:
 		cancel_download()
 	var args := OS.get_cmdline_user_args()
 	folder = args[1]
+	var address := args[0]
+	var local := address.begins_with("http://")
 	Saved.new(true).remember(args[0], "Movement fixture")
 	entry = load("res://shell.tscn").instantiate()
 	root.add_child(entry)
@@ -135,7 +137,11 @@ func run() -> void:
 	var prediction_button := entry.get_node("%JoinPrediction") as Button
 	var primary: Button = prediction_button if prediction_button.visible else entry.get_node("%JoinProfile")
 	check(primary.has_focus(), "highest supported layer has default focus")
-	if prediction or OS.get_environment("SESSION_REQUIRE_PREDICTION") == "1":
+	if local:
+		check(entry._host.origin == address and entry._offer.selected == "B", "local profile offer")
+		check(entry.get_node("%LocalWarning").visible and not prediction_button.visible, "local warning without A")
+		check(primary.is_visible_in_tree() and not primary.disabled, "explicit profile Join")
+	elif prediction or OS.get_environment("SESSION_REQUIRE_PREDICTION") == "1":
 		check(prediction_button.visible, "unforced A must be offered")
 	await shot("offer")
 	var features := entry.get_node("%Features") as ScrollContainer
@@ -149,10 +155,21 @@ func run() -> void:
 		accept.pressed = false
 		root.push_input(accept)
 	else:
+		if local:
+			print("MOVEMENT_BEFORE_JOIN")
+			check(OS.read_string_from_stdin() == "J", "host checked before Join")
 		entry.get_node("%JoinProfile").pressed.emit()
 	await entry.session_ready
 	var attempt := entry._attempt
 	await attempt.submitted
+	if local:
+		var live := attempt.view.live_client()
+		var socket := address.replace("http://", "ws://")
+		check(attempt._peer.get_requested_url() == socket + "/client/session/control", "local control socket")
+		check(live.origin == address and live.resource_base.begins_with(address + "/render-stream/"),
+			"local resource origin")
+		check(live.peer.get_requested_url() == socket + live.resource_base.trim_prefix(address) + "/ws",
+			"local stream socket")
 	var profile := attempt.profile
 	if profile == null:
 		printerr("FAIL missing profile")

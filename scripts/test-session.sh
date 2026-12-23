@@ -26,6 +26,14 @@ run_session_check() {
     exit 1
   fi
 }
+require_http() {
+  local log=$1 pattern=$2
+  if [[ $(grep -Ec "^HTTP $pattern$" "$out/$log.log") != 1 ]]; then
+    echo "Missing or duplicate HTTP evidence in $log.log for $pattern" >&2
+    exit 1
+  fi
+}
+python3 scripts/lib/test_session_http.py
 # Exercise the baseline even if the caller opted into a higher layer.
 unset COUCHCLIENT_SESSION_A VITE_COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A SESSION_PREDICTION SESSION_REQUIRE_PREDICTION
 unset COUCHCLIENT_SESSION_B VITE_COUCHCLIENT_SESSION_B COUCHCOOP_SESSION_B
@@ -36,12 +44,14 @@ for size in 1280x720 2400x1080 1080x2400; do
     exit 1
   }
 done
+require_http native 'C native 1280x720 checks=[1-9][0-9]* receipts=4 balanced=1 predictors=0 packs=0'
 run_session_check web
 grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* denial, [1-9][0-9]* inputs, [1-9][0-9]* relay requests, 0 pack or host application requests$' "$out/web.log" || {
   echo "Missing browser playback evidence" >&2
   exit 1
 }
-echo "Layer C passed on native and web"
+require_http web 'C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0 packs=0'
+echo "Layer C passed on native and web over HTTPS and HTTP"
 if [[ $2 != C ]]; then
   if [[ $2 == A ]]; then
     export SESSION_REQUIRE_PREDICTION=1
@@ -51,7 +61,10 @@ if [[ $2 != C ]]; then
     echo "Missing movement, release or pack evidence" >&2
     exit 1
   }
-  echo "Layer B passed on native and web"
+  for platform in native web; do
+    require_http movement "B $platform 1280x720 receipts=1 drags=1 releases=1 predictors=0 packs=0"
+  done
+  echo "Layer B passed on native and web over HTTPS and HTTP"
 fi
 
 if [[ $2 == A ]]; then

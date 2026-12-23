@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Render a staged layered client against the standalone HTTPS host and capture fixture.
+# Render a staged layered client against the standalone HTTP and HTTPS host and capture fixture.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 cd "$REPO"
@@ -9,6 +9,7 @@ fi
 unset DISPLAY WAYLAND_DISPLAY
 # Exercise default clients against a host that offers only live view.
 export COUCHCOOP_SESSION_B=0
+unset COUCHCOOP_SESSION_HOST_BIND
 export CouchCoopBuildToLocalMods=false
 host="${SESSION_HOST_PROJECT:-$SCENEWIRE/../sts2-couch-coop/tests/CouchCoop.Mod.Tests}"
 editor="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
