@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import links from '../../docs/vectors/session/links.json'
 import vectors from '../../docs/vectors/session/origins.json'
 import { core } from './test-core'
-import { relay, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
+import { enteredAddress, relay, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
 
 const origin = 'https://host.example:13337'
 const local = 'http://192.168.1.5:13337'
@@ -27,6 +28,11 @@ describe('installed session host', () => {
     if (origin === null) return expect(() => sessionOrigin(input)).toThrow()
     expect(sessionOrigin(input)).toBe(origin)
     expect(new SessionHost(input).secure).toBe(secure)
+  })
+
+  it.each(links.cases)('reads the address box text $input', ({ input, origin }) => {
+    if (origin === null) return expect(() => sessionOrigin(enteredAddress(input))).toThrow()
+    expect(sessionOrigin(enteredAddress(input))).toBe(origin)
   })
 
   it('uses the session port only when the address omits the scheme and port', () => {

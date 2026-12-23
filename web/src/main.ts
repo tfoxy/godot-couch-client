@@ -1,6 +1,6 @@
 import { loadCore, type CoreSession } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
-import { sessionOrigin, SessionHost } from './session-host'
+import { enteredAddress, sessionOrigin, SessionHost } from './session-host'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
@@ -87,7 +87,7 @@ function reset() {
   refreshUpdate()
 }
 
-async function check(reconnect?: JoinTarget, maximum?: Layer, origin = address.value.trim()) {
+async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAddress(address.value)) {
   if (updating) return
   const seatId = reconnect?.seatId
   reset()
@@ -99,7 +99,8 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = address.v
   let local = false
   try {
     const host = new SessionHost(origin)
-    if (reconnect) address.value = host.origin
+    // A reconnect shows the origin it kept. An accepted link gives way to its host.
+    if (reconnect || address.value.includes('#host=')) address.value = host.origin
     local = !host.secure
     const core = await loadCore(wasmUrl)
     attempt.signal.throwIfAborted()

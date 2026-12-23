@@ -1,0 +1,30 @@
+{
+  "description": "Text a player enters in the address box, after the join link rule and the origin check. `origin` is the WHATWG serialization. A null origin is refused.",
+  "cases": [
+    {"input": "https://client.example/#host=https://game.example:13337", "origin": "https://game.example:13337"},
+    {"input": "https://client.example/#host=http://192.168.1.5:13337", "origin": "http://192.168.1.5:13337"},
+    {"input": "http://client.example/#host=http://192.168.1.5:13337/", "origin": "http://192.168.1.5:13337"},
+    {"input": "HTTPS://client.example/#host=http://192.168.1.5:13337", "origin": "http://192.168.1.5:13337"},
+    {"input": " \t https://client.example/#host=http://192.168.1.5:13337 \r\n", "origin": "http://192.168.1.5:13337"},
+    {"input": "\u00a0https://client.example/#host=192.168.1.5\u00a0", "origin": "http://192.168.1.5:13337"},
+    {"input": "\ufeff\u3000 https://client.example/#host=192.168.1.5\u202f\n", "origin": "http://192.168.1.5:13337"},
+    {"input": "https://client.example/play/?lang=en#host=https://game.example:13337", "origin": "https://game.example:13337"},
+    {"input": "https://client.example/#host=192.168.1.5", "origin": "http://192.168.1.5:13337"},
+    {"input": "https://client.example/#host=192.168.1.5:13338", "origin": "http://192.168.1.5:13338"},
+    {"input": "192.168.1.5", "origin": "http://192.168.1.5:13337"},
+    {"input": "  192.168.1.5:13338  ", "origin": "http://192.168.1.5:13338"},
+    {"input": "https://game.example:13337", "origin": "https://game.example:13337"},
+    {"input": "http://192.168.1.5:13337", "origin": "http://192.168.1.5:13337"},
+    {"input": "https://client.example/#host=", "origin": null},
+    {"input": "https://client.example/#host=http://203.0.113.9:13337", "origin": null},
+    {"input": "https://client.example/#host=http%3A%2F%2F192.168.1.5%3A13337", "origin": null},
+    {"input": "https://client.example/#host=192.168.1.%35", "origin": null},
+    {"input": "https://client.example/#host=https://client.example/#host=http://192.168.1.5:13337", "origin": null},
+    {"input": "https://client.example/#host=https://client.example#host=192.168.1.5", "origin": null},
+    {"input": "https://client.example/#host=http://192.168.1.5:13337&seat=1", "origin": null},
+    {"input": "https://client.example/#host=192.168.1.5#seat", "origin": null},
+    {"input": "https://site.example/?h=192.168.1.5:13337", "origin": null},
+    {"input": "client.example/#host=192.168.1.5", "origin": null},
+    {"input": "ws://client.example/#host=192.168.1.5", "origin": null}
+  ]
+}

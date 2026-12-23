@@ -401,7 +401,8 @@ it('can still check when storage is absent or a write fails', async () => {
 })
 
 it.each(['http://host', 'https://user@host', 'https://host/path', 'https://host?seat=1',
-  'https://host#other', 'https://host&host=https://second', 'https://host:0', 'https://host%2fpath'])(
+  'https://host#other', 'https://host&host=https://second', 'https://host:0', 'https://host%2fpath',
+  'https://client.example/#host=192.168.1.5'])(
   'rejects a malformed QR address %s without connecting', async host => {
     location.hash = '#host=' + host
     await import('../src/main')
@@ -411,6 +412,33 @@ it.each(['http://host', 'https://user@host', 'https://host/path', 'https://host?
     expect(Control.sockets).toHaveLength(0)
   },
 )
+
+it('checks the host a pasted link names, shows its address and waits for Join', async () => {
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = '  https://site.example/play/#host=192.168.1.5  '
+  const fetched = vi.spyOn(globalThis, 'fetch')
+  await import('../src/main')
+  expect(address.value).toContain('#host=')
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(address.value).toBe(local)
+  expect(fetched.mock.calls.map(call => call[0])).toEqual([local + offerPath])
+  expect(savedOrigins()).toEqual([local])
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it('keeps a refused link in the box and explains it like a refused address', async () => {
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  const link = 'https://site.example/#host=http://203.0.113.9:13337'
+  address.value = link
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent)
+    .toBe('Enter an HTTPS address or a private IPv4 address.'))
+  expect(address.value).toBe(link)
+  expect(button().textContent).toBe('Check host')
+  expect(requests).toEqual([])
+})
 
 it('discards the previous offer when a new QR link opens in the same tab', async () => {
   await checkHost()

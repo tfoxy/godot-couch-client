@@ -23,6 +23,7 @@ Enter an HTTPS address or the host's private IPv4 address. For example,
 uses a different one, as in `192.168.1.5:13338`. Host names and public addresses
 require HTTPS. A QR link such as `https://client.example/#host=192.168.1.5`
 accepts the same addresses, fills the editable field and clears the fragment.
+Such a link can also be [pasted into the address box](#pasted-join-links).
 
 **Check host** fetches the offer. For HTTP, allow local network access in
 the browser when prompted. The host must allow the exact HTTPS origin of
@@ -128,6 +129,25 @@ literal over HTTP after the player grants local network access. Dedicated worker
 cannot fetch such an address, so host requests stay in the window. WebKit and
 Firefox block these requests. Use an HTTPS host address, the native client or the
 game's own address there.
+
+### Pasted join links
+
+The web address box and the layered native Hosts screen also take a whole join
+link, such as `https://client.example/#host=http://192.168.1.5:13337`. The text
+is trimmed. If it is an `http://` or `https://` URL containing `#host=`, the
+entered address is everything after the first `#host=`, taken literally with no
+decoding. Any other text is the entered address as it is. The result must pass
+the same check as a typed address, so a link inside a link is refused. The
+site in the link is never contacted or checked.
+
+Once the address is accepted, on **Check host** in the web client or **Connect**
+in the native one, the box shows the resulting origin in place of the link. A
+refused link stays in the box and gets the message a refused address gets.
+
+This applies only to text the player enters in those boxes. Saved hosts,
+discovery, the fragment the web page opens with and the native pack client's
+address box take addresses only.
+[Link vectors](vectors/session/links.json) cover both clients.
 
 ## Encoding and limits
 

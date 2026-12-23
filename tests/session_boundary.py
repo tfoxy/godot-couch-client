@@ -11,6 +11,7 @@ editor, directory = sys.argv[1:]
 project = Path(directory) / "project"
 vectors = Path(__file__).resolve().parents[1] / "docs/vectors/session/origins.json"
 (project / "origins.json").write_bytes(vectors.read_bytes())
+(project / "links.json").write_bytes(vectors.with_name("links.json").read_bytes())
 cert = project / "test.crt"
 key = Path(directory) / "test.key"
 subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

@@ -4,6 +4,8 @@ extends RefCounted
 const ORIGIN_PATTERN: String = r"\Ahttp://(\[[0-9a-fA-F:.]+\]|[\p{L}\p{N}\p{M}_.-]+):0*([0-9]{1,5})/?\z"
 
 static var _origin: RegEx = RegEx.create_from_string(ORIGIN_PATTERN)
+# strip_edges() leaves Unicode spaces, which text copied from a page or chat can carry.
+static var _outer_space: RegEx = RegEx.create_from_string(r"\A[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+\z")
 
 
 static func normalize(origin: String) -> String:
@@ -17,6 +19,17 @@ static func normalize(origin: String) -> String:
 	if host.begins_with("[") and not _valid_ipv6(host.substr(1, host.length() - 2)):
 		return ""
 	return origin.trim_suffix("/")
+
+
+## Text the player enters may be a whole join link. The address is what follows its
+## first `#host=`, undecoded. The link's own site is neither contacted nor checked.
+static func entered_address(text: String) -> String:
+	var value := _outer_space.sub(text, "", true)
+	var marker := value.find("#host=")
+	var scheme := value.left(8).to_lower()
+	if marker < 0 or not (scheme.begins_with("http://") or scheme == "https://"):
+		return text.strip_edges()
+	return value.substr(marker + "#host=".length())
 
 
 static func session_origin(address: String) -> String:

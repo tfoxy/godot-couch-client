@@ -171,10 +171,15 @@ func _forget(origin: String) -> void:
 
 
 func _connect_address() -> void:
-	var origin: String = HostOrigin.session_origin(_address.text.strip_edges()) if layered else HostOrigin.from_address(_address.text)
+	var entered := _address.text.strip_edges()
+	var address := HostOrigin.entered_address(entered) if layered else entered
+	var origin: String = HostOrigin.session_origin(address) if layered else HostOrigin.from_address(address)
 	if origin.is_empty():
 		_status.text = "Use private IPv4 or start with https://" if layered else "Enter a host or host:port."
 		return
+	# An accepted join link gives way to the host it named.
+	if address != entered:
+		_address.text = origin
 	_select(origin, origin)
 
 

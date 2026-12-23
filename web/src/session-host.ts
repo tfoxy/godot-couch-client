@@ -22,6 +22,14 @@ function localAddress(address: string) {
     (a === 169 && b === 254) || address === '127.0.0.1'
 }
 
+// Text the player enters may be a whole join link. The address is what follows its
+// first `#host=`, undecoded. The link's own site is neither contacted nor checked.
+export function enteredAddress(text: string): string {
+  const value = text.trim()
+  const marker = value.indexOf('#host=')
+  return marker >= 0 && /^https?:\/\//i.test(value) ? value.slice(marker + '#host='.length) : value
+}
+
 export function sessionOrigin(value: string): string {
   const local = /^(http:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\/?$/i.exec(value)
   if (local && !local[1]) value = 'http://' + local[2] + ':' + (local[3] ?? '13337')

@@ -35,6 +35,16 @@ func check_origins() -> void:
 		check(Origin.session_origin(value).is_empty(), value)
 
 
+func check_links() -> void:
+	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://links.json"))
+	for vector: Dictionary in vectors.cases:
+		var expected: String = vector.origin if vector.origin != null else ""
+		if not expected.is_empty() and expected.count(":") == 1:
+			expected += ":443" if expected.begins_with("https:") else ":80"
+		check(Origin.session_origin(Origin.entered_address(vector.input)) == expected, "entered '%s'" % vector.input)
+	print("Link vectors: ", vectors.cases.size())
+
+
 func has_line(row: Control, text: String) -> bool:
 	for label: Label in row.find_children("*", "Label", true, false):
 		if label.text == text and label.is_visible_in_tree() and label.get_visible_line_count() > 0:
@@ -91,11 +101,26 @@ func check_hosts(entry: Entry, local: String) -> void:
 	screen.host_selected.connect(func(value: String, _name: String) -> void: selected.append(value))
 	screen._address.text = "192.168.1.5:13337"
 	screen._connect_address()
-	check(selected == [origin], "manual local address")
+	check(selected == [origin] and screen._address.text == "192.168.1.5:13337", "manual local address")
+	screen._address.text = "\u00a0 https://client.example/#host=192.168.1.5 \u00a0"
+	screen.get_node("%Connect").pressed.emit()
+	check(selected == [origin, origin] and screen._address.text == origin, "pasted link shows its address")
+	var refused := "https://client.example/#host=http://203.0.113.9:13337"
+	screen._address.text = refused
+	screen._status.text = ""
+	screen._address.text_submitted.emit(refused)
+	check(selected.size() == 2 and screen._address.text == refused and "https://" in screen._status.text,
+		"refused link stays in the box")
+	screen.layered = false
+	screen._address.text = "https://client.example/#host=192.168.1.5"
+	screen._connect_address()
+	check(selected.size() == 2 and screen._status.text == "Enter a host or host:port.", "legacy address stays strict")
+	screen.layered = true
 
 
 func run() -> void:
 	check_origins()
+	check_links()
 	for value: String in ["", "http://host:80", "https://host:0", "https://host:65536",
 			"https://host/path", "https://host#x", "https://other@host", "https://host//", "https://host?x"]:
 		check(Origin.session_origin(value).is_empty(), value)
