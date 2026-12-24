@@ -12,6 +12,8 @@ window/size/viewport_width=640
 window/size/viewport_height=360
 window/size/mode.windows=3
 window/stretch/mode="disabled"
+; Turn with the phone, unless the player locked its rotation.
+window/handheld/orientation=6
 ; Keep A/B frame pacing comparable; choose a Swappy mode deliberately later.
 window/frame_pacing/android/enable_frame_pacing=false
 

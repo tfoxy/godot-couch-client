@@ -84,6 +84,20 @@ def main():
                     print(f"  exit {result.returncode}: {result.stderr.strip()}")
                 passed += ok
                 cases.append((label, None))
+        # 6 is DisplayServer.SCREEN_SENSOR. Without the line Godot fixes the app to landscape.
+        for option, wanted in (("--layered", ["window/handheld/orientation=6"]), ("--legacy", [])):
+            project = fixture / f"project-orientation{option}"
+            result = subprocess.run([sys.executable, stage, receiver, project, option],
+                                    capture_output=True, text=True, timeout=20)
+            found = [line for line in (project / "project.godot").read_text(encoding="utf-8").splitlines()
+                     if "handheld/orientation" in line] if result.returncode == 0 else None
+            ok = found == wanted
+            label = f"screen orientation {option}"
+            print(f"{'PASS ' if ok else 'FAIL '} {label}")
+            if not ok:
+                print(f"  exit {result.returncode}: {found} {result.stderr.strip()}")
+            passed += ok
+            cases.append((label, None))
         build = fixture / "shell/core_ext/build"
         for path in ("libcouch_core_ext.so", "THIRD_PARTY_LICENSES.txt", "android/arm64/libcouch_core_ext.so",
                      "windows/x86_64/couch_core_ext.dll", "build.json"):

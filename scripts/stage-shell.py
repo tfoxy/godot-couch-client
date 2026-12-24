@@ -116,6 +116,13 @@ def main():
         # A distinct launch scene keeps legacy pack state out of the layered process.
         for suffix in ("gd", "tscn"):
             shutil.copy2(source / "session" / f"entry.{suffix}", project / f"shell.{suffix}")
+    else:
+        # The legacy screens are laid out for landscape only, which is Godot's default.
+        settings = project / "project.godot"
+        settings.write_text("".join(
+            line for line in settings.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not line.startswith("window/handheld/orientation=")
+        ), encoding="utf-8")
     for name in ("api", "net", "packs", "render_stream", "storage", "trust", "ui", "session"):
         shutil.copytree(
             source / name, project / "shell" / name,

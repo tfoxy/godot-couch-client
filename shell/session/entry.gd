@@ -17,7 +17,11 @@ const Attempt = preload("res://shell/session/attempt.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 
+## How often, in seconds, a phone looks for a cutout that changed sides.
+const CUTOUT_CHECK := 0.25
+
 var _attempt: Attempt
+var _safe_area := Rect2()
 var _host_name: String
 var _anchor: String
 var _previous_mode := -1
@@ -70,7 +74,21 @@ func _ready() -> void:
 	%Features.resized.connect(_fit_features)
 	%List.resized.connect(_fit_features)
 	_style_layers()
+	if OS.has_feature("mobile"):
+		var timer := Timer.new()
+		timer.timeout.connect(_check_safe_area)
+		add_child(timer)
+		timer.start(CUTOUT_CHECK)
 	_hosts.present("")
+
+
+## A phone that turns from one landscape to the other keeps the window's size, and
+## Godot reports nothing. Every screen refits when the window has moved.
+func _check_safe_area() -> void:
+	var area := Layout.safe_rect(_panel)
+	if area != _safe_area:
+		_safe_area = area
+		propagate_notification(NOTIFICATION_WM_POSITION_CHANGED)
 
 
 func return_to_hosts(reason: String) -> void:

@@ -392,6 +392,8 @@ func _notification(what: int) -> void:
 	if what in Prompt.AWAY:
 		_presses.clear()
 		_tilts.clear()
+	elif what == NOTIFICATION_WM_POSITION_CHANGED and is_node_ready():
+		_fit()
 
 
 ## A stick or trigger that is tilted while the panel or its dialog takes input is
@@ -653,7 +655,14 @@ func _place_picture() -> void:
 		var band: float = %Card.position.y * $SafeArea.scale.y
 		var at := top if height > band else top + (band - height) / 2
 		offset = roundf(at - (image.size.y - height) / 2)
-	image.position.y = offset
+	_move_picture(offset)
+
+
+## The panel can hear of a new screen size before the picture does. Moving it then
+## would fix it at its old size, so it takes the new one with the move.
+func _move_picture(offset: float) -> void:
+	_attempt.image.position.y = offset
+	_attempt.image.size = _attempt.image.get_parent_area_size()
 
 
 ## Touch positions assume an unmoved picture, so it goes back before any input
@@ -663,7 +672,7 @@ func _restore_picture() -> void:
 		return
 	if _attempt.image.resized.is_connected(_place_picture):
 		_attempt.image.resized.disconnect(_place_picture)
-	_attempt.image.position.y = 0
+	_move_picture(0)
 
 
 func close() -> void:

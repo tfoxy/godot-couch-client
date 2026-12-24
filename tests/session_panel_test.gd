@@ -1121,6 +1121,26 @@ func drawn(image: TextureRect) -> Vector2:
 	return Vector2(image.position.y + (image.size.y - height) / 2, height)
 
 
+## Turning a phone from one landscape to the other keeps the window's size. Only
+## the cutout changes sides, and the screens must follow it.
+func opposite_landscape(entry: Node) -> void:
+	entry._hosts.show()
+	entry._connecting.show()
+	entry._toggle_panel()
+	var screen := Vector2(SIZES[0])
+	for side: float in [0.0, 0.1, 0.0]:
+		Layout.safe_override = Rect2(screen.x * side, 0, screen.x * 0.9, screen.y)
+		entry._check_safe_area()
+		for name: String in ["Panel", "HostsScreen", "ConnectingView"]:
+			var area: Control = entry.get_node(name + "/SafeArea")
+			check(absf(area.position.x - screen.x * side) <= 1 and area.size.x * area.scale.x <= screen.x * 0.9 + 1,
+					"%s keeps clear of a cutout that changed sides: %s" % [name, area.get_global_rect()])
+	Layout.safe_override = Rect2()
+	entry._toggle_panel()
+	entry._hosts.hide()
+	entry._connecting.hide()
+
+
 func portrait_picture() -> void:
 	await resize(SIZES[2])
 	panel.hide()
@@ -1202,10 +1222,18 @@ func portrait_picture() -> void:
 	await resize(SIZES[0])
 	await process_frame
 	check(image.position == Vector2.ZERO and panel.visible, "no move beside the rail: %s" % image.position)
+	check(image.size == Vector2(SIZES[0]), "the picture fits a turned screen: %s" % image.size)
 	await resize(SIZES[2])
 	await process_frame
 	check(image.position.y < 0, "and it moves again on a tall window: %s" % image.position)
+	check(image.size == Vector2(SIZES[2]), "and fits it: %s" % image.size)
+	# The panel can close after the screen has turned and before the picture follows.
+	root.size = SIZES[0]
 	entry._toggle_panel()
+	await process_frame
+	await process_frame
+	check(image.get_rect() == Rect2(Vector2.ZERO, SIZES[0]), "closing leaves it whole: %s" % image.get_rect())
+	await opposite_landscape(entry)
 	entry._attempt = null
 	image.free()
 	attempt.profile.shutdown()

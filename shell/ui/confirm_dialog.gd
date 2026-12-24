@@ -241,6 +241,8 @@ func _scroll(way: int) -> void:
 func _notification(what: int) -> void:
 	if what in AWAY:
 		presses.clear()
+	elif what == NOTIFICATION_WM_POSITION_CHANGED:
+		_fit()
 
 
 func _confirm() -> void:
