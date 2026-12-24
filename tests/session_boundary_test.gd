@@ -48,6 +48,33 @@ func check_links() -> void:
 	print("Link vectors: ", vectors.cases.size())
 
 
+## Exporting packs each scene again, which drops nodes added inside an instanced
+## scene that is not marked editable. The app would then start without them.
+func check_exported_scenes(folder: String = "res://shell") -> void:
+	for child: String in DirAccess.get_directories_at(folder):
+		check_exported_scenes(folder.path_join(child))
+	for file: String in DirAccess.get_files_at(folder):
+		if file.get_extension() != "tscn":
+			continue
+		var scene := load(folder.path_join(file)) as PackedScene
+		var before := scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+		var packed := PackedScene.new()
+		check(packed.pack(before) == OK, "%s packs again" % file)
+		var after := packed.instantiate()
+		for node: Node in before.find_children("*", "", true, false):
+			# The engine makes nodes named with an @ itself, such as scroll bars.
+			if not str(node.name).begins_with("@"):
+				var path := before.get_path_to(node)
+				check(after.has_node(path), "%s keeps %s when exported" % [file, path])
+		for scene_root: Node in [before, after]:
+			# Screens adopt the nodes they make in _ready, which does not run here.
+			for node: Node in [scene_root] + scene_root.find_children("*", "", true, false):
+				for made: String in ["confirmation", "_discovery"]:
+					if made in node:
+						node.get(made).free()
+			scene_root.free()
+
+
 func has_line(row: Control, text: String) -> bool:
 	for label: Label in row.find_children("*", "Label", true, false):
 		if label.text == text and label.is_visible_in_tree() and label.get_visible_line_count() > 0:
@@ -551,6 +578,7 @@ func doubled(theme: Theme) -> Theme:
 func run() -> void:
 	check_origins()
 	check_links()
+	check_exported_scenes()
 	for value: String in ["", "http://host:80", "https://host:0", "https://host:65536",
 			"https://host/path", "https://host#x", "https://other@host", "https://host//", "https://host?x"]:
 		check(Origin.session_origin(value).is_empty(), value)

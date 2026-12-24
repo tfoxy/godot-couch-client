@@ -104,3 +104,5 @@ text = "Join with live view only"
 unique_name_in_owner = true
 layout_mode = 2
 text = "Cancel"
+
+[editable path="ConnectingView"]
