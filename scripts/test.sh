@@ -23,6 +23,7 @@ tests=(
   test-trust.sh
   test-stage-shell.py
   test-prepare-web.py
+  test-design.py
   test-deploy-web.py
   test-release-version.sh
   test-web.sh

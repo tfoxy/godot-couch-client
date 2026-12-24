@@ -1,3 +1,4 @@
+@import './tokens.css';
 :root {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   color: #edf4f3;
