@@ -33,21 +33,21 @@ function p95(key: MetricKey): string {
 </template>
 
 <style scoped>
-.metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.metric { min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.metric-label { font-size: 11px; color: var(--muted); font-weight: 650; }
-.metric-reading { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
-.metric-reading.ready { color: #e2eeeb; font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
-.metric[data-state="good"] .metric-reading { color: var(--accent); }
-.metric[data-state="warn"] .metric-reading { color: #ffd394; }
-.metric[data-state="bad"] .metric-reading { color: #ffb0a7; }
-.metric-reading small { color: var(--muted); font-size: 10px; font-weight: 500; letter-spacing: 0; }
-.metric-details { display: flex; flex-direction: column; gap: 2px; margin-top: 5px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--size-space-2); }
+.metric { min-width: 0; padding: var(--size-space-2); border: var(--size-hairline) solid var(--color-line); border-radius: var(--size-radius-s); background: var(--color-raised); }
+.metric-label { font-size: var(--size-text-s); color: var(--color-muted); font-weight: 650; }
+.metric-reading { margin-top: var(--size-space-1); color: var(--color-muted); font-size: var(--size-text-s); line-height: 1.25; overflow-wrap: anywhere; }
+.metric-reading.ready { color: var(--color-text); font-size: var(--size-text-xl); font-weight: 650; font-variant-numeric: tabular-nums; }
+.metric[data-state="good"] .metric-reading { color: var(--color-accent); }
+.metric[data-state="warn"] .metric-reading { color: var(--color-warn); }
+.metric[data-state="bad"] .metric-reading { color: var(--color-danger); }
+.metric-reading small { color: var(--color-muted); font-size: var(--size-text-s); font-weight: 500; }
+.metric-details { display: flex; flex-direction: column; margin-top: var(--size-space-1); color: var(--color-muted); font-size: var(--size-text-s); font-variant-numeric: tabular-nums; }
 @media (orientation: portrait), (max-width: 340px) {
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-height: 440px) and (orientation: landscape) {
-  .metric { padding: 6px; }
-  .metric-reading.ready { font-size: 17px; }
+  .metric { padding: var(--size-space-1); }
+  .metric-reading.ready { font-size: var(--size-text-l); }
 }
 </style>

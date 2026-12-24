@@ -14,6 +14,7 @@
   --color-all-seats-back: #46381f;
   --color-danger: #ffb0a7;
   --color-danger-back: #4a2726;
+  --color-warn: #ffd394;
   --color-dim: #00000099;
   --color-on-game: #ffffff;
   --color-on-game-shadow: #000000;
@@ -55,4 +56,5 @@
   --size-host-row: 52px;
   --size-game-button: 120px;
   --size-hosts-width: 1040px;
+  --size-health-card: 460px;
 }

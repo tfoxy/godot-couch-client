@@ -1,14 +1,107 @@
 import { createApp } from 'vue'
+import type { createRenderStreamClient, RenderStreamClient } from '@scenewire/render-stream-client'
 import App from './App.vue'
-import { loadCore } from '../core'
+import { loadCore, type Core } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
 import { WasmCoreAdapter } from './wasm-core'
 import { parseMetricsScenario } from './fixture-metrics'
-import { fixturePack } from './fixture-pack'
+import { fixturePack, sessionFixtureProfile } from './fixture-pack'
+import { SessionHost } from './session-host'
+import { SessionProfile } from './session-profile'
+import { streamView } from './stream-view'
 import './style.css'
 
-const scenario = parseMetricsScenario(new URLSearchParams(location.search).get('metrics'))
+const query = new URLSearchParams(location.search)
 const core = await loadCore(wasmUrl)
-const api = new WasmCoreAdapter(core, fixturePack.manifest, {}, () => app.unmount(), scenario)
-const app = createApp(App, { pack: fixturePack, api })
-app.mount('#app')
+// `?session` shows the live view of a session with a profile, `?session=live`
+// without one. `&access=view` is a session that was not given the host.
+// `&labels=es|zh` translates the profile, `&profile=short|help|wide|word` is a short one.
+if (query.has('session')) sessionFixture(core)
+else {
+  const scenario = parseMetricsScenario(query.get('metrics'))
+  const api = new WasmCoreAdapter(core, fixturePack.manifest, {}, () => app.unmount(), scenario)
+  const app = createApp(App, { pack: fixturePack, api })
+  app.mount('#app')
+}
+
+/** The real stream view and profile, with a stub in place of the receiver and of the control connection. */
+function sessionFixture(core: Core) {
+  const picture: [number, number] = [1280, 720]
+  // Draws a still picture, and maps a tap as the receiver does: through the
+  // canvas's box on the page to the picture letterboxed in it.
+  const receiver = (({ canvas, onPresentation }: Parameters<typeof createRenderStreamClient>[0]) => {
+    const page = canvas as HTMLCanvasElement
+    return {
+      connect() {
+        ;[page.width, page.height] = picture
+        draw(page)
+        queueMicrotask(() => onPresentation?.([...picture], 'view'))
+      },
+      dispose() {},
+      setInputEcho() {},
+      nextTapEcho: () => null,
+      cssToPresentation(x: number, y: number) {
+        const box = page.getBoundingClientRect()
+        const scale = Math.min(box.width / picture[0], box.height / picture[1])
+        const at = {
+          x: (x - box.left - (box.width - picture[0] * scale) / 2) / scale,
+          y: (y - box.top - (box.height - picture[1] * scale) / 2) / scale,
+        }
+        return at.x >= 0 && at.x < picture[0] && at.y >= 0 && at.y < picture[1] ? at : null
+      },
+    } as unknown as RenderStreamClient
+  }) as typeof createRenderStreamClient
+
+  const definition = sessionFixtureProfile(query)
+  const profile = query.get('session') === 'live' ? undefined
+    : new SessionProfile(core, 1, JSON.stringify(definition))
+  // Everything the view asked the control connection to send, for the browser checks.
+  const sent: object[] = []
+  Object.assign(window, { fixtureSent: sent })
+  let requests = 0
+  const resource = '/render-stream/' + '0'.repeat(32)
+  const view = streamView(core, new SessionHost('https://fixture.invalid'), 'top-right', {
+    protocol: 24, url: resource + '/ws', resourceBase: resource, token: '0'.repeat(64), presentation: picture,
+  }, 1, (event, bind) => {
+    sent.push(event)
+    const message = event as { type: string; values?: Record<string, boolean | number | string> }
+    if (bind) {
+      const requestId = ++requests
+      bind(requestId)
+      queueMicrotask(() => profile?.result({ requestId, outcome: 'ok', hostFrame: 1 }))
+    }
+    if (message.type === 'settings') queueMicrotask(() => view.settings(message.values!))
+    if (message.type === 'leave') view.dispose()
+  }, () => {}, () => true, profile, () => {}, () => {}, () => {}, receiver)
+
+  const allowed = query.get('access') !== 'view'
+  profile?.access(allowed)
+  view.access(allowed)
+  if (!profile || !allowed) return
+  // A choices grant lasts half a second.
+  let revision = 0
+  const grant = () => profile.route(JSON.stringify({
+    type: 'choices', viewGeneration: 1, revision: ++revision,
+    actions: definition.actions.map(item => item.id), seats: definition.seats.map(item => item.id),
+  }))
+  grant()
+  setInterval(grant, 200)
+}
+
+function draw(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext('2d')
+  if (!context) return
+  const style = getComputedStyle(document.documentElement)
+  const colour = (name: string) => style.getPropertyValue(`--color-${name}`).trim()
+  context.fillStyle = colour('selected')
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.strokeStyle = colour('accent')
+  context.lineWidth = 8
+  context.strokeRect(4, 4, canvas.width - 8, canvas.height - 8)
+  for (let x = 160; x < canvas.width; x += 160) context.strokeRect(x, 0, 0, canvas.height)
+  for (let y = 120; y < canvas.height; y += 120) context.strokeRect(0, y, canvas.width, 0)
+  context.fillStyle = colour('text')
+  context.font = '64px system-ui'
+  context.textAlign = 'center'
+  context.fillText('Fixture game picture', canvas.width / 2, canvas.height / 2)
+}

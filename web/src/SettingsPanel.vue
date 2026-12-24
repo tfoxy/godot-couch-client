@@ -1,165 +1,418 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { groups, type CoreAdapter, type Setting, type SettingGroup, type SettingValue } from './core-api'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, watch } from 'vue'
+import type { Applies, CoreAdapter, Setting, SettingGroup, SettingValue } from './core-api'
+import type { IconName } from './icons'
+import PanelIcon from './PanelIcon.vue'
+import { shownSections } from './panel-pages'
+import PresetRow from './PresetRow.vue'
+import { changesHost, groupInfo, namedSettings, presetKind, sentToHost, settingKind, type Kind } from './setting-kinds'
 import SettingRow from './SettingRow.vue'
 import SettingsFeedback from './SettingsFeedback.vue'
 import { useSettingsEdit } from './use-settings-edit'
 
-const props = defineProps<{ api: CoreAdapter; statsPillOn: boolean }>()
-const emit = defineEmits<{ close: []; toggleStats: [on: boolean] }>()
+const props = withDefaults(defineProps<{
+  api: CoreAdapter; statsPillOn: boolean; awake?: boolean
+  /** A session without control of the host: nothing may be sent to it. */
+  viewOnly?: boolean
+}>(), { awake: undefined, viewOnly: false })
+const emit = defineEmits<{ close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean] }>()
+const slots = useSlots()
+const manifest = props.api.settings_manifest
 const state = ref(props.api.settings_state())
-const advanced = ref(false)
-const tall = ref(false)
-const closeButton = ref<HTMLButtonElement | null>(null)
-const { error, confirmation, affected, apply, confirmHost } = useSettingsEdit(props.api, refresh)
-const statsPillSetting: Setting = {
+const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(props.api, refresh, () => props.viewOnly)
+
+const statsPillRow: Setting = {
   key: 'shell:show_stats_pill', type: 'bool', default: false, label: 'Show stats pill',
   group: 'display', applies: 'live', help: 'Keep frame rate and input delay on screen.',
 }
-let dragStart: number | null = null
-let dragged = false
-
-const groupLabels: Record<SettingGroup, string> = {
-  performance: 'Performance', display: 'Display', controls: 'Controls', sound: 'Sound', advanced: 'Advanced',
+const awakeRow: Setting = {
+  key: 'shell:awake', type: 'bool', default: false, label: 'Keep screen on', group: 'display', applies: 'live',
 }
-const visibleGroups = computed(() => {
-  const visible = new Set(state.value.visible_keys)
-  return groups.map(group => ({
-    group,
-    settings: props.api.settings_manifest.settings.filter(setting =>
-      (setting.group ?? 'performance') === group && visible.has(setting.key),
-    ),
-  })).filter(section => section.settings.length > 0 || section.group === 'display')
+const shellRows = props.awake === undefined ? [statsPillRow] : [statsPillRow, awakeRow]
+const sections = computed(() => shownSections(manifest.settings, state.value.visible_keys, shellRows))
+const presets = computed(() => manifest.presets.filter(preset => presetKind(preset, manifest.settings)))
+// A view-only player may still apply a preset that changes nothing on the host.
+const refusedPresets = computed(() => props.viewOnly ? presets.value
+  .filter(preset => changesHost(manifest.settings, state.value.saved, preset.values)).map(preset => preset.id) : [])
+const firstGroup = computed(() => sections.value[0]!.group)
+
+const isWide = () => window.innerWidth > window.innerHeight
+const wide = ref(isWide())
+// One page holds every category while it fits; `paged` is one category at a time.
+const paged = ref(false)
+const onSession = ref(false)
+const category = ref<SettingGroup>(firstGroup.value)
+const current = computed(() => sections.value.find(section => section.group === category.value) ?? sections.value[0]!)
+
+type TabId = 'session' | 'settings' | SettingGroup
+const tabs = computed(() => {
+  const list: { id: TabId; name: string; icon: IconName }[] = paged.value
+    ? sections.value.map(section => ({ id: section.group, ...groupInfo[section.group] }))
+    : [{ id: 'settings', name: 'Settings', icon: 'settings' }]
+  return slots.session ? [{ id: 'session' as TabId, name: 'Session', icon: 'session' as IconName }, ...list] : list
 })
-const presets = computed(() => props.api.settings_manifest.presets.filter(preset =>
-  Object.keys(preset.values).some(key => Object.hasOwn(state.value.saved, key)),
-))
+const tab = computed<TabId>(() => onSession.value ? 'session' : paged.value ? current.value.group : 'settings')
+
+// Outside the grammar of setting keys, so that no pack setting is taken for it.
+const PRESETS = 'shell:presets'
+const pageKeys = computed(() => {
+  const page = paged.value ? [current.value] : sections.value
+  const keys = page.flatMap(section => section.settings.map(setting => setting.key))
+  return presets.value.length && page[0]!.group === firstGroup.value ? [PRESETS, ...keys] : keys
+})
+const picked = ref('')
+const selected = computed(() => pageKeys.value.includes(picked.value) ? picked.value : pageKeys.value[0]!)
+const HELP = 'settings-help'
+function describedby(key: string) { return selected.value === key ? HELP : undefined }
+
+const appliesText: Record<Applies, string> = {
+  live: 'Takes effect now.', reconnect: 'Reconnects the stream.', session: 'Takes effect next session.',
+}
+const appliesOrder: Applies[] = ['live', 'reconnect', 'session']
+// What the preset row says is about the preset that has focus, or else the one
+// it shows: never about all of them together.
+const focusedPreset = ref<string>()
+const presetStepping = ref(false)
+// Several presets can match at once. The one applied last is the one a stepper
+// shows and steps from, for as long as it matches.
+const applied = ref<string>()
+const matchedPresets = computed(() => presets.value.filter(preset => state.value.preset_ids.includes(preset.id)))
+const currentPreset = computed(() =>
+  matchedPresets.value.find(preset => preset.id === applied.value) ?? matchedPresets.value[0])
+watch(() => state.value.preset_ids, ids => {
+  if (applied.value !== undefined && !ids.includes(applied.value)) applied.value = undefined
+})
+const shownPresets = computed(() => {
+  const focused = presets.value.find(preset => preset.id === focusedPreset.value)
+  if (focused) return [focused]
+  // A lone button is on screen whether it matches or not.
+  if (!currentPreset.value) return presets.value.length === 1 ? presets.value : []
+  return presetStepping.value ? [currentPreset.value] : matchedPresets.value
+})
+const presetsKind = computed(() => shownPresets.value.map(preset => presetKind(preset, manifest.settings)!)
+  .reduce<Kind | undefined>((widest, kind) => !widest || kind.width > widest.width ? kind : widest, undefined))
+const presetsMark = computed(() => presets.value.map(preset => presetKind(preset, manifest.settings)!)
+  .find(kind => kind.marked)?.name)
+const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
+  if (selected.value === PRESETS) {
+    const [preset] = shownPresets.value
+    if (!preset) return { rest: [] }
+    const latest = shownPresets.value.flatMap(shown => namedSettings(manifest.settings, shown.values))
+      .reduce((found, setting) => Math.max(found, appliesOrder.indexOf(setting.applies ?? 'session')), 0)
+    return { kind: presetsKind.value, rest: [preset.hint, appliesText[appliesOrder[latest]!]] }
+  }
+  const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
+  if (!setting) return { rest: [] }
+  return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
+})
+const sentence = (part: string) => part.replace(/\s+/g, ' ').trim().replace(/([^.!?…。])$/, '$1.')
+// Who the change reaches comes first and is set apart.
+const helpKind = computed(() => help.value.kind ? sentence(help.value.kind.name) : '')
+const helpRest = computed(() => help.value.rest.filter(Boolean).map(part => sentence(part!)).join(' '))
+// A strip that has to scroll must be reachable without a pointer.
+const helpStrip = ref<HTMLElement | null>(null)
+const helpScrolls = ref(false)
+function checkHelp() {
+  const element = helpStrip.value
+  helpScrolls.value = !!element && element.scrollHeight > element.clientHeight
+}
+watch([helpKind, helpRest, onSession], checkHelp, { flush: 'post' })
+// Another row, or another preset, is read from its start.
+watch(() => [selected.value, ...selected.value === PRESETS ? shownPresets.value.map(preset => preset.id) : []].join(' '),
+  () => {
+    if (helpStrip.value) helpStrip.value.scrollTop = 0
+    checkHelp()
+  }, { flush: 'post' })
 
 function refresh() { state.value = props.api.settings_state() }
 props.api.addEventListener('settings_changed', refresh)
-onMounted(() => closeButton.value?.focus({ preventScroll: true }))
-onBeforeUnmount(() => props.api.removeEventListener('settings_changed', refresh))
 
-function change(key: string, value: SettingValue) {
-  apply(confirmed => props.api.change_settings({ [key]: value }, confirmed))
+function value(setting: Setting): SettingValue {
+  if (setting.key === statsPillRow.key) return props.statsPillOn
+  if (setting.key === awakeRow.key) return props.awake === true
+  return state.value.saved[setting.key]!
+}
+
+function change(key: string, next: SettingValue) {
+  if (key === statsPillRow.key) return emit('toggleStats', next === true)
+  if (key === awakeRow.key) return emit('toggleAwake', next === true)
+  apply({ [key]: next }, confirmed => props.api.change_settings({ [key]: next }, confirmed))
 }
 
 function applyPreset(id: string) {
-  apply(confirmed => props.api.apply_preset(id, confirmed))
+  const values = presets.value.find(preset => preset.id === id)!.values
+  apply(values, confirmed => {
+    const result = props.api.apply_preset(id, confirmed)
+    if (result.ok) applied.value = id
+    return result
+  })
 }
 
-function startDrag(event: PointerEvent) {
-  if (!event.isPrimary) return
-  dragStart = event.clientY
-  dragged = false
-  const handle = event.currentTarget as HTMLElement
-  handle.setPointerCapture(event.pointerId)
+const panel = ref<HTMLElement | null>(null)
+const list = ref<HTMLElement | null>(null)
+const resumeButton = ref<HTMLButtonElement | null>(null)
+
+function controlIn(row: Element | null | undefined): HTMLElement | null {
+  return row?.querySelector<HTMLElement>('[aria-pressed="true"]:not(:disabled)')
+    ?? row?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"]), input:not(:disabled)')
+    ?? null
 }
 
-function endDrag(event: PointerEvent) {
-  if (dragStart === null) return
-  const distance = event.clientY - dragStart
-  dragStart = null
-  if (Math.abs(distance) >= 32) {
-    dragged = true
-    tall.value = distance < 0
+// Where focus belongs when the control that had it cannot keep it.
+function fallbackFocus(): HTMLElement | null {
+  return controlIn(panel.value?.querySelector('[data-selected]')) ?? resumeButton.value
+}
+
+watch(() => props.viewOnly, async lost => {
+  if (!lost) return
+  await nextTick()
+  const active = document.activeElement
+  if (!panel.value?.contains(active) || active?.matches(':disabled')) fallbackFocus()?.focus({ preventScroll: true })
+})
+
+// Leaving the slider ends its edit first. A change that has to be asked about
+// keeps the panel open for the answer.
+function close() {
+  const active = document.activeElement
+  if (active instanceof HTMLInputElement && panel.value?.contains(active)) active.blur()
+  if (!confirmation.value) emit('close')
+}
+
+function focusTab(id: TabId) {
+  panel.value?.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus()
+}
+
+// A category that goes takes the player to another page, and they stay there
+// when it returns. Runs before the rows are redrawn, while focus is still known.
+watch(sections, async shown => {
+  if (shown.some(section => section.group === category.value)) return
+  const active = document.activeElement as HTMLElement | null
+  const held = panel.value?.contains(active)
+  category.value = shown[0]!.group
+  picked.value = selected.value
+  await nextTick()
+  if (!held || panel.value?.contains(document.activeElement)) return
+  if (active!.dataset.tab) focusTab(tab.value)
+  else fallbackFocus()?.focus({ preventScroll: true })
+})
+
+function openTab(id: TabId) {
+  onSession.value = id === 'session'
+  if (id !== 'session' && id !== 'settings') category.value = id
+  picked.value = ''
+  picked.value = selected.value
+  if (list.value) list.value.scrollTop = 0
+}
+
+function tabKey(event: KeyboardEvent) {
+  const ids = tabs.value.map(item => item.id)
+  const at = ids.indexOf(tab.value)
+  const next = {
+    [wide.value ? 'ArrowUp' : 'ArrowLeft']: (at + ids.length - 1) % ids.length,
+    [wide.value ? 'ArrowDown' : 'ArrowRight']: (at + 1) % ids.length,
+    Home: 0,
+    End: ids.length - 1,
+  }[event.key]
+  if (next === undefined) return
+  event.preventDefault()
+  openTab(ids[next]!)
+  focusTab(ids[next]!)
+}
+
+// Each choice control's own measurement: its form sets the height of its row.
+const choiceFits = new Set<() => void>()
+provide('choice-fits', choiceFits)
+
+// Called on opening and on a change of size or text size only, so a row that
+// appears or goes never moves the player to another page.
+async function paginate() {
+  const element = list.value
+  const grid = element?.parentElement
+  if (!element || !grid) return
+  const keep = selected.value
+  const group = keep === PRESETS ? firstGroup.value
+    : sections.value.find(section => section.settings.some(setting => setting.key === keep))?.group
+  const focusedTab = panel.value?.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement).dataset.tab : undefined
+  // Measured with every row and heading, and the help strip as the selected row
+  // fills it.
+  grid.classList.add('measuring')
+  // Rows of other pages have a width only now, and no observer has run yet.
+  for (const fit of choiceFits) fit()
+  await nextTick()
+  const fits = element.scrollHeight <= element.clientHeight
+  grid.classList.remove('measuring')
+  if (group) category.value = group
+  paged.value = !fits
+  picked.value = keep
+  // The same page's tab keeps focus. Categories that merged or split leave the
+  // current page's tab.
+  if (focusedTab) void nextTick(() =>
+    focusTab(tabs.value.some(item => item.id === focusedTab) ? focusedTab as TabId : tab.value))
+}
+
+// What the page decision depends on. The list's own height also changes with
+// the help strip and the banner, which decide nothing.
+let measured = ''
+function extent() {
+  return `${panel.value?.clientWidth}x${panel.value?.clientHeight} ${getComputedStyle(document.documentElement).fontSize}`
+}
+
+async function resized() {
+  wide.value = isWide()
+  await nextTick()
+  await paginate()
+  measured = extent()
+  checkHelp()
+  await nextTick()
+  keepFocusInView()
+}
+
+// A smaller list may leave the focused control outside it.
+function keepFocusInView() {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || !list.value?.contains(active)) return
+  // The row where it fits, and in any case the control.
+  active.closest('.setting-row, .preset-row')?.scrollIntoView({ block: 'nearest' })
+  active.scrollIntoView({ block: 'nearest' })
+}
+
+let observer: ResizeObserver | undefined
+onMounted(async () => {
+  window.addEventListener('resize', resized)
+  measured = extent()
+  if (typeof ResizeObserver !== 'undefined') {
+    // A larger root text size resizes the list without resizing the window.
+    observer = new ResizeObserver(() => requestAnimationFrame(() => {
+      if (list.value && extent() !== measured) void resized()
+    }))
+    observer.observe(list.value!)
   }
-}
-
-function snap(event: MouseEvent) {
-  if (event.detail === 0 || !dragged) tall.value = !tall.value
-  dragged = false
-}
+  await paginate()
+  picked.value = ''
+  picked.value = selected.value
+  await nextTick()
+  const rows = panel.value?.querySelectorAll('.setting-group:not(.off) :is(.setting-row, .preset-row)') ?? []
+  const first = [...rows].map(controlIn).find(Boolean)
+  ;(first ?? resumeButton.value)?.focus({ preventScroll: true })
+  // The focused control's help may be longer than what was measured.
+  await nextTick()
+  await paginate()
+  checkHelp()
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  window.removeEventListener('resize', resized)
+  props.api.removeEventListener('settings_changed', refresh)
+})
 </script>
 
 <template>
-  <aside id="settings-panel" class="settings-panel" :class="{ tall }" role="dialog" aria-labelledby="settings-title"
-    @keydown.esc.stop="emit('close')">
-    <button class="sheet-handle" type="button" :aria-label="tall ? 'Reduce settings sheet' : 'Expand settings sheet'"
-      :aria-expanded="tall" @pointerdown="startDrag" @pointerup="endDrag" @pointercancel="dragStart = null" @click="snap">
-      <span aria-hidden="true"></span>
-    </button>
-    <header class="panel-heading">
-      <h2 id="settings-title">Settings</h2>
-      <button ref="closeButton" class="panel-close" type="button" aria-label="Close settings" @click="emit('close')">×</button>
-    </header>
-    <SettingsFeedback :confirming="confirmation !== null" :affected="affected" :error="error"
-      @cancel="confirmation = null" @confirm="confirmHost" />
-    <div class="settings-scroll">
-      <slot name="stats"></slot>
-      <div v-if="presets.length" class="presets" aria-label="Presets">
-        <h3>Presets</h3>
-        <div class="preset-options">
-          <button v-for="preset in presets" :key="preset.id" type="button" :data-preset-id="preset.id"
-            :aria-pressed="state.preset_ids.includes(preset.id)" @click="applyPreset(preset.id)">
-            <span>{{ preset.label }}</span>
-            <small v-if="preset.hint">{{ preset.hint }}</small>
-          </button>
+  <aside id="settings-panel" ref="panel" class="settings-panel" :class="wide ? 'wide' : 'tall'" role="dialog"
+    aria-label="Settings" @keydown.esc.stop="close">
+    <div class="panel-grid">
+      <div class="panel-tabs" role="tablist" aria-label="Categories" :aria-orientation="wide ? 'vertical' : 'horizontal'"
+        @keydown="tabKey">
+        <button v-for="item in tabs" :id="`tab-${item.id}`" :key="item.id" type="button" role="tab" :data-tab="item.id"
+          :aria-selected="tab === item.id" aria-controls="settings-list" :tabindex="tab === item.id ? 0 : -1"
+          :aria-label="item.name" @click="openTab(item.id)">
+          <PanelIcon :name="item.icon" />
+          <span class="tab-name">{{ item.name }}</span>
+        </button>
+      </div>
+      <div class="panel-stats"><slot name="stats"></slot></div>
+      <div class="panel-banner">
+        <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error" :view-only="viewOnly"
+          :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
+      </div>
+      <div id="settings-list" ref="list" class="settings-scroll" :class="{ paged }" role="tabpanel" :aria-labelledby="`tab-${tab}`">
+        <section v-for="section in sections" :key="section.group" class="setting-group" data-page="settings"
+          :data-group="section.group" :class="{ off: onSession || (paged && section.group !== current.group) }">
+          <h3>{{ groupInfo[section.group].name }}</h3>
+          <PresetRow v-if="section.group === firstGroup && presets.length" :presets="presets" :active="state.preset_ids" :current="currentPreset?.id"
+            :kind="presetsKind" :mark="presetsMark" :refused="refusedPresets" :selected="selected === PRESETS" :describedby="describedby(PRESETS)"
+            @apply="applyPreset" @select="picked = PRESETS" @focused="focusedPreset = $event"
+            @stepping="presetStepping = $event" />
+          <SettingRow v-for="setting in section.settings" :key="setting.key" :setting="setting" :value="value(setting)"
+            :selected="selected === setting.key" :describedby="describedby(setting.key)"
+            :disabled="viewOnly && sentToHost(setting)"
+            @change="change(setting.key, $event)" @select="picked = setting.key" />
+        </section>
+        <div v-if="$slots.session" class="session-page" data-page="session" :class="{ off: !onSession }">
+          <slot name="session" />
         </div>
       </div>
-      <section v-for="section in visibleGroups" :key="section.group" :data-group="section.group" class="setting-group">
-        <h3 v-if="section.group !== 'advanced'">{{ groupLabels[section.group] }}</h3>
-        <h3 v-else>
-          <button type="button" class="advanced-toggle" :aria-expanded="advanced" aria-label="Advanced"
-            aria-controls="advanced-settings" @click="advanced = !advanced">
-            <span>Advanced</span><span class="chevron" :class="{ expanded: advanced }" aria-hidden="true"></span>
-          </button>
-        </h3>
-        <div v-if="section.group !== 'advanced' || advanced" :id="section.group === 'advanced' ? 'advanced-settings' : undefined">
-          <SettingRow v-for="setting in section.settings" :key="setting.key" :setting="setting"
-            :value="state.saved[setting.key]" @change="change(setting.key, $event)" />
-          <SettingRow v-if="section.group === 'display'" :setting="statsPillSetting" :value="statsPillOn"
-            @change="emit('toggleStats', $event === true)" />
-        </div>
-      </section>
-      <slot name="actions" />
+      <p v-show="!onSession" :id="HELP" ref="helpStrip" class="panel-help" :tabindex="helpScrolls ? 0 : undefined">
+        <PanelIcon name="info" />
+        <span><b :class="{ 'all-seats': help.kind?.marked }">{{ helpKind }}</b> {{ helpRest }}</span>
+      </p>
+      <button ref="resumeButton" class="panel-resume" type="button" aria-label="Resume" @click="close">
+        <PanelIcon name="resume" />
+        <span class="resume-name">Resume</span>
+      </button>
+      <button v-if="!wide" class="panel-close" type="button" aria-label="Close settings" @click="close">
+        <PanelIcon name="close" />
+      </button>
     </div>
   </aside>
 </template>
 
 <style scoped>
-.settings-panel {
-  position: absolute;
-  inset: 0 0 0 auto;
-  z-index: 5;
-  width: clamp(360px, 45vw, 520px);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--surface);
-  border-left: 1px solid var(--line);
-  box-shadow: -16px 0 48px #05111599;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
+.settings-panel { position: absolute; z-index: 5; min-height: 0; background: var(--color-surface); container-type: inline-size; }
+.settings-panel.wide { inset: 0 0 0 auto; width: min(var(--size-panel), 66%); border-left: var(--size-hairline) solid var(--color-line); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; }
+.settings-panel.tall { inset: auto 0 0; height: var(--size-sheet); border-top: var(--size-hairline) solid var(--color-line); border-radius: var(--size-radius-l) var(--size-radius-l) 0 0; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.panel-grid { display: grid; height: 100%; min-height: 0; }
+.wide .panel-grid {
+  grid-template-columns: var(--size-rail) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) fit-content(30%);
+  grid-template-areas: "tabs stats" "tabs banner" "tabs list" "resume help";
 }
-.panel-heading { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 4px 14px 4px 18px; border-bottom: 1px solid var(--line); }
-.panel-heading h2 { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
-.panel-close { background: transparent; border: 0; width: 44px; height: 44px; border-radius: 8px; font-size: 29px; color: var(--muted); }
-.panel-close:hover { background: var(--raised); }
-.sheet-handle { display: none; }
-.settings-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #5a7176 transparent; padding: 0 18px 16px; }
-.presets { margin: 14px 0 18px; }
-.presets h3, .setting-group h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .075em; color: var(--muted); }
-.preset-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
-.preset-options button { display: flex; flex-direction: column; justify-content: center; text-align: left; min-height: 58px; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; }
-.preset-options small { font-size: 11px; line-height: 1.3; font-weight: 400; color: var(--muted); margin-top: 3px; }
-.preset-options button[aria-pressed="true"] { color: var(--accent); border-color: #7bc4a9; background: #29473f; }
-.preset-options button[aria-pressed="true"] small { color: #c4e8d9; }
-.setting-group { border-top: 1px solid #4b6269; padding: 11px 0 6px; }
-.setting-group h3 { margin-bottom: 0; }
-.advanced-toggle { min-height: 44px; width: 100%; border: 0; background: transparent; color: var(--muted); padding: 0; text-align: left; display: flex; align-items: center; justify-content: space-between; text-transform: inherit; letter-spacing: inherit; font-weight: inherit; }
-.chevron { display: block; width: 10px; height: 10px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin-right: 6px; }
-.chevron.expanded { transform: rotate(225deg); }
-@media (max-height: 440px) and (orientation: landscape) {
-  .panel-heading { min-height: 48px; padding-block: 0; }
-  .presets { margin: 8px 0 10px; }
-  .preset-options button { min-height: 50px; padding: 5px 8px; }
-  .settings-scroll { padding-bottom: 8px; }
+.tall .panel-grid {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) fit-content(30%) auto;
+  grid-template-areas: "stats close" "tabs tabs" "banner banner" "list list" "help help" "resume resume";
 }
-@media (orientation: portrait) {
-  .settings-panel { inset: auto 0 0; width: 100%; height: 69dvh; border-left: 0; border-top: 1px solid #526970; border-radius: 20px 20px 0 0; box-shadow: 0 -12px 42px #061318bb; padding-top: 0; padding-left: env(safe-area-inset-left); }
-  .settings-panel.tall { height: 92dvh; }
-  .sheet-handle { display: grid; flex: 0 0 44px; width: 100%; min-height: 44px; place-items: center; border: 0; border-radius: 20px 20px 0 0; background: transparent; touch-action: none; }
-  .sheet-handle span { width: 42px; height: 4px; background: #879da1; border-radius: 4px; }
-  .panel-heading { min-height: 48px; padding-top: 0; }
+/* The rail's ground runs the whole height, behind the categories and Resume. */
+.wide .panel-grid::before { content: ''; grid-column: 1; grid-row: 1 / -1; background: var(--color-ground); }
+.panel-tabs { grid-area: tabs; display: flex; min-width: 0; min-height: 0; }
+.wide .panel-tabs { position: relative; flex-direction: column; overflow-y: auto; }
+.tall .panel-tabs { overflow-x: auto; border-bottom: var(--size-hairline) solid var(--color-line); }
+button { display: flex; flex: none; align-items: center; justify-content: center; gap: var(--size-space-2); min-width: var(--size-touch); min-height: var(--size-touch); border: 0; border-radius: var(--size-radius-s); background: transparent; font-size: var(--size-text-m); }
+button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+.panel-tabs button { gap: var(--size-space-1); }
+.wide .panel-tabs button { justify-content: flex-start; padding: var(--size-space-1) var(--size-space-2); text-align: left; overflow-wrap: anywhere; }
+.wide .panel-tabs button[aria-selected="true"] { background: var(--color-selected); color: var(--color-accent); }
+.tall .panel-tabs button { flex: 1 0 auto; padding: var(--size-space-1); border-radius: 0; }
+.tall .panel-tabs button[aria-selected="true"] { background: var(--color-raised); color: var(--color-accent); box-shadow: inset 0 calc(-1 * var(--size-focus)) var(--color-accent); }
+/* Names alone, so that more tabs fit. */
+.tall .panel-tabs .panel-icon { display: none; }
+.panel-stats { grid-area: stats; display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 var(--size-space-3); }
+.panel-banner { grid-area: banner; min-width: 0; }
+.settings-scroll { grid-area: list; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.setting-group h3 { margin: 0; padding: var(--size-space-3) var(--size-space-3) var(--size-space-1); color: var(--color-accent); font-size: var(--size-text-s); }
+.paged .setting-group h3, .off { display: none; }
+.measuring [data-page="settings"], .measuring .setting-group h3 { display: block; }
+.measuring [data-page="session"] { display: none; }
+.session-page { padding: 0 var(--size-space-3) var(--size-space-3); }
+/* Two lines are reserved; longer text grows the strip and then scrolls. */
+.panel-help { grid-area: help; display: flex; align-items: flex-start; gap: var(--size-space-2); min-height: calc(var(--size-text-s) * 3 + var(--size-space-2) * 2 + var(--size-hairline)); overflow-y: auto; margin: 0; padding: var(--size-space-2) var(--size-space-3); border-top: var(--size-hairline) solid var(--color-line); background: var(--color-ground); color: var(--color-muted); font-size: var(--size-text-s); line-height: 1.5; }
+.panel-help b { color: var(--color-text); }
+.panel-help b.all-seats { color: var(--color-all-seats); }
+.panel-help span { min-width: 0; overflow-wrap: anywhere; }
+.panel-help .panel-icon { flex: none; width: var(--size-icon-small); height: var(--size-icon-small); }
+.panel-help:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+.measuring .panel-help { display: flex !important; }
+.panel-resume { grid-area: resume; align-self: end; margin: var(--size-space-2); background: var(--color-accent); color: var(--color-on-accent); }
+.panel-resume:focus-visible { outline-color: var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
+.panel-resume .panel-icon { display: none; }
+.wide .panel-resume { position: relative; }
+.panel-close { grid-area: close; align-self: center; margin: var(--size-space-1); }
+/* Too little room for names beside large text: an icon rail. */
+@container (max-width: 24rem) {
+  .wide .panel-grid { grid-template-columns: var(--size-rail-narrow) minmax(0, 1fr); }
+  .wide .panel-tabs button { justify-content: center; }
+  .wide .panel-resume { margin-inline: var(--size-space-1); }
+  .wide .panel-resume .panel-icon { display: block; }
+  .wide .tab-name, .wide .resume-name { display: none; }
 }
 </style>

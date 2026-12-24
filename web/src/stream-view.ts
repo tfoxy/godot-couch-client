@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
 import type { Settings, SettingsManifest } from './core-api'
@@ -7,11 +7,12 @@ import type { SessionProfile } from './session-profile'
 import { attachInput } from './session-input'
 import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
+import { forThisSeat, sentToHost } from './setting-kinds'
 
 const manifest: SettingsManifest = {
   settings: [
-    { key: 'refresh_rate', label: 'Host frame limit', type: 'range', min: 4, max: 60, step: 1, default: 60,
-      scope: 'host', applies: 'live', help: 'Maximum frames per second for everyone on this host.' },
+    forThisSeat({ key: 'refresh_rate', label: 'Frame limit', type: 'range', min: 4, max: 60, step: 1, default: 60,
+      scope: 'host', applies: 'live', help: 'Changes the frame limit for this seat.' }),
     { key: 'keep_awake', label: 'Keep screen on', type: 'bool', default: false, group: 'display', applies: 'live' },
   ],
   presets: [],
@@ -20,7 +21,8 @@ const manifest: SettingsManifest = {
 export function streamView(core: Core, host: SessionHost, anchor: string, descriptor: Descriptor,
   displayedRevision: number, dispatch: (event: object, bind?: (id: number) => void) => void,
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
-  fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void) {
+  fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
+  createReceiver = createRenderStreamClient) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -28,13 +30,13 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   const canvas = document.createElement('canvas')
   canvas.className = 'stream'
   canvas.tabIndex = -1
-  let allowed = false
+  const access = ref(false)
   let submitted = false
   let blocked = false
   let focused = document.hasFocus()
   let run = 0
   const observer: NonNullable<RenderStreamClientOptions['pacingObserver']> = {}
-  const client = createRenderStreamClient({
+  const client = createReceiver({
     ...options, canvas, pacingObserver: observer,
     extensions: profile ? [profile.receiver] : undefined,
     onStatus(status) {
@@ -64,7 +66,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   }
   profile?.attach({ canvas, presentation: descriptor.presentation, send, fallback, disablePrediction, switchSeat })
   const input = attachInput(canvas, client, (action, tapMs) => send(action, undefined, tapMs), signal, canSample, profile)
-  function refresh() { input(submitted && allowed && !blocked && focused && !document.hidden) }
+  function refresh() { input(submitted && access.value && !blocked && focused && !document.hidden) }
   document.addEventListener('visibilitychange', refresh, { signal })
   window.addEventListener('blur', () => { focused = false; refresh() }, { signal })
   window.addEventListener('focus', () => { focused = true; refresh() }, { signal })
@@ -77,7 +79,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   function mountControls() {
     const adapter = new WasmCoreAdapter(core, profile?.definition ?? manifest, {},
       () => dispatch({ type: 'leave' }), undefined, {
-        hostAccess: () => allowed, inputEcho: descriptor.inputEcho === true, profile: profile?.session,
+        hostAccess: () => access.value, inputEcho: descriptor.inputEcho === true, profile: profile?.session,
       })
     adapter.addEventListener('metrics_changed', ({ detail }) => {
       run = detail
@@ -87,16 +89,16 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     adapter.addEventListener('settings_changed', ({ detail: { live } }) => {
       if (profile) {
         const values = Object.fromEntries(profile.definition.settings
-          .filter(s => s.scope === 'host' && Object.hasOwn(live, s.key))
+          .filter(s => sentToHost(s) && Object.hasOwn(live, s.key))
           .map(s => [s.key, live[s.key]]))
-        if (allowed && Object.keys(values).length) dispatch({ type: 'settings', values })
+        if (access.value && Object.keys(values).length) dispatch({ type: 'settings', values })
         return
       }
       if (typeof live.keep_awake === 'boolean') adapter.set_keep_screen_on(live.keep_awake)
-      if (allowed && typeof live.refresh_rate === 'number')
+      if (access.value && typeof live.refresh_rate === 'number')
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
-    const app = createApp(App, { api: adapter, profile, anchor,
+    const app = createApp(App, { api: adapter, profile, anchor, access, picture: descriptor.presentation,
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
     root.querySelector('.pack-view')!.append(canvas)
@@ -123,8 +125,8 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       refresh()
     },
     access(value: boolean) {
-      allowed = value
-      if (!allowed) input(false, false)
+      access.value = value
+      if (!value) input(false, false)
       refresh()
     },
     settings(values: Settings) {

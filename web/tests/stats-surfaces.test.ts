@@ -1,4 +1,4 @@
-import { createApp, nextTick, type App as VueApp } from 'vue'
+import { createApp, nextTick, ref, type App as VueApp, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
 import { WasmCoreAdapter } from '../src/wasm-core'
@@ -12,9 +12,9 @@ let host: HTMLElement
 let app: VueApp
 let api: WasmCoreAdapter
 
-async function mount(scenario: MetricsScenario = 'good', pack: WebPack = fixturePack) {
+async function mount(scenario: MetricsScenario = 'good', pack: WebPack = fixturePack, access?: Ref<boolean>) {
   api = new WasmCoreAdapter(core, pack.manifest, {}, undefined, scenario)
-  app = createApp(App, { pack, api })
+  app = createApp(App, { pack, api, access })
   app.mount(host)
   await nextTick()
 }
@@ -38,7 +38,7 @@ async function advance(time: number) {
 async function openHealth() {
   await click('.settings-button')
   await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
-  await click('.panel-close')
+  await click('.panel-resume')
   await show('.stats-pill')
   await click('.stats-pill')
   await show('.health-card')
@@ -79,7 +79,7 @@ describe('stats surfaces', () => {
     expect(vi.getTimerCount()).toBe(0)
     await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
     expect(host.querySelector('.stats-pill')).toBeNull()
-    await click('.panel-close')
+    await click('.panel-resume')
     await show('.stats-pill')
     await advance(500)
     expect(element('.stats-pill').textContent).toMatch(/^FPS Measuring…\s*·\s*Input Measuring…$/)
@@ -90,7 +90,7 @@ describe('stats surfaces', () => {
     await click('.settings-button')
     expect(host.querySelector('.stats-pill')).toBeNull()
     await click('[data-setting-key="shell:show_stats_pill"] [role="switch"]')
-    await click('.panel-close')
+    await click('.panel-resume')
     expect(host.querySelector('.stats-pill')).toBeNull()
     expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions: 0 })
     expect(vi.getTimerCount()).toBe(0)
@@ -165,7 +165,7 @@ describe('stats surfaces', () => {
     await openHealth()
     await advance(750)
     await click('[data-fix-id="host_fix"]')
-    expect(element('.health-card [role="alertdialog"]').textContent).toContain('affects everyone')
+    expect(element('.health-card [role="alertdialog"]').textContent).toContain('Change this for all seats?')
     expect(api.settings_state().saved.freeze_background).toBe(false)
     await click('.health-card .confirm-actions button:first-child')
     expect(api.settings_state().saved.freeze_background).toBe(false)
@@ -181,6 +181,73 @@ describe('stats surfaces', () => {
     await click('.health-card .confirm-primary')
     expect(api.settings_state().saved.freeze_background).toBe(true)
     expect(api.settings.freeze_background).toBe(false)
+  })
+
+  it('asks again about a health fix whose list changed under the open dialog', async () => {
+    const pack: WebPack = {
+      ...fixturePack,
+      manifest: {
+        ...fixturePack.manifest,
+        settings: [...fixturePack.manifest.settings,
+          { key: 'host_skip', type: 'bool', label: 'Skip frames', default: false, scope: 'host' }],
+        presets: [{ id: 'host_fix', label: 'Host fix', values: { freeze_background: true, host_skip: false } }],
+      },
+    }
+    await mount('slow-game', pack)
+    api.set_health_hints({ game: ['host_fix'] })
+    await openHealth()
+    await advance(750)
+    await click('[data-fix-id="host_fix"]')
+    const lines = () => [...host.querySelectorAll('.health-card [role="alertdialog"] li')].map(line => line.textContent)
+    expect(lines()).toEqual(['Freeze background on host: Off → On'])
+    api.change_settings({ host_skip: true }, true)
+    await click('.health-card .confirm-primary')
+    await nextTick()
+    expect(api.settings_state().saved).toMatchObject({ freeze_background: false, host_skip: true })
+    expect(lines()).toEqual(['Freeze background on host: Off → On', 'Skip frames: On → Off'])
+    expect(document.activeElement).toBe(element('.health-card .confirm-actions button:first-child'))
+    await click('.health-card .confirm-primary')
+    expect(api.settings_state().saved).toMatchObject({ freeze_background: true, host_skip: false })
+  })
+
+  it('says Measuring once, then a dash for what is missing', async () => {
+    await mount('input-unavailable')
+    await click('.settings-button')
+    await show('.stats-strip')
+    const reading = (key: string) => element(`.stats-strip [data-metric="${key}"]`).textContent
+    expect(element('.stats-strip').textContent).toBe('Measuring…')
+    await advance(750)
+    expect(reading('fps')).toBe('FPS —')
+    expect(reading('network')).toBe('Network 18 ms')
+    // A dash is shown, and the word is only there to be read out.
+    expect(element('.stats-strip [data-metric="input"] b').textContent).toBe('—')
+    expect(element('.stats-strip [data-metric="input"] b').getAttribute('aria-hidden')).toBe('true')
+    expect(element('.stats-strip [data-metric="input"] .visually-hidden').textContent).toBe('Unavailable')
+    expect(reading('input')).toBe('Input —Unavailable')
+    await advance(1_500)
+    expect(reading('fps')).toBe('FPS 29')
+    expect(element('.stats-strip').textContent).not.toContain('Measuring')
+  })
+
+  it('refuses a host fix without control and closes its dialog when control is lost', async () => {
+    const pack: WebPack = {
+      ...fixturePack,
+      manifest: { ...fixturePack.manifest, presets: [{ id: 'host_fix', label: 'Host fix', values: { freeze_background: true } }] },
+    }
+    const access = ref(true)
+    await mount('slow-game', pack, access)
+    api.set_health_hints({ game: ['host_fix'] })
+    await openHealth()
+    await advance(750)
+    await click('[data-fix-id="host_fix"]')
+    expect(element('.health-card [role="alertdialog"] li').textContent).toBe('Freeze background on host: Off → On')
+    access.value = false
+    await nextTick()
+    await nextTick()
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull()
+    expect((element('[data-fix-id="host_fix"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(element('.health-card .view-only').textContent).toContain('View only.')
+    expect(api.settings_state().saved.freeze_background).toBe(false)
   })
 
   it.each([

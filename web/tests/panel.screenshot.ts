@@ -1,11 +1,12 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
 
 const artifacts = fileURLToPath(new URL('../../artifacts/web/', import.meta.url))
 const root = fileURLToPath(new URL('../', import.meta.url))
+const insets = { top: 31, right: 46, bottom: 24, left: 18 }
 let server: ViteDevServer
 let origin: string
 
@@ -28,88 +29,570 @@ async function capture(page: Page, info: TestInfo, name: string) {
   expect(image.readUInt32BE(20)).toBe(Math.round(viewport.height * scale))
 }
 
+const settingsPanel = (page: Page) => page.getByRole('dialog', { name: 'Settings' })
+const list = (page: Page) => page.locator('.settings-scroll')
+const tabNames = (page: Page) => page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')!))
+const wide = (page: Page) => page.viewportSize()!.width > page.viewportSize()!.height
+/** Two frames: the panel decides its pages in the one after a size change. */
+const settled = (page: Page) => page.evaluate(() => new Promise<void>(done =>
+  requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+
+async function openSettings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(settingsPanel(page)).toBeVisible()
+  await settled(page)
+}
+
+/** The DOM pack of the fixture. */
 async function openPanel(page: Page, scenario = 'good') {
   await page.goto(`${origin}/fixture.html?metrics=${scenario}`)
-  const settings = page.getByRole('button', { name: 'Settings', exact: true })
-  await expect(settings).toBeVisible()
   await expect(page.locator('.stats-pill')).toHaveCount(0)
-  await settings.click()
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.locator('.stats-strip .metric-reading').nth(1)).toContainText(scenario === 'bad-network' ? '132 ms' : '18 ms')
+  await openSettings(page)
+  await expect(page.locator('.stats-strip [data-metric="network"]'))
+    .toContainText(scenario === 'bad-network' ? '132 ms' : '18 ms')
+}
+
+async function safeArea(page: Page) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+}
+
+/** The session-backed fixture: the real stream view and profile. */
+async function openSession(page: Page, query = '', large = false) {
+  await page.goto(`${origin}/fixture.html?session${query}`)
+  if (large) await page.addStyleTag({ content: ':root { font-size: 32px }' })
+  await openSettings(page)
+}
+
+async function expectTouchTargets(within: Locator) {
+  for (const target of await within.locator('button, input').all()) {
+    if (!await target.isVisible()) continue
+    const box = (await target.boundingBox())!
+    expect(box.width, await target.evaluate(element => element.outerHTML)).toBeGreaterThanOrEqual(43.9)
+    expect(box.height, await target.evaluate(element => element.outerHTML)).toBeGreaterThanOrEqual(43.9)
+  }
+}
+
+/** Text that is cut off, controls that overlap or leave the panel, and anything the list hides sideways. */
+function layoutFaults(page: Page) {
+  return page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>('.settings-panel')!
+    const scroll = panel.querySelector<HTMLElement>('.settings-scroll')!
+    const faults: string[] = []
+    const shown = (element: Element) => element.checkVisibility({ visibilityProperty: true }) &&
+      !element.closest('.segment-measure')
+    const name = (element: Element) => `${element.tagName.toLowerCase()}.${element.getAttribute('class') ?? ''} ` +
+      `"${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 40)}"`
+    const outside = (inner: DOMRect, outer: DOMRect) => inner.left < outer.left - 1 || inner.right > outer.right + 1
+
+    const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const element = node.parentElement!
+      // Text that is only read out draws nothing.
+      if (!node.textContent!.trim() || !shown(element) || element.closest('dialog, .visually-hidden')) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const rect of range.getClientRects()) {
+        // The categories under a sheet scroll sideways; nothing else does.
+        if (!element.closest('.panel-tabs') && outside(rect, panel.getBoundingClientRect()))
+          faults.push(`text outside the panel: ${name(element)}`)
+        // Scrolling down or up cannot show what lies beside the list.
+        if (scroll.contains(element) && outside(rect, scroll.getBoundingClientRect()))
+          faults.push(`text beside the list: ${name(element)}`)
+        const button = element.closest('button')
+        if (button && outside(rect, button.getBoundingClientRect())) faults.push(`text outside its button: ${name(button)}`)
+        for (let box: HTMLElement | null = element; box && box !== panel; box = box.parentElement) {
+          const style = getComputedStyle(box)
+          if ((style.overflowX === 'hidden' || style.overflowX === 'clip') && outside(rect, box.getBoundingClientRect()))
+            faults.push(`clipped text: ${name(element)}`)
+        }
+      }
+    }
+    if (scroll.scrollWidth > scroll.clientWidth + 1) faults.push(`list scrolls sideways by ${scroll.scrollWidth - scroll.clientWidth}`)
+
+    const overlap = (elements: Element[]) => elements.forEach((first, index) => {
+      for (const second of elements.slice(index + 1)) {
+        if (first.contains(second) || second.contains(first)) continue
+        const a = first.getBoundingClientRect(), b = second.getBoundingClientRect()
+        const width = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+        const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+        // Segments share their hairline.
+        if (width > 1.5 && height > 1.5) faults.push(`overlap: ${name(first)} and ${name(second)}`)
+      }
+    })
+    // The list's own content may lie below its edge, so it is compared apart.
+    overlap([...scroll.querySelectorAll('button, input, output, h3, .setting-label, .preset-label, .kind-mark, p')].filter(shown))
+    const around = [...panel.querySelectorAll('button, .panel-stats, .panel-banner, .panel-help, .settings-scroll')]
+      .filter(element => shown(element) && !element.closest('dialog') && (element === scroll || !scroll.contains(element)))
+    // The categories scroll inside their own box.
+    overlap(around.filter(element => !element.closest('.panel-tabs')).concat(panel.querySelector('.panel-tabs')!))
+    return faults
+  })
+}
+
+/** The whole of one box lies in another, to within a pixel. */
+async function expectInside(inner: Locator, outer: Locator) {
+  // Both boxes from one moment: the stats line can grow between two reads and move them.
+  const { a, b, what } = await inner.evaluate((element, container) => {
+    const box = (of: Element) => {
+      const { x, y, width, height } = of.getBoundingClientRect()
+      return { x, y, width, height }
+    }
+    return { a: box(element), b: box(container as Element), what: element.textContent ?? '' }
+  }, await outer.elementHandle())
+  expect(a.x, what).toBeGreaterThanOrEqual(b.x - 1)
+  expect(a.x + a.width, what).toBeLessThanOrEqual(b.x + b.width + 1)
+  expect(a.y, what).toBeGreaterThanOrEqual(b.y - 1)
+  expect(a.y + a.height, what).toBeLessThanOrEqual(b.y + b.height + 1)
+}
+
+/** Every row can be scrolled fully into view, and so can every button and slider. */
+async function expectReachable(page: Page) {
+  const faults = await list(page).evaluate(scroll => {
+    const found: string[] = []
+    const parts = scroll.querySelectorAll<HTMLElement>('.setting-row, .preset-row, button, input, .control-status, h3')
+    for (const part of parts) {
+      if (!part.checkVisibility({ visibilityProperty: true }) || part.closest('.segment-measure')) continue
+      part.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      const box = part.getBoundingClientRect(), view = scroll.getBoundingClientRect()
+      if (box.top < view.top - 1 || box.bottom > view.bottom + 1 || box.left < view.left - 1 || box.right > view.right + 1)
+        found.push(`${part.tagName} "${part.textContent!.trim().slice(0, 40)}" ${Math.round(box.width)}x${Math.round(box.height)}` +
+          ` in ${Math.round(view.width)}x${Math.round(view.height)}`)
+    }
+    scroll.scrollTop = 0
+    return found
+  })
+  expect(faults).toEqual([])
 }
 
 test('panel layout and touch targets', async ({ page }, info) => {
   await openPanel(page)
-  const panel = page.getByRole('dialog', { name: 'Settings' })
+  const panel = settingsPanel(page)
   const box = (await panel.boundingBox())!
   const viewport = page.viewportSize()!
   expect(box.x + box.width).toBeCloseTo(viewport.width, 0)
   expect(box.y + box.height).toBeCloseTo(viewport.height, 0)
-  if (viewport.height > viewport.width) {
-    expect(box.width).toBeCloseTo(viewport.width, 0)
-    const handle = page.getByRole('button', { name: 'Expand settings sheet' })
-    await expect(handle).toBeVisible()
-    const handleBox = (await handle.boundingBox())!
-    const x = handleBox.x + handleBox.width / 2
-    const y = handleBox.y + handleBox.height / 2
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x, y - 65, { steps: 5 })
-    await page.mouse.up()
-    await expect(page.getByRole('button', { name: 'Reduce settings sheet' })).toBeVisible()
-    const tallBox = (await panel.boundingBox())!
-    expect(tallBox.height).toBeGreaterThan(box.height)
-    await page.getByRole('button', { name: 'Reduce settings sheet' }).click()
-  } else {
+  if (wide(page)) {
     expect(box.y).toBe(0)
-    expect(box.width).toBeLessThan(viewport.width)
+    expect(box.width).toBeCloseTo(Math.min(580, viewport.width * 0.66), 0)
+    await expect(page.getByRole('button', { name: 'Close settings' })).toHaveCount(0)
+  } else {
+    expect(box.width).toBeCloseTo(viewport.width, 0)
+    expect(box.height).toBeCloseTo(viewport.height * 0.78, 0)
+    await expect(page.getByRole('button', { name: 'Close settings' })).toBeVisible()
   }
-  const targets = await panel.locator('button, select, input').all()
-  for (const target of targets) {
-    if (!await target.isVisible()) continue
-    const targetBox = (await target.boundingBox())!
-    expect(targetBox.width).toBeGreaterThanOrEqual(44)
-    expect(targetBox.height).toBeGreaterThanOrEqual(44)
-  }
-  for (const key of ['custom_scale', 'touch_feedback']) {
-    const row = panel.locator(`[data-setting-key="${key}"]`)
-    const offsets = await row.evaluate(element => {
-      const left = (selector: string) => {
-        const range = document.createRange()
-        range.selectNodeContents(element.querySelector(selector)!)
-        return range.getBoundingClientRect().left
-      }
-      return [left('.setting-help'), left('.applies-label')]
-    })
-    expect(offsets[0]).toBeCloseTo(offsets[1], 1)
-  }
-  await expect(page.locator('.stats-strip [data-metric="fps"] .metric-reading')).toContainText('of 30')
+  await expectTouchTargets(panel)
+  expect(await layoutFaults(page)).toEqual([])
+  await expect(page.locator('.stats-strip [data-metric="fps"]')).toContainText(/FPS \d+/, { timeout: 8_000 })
   await capture(page, info, 'panel')
 })
 
-test('Advanced expanded after scrolling', async ({ page }, info) => {
-  await openPanel(page)
-  const toggle = page.getByRole('button', { name: 'Advanced' })
-  await toggle.scrollIntoViewIfNeeded()
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  const scroll = page.locator('.settings-scroll')
-  const offset = await scroll.evaluate(element => {
-    element.scrollTop = element.scrollHeight
-    return element.scrollTop
+test('the long list shows its rows, with the stats and categories on screen', async ({ page }, info) => {
+  await openSession(page)
+  expect(await tabNames(page)).toEqual(['Session', 'Performance', 'Display', 'Controls', 'Sound', 'Advanced'])
+  const measured = await list(page).evaluate(scroll => {
+    const view = scroll.getBoundingClientRect()
+    const rows = [...scroll.querySelectorAll('.setting-group:not(.off) :is(.setting-row, .preset-row)')]
+      .map(row => row.getBoundingClientRect())
+    return {
+      width: Math.round(view.width), height: scroll.clientHeight, rows: rows.length,
+      full: rows.filter(row => row.top >= view.top - 0.5 && row.bottom <= view.bottom + 0.5).length,
+      heights: [...new Set(rows.map(row => Math.round(row.height)))].join('/'),
+    }
   })
-  expect(offset).toBeGreaterThan(0)
-  await expect(page.getByText('Cache assets', { exact: true })).toBeInViewport()
-  await expect(page.locator('.stats-strip')).not.toBeInViewport()
-  await capture(page, info, 'advanced')
+  const panel = (await settingsPanel(page).boundingBox())!
+  console.log(`rows ${info.project.name}: ${measured.full} of ${measured.rows} fully visible, row height ${measured.heights}, ` +
+    `list ${measured.width}x${measured.height}, panel ${Math.round(panel.width)}x${Math.round(panel.height)}`)
+  expect(measured.rows).toBe(13)
+  if (info.project.name === 'phone-landscape') expect(measured.full).toBeGreaterThanOrEqual(6)
+  if (info.project.name === 'phone-portrait') {
+    expect(measured.height).toBeGreaterThanOrEqual(440)
+    expect(measured.full).toBeGreaterThanOrEqual(10)
+  }
+  await expect(page.locator('.stats-strip')).toBeInViewport({ ratio: 1 })
+  // One line at normal text size, also with a metric that will not come.
+  await expect(page.locator('.stats-strip .visually-hidden').first()).toHaveText('Unavailable')
+  const lines = await page.locator('.stats-strip > span').evaluateAll(items =>
+    new Set(items.map(item => Math.round(item.getBoundingClientRect().top))).size)
+  expect(lines).toBe(1)
+  for (const tab of await page.getByRole('tab').all()) await expectInside(tab, page.locator('.panel-tabs'))
+  await expectTouchTargets(settingsPanel(page))
+  expect(await layoutFaults(page)).toEqual([])
+  await capture(page, info, 'long-list')
+  await expectReachable(page)
+})
+
+test('the short list is one page', async ({ page }, info) => {
+  await openSession(page, '=live')
+  expect(await tabNames(page)).toEqual(['Session', 'Settings'])
+  expect(await list(page).evaluate(scroll => scroll.scrollHeight <= scroll.clientHeight)).toBe(true)
+  await expectTouchTargets(settingsPanel(page))
+  expect(await layoutFaults(page)).toEqual([])
+  await capture(page, info, 'short-list')
+})
+
+test('the Session page holds the game buttons, the seats and Leave', async ({ page }, info) => {
+  await openSession(page)
+  await page.getByRole('tab', { name: 'Session' }).click()
+  await expect(page.locator('[data-action-id]')).toHaveCount(4)
+  await expect(page.locator('[data-seat-id]')).toHaveCount(32)
+  await expect(page.locator('[data-action-id="end_turn"]')).toBeEnabled()
+  await expectTouchTargets(settingsPanel(page))
+  expect(await layoutFaults(page)).toEqual([])
+  await capture(page, info, 'session')
+  await expectReachable(page)
+  await page.getByRole('button', { name: 'Leave session' }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Leave session' })).toBeInViewport({ ratio: 1 })
+})
+
+test('an All seats change is asked about in a dialog', async ({ page }, info) => {
+  await openSession(page)
+  await page.getByRole('switch', { name: 'Freeze background on host' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Change this for all seats?' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('listitem')).toHaveText('Freeze background on host: Off → On')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  await expectTouchTargets(dialog)
+  await capture(page, info, 'dialog')
+})
+
+// A key that opens the dialog must not also press the button that takes focus.
+for (const press of ['Enter', 'Space']) {
+  for (const profile of ['host', 'host-steps']) {
+    test(`${press} leaves the dialog open with Cancel focused, from every control of ${profile}`, async ({ page }, info) => {
+      test.skip(info.project.name !== 'desktop', 'the keys do not depend on the size')
+      await openSession(page, `&profile=${profile}`)
+      const dialog = page.getByRole('alertdialog')
+      const controls = [
+        page.getByRole('switch', { name: 'Host effects' }),
+        page.getByRole('group', { name: 'Host mode' }).getByRole('button', { name: 'High' }),
+        page.getByRole('group', { name: 'Host size' }).getByRole('button', { name: 'Next' }),
+        profile === 'host' ? page.getByRole('button', { name: 'Eco' })
+          : page.getByRole('group', { name: 'Preset' }).getByRole('button', { name: 'Next' }),
+      ]
+      for (const control of controls) {
+        await control.focus()
+        await page.keyboard.press(press)
+        await settled(page)
+        await expect(dialog).toBeVisible()
+        await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+      }
+    })
+  }
+}
+
+test('Enter on a slider asks about the new number and waits for the answer', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the keys do not depend on the size')
+  await openSession(page, '&profile=host')
+  const slider = page.getByRole('slider', { name: 'Host frame limit' })
+  const dialog = page.getByRole('alertdialog')
+  await slider.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await settled(page)
+  await expect(dialog.getByRole('listitem')).toHaveText('Host frame limit: 60 → 70')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(slider).toHaveValue('70')
+  await expect(slider).toBeFocused()
+})
+
+test('the view-only banner takes the danger colours', async ({ page }) => {
+  await openSession(page, '&access=view')
+  const banner = page.getByRole('status').filter({ hasText: 'View only' })
+  await expect(banner).toHaveCSS('color', 'rgb(255, 176, 167)')
+  await expect(banner).toHaveCSS('background-color', 'rgb(74, 39, 38)')
+  await expect(page.getByRole('switch', { name: 'Freeze background on host' })).toBeDisabled()
+})
+
+for (const [variant, query] of [['Spanish', '&labels=es'], ['Chinese', '&labels=zh'], ['unbroken', '&profile=short']] as const) {
+  test(`${variant} labels stay whole at 200% text inside the safe areas`, async ({ page }, info) => {
+    await safeArea(page)
+    await openSession(page, query, true)
+    const { width, height } = page.viewportSize()!
+    const ids = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab')!))
+    for (const id of ids) {
+      const tab = page.locator(`[data-tab="${id}"]`)
+      await tab.click()
+      await settled(page)
+      await expectInside(tab, page.locator('.panel-tabs'))
+      // The long value of the stepper.
+      const textures = page.locator('[data-setting-key="textures"]')
+      if (await textures.isVisible()) {
+        for (let step = 0; step < 3; step++) await textures.getByRole('button', { name: 'Next' }).click()
+        await settled(page)
+        if (variant === 'Spanish') await expect(textures.locator('output')).toContainText('Originales sin comprimir')
+      }
+      expect(await layoutFaults(page), id).toEqual([])
+      await expectReachable(page)
+      if (variant === 'Spanish' && id === ids[1]) await capture(page, info, 'text-200')
+    }
+    // Contents stay clear of the insets; the panel's ground runs to the edges.
+    const panel = (await settingsPanel(page).boundingBox())!
+    expect(panel.x + panel.width).toBeCloseTo(width, 0)
+    expect(panel.y + panel.height).toBeCloseTo(height, 0)
+    const controls = await settingsPanel(page).locator('button:visible, .settings-scroll, .stats-strip').all()
+    for (const control of controls) {
+      if (await control.evaluate(element => !!element.closest('.settings-scroll, .panel-tabs') &&
+        !element.matches('.settings-scroll'))) continue
+      const box = (await control.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(wide(page) ? 0 : insets.left - 0.5)
+      expect(box.x + box.width).toBeLessThanOrEqual(width - insets.right + 0.5)
+      expect(box.y).toBeGreaterThanOrEqual(insets.top - 0.5)
+      expect(box.y + box.height).toBeLessThanOrEqual(height - insets.bottom + 0.5)
+    }
+  })
+}
+
+test('a very long range number stays whole at 200% text inside the safe areas', async ({ page }) => {
+  await safeArea(page)
+  await openSession(page, '&profile=tiny', true)
+  const row = page.locator('[data-setting-key="tiny"]')
+  await row.scrollIntoViewIfNeeded()
+  await expect(row.locator('output')).toHaveText('0.00000000000')
+  await settled(page)
+  expect(await layoutFaults(page)).toEqual([])
+  await expectTouchTargets(settingsPanel(page))
+  await expectReachable(page)
+})
+
+test('a resize brings the focused row back into the list', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the sizes are set by the test')
+  await openSession(page)
+  const slider = page.getByRole('slider', { name: 'Host frame limit' })
+  await slider.focus()
+  await expect(slider).toBeInViewport({ ratio: 1 })
+  for (const [width, height] of [[889, 400], [400, 889], [889, 400]] as const) {
+    await page.setViewportSize({ width, height })
+    await settled(page)
+    await expect(slider).toBeFocused()
+    await expectInside(page.locator('[data-setting-key="host_rate"]'), list(page))
+  }
+})
+
+test('segments give way to a stepper when they do not fit beside the label', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'one row width is enough')
+  await page.setViewportSize({ width: 451, height: 889 })
+  await openSession(page, '&profile=wide')
+  const wideRow = page.locator('[data-setting-key="wide"]')
+  const narrowRow = page.locator('[data-setting-key="narrow"]')
+  // The wide glyphs' segments fit the row, though not beside its label.
+  const { room, segments } = await wideRow.evaluate(row => ({
+    room: row.clientWidth - parseFloat(getComputedStyle(row).paddingLeft) - parseFloat(getComputedStyle(row).paddingRight),
+    segments: row.querySelector<HTMLElement>('.segment-measure > div')!.offsetWidth,
+  }))
+  expect(segments).toBeLessThanOrEqual(room)
+  expect(segments).toBeGreaterThan(room - 140)
+  await expect(wideRow.locator('.stepper')).toBeVisible()
+  await expect(narrowRow.locator('.segments')).toBeVisible()
+  for (const row of [wideRow, narrowRow]) {
+    const label = (await row.locator('.setting-label').boundingBox())!
+    const control = (await row.locator('.setting-control').boundingBox())!
+    expect(control.y).toBeLessThan(label.y + label.height)
+    expect(control.x).toBeGreaterThanOrEqual(label.x + label.width)
+  }
+  await expectTouchTargets(settingsPanel(page))
+  expect(await layoutFaults(page)).toEqual([])
+})
+
+for (const large of [false, true]) {
+  test(`a long unbroken help wraps and can be read at ${large ? 200 : 100}% text`, async ({ page }) => {
+    await openSession(page, '&profile=word', large)
+    const strip = page.locator('.panel-help')
+    await expect(strip).toContainText('n'.repeat(200))
+    const size = () => strip.evaluate(element => ({
+      sideways: element.scrollWidth - element.clientWidth, down: element.scrollHeight - element.clientHeight,
+    }))
+    expect((await size()).sideways).toBeLessThanOrEqual(0)
+    if ((await size()).down > 0) {
+      await expect(strip).toHaveAttribute('tabindex', '0')
+      await strip.focus()
+      await page.keyboard.press('End')
+      await expect.poll(() => strip.evaluate(element =>
+        element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+    } else await expect(strip).not.toHaveAttribute('tabindex')
+  })
+}
+
+test('one page is chosen only while it fits beside the help that is showing', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the heights are swept at one width')
+  const state = async () => ({
+    single: (await tabNames(page)).includes('Settings'),
+    overflow: await list(page).evaluate(scroll => scroll.scrollHeight > scroll.clientHeight),
+  })
+  await openSession(page, '&profile=help')
+  const single: number[] = []
+  const faults: number[] = []
+  let paged = 0
+  for (let height = 800; height >= 400; height -= 8) {
+    await page.setViewportSize({ width: 1280, height })
+    await settled(page)
+    const found = await state()
+    if (found.single) single.push(height)
+    else paged++
+    if (found.single && found.overflow) faults.push(height)
+  }
+  expect(faults, 'one page that has to scroll').toEqual([])
+  expect(single.length).toBeGreaterThan(0)
+  expect(paged).toBeGreaterThan(0)
+  // The same answers when the panel is opened at the boundary.
+  const least = single.at(-1)!
+  for (const [height, expected] of [[least, true], [least - 8, false]] as const) {
+    await page.setViewportSize({ width: 1280, height })
+    await openSession(page, '&profile=help')
+    expect(await state()).toMatchObject({ single: expected, ...expected ? { overflow: false } : {} })
+  }
+})
+
+test('turning the screen keeps focus on a category tab', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-landscape', 'one phone is turned both ways')
+  await openSession(page, '&profile=short')
+  await page.getByRole('tab', { name: 'Display' }).focus()
+  await page.keyboard.press('Enter')
+  const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.tab)
+  const current = () => page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-tab')
+  expect(await focused()).toBe('display')
+  const seen = new Set<string>()
+  for (const [width, height] of [[400, 889], [889, 400], [1280, 1000], [889, 400], [400, 889]] as const) {
+    const before = (await focused())!
+    await page.setViewportSize({ width, height })
+    await settled(page)
+    const ids = await page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab')!))
+    await expect.poll(focused).toBe(ids.includes(before) ? before : await current())
+    seen.add(ids.join())
+  }
+  expect([...seen].sort()).toEqual(['session,performance,display', 'session,settings'])
+})
+
+/** The focused element, and whether a focus ring is drawn on it or on its segment. */
+function focused(page: Page) {
+  return page.evaluate(() => {
+    const element = document.activeElement as HTMLElement
+    const ring = [element, ...element.querySelectorAll('span')].some(part => {
+      const style = getComputedStyle(part)
+      return style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2
+    })
+    return {
+      ring, tab: element.dataset.tab, key: element.closest<HTMLElement>('[data-setting-key]')?.dataset.settingKey,
+      name: element.getAttribute('aria-label') ?? element.textContent!.trim(),
+    }
+  })
+}
+
+/** Presses a key until the focused element answers, checking the ring on every stop. */
+async function pressUntil(page: Page, key: string, found: (at: Awaited<ReturnType<typeof focused>>) => boolean) {
+  for (let presses = 0; presses < 40; presses++) {
+    await page.keyboard.press(key)
+    const at = await focused(page)
+    expect(at.ring, `focus ring on ${at.name}`).toBe(true)
+    if (found(at)) return at
+  }
+  throw new Error(`${key} never reached the control`)
+}
+
+test('the keyboard alone covers category, row, value, dialog and close', async ({ page }) => {
+  await page.goto(`${origin}/fixture.html?session`)
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  await expect(gear).toBeVisible()
+  await pressUntil(page, 'Tab', at => at.name === 'Settings')
+  await page.keyboard.press('Enter')
+  await expect(settingsPanel(page)).toBeVisible()
+  await settled(page)
+  expect(await focused(page)).toMatchObject({ ring: true, name: 'Smooth' })
+
+  // Category.
+  await pressUntil(page, 'Shift+Tab', at => at.tab === 'performance')
+  const [next, previous] = wide(page) ? ['ArrowDown', 'ArrowUp'] : ['ArrowRight', 'ArrowLeft']
+  await page.keyboard.press(next!)
+  expect(await focused(page)).toMatchObject({ ring: true, tab: 'display' })
+  // Row and value.
+  await pressUntil(page, 'Tab', at => at.key === 'contrast')
+  await page.keyboard.press('Space')
+  await expect(page.getByRole('switch', { name: 'High contrast' })).toBeChecked()
+
+  // Dialog.
+  await pressUntil(page, 'Shift+Tab', at => at.tab === 'display')
+  await page.keyboard.press(previous!)
+  await pressUntil(page, 'Tab', at => at.key === 'freeze')
+  const freeze = page.getByRole('switch', { name: 'Freeze background on host' })
+  const dialog = page.getByRole('alertdialog')
+  await page.keyboard.press('Space')
+  await expect(dialog).toBeVisible()
+  expect(await focused(page)).toMatchObject({ ring: true, name: 'Cancel' })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(settingsPanel(page)).toBeVisible()
+  expect(await focused(page)).toMatchObject({ ring: true, key: 'freeze' })
+  await page.keyboard.press('Space')
+  await pressUntil(page, 'Tab', at => at.name === 'Change')
+  await page.keyboard.press('Enter')
+  await expect(freeze).toBeChecked()
+  expect(await focused(page)).toMatchObject({ ring: true, key: 'freeze' })
+
+  // Close: Resume on the rail, and after it the sheet's own button.
+  await pressUntil(page, 'Tab', at => at.name === 'Resume')
+  if (!wide(page)) await pressUntil(page, 'Tab', at => at.name === 'Close settings')
+  await page.keyboard.press('Enter')
+  await expect(settingsPanel(page)).toHaveCount(0)
+  await expect(gear).toBeFocused()
+  expect((await focused(page)).ring).toBe(true)
+})
+
+test('names, roles and states are in the accessibility tree', async ({ page }) => {
+  await openSession(page)
+  const cdp = await page.context().newCDPSession(page)
+  const tree = async () => {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree')
+    return nodes.filter(node => !node.ignored).map(node => ({
+      ...Object.fromEntries((node.properties ?? []).map(property => [property.name, property.value.value])),
+      role: node.role?.value as string, name: node.name?.value as string,
+      value: node.value?.value as string | number | undefined, description: node.description?.value as string | undefined,
+    }) as Record<string, unknown>)
+  }
+  let nodes = await tree()
+  const node = (role: string, name: string) => {
+    const found = nodes.find(item => item.role === role && item.name === name)
+    expect(found, `${role} "${name}"`).toBeDefined()
+    return found!
+  }
+  node('dialog', 'Settings')
+  expect(node('tablist', 'Categories').orientation).toBe(wide(page) ? 'vertical' : 'horizontal')
+  expect(node('tab', 'Performance').selected).toBe(true)
+  for (const name of ['Session', 'Display', 'Controls', 'Sound', 'Advanced']) expect(node('tab', name).selected).toBe(false)
+  node('tabpanel', 'Performance')
+  for (const name of ['Preset', 'Effects quality', 'Texture size', 'Frame pacing']) node('group', name)
+  // pressed, checked and disabled come as strings or booleans by role.
+  expect(String(node('button', 'Smooth').pressed)).toBe('true')
+  expect(String(node('button', 'Quality').pressed)).toBe('false')
+  expect(node('button', 'Smooth').description).toBe('This device. Steady frames. Takes effect now.')
+  expect(String(node('switch', 'Freeze background on host').checked)).toBe('false')
+  expect(node('slider', 'Refresh rate').value).toBe(30)
+  expect(node('button', 'Previous').disabled).toBe(true)
+  expect(node('button', 'Next').disabled).not.toBe(true)
+  node('button', 'Resume')
+
+  await page.getByRole('switch', { name: 'Freeze background on host' }).focus()
+  nodes = await tree()
+  expect(node('switch', 'Freeze background on host').description)
+    .toBe('All seats. Freeze background on host for this game. Reconnects the stream.')
+  await page.keyboard.press('Space')
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  nodes = await tree()
+  expect(node('alertdialog', 'Change this for all seats?').modal).toBe(true)
+  node('button', 'Cancel')
+  node('button', 'Change')
 })
 
 test('commits a refresh rate drag after rendering its preview', async ({ page }) => {
   await openPanel(page)
   const row = page.locator('[data-setting-key="refresh_rate"]')
   const input = row.locator('input')
-  const balanced = page.getByRole('button', { name: /Balanced/ })
+  const balanced = page.locator('[data-preset-id="balanced"]')
   await expect(input).toHaveValue('30')
   await expect(balanced).toHaveAttribute('aria-pressed', 'true')
   await input.scrollIntoViewIfNeeded()
@@ -118,22 +601,24 @@ test('commits a refresh rate drag after rendering its preview', async ({ page })
   await page.mouse.move(box.x + box.width / 3, y)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width * 2 / 3, y)
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await settled(page)
   await expect(input).toHaveValue('45', { timeout: 1000 })
   await expect(row.locator('output')).toHaveText('45')
   await page.mouse.up()
   await expect(input).toHaveValue('45')
   await expect(balanced).toHaveAttribute('aria-pressed', 'false')
-  await page.getByRole('button', { name: 'Close settings' }).click()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await openSettings(page)
   await expect(input).toHaveValue('45')
   await expect(row.locator('output')).toHaveText('45')
 })
 
 async function enablePill(page: Page, scenario: string) {
   await openPanel(page, scenario)
+  const display = page.getByRole('tab', { name: 'Display' })
+  if (await display.count()) await display.click()
   await page.getByRole('switch', { name: 'Show stats pill' }).click()
-  await page.getByRole('button', { name: 'Close settings' }).click()
+  await page.getByRole('button', { name: 'Resume' }).click()
   const pill = page.getByRole('button', { name: /Connection health,/ })
   const latency = scenario === 'bad-network' ? 180 : 74
   await expect(pill).toHaveText(new RegExp(`^\\d+ FPS\\s*·\\s*Input ${latency} ms$`))
@@ -192,11 +677,11 @@ test('play controls have bare targets, a focus ring, and a gap for game input', 
       const box = (await gear.boundingBox())!
       const other = (await full.boundingBox())!
       const { width, height } = page.viewportSize()!
-      expect(box.y).toBe(side === 'top' ? 6 : height - 50)
-      expect(box.x).toBe(alignment === 'left' ? 6 : alignment === 'right' ? width - 50 : width / 2 - 22)
-      expect(other.x).toBe(box.x + (alignment === 'right' ? -50 : 50))
+      expect(box.y).toBe(side === 'top' ? 8 : height - 52)
+      expect(box.x).toBe(alignment === 'left' ? 8 : alignment === 'right' ? width - 52 : width / 2 - 22)
+      expect(other.x).toBe(box.x + (alignment === 'right' ? -52 : 52))
       expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.pack-view'),
-        [Math.min(box.x, other.x) + 47, box.y + 20])).toBe(true)
+        [Math.min(box.x, other.x) + 48, box.y + 20])).toBe(true)
     }
   }
   await overlay.evaluate(el => el.setAttribute('data-anchor', 'top-center'))
@@ -232,14 +717,89 @@ test('fullscreen is omitted when the document cannot enter it', async ({ page })
 test('safe area keeps both controls within the visible edges', async ({ page }) => {
   await page.goto(origin + '/fixture.html')
   const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 31, right: 46, bottom: 24, left: 18 } })
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
   const bar = page.locator('.play-controls')
-  await expect(bar).toHaveCSS('right', '52px')
-  await expect(bar).toHaveCSS('left', '24px')
-  await expect(bar).toHaveCSS('top', '37px')
-  await expect(bar).toHaveCSS('bottom', '30px')
+  await expect(bar).toHaveCSS('right', '54px')
+  await expect(bar).toHaveCSS('left', '26px')
+  await expect(bar).toHaveCSS('top', '39px')
+  await expect(bar).toHaveCSS('bottom', '32px')
   await bar.evaluate(el => el.setAttribute('data-anchor', 'bottom-right'))
   const { width, height } = page.viewportSize()!
   const gear = page.getByRole('button', { name: 'Settings', exact: true })
-  expect(await gear.boundingBox()).toMatchObject({ x: width - 96, y: height - 74 })
+  expect(await gear.boundingBox()).toMatchObject({ x: width - 98, y: height - 76 })
+})
+
+// The session-backed fixture runs the real stream view and profile: taps reach
+// its stub control connection as game positions.
+async function pictureUnderSettings(page: Page, safeTop: number) {
+  await page.addInitScript(() => {
+    const counted = window as unknown as { resizes: number }
+    counted.resizes = 0
+    window.addEventListener('resize', () => counted.resizes++)
+  })
+  await page.goto(`${origin}/fixture.html?session`)
+  if (safeTop) {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: safeTop } })
+  }
+  const canvas = page.locator('canvas.stream')
+  await expect(canvas).toBeVisible()
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  await expect(gear).toBeVisible()
+  const size = () => canvas.evaluate((element: HTMLCanvasElement) =>
+    [element.width, element.height, element.clientWidth, element.clientHeight])
+  const presses = () => page.evaluate(() => (window as unknown as {
+    fixtureSent: { type: string; action?: { kind: string; x: number; y: number; pressed: boolean } }[]
+  }).fixtureSent.filter(event => event.action?.kind === 'button').map(event => event.action!))
+  const resizes = () => page.evaluate(() => (window as unknown as { resizes: number }).resizes)
+
+  const { width, height } = page.viewportSize()!
+  const at = { x: width / 2 + 20, y: height / 2 + 10 }
+  await page.mouse.click(at.x, at.y)
+  const first = await presses()
+  expect(first.map(press => press.pressed)).toEqual([true, false])
+  const sized = await size()
+  const placed = await canvas.boundingBox()
+  const resized = await resizes()
+
+  await gear.click()
+  const panel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(panel).toBeVisible()
+  const sheet = (await panel.boundingBox())!
+  const moved = (await canvas.boundingBox())!
+  expect(await size()).toEqual(sized)
+  if (height >= width) {
+    const picture = Math.min(moved.height, moved.width * 720 / 1280)
+    const top = moved.y + (moved.height - picture) / 2
+    // Under the safe area when taller than the band above the sheet, centred in it otherwise.
+    expect(top).toBeCloseTo(safeTop + Math.max(0, (sheet.y - safeTop - picture) / 2), 0)
+  } else {
+    expect(moved).toEqual(placed)
+  }
+  // The open panel holds input back.
+  await page.mouse.click(20, safeTop + 90)
+  expect(await presses()).toEqual(first)
+
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(panel).toHaveCount(0)
+  expect(await canvas.boundingBox()).toEqual(placed)
+  expect(await size()).toEqual(sized)
+  expect(await resizes()).toBe(resized)
+  await page.mouse.click(at.x, at.y)
+  expect(await presses()).toEqual([...first, ...first])
+}
+
+test('the picture clears the sheet and a tap maps as before once it is closed', async ({ page }) => {
+  await pictureUnderSettings(page, 0)
+})
+
+test('the picture stays under the top safe area while the sheet is open', async ({ page }) => {
+  await pictureUnderSettings(page, 31)
+})
+
+test('a short picture is centred in the band above the sheet', async ({ page }) => {
+  const { width, height } = page.viewportSize()!
+  test.skip(height < width, 'only a tall screen has a sheet')
+  await page.setViewportSize({ width, height: 1200 })
+  await pictureUnderSettings(page, 31)
 })

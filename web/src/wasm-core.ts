@@ -5,6 +5,7 @@ import type {
 } from './core-api'
 import type { MetricsScenario } from './fixture-metrics'
 import { MetricsFeed } from './metrics'
+import { changesHost, sentToHost } from './setting-kinds'
 import { WasmSession } from './wasm-session'
 
 type SessionState = SettingsState & { effective: Settings }
@@ -58,21 +59,29 @@ export class WasmCoreAdapter implements CoreAdapter {
   }
 
   change_settings(patch: Settings, confirm_host = false): SettingsResult {
-    if (this.stream && !this.stream.hostAccess() && this.settings_manifest.settings.some(s => s.scope === 'host' && Object.hasOwn(patch, s.key)))
-      return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
+    if (this.refused(patch)) return this.viewOnly()
     return this.edit('change', { patch, confirm_host })
   }
 
   apply_preset(id: string, confirm_host = false): SettingsResult {
     const values = this.settings_manifest.presets.find(item => item.id === id)?.values
-    if (this.stream && !this.stream.hostAccess() && values &&
-      this.settings_manifest.settings.some(s => s.scope === 'host' && Object.hasOwn(values, s.key)))
-      return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
+    if (values && this.refused(values)) return this.viewOnly()
     return this.edit('apply_preset', { id, confirm_host })
   }
 
   apply_health_fix(id: string, confirm_host = false): SettingsResult {
+    const values = this.settings_manifest.presets.find(item => item.id === id)?.values
+    if (values && this.refused(values)) return this.viewOnly()
     return this.edit('apply_health_fix', { id, confirm_host })
+  }
+
+  private refused(patch: Settings): boolean {
+    return !!this.stream && !this.stream.hostAccess() &&
+      changesHost(this.settings_manifest.settings, this.state.saved, patch)
+  }
+
+  private viewOnly(): SettingsResult {
+    return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
   }
 
   private edit(method: 'change' | 'apply_preset' | 'apply_health_fix', input: object): SettingsResult {
@@ -166,7 +175,7 @@ export class WasmCoreAdapter implements CoreAdapter {
 
   acceptHostSettings(values: Settings): void {
     const patch = Object.fromEntries(this.settings_manifest.settings
-      .filter(s => s.scope === 'host' && Object.hasOwn(values, s.key) && this.state.effective[s.key] !== values[s.key])
+      .filter(s => sentToHost(s) && Object.hasOwn(values, s.key) && this.state.effective[s.key] !== values[s.key])
       .map(s => [s.key, values[s.key]]))
     if (!Object.keys(patch).length) return
     const result = this.session.require<SettingsResult>('change', { patch, confirm_host: true })

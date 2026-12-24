@@ -37,36 +37,36 @@ async function toggle() {
 <style scoped>
 .play-controls {
   position: absolute;
-  inset: calc(6px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right))
-         calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
+  inset: calc(var(--size-space-2) + env(safe-area-inset-top)) calc(var(--size-space-2) + env(safe-area-inset-right))
+         calc(var(--size-space-2) + env(safe-area-inset-bottom)) calc(var(--size-space-2) + env(safe-area-inset-left));
   pointer-events: none;
   display: flex;
   flex-direction: row-reverse;
   align-items: start;
-  gap: 6px;
+  gap: var(--size-space-2);
 }
 [data-anchor^="bottom-"] { align-items: end; }
 [data-anchor$="-left"], [data-anchor$="-center"] { flex-direction: row; }
-[data-anchor$="-center"] button:first-child { margin-left: clamp(0px, 50% - 22px, 100% - 94px); }
+[data-anchor$="-center"] button:first-child { margin-left: clamp(0px, 50% - var(--size-touch) / 2, 100% - var(--size-touch) * 2 - var(--size-space-2)); }
 button {
   pointer-events: auto;
   display: grid;
   place-items: center;
   appearance: none;
-  width: 44px;
-  height: 44px;
+  width: var(--size-touch);
+  height: var(--size-touch);
   padding: 0;
   background: transparent;
   border: none;
   -webkit-tap-highlight-color: transparent;
 }
 svg {
-  width: 24px;
+  width: var(--size-space-6);
   fill: none;
-  stroke: white;
+  stroke: var(--color-on-game);
   stroke-width: 1.9;
   stroke-linejoin: round;
   stroke-linecap: round;
-  filter: drop-shadow(0 1px 2px #000);
+  filter: drop-shadow(0 var(--size-hairline) var(--size-focus) var(--color-on-game-shadow));
 }
 </style>

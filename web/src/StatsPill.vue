@@ -28,28 +28,28 @@ defineExpose({ focus: () => surface.value?.focus({ preventScroll: true }) })
 <style scoped>
 .stats-pill {
   position: absolute;
-  top: max(52px, calc(env(safe-area-inset-top) + 52px));
-  left: max(14px, env(safe-area-inset-left));
+  top: calc(env(safe-area-inset-top) + var(--size-touch) + var(--size-space-3));
+  left: max(var(--size-space-3), env(safe-area-inset-left));
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 13px;
-  border-radius: 24px;
-  border: 1px solid #657d82;
-  background: #14262df5;
-  font-size: 13px;
+  gap: var(--size-space-2);
+  min-height: var(--size-touch);
+  padding: 0 var(--size-space-3);
+  border-radius: var(--size-space-6);
+  border: var(--size-hairline) solid var(--color-edge);
+  background: var(--color-surface);
+  font-size: var(--size-text-m);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.health-dot { width: 9px; aspect-ratio: 1; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
-.stats-pill[data-level="good"] .health-dot { background: var(--accent); }
-.stats-pill[data-level="warn"] .health-dot { background: #ffd394; }
-.stats-pill[data-level="bad"] .health-dot { background: #ffb0a7; }
-.pill-divider { color: var(--muted); }
-.stats-pill:hover, .stats-pill[aria-expanded="true"] { background: #28414a; }
+.health-dot { width: var(--size-space-2); aspect-ratio: 1; border-radius: 50%; background: var(--color-muted); flex-shrink: 0; }
+.stats-pill[data-level="good"] .health-dot { background: var(--color-accent); }
+.stats-pill[data-level="warn"] .health-dot { background: var(--color-warn); }
+.stats-pill[data-level="bad"] .health-dot { background: var(--color-danger); }
+.pill-divider { color: var(--color-muted); }
+.stats-pill:hover, .stats-pill[aria-expanded="true"] { background: var(--color-raised); }
 @media (orientation: portrait) {
-  .stats-pill { top: calc(max(14px, env(safe-area-inset-top)) + 52px); }
+  .stats-pill { top: calc(max(var(--size-space-3), env(safe-area-inset-top)) + var(--size-touch) + var(--size-space-3)); }
 }
 </style>

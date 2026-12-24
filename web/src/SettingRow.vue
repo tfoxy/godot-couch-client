@@ -1,98 +1,157 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import type { Applies, Impact, Setting, SettingValue } from './core-api'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { Setting, SettingValue } from './core-api'
+import { segmented } from './choice-rule'
+import ChoiceControl from './ChoiceControl.vue'
+import { lastTick, rangeText, sameValue, settingKind, tickOf, tickValue } from './setting-kinds'
 
-const props = defineProps<{ setting: Setting; value: SettingValue }>()
-const emit = defineEmits<{ change: [value: SettingValue] }>()
-const controlId = computed(() => `setting-${props.setting.key}`)
-const appliesLabels: Record<Applies, string> = { live: 'now', reconnect: 'reconnects', session: 'next session' }
-const impactLabels: Record<Impact, string> = { fps: 'FPS', delay: 'delay', sharpness: 'sharpness', battery: 'battery' }
+const props = defineProps<{
+  setting: Setting; value: SettingValue; selected: boolean; describedby?: string; disabled?: boolean
+}>()
+const emit = defineEmits<{ change: [value: SettingValue]; select: [] }>()
+const labelId = computed(() => `setting-${props.setting.key}-label`)
+const kind = computed(() => settingKind(props.setting))
+const options = computed(() => props.setting.type === 'enum'
+  ? props.setting.options.map(option => ({ value: option.value, label: singleLine(option.label), disabled: props.disabled })) : [])
+const stepper = computed(() => !segmented(options.value.map(option => option.label)))
+
+// A slider's number while it is being edited. A drag commits on release, and
+// keys commit after a pause. An incoming value never replaces either.
+const KEY_PAUSE_MS = 600
+const slider = ref<HTMLInputElement | null>(null)
 const preview = ref(props.value)
-watch(() => props.value, value => { preview.value = value })
+let edited = false
+let held = false
+let pause: number | undefined
+watch(() => props.value, value => { if (!edited && !held) preview.value = value })
 
-function selectValue(event: Event) {
-  const select = event.currentTarget as HTMLSelectElement
-  const value = select.value
-  // Roll back until the session accepts the edit, including host confirmation.
-  select.value = String(props.value)
-  emit('change', value)
+function stopPause() {
+  window.clearTimeout(pause)
+  pause = undefined
+}
+
+/** Ends the edit. The slider shows the saved value until the change is taken. */
+function commit(value: SettingValue) {
+  stopPause()
+  // A change event ends a drag even when no release reaches the slider.
+  edited = held = false
+  preview.value = props.value
+  if (slider.value) slider.value.value = String(props.value)
+  if (!props.disabled && !sameValue(props.setting, value, props.value)) emit('change', value)
 }
 
 function slide(event: Event) {
+  stopPause()
+  edited = true
   preview.value = (event.currentTarget as HTMLInputElement).valueAsNumber
 }
 
-function commitRange(event: Event) {
-  const input = event.currentTarget as HTMLInputElement
-  const value = input.valueAsNumber
-  input.value = String(props.value)
+function release() {
+  held = false
+  if (edited) commit(preview.value)
+  else preview.value = props.value
+}
+
+function abandon() {
+  held = edited = false
+  stopPause()
   preview.value = props.value
-  emit('change', value)
+}
+
+function sliderKey(event: KeyboardEvent) {
+  const setting = props.setting
+  if (setting.type !== 'range' || props.disabled) return
+  // Escape closes the panel without a question: a number that would need one is dropped.
+  if (event.key === 'Escape') {
+    if (!edited) return
+    if (kind.value?.marked && !sameValue(setting, preview.value, props.value)) abandon()
+    else commit(preview.value)
+    return
+  }
+  if (event.key === 'Enter') {
+    if (!edited) return
+    // The dialog takes focus on Cancel: the same key must not press it.
+    event.preventDefault()
+    commit(preview.value)
+    return
+  }
+  const last = lastTick(setting)
+  const page = Math.max(1, Math.round(last / 10))
+  const at = tickOf(setting, Number(preview.value))
+  const next = {
+    ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1,
+    PageDown: at - page, PageUp: at + page, Home: 0, End: last,
+  }[event.key]
+  if (next === undefined) return
+  event.preventDefault()
+  stopPause()
+  edited = true
+  preview.value = tickValue(setting, Math.min(Math.max(next, 0), last))
+  pause = window.setTimeout(() => commit(preview.value), KEY_PAUSE_MS)
+}
+
+function leftRow(event: FocusEvent) {
+  const row = event.currentTarget as HTMLElement
+  if (pause !== undefined && !row.contains(event.relatedTarget as Node | null)) commit(preview.value)
+}
+onBeforeUnmount(stopPause)
+
+function choose(value: string) {
+  if (value !== props.value) emit('change', value)
 }
 
 function singleLine(text: string): string { return text.replace(/\s+/g, ' ').trim() }
 </script>
 
 <template>
-  <div class="setting-row" :data-setting-key="setting.key">
+  <div class="setting-row" :class="{ selected }" :data-setting-key="setting.key" :data-selected="selected || undefined"
+    @click="emit('select')" @focusin="emit('select')" @focusout="leftRow">
     <div class="setting-copy">
-      <label :id="`${controlId}-label`" :for="controlId" class="setting-label">{{ singleLine(setting.label) }}</label>
-      <p v-if="setting.help" :id="`${controlId}-help`" class="setting-help">{{ singleLine(setting.help) }}</p>
-      <div class="setting-tags">
-        <span v-for="impact in setting.impact" :key="impact" class="impact-chip">{{ impactLabels[impact] }}</span>
-        <span v-if="setting.scope === 'host'" class="host-chip">Everyone</span>
-        <span class="applies-label">{{ appliesLabels[setting.applies ?? 'session'] }}</span>
-      </div>
+      <span :id="labelId" class="setting-label">{{ singleLine(setting.label) }}</span>
+      <span v-if="kind?.marked" class="kind-mark">{{ kind.name }}</span>
     </div>
-    <button v-if="setting.type === 'bool'" :id="controlId" type="button" role="switch"
-      class="switch-control" :aria-checked="value === true" :aria-labelledby="`${controlId}-label`"
-      :aria-describedby="setting.help ? `${controlId}-help` : undefined" @click="emit('change', value !== true)">
-      <span class="switch-track" aria-hidden="true"><span></span></span>
-    </button>
-    <select v-else-if="setting.type === 'enum'" :id="controlId" class="enum-control" :value="value"
-      :aria-describedby="setting.help ? `${controlId}-help` : undefined" @change="selectValue">
-      <option v-for="option in setting.options" :key="option.value" :value="option.value">{{ singleLine(option.label) }}</option>
-    </select>
-    <div v-else class="range-control">
-      <output :for="controlId">{{ preview }}</output>
-      <input :id="controlId" type="range" :min="setting.min" :max="setting.max" :step="setting.step"
-        :value="preview" :aria-describedby="setting.help ? `${controlId}-help` : undefined"
-        @input="slide" @change="commitRange" />
+    <div class="setting-control">
+      <button v-if="setting.type === 'bool'" type="button" role="switch" class="switch-control"
+        :aria-checked="value === true" :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled"
+        @click="emit('change', value !== true)">
+        <span class="switch-track" aria-hidden="true"><span></span></span>
+      </button>
+      <ChoiceControl v-else-if="setting.type === 'enum'" :options="options" :selected="[String(value)]" :stepper="stepper"
+        :labelledby="labelId" :describedby="describedby" :label="singleLine(setting.label)"
+        :mark="kind?.marked ? kind.name : undefined" @choose="choose" />
+      <div v-else class="range-control">
+        <output>{{ rangeText(setting, Number(preview)) }}</output>
+        <input ref="slider" type="range" :min="setting.min" :max="setting.max" :step="setting.step" :value="preview"
+          :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled" @input="slide"
+          @change="commit(($event.currentTarget as HTMLInputElement).valueAsNumber)" @keydown="sliderKey"
+          @pointerdown="held = true" @pointerup="release" @pointercancel="abandon" />
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.setting-row {
-  min-height: 64px;
-  padding: 10px 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.setting-row:last-child { border-bottom: 0; }
-.setting-label { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
-.setting-help { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 4px 0 0; }
-.setting-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 6px; font-size: 11px; line-height: 1.25; }
-.impact-chip, .host-chip { padding: 3px 7px; border-radius: 5px; color: #cae6e7; background: #30464e; }
-.host-chip { color: #ffe1a7; background: #51442f; font-weight: 600; }
-.applies-label { color: var(--muted); padding: 3px 0; }
-.switch-control { border: 0; width: 50px; height: 44px; padding: 8px 0; background: transparent; display: grid; place-items: center; }
-.switch-track { display: flex; align-items: center; width: 46px; height: 27px; padding: 3px; border-radius: 20px; background: #40535c; border: 1px solid #63747b; }
-.switch-track span { display: block; width: 19px; aspect-ratio: 1; border-radius: 50%; background: #dce7e8; }
-.switch-control[aria-checked="true"] .switch-track { justify-content: flex-end; background: #34745e; border-color: #80c9aa; }
-.switch-control[aria-checked="true"] .switch-track span { background: #d6f8e7; }
-.enum-control { min-height: 44px; width: 112px; border: 1px solid #526970; border-radius: 7px; padding: 0 7px; background: var(--raised); color: inherit; font-size: 13px; }
-.range-control { display: grid; min-width: 112px; align-items: center; justify-items: end; }
-.range-control output { font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1; }
-.range-control input { margin: 0; width: 112px; height: 44px; accent-color: var(--accent); cursor: pointer; }
-@media (max-height: 440px) and (orientation: landscape) {
-  .setting-row { padding-block: 8px; }
-}
-@media (max-width: 340px) {
-  .setting-row { gap: 8px; }
-  .enum-control, .range-control, .range-control input { width: 96px; min-width: 96px; }
-}
+/* The divider is drawn inside the row, so a row is 44 high with its 44-unit control. */
+.setting-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--size-space-3); min-height: var(--size-row); padding: 0 var(--size-space-3); box-shadow: inset 0 calc(-1 * var(--size-hairline)) var(--color-line); }
+.setting-row.selected { background: var(--color-raised); }
+/* The basis follows the text size, so large text moves the control below. */
+.setting-copy { display: flex; flex: 1 1 calc(var(--size-text-l) * 8); flex-wrap: wrap; align-items: center; gap: var(--size-space-2); min-width: 0; padding-block: var(--size-space-1); }
+.setting-label { font-size: var(--size-text-m); font-weight: 550; overflow-wrap: anywhere; }
+.kind-mark { padding: 0 var(--size-space-2); border-radius: var(--size-radius-mark); background: var(--color-all-seats-back); color: var(--color-all-seats); font-size: var(--size-text-s); }
+.setting-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--size-space-2); min-width: 0; max-width: 100%; margin-left: auto; font-size: var(--size-text-m); }
+.switch-control { display: grid; place-items: center; min-width: var(--size-touch); min-height: var(--size-touch); padding: 0; border: 0; background: transparent; }
+.switch-track { display: flex; align-items: center; width: var(--size-switch-width); height: var(--size-switch-height); padding: 0 var(--size-space-1); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-switch-height); background: var(--color-surface); }
+.switch-track span { display: block; width: var(--size-switch-knob); height: var(--size-switch-knob); border-radius: 50%; background: var(--color-text); }
+.switch-control[aria-checked="true"] .switch-track { justify-content: flex-end; background: var(--color-accent); border-color: var(--color-accent); }
+.switch-control[aria-checked="true"] .switch-track span { background: var(--color-on-accent); }
+/* A long number takes its own line above the slider, and wraps where it must. */
+.range-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--size-space-2); min-width: 0; max-width: 100%; }
+.range-control output { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.range-control input { width: var(--size-slider); max-width: 100%; height: var(--size-touch); margin: 0; accent-color: var(--color-accent); cursor: pointer; }
+.switch-control:disabled, .range-control input:disabled { cursor: default; }
+.switch-control:disabled .switch-track { border-color: var(--color-line); }
+.switch-control:disabled .switch-track span { background: var(--color-muted); }
+.switch-control[aria-checked="true"]:disabled .switch-track { background: var(--color-muted); }
+.switch-control[aria-checked="true"]:disabled .switch-track span { background: var(--color-on-accent); }
+.setting-row:has(:disabled) .setting-label, .setting-row:has(:disabled) output { color: var(--color-muted); }
 </style>

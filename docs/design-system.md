@@ -36,6 +36,7 @@ tenths (`icon_stroke_tenths` is 18). A size that a theme style is built from (`t
 | `selected` | `#264a3f` | current category, selected text |
 | `all-seats`, `all-seats-back` | `#ffd08a`, `#46381f` | the "All seats" mark only |
 | `danger`, `danger-back` | `#ffb0a7`, `#4a2726` | leaving, errors |
+| `warn` | `#ffd394` | a metric or a health heading that is slow but not failing |
 | `dim` | `#00000099` | the background behind a dialog |
 | `on-game`, `on-game-shadow` | `#ffffff`, `#000000` | icons of buttons drawn over the game, and their shadow |
 
@@ -60,6 +61,7 @@ edges at least 3 (the lowest is 3.5). `scripts/test-design.py` checks these pair
 | Slider | `slider`, `slider-track`, `slider-thumb` | 132, 4, 20 |
 | Switch | `switch-width`, `switch-height`, `switch-knob` | 42, 24, 15 |
 | Dialog | `dialog` | 360 |
+| Health card | `health-card` | 460 wide at most |
 | Hosts | `host-row`, `hosts-width` | 52, 1040 |
 
 Icons are line drawings. A control that shows only an icon always has a name for screen readers. The theme shows

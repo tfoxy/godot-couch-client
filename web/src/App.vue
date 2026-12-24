@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, type Ref } from 'vue'
 import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
 import SessionControls from './SessionControls.vue'
@@ -9,7 +9,14 @@ import StatsPill from './StatsPill.vue'
 import StatsStrip from './StatsStrip.vue'
 import type { CoreAdapter, WebPack } from './core-api'
 
-const props = defineProps<{ pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile }>()
+const props = defineProps<{
+  pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile
+  /** A session's control of the host; absent outside a session. */
+  access?: Ref<boolean>
+  /** The size of the game's picture, which the view shows letterboxed. */
+  picture?: readonly [number, number]
+}>()
+const viewOnly = computed(() => props.access?.value === false)
 const emit = defineEmits<{ blocked: [blocked: boolean] }>()
 const host = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
@@ -19,10 +26,23 @@ const pill = ref<InstanceType<typeof StatsPill> | null>(null)
 const settingsButton = ref<InstanceType<typeof PlayControls> | null>(null)
 let unmountPack: (() => void) | undefined
 
+// The share of the view's height that the picture takes. Under a sheet the
+// styles move the picture by it, clear of the sheet. Only paint moves: the
+// stream view keeps its size and hears no resize.
+const pictureHeight = ref<string>()
+function measurePicture() {
+  const view = host.value
+  if (!props.picture || !view?.clientWidth || !view.clientHeight) return
+  const [width, height] = props.picture
+  pictureHeight.value = `${Math.min(1, view.clientWidth * height / width / view.clientHeight) * 100}%`
+}
+
 onMounted(() => {
   if (host.value) unmountPack = props.pack?.mount(host.value, props.api)
+  window.addEventListener('resize', measurePicture)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', measurePicture)
   unmountPack?.()
   props.api.dispose()
 })
@@ -35,7 +55,14 @@ function toggleHealth() {
 function openSettings() {
   emit('blocked', true)
   healthOpen.value = false
+  measurePicture()
   settingsOpen.value = true
+}
+
+function setAwake(on: boolean) {
+  if (!props.profile) return
+  props.profile.awake.value = on
+  props.api.set_keep_screen_on(on)
 }
 
 async function closeHealth() {
@@ -46,27 +73,48 @@ async function closeHealth() {
 }
 
 async function closeSettings() {
-  emit('blocked', false)
   settingsOpen.value = false
+  // The picture is back in place before input can reach it.
   await nextTick()
+  emit('blocked', false)
   settingsButton.value?.focus()
 }
 </script>
 
 <template>
   <main class="shell">
-    <div ref="host" class="pack-view"></div>
+    <div ref="host" class="pack-view" :class="{ 'under-sheet': settingsOpen && pictureHeight }"
+      :style="{ '--picture-height': pictureHeight }"></div>
     <PlayControls v-if="!settingsOpen" ref="settingsButton" :anchor="anchor" @settings="openSettings" />
     <StatsPill v-if="statsPillOn && !settingsOpen" ref="pill" :api="api" :open="healthOpen"
       @toggle="toggleHealth" />
-    <HealthCard v-if="healthOpen && !settingsOpen" :api="api" @close="closeHealth" @settings="openSettings" />
-    <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" @close="closeSettings"
-      @toggle-stats="statsPillOn = $event">
-      <template #stats>
-        <StatsStrip :api="api" />
-        <SessionControls v-if="profile" :profile="profile" :api="api" />
+    <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
+      @settings="openSettings" />
+    <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
+      :view-only="viewOnly"
+      @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake">
+      <template #stats><StatsStrip :api="api" /></template>
+      <template v-if="profile || !pack" #session>
+        <SessionControls v-if="profile" :profile="profile" />
+        <template v-if="!pack">
+          <h3>Session</h3>
+          <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+        </template>
       </template>
-      <template v-if="!pack" #actions><button class="leave" @click="api.leave('left')">Leave session</button></template>
     </SettingsPanel>
   </main>
 </template>
+
+<style scoped>
+/* A sheet covers the bottom of a tall screen. The picture goes to the band left
+   above it: under the top safe area when it is taller than that band, centred in
+   the band otherwise. */
+@media (orientation: portrait) {
+  .pack-view.under-sheet {
+    --safe-top: env(safe-area-inset-top);
+    transform: translateY(calc(var(--safe-top)
+      + max(0px, (100% - var(--size-sheet) - var(--safe-top) - var(--picture-height)) / 2)
+      - (100% - var(--picture-height)) / 2));
+  }
+}
+</style>

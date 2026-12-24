@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import type { SessionProfile } from './session-profile'
-import type { CoreAdapter } from './core-api'
-import SettingRow from './SettingRow.vue'
 
-const props = defineProps<{ profile: SessionProfile; api: CoreAdapter }>()
-const { choices, pending, status, definition, awake } = props.profile
+const props = defineProps<{ profile: SessionProfile }>()
+const { choices, pending, status, definition } = props.profile
 </script>
 
 <template>
@@ -27,17 +25,14 @@ const { choices, pending, status, definition, awake } = props.profile
       <p v-else>No other seats available.</p>
     </div>
     <p class="control-status" role="status">{{ status }}</p>
-    <SettingRow :setting="{ key: 'shell:awake', type: 'bool', label: 'Keep screen on', default: false, applies: 'live' }"
-      :value="awake" @change="awake = $event === true; api.set_keep_screen_on(awake)" />
   </section>
 </template>
 
 <style scoped>
-.session-controls { margin-block: 12px; }
-h3 { margin: 14px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .075em; color: var(--muted); }
-.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 8px; }
-button { min-height: 44px; border: 1px solid var(--line); background: var(--raised); border-radius: 8px; overflow-wrap: anywhere; }
-button:disabled { opacity: .65; cursor: default; }
-p { color: var(--muted); font-size: 14px; margin: 0; }
-.control-status:not(:empty) { margin-top: 8px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--size-game-button), 100%), 1fr)); gap: var(--size-space-2); }
+button { min-height: var(--size-touch); padding: var(--size-space-1) var(--size-space-3); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); background: var(--color-raised); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+button:disabled { border-color: var(--color-line); color: var(--color-muted); cursor: default; }
+p { margin: 0; color: var(--color-muted); font-size: var(--size-text-m); }
+.control-status:not(:empty) { margin-top: var(--size-space-2); }
 </style>
