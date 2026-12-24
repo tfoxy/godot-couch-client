@@ -373,6 +373,8 @@ impl Gestures {
         let mut consumed = false;
         let mut snapshot = None;
         let mut current = None;
+        // A minor profile is the tolerant one.
+        self.outcomes.marks = movement.tolerant;
         if let Some(p) = &mut self.outcomes.prediction {
             p.now = now;
             p.displayed = self.picture;

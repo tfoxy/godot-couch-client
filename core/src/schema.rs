@@ -16,6 +16,8 @@ const METADATA_FIELDS: &[&str] = &[
     "help",
     "visibleWhen",
 ];
+// Only a profile with a negotiated minor knows it.
+const DEVICE_DEFAULTS: &str = "deviceDefaults";
 const GROUPS: &[&str] = &["performance", "display", "controls", "sound", "advanced"];
 const PROFILE_GROUPS: &[&str] = &[
     "performance",
@@ -178,6 +180,10 @@ pub(crate) struct Item {
     pub(crate) key: String,
     pub(crate) default: Value,
     pub(crate) host: bool,
+    /// Scope `seat`: the setting is this player's own.
+    pub(crate) seat: bool,
+    /// `deviceDefaults.phone`: the default a phone starts from instead.
+    pub(crate) phone: Option<Value>,
     pub(crate) activation: Activation,
     pub(crate) visible_when: Option<VisibilityRule>,
     /// The known ones; a new platform word is not listed.
@@ -352,6 +358,7 @@ fn parse_item(value: &Value, format: Format, seen: &[Item]) -> Option<Item> {
         COMMON_FIELDS.contains(&field)
             || fields.contains(&field)
             || (format != Format::Two && METADATA_FIELDS.contains(&field))
+            || (words.open && field == DEVICE_DEFAULTS)
     }) {
         return None;
     }
@@ -366,8 +373,10 @@ fn parse_item(value: &Value, format: Format, seen: &[Item]) -> Option<Item> {
     if let Some(help) = item.get("help") {
         short_string(help, 200)?;
     }
-    let host = words.choice(item, "scope", "device", scopes)? == "host";
-    let activation = match words.choice(item, "applies", "session", APPLIES)? {
+    let scope = words.choice(item, "scope", "device", scopes)?;
+    let (host, seat) = (scope == "host", scope == "seat");
+    let applies = words.choice(item, "applies", "session", APPLIES)?;
+    let activation = match applies {
         "live" => Activation::Live,
         "reconnect" => Activation::Reconnect,
         _ => Activation::Session,
@@ -389,17 +398,34 @@ fn parse_item(value: &Value, format: Format, seen: &[Item]) -> Option<Item> {
         && visible_when
             .as_ref()
             .is_none_or(|rule| seen.iter().all(|item| item.key != rule.key || item.known));
+    let mut phone = None;
+    if let Some(defaults) = item.get(DEVICE_DEFAULTS) {
+        phone = defaults.as_object()?.get("phone").cloned();
+        // Only a known scope or timing refuses them: a new word leaves the
+        // setting out, and where a new type may have them is not known.
+        let refused =
+            !seat && scopes.contains(&scope) || applies != "live" && APPLIES.contains(&applies);
+        if refused && !matches!(kind, Kind::Unknown) {
+            return None;
+        }
+    }
     let definition = Item {
         key: key.to_owned(),
         default: default.clone(),
         host,
+        seat,
+        phone,
         activation,
         platforms,
         visible_when,
         kind,
         known,
     };
-    definition.accepts(default).then_some(definition)
+    let fits = definition
+        .phone
+        .as_ref()
+        .is_none_or(|v| definition.accepts(v));
+    (fits && definition.accepts(default)).then_some(definition)
 }
 
 fn type_fields(type_name: &str) -> &'static [&'static str] {
@@ -426,9 +452,13 @@ fn drop_setting_extras(value: &mut Value) {
         COMMON_FIELDS,
         METADATA_FIELDS,
         type_fields(type_name.unwrap_or_default()),
+        &[DEVICE_DEFAULTS],
     ]
     .concat();
     retain_fields(value, &fields);
+    if let Some(defaults) = value.get_mut(DEVICE_DEFAULTS) {
+        retain_fields(defaults, &["phone"]);
+    }
     if let Some(options) = value.get_mut("options").and_then(Value::as_array_mut) {
         for option in options {
             retain_fields(option, &["value", "label"]);

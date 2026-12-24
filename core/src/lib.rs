@@ -111,6 +111,13 @@ impl Session {
                 self.health_hints.clear();
                 Ok(state)
             }
+            // Only a profile's settings take the host's record.
+            "host_settings" => self
+                .profile
+                .as_ref()
+                .and(self.settings.as_mut())
+                .ok_or("profile_not_started")?
+                .call(method, input),
             "settings_state" | "change" | "apply_preset" | "apply_health_fix"
             | "begin_reconnect" => self
                 .settings

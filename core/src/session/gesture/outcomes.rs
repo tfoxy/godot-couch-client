@@ -7,6 +7,8 @@ use serde_json::json;
 pub(super) struct Outcomes {
     pub(super) token: u32,
     pub(super) gesture: u32,
+    // The profile has a minor, so touches carry pointer marks.
+    pub(super) marks: bool,
     pub(super) prediction: Option<Box<super::prediction::Prediction>>,
     last_request: u32,
     displayed: Option<u32>,

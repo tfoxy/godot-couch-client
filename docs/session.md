@@ -267,9 +267,10 @@ With a negotiated minor, fields this version does not list are ignored and left
 out of what the shell receives:
 
 * in the offer, its layers and their feature entries;
-* in the profile and each of its entries: settings, options, visibility rules,
-  presets, actions, seats and gesture switches;
-* in host control records, including a stream descriptor, choices, object rows
+* in the profile and each of its entries: settings, their `deviceDefaults`,
+  options, visibility rules, presets, actions, seats and gesture switches;
+* in host control records, including a stream descriptor, the `gestures` of a
+  [settings record](#host-settings-record), choices, object rows
   and their drag source, also while draining after a downgrade to C. A row's
   `drag` itself is known and still needs
   [drag continuity](#optional-drag-continuity).
@@ -343,7 +344,7 @@ A replacement seat or stream requires a new attempt.
 | `seat` | `seatId` (ID) | Assign once. Host owns routing. |
 | `access` | `allowed` (boolean) | Initially false. Revocation emits release before access, cancels pending requests and allows continued viewing. |
 | `stream` | `descriptor`, `presentationRevision` | Once after seat. Hand off to the shell's relay checks before receiver startup. |
-| `settings` | `values` | After seat, report host-effective values. |
+| `settings` | `values`; see the [host settings record](#host-settings-record) | After seat, report host-effective values. |
 | `result` | `requestId`, `outcome`, `hostFrame` | Resolve one issued input. Outcome is `ok`, `refused` or `accessDenied`. Host frame is a counter, 4294967295 if unknown. Ignore duplicates and canceled results. |
 
 The host binds one presentation revision (a counter) to the stream for the
@@ -368,6 +369,45 @@ After both the first submission and attempt ID, in either order, emit one
 `send` of `firstFrame` with `attemptId`. A redraw or received packet cannot
 establish submission. The host deduplicates by connection and attempt.
 
+### Host settings record
+
+With a negotiated [session minor](#session-minor), a `settings` record may
+also have the optional fields below. Without one, the record has `values` only.
+The core accepts them in C, B and A, and they reach the shell with the record.
+A malformed field is `invalid_control`.
+
+| Field | Form | Meaning |
+| --- | --- | --- |
+| `unavailable` | 0…64 distinct setting IDs | These settings do nothing in this game now. The list replaces the earlier one. A record without it leaves that list in place. |
+| `sharedScreen` | boolean | This player's settings also change a screen that others look at. A record without it leaves the earlier value. |
+| `gestures` | `{oneTapActs, releaseClearsFocus, peekLift, dragLift, returnsCanceled}`, all required. The lifts are numbers from 0 to 4096 in presentation pixels, the rest booleans | How touch behaves on the host, and that the host reads [pointer marks](#input-and-recovery). It replaces the earlier one, and a record without it leaves that one in place. |
+
+The members of `gestures` mean:
+
+* `oneTapActs`: one tap on a target that can be used uses it, rather than
+  focusing it first.
+* `releaseClearsFocus`: lifting the finger takes the focus off the target.
+* `peekLift` and `dragLift`: how far above the finger the host shows a target
+  that is looked at, or dragged; 0 is not at all.
+* `returnsCanceled`: the host puts a dragged target back when its release is
+  marked `cancelled`.
+
+A shell with a profile (B or A) passes every such record the control handle
+hands it to [`host_settings`](../core/CONTRACT.md#the-hosts-record) on the
+profile handle, with its `values`, and its `unavailable` if it has one. The
+reply says what to show and which of the player's own values the host is
+still to receive. Send a `send` that is not empty as the `values` of a
+`settings` event, only while access is allowed. A refused event ends nothing:
+the attempt goes on. The core returns such a value once and does not offer it
+again. A shell keeps a `send` that it may not send yet and sends it when access
+is allowed; a value that the player changes meanwhile replaces it.
+
+A panel draws the reply's `state`, from which the core has already
+[taken the unavailable settings](../core/CONTRACT.md#the-hosts-record). While
+`sharedScreen` is true, a panel says that the player's settings also change the
+shared screen, and does not present a `seat` setting as reaching this player
+alone. The core does not act on this field.
+
 ### Input and recovery
 
 Actions are closed objects with `kind` and the following additional fields.
@@ -381,6 +421,21 @@ Actions are closed objects with `kind` and the following additional fields.
 | `pad` | `input` (device-neutral control ID such as `faceSouth` or `dpadUp`), `pressed` (boolean) |
 
 The host maps pad IDs to game actions and refuses unsupported controls.
+
+Pointer marks tell the host that a touch made an action, and who decided it.
+`move` and `button` may have `pointer`: `touch` for a touch that the shell
+forwards as it is, `touchGesture` for an action that the client's own gesture
+handling decided. A `button` release with `pointer:"touchGesture"` may also
+have `cancelled: true`, when a cancelled gesture causes it. Any other use of
+these fields is `invalid_input`. Actions of a mouse, `wheel`, `key` and `pad`
+have no mark.
+
+A shell always passes the marks and never decides whether the host gets them.
+The control handle sends `pointer` only once this view has received
+`gestures` in a [host settings record](#host-settings-record), and `cancelled`
+only while the last `gestures` has `returnsCanceled: true`. Otherwise it leaves
+the field out of the message and sends the rest of the action. A new view
+starts without `gestures`.
 Only while a stats surface is visible and the receiver has granted an echo
 run, the shell may attach a receiver-minted `inputEcho` to a button release.
 This render-stream/24 tag contains `stream_id` (32 lowercase hex digits),
@@ -456,8 +511,18 @@ The complete profile is at most 65,536 bytes. For example,
 * With a negotiated [session minor](#session-minor), `scope` may also be `seat`,
   a setting of the player's own seat. Changing it needs no host confirmation; a
   change that also touches a `host` setting still asks, naming the `host` keys.
-  `group` may also be `readability`, which shells list after `display`. Signed
-  packs (formats 2 and 3) and a profile read without a minor accept neither.
+  `group` may also be `readability`, which shells list after `display`.
+* With a minor, a setting of scope `seat` that applies `live` may have
+  `deviceDefaults`, an object whose one known member, `phone`, is a value the
+  setting accepts. On a phone, a setting with no valid stored value starts from
+  it rather than from `default`. Presets and `visibleWhen` do not use it.
+  A value that is not an object, a refused `phone`, and a known scope or timing
+  that may not have the field refuse the profile. A new `scope` or `applies`
+  word refuses nothing by itself: it
+  [leaves the setting out](#session-minor). For a setting of a new `type`, the
+  core checks only that `deviceDefaults` is an object.
+* Signed packs (formats 2 and 3) and a profile read without a minor accept
+  none of `seat`, `readability` and `deviceDefaults`.
 * Actions and seats each contain 0…32 definitions in display order with
   unique IDs within that list and display labels. An action has exactly
   one kind, `trigger` (explicit button) or `confirm` (explicit button
@@ -709,7 +774,12 @@ absolute `nextMs` (null when idle), and ordered `effects`. Apply a
 flags, host pose, absolute `drawn` pose and `raised` state. On rejection
 clear receiver overrides and cancel the gesture. Honor `clear`,
 `capture` and `releasePointer` locally. Forward each `input` action through
-the control handle without coalescing. Before the socket send, give
+the control handle without coalescing. In a profile started with a minor,
+the `move` and `button` actions of a touch pointer carry the
+[pointer mark](#input-and-recovery) `touchGesture`, and the release that a
+cancelled gesture causes also carries `cancelled`. Mouse and `wheel` actions
+have no mark, and the marks are no part of the predictor's input. Pass the
+actions on unchanged. Before the socket send, give
 `gesture_event` a `sent` event with the effect's local `token` and the
 allocated `requestId`. Forward each `result` with its `requestId`,
 `outcome` and `hostFrame`. A `settled` entry pairs that reply with an

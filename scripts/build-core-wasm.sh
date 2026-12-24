@@ -7,15 +7,23 @@ export CARGO_TARGET_DIR="${CODEX_ORCH_CARGO_TARGET:-$main/.local/cache/cargo-cor
 out="$repo/web/core/pkg"
 name=couch_client_core_wasm
 
+# The size budget holds only for optimized output, so the optimizer is required and pinned.
+if command -v mise >/dev/null 2>&1; then wasm_opt=(mise exec -- wasm-opt); else wasm_opt=(wasm-opt); fi
+want="wasm-opt version 123"
+have="$(cd "$repo" && "${wasm_opt[@]}" --version 2>&1)" || true
+case "$have" in
+  "$want" | "$want "*) ;;
+  *) echo "The web core needs $want (Binaryen; run 'mise install'), got: ${have:-nothing}" >&2; exit 1 ;;
+esac
+optimize() { (cd "$repo" && "${wasm_opt[@]}" -Oz "$1" -o "$1"); }
+
 "$repo/scripts/heavy.sh" core-wasm -- cargo build --offline --locked --release \
   --target wasm32-unknown-unknown --manifest-path "$repo/core/wasm/Cargo.toml"
 wasm-bindgen --target web --out-name "$name" --out-dir "$out" \
   "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/$name.wasm"
 
 wasm="$out/${name}_bg.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz "$wasm" -o "$wasm"
-fi
+optimize "$wasm"
 
 raw_total=0
 gzip_total=0
@@ -40,8 +48,6 @@ export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/guest-validator"
 wasm-bindgen --target web --out-name guest_validator --out-dir "$out" \
   "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/$name.wasm"
 validator="$out/guest_validator_bg.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz "$validator" -o "$validator"
-fi
+optimize "$validator"
 printf 'Optional predictor validator + glue: %s gzip bytes\n' \
   "$(gzip -nc -9 "$validator" "$out/guest_validator.js" | wc -c)"

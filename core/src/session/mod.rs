@@ -53,6 +53,38 @@ fn settings(v: &Value) -> Option<()> {
     .then_some(())
 }
 
+// A list of at most `max` different ids.
+fn distinct_ids(v: &Value, max: usize) -> Option<()> {
+    let list = v.as_array()?;
+    (list.len() <= max).then_some(())?;
+    let mut seen = BTreeSet::new();
+    for value in list {
+        seen.insert(id(value)?).then_some(())?;
+    }
+    Some(())
+}
+
+// How touch behaves on the host: three switches, then two lifts in pixels.
+const GESTURES: [&str; 5] = [
+    "oneTapActs",
+    "releaseClearsFocus",
+    "returnsCanceled",
+    "peekLift",
+    "dragLift",
+];
+
+fn host_gestures(v: &Value) -> Option<()> {
+    exact(v, &GESTURES)?;
+    for (index, key) in GESTURES.iter().enumerate() {
+        if index < 3 {
+            v[*key].as_bool()?;
+        } else {
+            v[*key].as_f64().filter(|n| (0.0..=4096.0).contains(n))?;
+        }
+    }
+    Some(())
+}
+
 fn action(v: &Value, selected: usize) -> Option<()> {
     let mut fields = vec!["kind"];
     match v["kind"].as_str()? {
@@ -71,13 +103,23 @@ fn action(v: &Value, selected: usize) -> Option<()> {
             fields.extend(["x", "y"]);
             v["x"].as_f64()?;
             v["y"].as_f64()?;
+            // The shell's marks of a touch, and of who decided it.
+            if kind != "wheel" && v.get("pointer").is_some() {
+                matches!(v["pointer"].as_str()?, "touch" | "touchGesture").then_some(())?;
+                fields.push("pointer");
+            }
             match kind {
                 "button" => {
                     fields.extend(["button", "pressed"]);
                     if !matches!(v["button"].as_str()?, "left" | "middle" | "right") {
                         return None;
                     }
-                    v["pressed"].as_bool()?;
+                    let pressed = v["pressed"].as_bool()?;
+                    if let Some(cancelled) = v.get("cancelled") {
+                        (*cancelled == true && !pressed && v["pointer"] == "touchGesture")
+                            .then_some(())?;
+                        fields.push("cancelled");
+                    }
                 }
                 "wheel" => {
                     fields.push("ticks");
@@ -102,7 +144,7 @@ fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
         "seat" => &["seatId"],
         "access" => &["allowed"],
         "stream" => &["descriptor", "presentationRevision"],
-        "settings" => &["values"],
+        "settings" => &["values", "unavailable", "sharedScreen", "gestures"],
         "result" => &["requestId", "outcome", "hostFrame"],
         "choices" => &["revision", "actions", "seats"],
         "objects" => &["sequence", "frame", "objects"],
@@ -132,6 +174,9 @@ fn drop_extras(record: &mut Value) {
                 "inputEcho",
             ],
         );
+    }
+    if let Some(gestures) = map.get_mut("gestures") {
+        retain_fields(gestures, &GESTURES);
     }
     if let Some(rows) = map.get_mut("objects").and_then(Value::as_array_mut) {
         rows.iter_mut().for_each(movement::drop_row_extras);
@@ -197,6 +242,8 @@ struct Attempt {
     allowed: bool,
     stream_revision: Option<u32>,
     echo_supported: bool,
+    // `returnsCanceled` of the host's last `gestures`; none until it sent one.
+    returns_canceled: Option<bool>,
     attempt_id: Option<String>,
     displayed: Option<u32>,
     receipted: bool,
@@ -374,6 +421,16 @@ impl Attempt {
                 self.pending.insert(self.sequence);
                 let mut message = json!({"type":"input","viewGeneration":generation,
                     "displayedRevision":revision,"sequence":self.sequence,"requestId":self.sequence,"action":event["action"]});
+                // Shells always pass the marks. They go out only as far as
+                // the host said it reads them.
+                if let Some(sent) = message["action"].as_object_mut() {
+                    if self.returns_canceled.is_none() {
+                        sent.remove("pointer");
+                    }
+                    if self.returns_canceled != Some(true) {
+                        sent.remove("cancelled");
+                    }
+                }
                 if self.echo_supported {
                     if let Some(tag) = tap_echo(event) {
                         message["inputEcho"] = tag;
@@ -467,8 +524,21 @@ impl Attempt {
                 effects.push(m.clone());
             }
             "settings" if self.seated => {
-                check("values")?;
+                // A minor host's record has only known fields left.
+                if self.minor.is_none() {
+                    check("values")?;
+                }
                 settings(&m["values"]).ok_or(bad)?;
+                if let Some(list) = m.get("unavailable") {
+                    distinct_ids(list, wire::LIMIT).ok_or(bad)?;
+                }
+                if let Some(shared) = m.get("sharedScreen") {
+                    shared.as_bool().ok_or(bad)?;
+                }
+                if let Some(gestures) = m.get("gestures") {
+                    host_gestures(gestures).ok_or(bad)?;
+                    self.returns_canceled = gestures["returnsCanceled"].as_bool();
+                }
                 effects.push(m.clone());
             }
             "result" => {

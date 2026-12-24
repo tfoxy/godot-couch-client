@@ -125,33 +125,51 @@ impl Press {
         false
     }
 
+    // Every wire action of a press leaves here. A marked touch says that this
+    // service decided it, and a release after kind 7 says it was cancelled.
+    fn send(
+        &self,
+        state: &mut Outcomes,
+        effects: &mut Vec<Value>,
+        edge: &'static str,
+        mut action: Value,
+        kind: u32,
+    ) {
+        if state.marks && !self.mouse {
+            action["pointer"] = "touchGesture".into();
+            if kind == 7 {
+                action["cancelled"] = true.into();
+            }
+        }
+        state.input(effects, &self.handle, self.generation, edge, action);
+        self.record(state, kind, true);
+    }
+
     fn button(&mut self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
         let pressed = kind == 3;
         let [x, y] = if pressed { self.grab } else { self.mapped };
-        state.input(
+        self.send(
+            state,
             effects,
-            &self.handle,
-            self.generation,
             if pressed { "press" } else { "release" },
             json!({"kind":"button","button":"left","pressed":pressed,"x":x,"y":y}),
+            kind,
         );
         if pressed {
             if let Some(t) = &mut self.transfer {
                 t.press_token = Some(state.token);
             }
         }
-        self.record(state, kind, true);
     }
     fn hover(&self, state: &mut Outcomes, effects: &mut Vec<Value>, kind: u32) {
         let [x, y] = self.mapped;
-        state.input(
+        self.send(
+            state,
             effects,
-            &self.handle,
-            self.generation,
             "motion",
             json!({"kind":"move","x":x,"y":y}),
+            kind,
         );
-        self.record(state, kind, true);
     }
     fn deadline(&self) -> Option<u32> {
         (!self.mouse && !self.peeking && !self.dragging && self.can_peek)

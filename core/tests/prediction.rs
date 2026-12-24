@@ -7,6 +7,9 @@ struct Fixture {
     request: u32,
     now: u32,
     bounds: Value,
+    device: &'static str,
+    // Start profiles with a negotiated minor, so that touches are marked.
+    minor: bool,
 }
 
 fn root(id: &str) -> Value {
@@ -38,7 +41,13 @@ fn words(snapshot: &Value) -> Vec<u32> {
 
 impl Fixture {
     fn new(readonly: bool) -> Self {
+        Self::start(readonly, "mouse", false)
+    }
+
+    fn start(readonly: bool, device: &'static str, minor: bool) -> Self {
         let mut f = Self {
+            device,
+            minor,
             session: Session::new(),
             request: 0,
             now: 0,
@@ -68,6 +77,9 @@ impl Fixture {
         self.now += 1;
         args["viewGeneration"] = 1.into();
         args["nowMs"] = self.now.into();
+        if self.minor && method == "profile_start" {
+            args["minor"] = 1.into();
+        }
         let result: Value =
             serde_json::from_str(&self.session.call(method, &args.to_string())).unwrap();
         assert_eq!(result["ok"], true, "{method}: {result}");
@@ -112,7 +124,7 @@ impl Fixture {
 
     fn input(&mut self, kind: &str, x: u32, mapped: u32) -> Value {
         let result = self.event(
-            json!({"type":kind,"pointer":1,"device":"mouse","presentation":[1280,720],"bounds":self.bounds,"logical":[x,10],"at":[x,10],
+            json!({"type":kind,"pointer":1,"device":self.device,"presentation":[1280,720],"bounds":self.bounds,"logical":[x,10],"at":[x,10],
             "hit":{"handle":"h1","drawn":[x,10],"mapped":[mapped,10],"local":[mapped,10]}}),
         );
         assert_eq!(result["consumed"], true);
@@ -600,6 +612,47 @@ fn cancel_and_release_have_one_matching_request_and_no_idle_picture_work() {
         }
         f.grant(2, false, true);
         assert!(f.take().get("snapshot").is_none());
+    }
+}
+
+// The marks travel on the wire actions only: the predictor reads the same
+// bytes with them and without.
+#[test]
+fn touch_marks_leave_the_predictor_input_unchanged() {
+    for end in ["up", "cancel"] {
+        let [plain, marked] = [false, true].map(|minor| {
+            let mut f = Fixture::start(true, "touch", minor);
+            let mut replies = vec![
+                f.input("down", 10, 10),
+                f.input("move", 20, 20),
+                f.input("move", 30, 20),
+            ];
+            if end == "up" {
+                replies.push(f.input("up", 30, 10));
+            } else {
+                let cancelled = f.event(json!({"type":"cancel","reason":"pointerLost"}));
+                let token = &cancelled["effects"][0]["token"];
+                f.event(json!({"type":"sent","token":token,"requestId":4}));
+                replies.push(cancelled);
+            }
+            let actions: Vec<Value> = replies
+                .iter()
+                .flat_map(|r| r["effects"].as_array().unwrap())
+                .filter(|e| e["type"] == "input")
+                .map(|e| e["action"].clone())
+                .collect();
+            (actions, job(&mut f))
+        });
+        assert_eq!(plain.1, marked.1, "{end}");
+        assert_eq!(plain.0.len(), 4, "{end}");
+        let mut expected = plain.0;
+        for action in &mut expected {
+            action["pointer"] = "touchGesture".into();
+        }
+        if end == "cancel" {
+            expected[3]["cancelled"] = true.into();
+        }
+        assert_eq!(marked.0, expected, "{end}");
     }
 }
 
@@ -1113,7 +1166,11 @@ fn show_drag(f: &mut Fixture, seq: u32, generation: u32, grant: bool) -> Value {
 }
 
 fn start_drag() -> Fixture {
-    let mut f = Fixture::new(true);
+    start_drag_as("mouse", false)
+}
+
+fn start_drag_as(device: &'static str, minor: bool) -> Fixture {
+    let mut f = Fixture::start(true, device, minor);
     let input = json!({"schema":1,"settings":[],"presets":[],"actions":[],"seats":[],
         "gestures":{"peek":true,"drag":true,"scroll":true}});
     f.invoke(
@@ -1196,22 +1253,31 @@ fn fresh_drag_layout_reanchors_only_on_real_motion() {
 
 #[test]
 fn lost_transfer_balances_once_and_never_replays_the_release() {
-    for failure in [
-        "up",
-        "cancel",
-        "press refused",
-        "expiry",
-        "second change",
-        "lost root",
-        "wrong id",
-        "wrong root",
-        "other group",
-        "not held",
-        "out of bounds",
-        "resize",
-        "stale hit",
-    ] {
-        let mut f = start_drag();
+    let cases = [("mouse", false), ("mouse", true), ("touch", true)];
+    for ((device, minor), failure) in cases.into_iter().flat_map(|case| {
+        [
+            "up",
+            "cancel",
+            "press refused",
+            "expiry",
+            "second change",
+            "lost root",
+            "wrong id",
+            "wrong root",
+            "other group",
+            "not held",
+            "out of bounds",
+            "resize",
+            "stale hit",
+        ]
+        .map(|failure| (case, failure))
+    }) {
+        let raw = |kind: &str| {
+            let mut event = raw(kind);
+            event["device"] = device.into();
+            event
+        };
+        let mut f = start_drag_as(device, minor);
         let reserved = show_drag(&mut f, 2, 2, false);
         assert_eq!(reserved["capture"]["pointer"], 1);
         let mut held = draggable(true);
@@ -1261,6 +1327,19 @@ fn lost_transfer_balances_once_and_never_replays_the_release() {
             }
         };
         balanced(&reply);
+        let release = &reply["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "input")
+            .unwrap()["action"];
+        if device == "touch" {
+            assert_eq!(release["pointer"], "touchGesture", "{failure}");
+            assert_eq!(release["cancelled"], true, "{failure}");
+        } else {
+            assert!(release.get("pointer").is_none(), "{failure}");
+            assert!(release.get("cancelled").is_none(), "{failure}");
+        }
         assert_eq!(f.event(raw("up"))["effects"], json!([]), "{failure}");
     }
 }

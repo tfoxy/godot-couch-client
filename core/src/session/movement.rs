@@ -22,7 +22,7 @@ pub(super) struct Movement {
     writable: usize,
     evidence_enabled: bool,
     drag_continuity: bool,
-    tolerant: bool,
+    pub(super) tolerant: bool,
     active: bool,
 }
 

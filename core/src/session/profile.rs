@@ -1,7 +1,7 @@
 //! A data profile has its own handle and lifetime, independent of control and metrics.
 use super::{
-    drop_extras as drop_record_extras, exact, gesture::Gestures, id, is_plain, movement::Movement,
-    number, plain, wire, Object,
+    distinct_ids, drop_extras as drop_record_extras, exact, gesture::Gestures, id, is_plain,
+    movement::Movement, number, plain, wire, Object,
 };
 use crate::{
     required,
@@ -115,6 +115,14 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         }
         None => false,
     };
+    let phone = match args.get("device") {
+        Some(v) => match v.as_str() {
+            Some("phone") => true,
+            Some("computer") => false,
+            _ => return Err("invalid_input"),
+        },
+        None => false,
+    };
     let mut v = definitions(raw, tolerant).ok_or("invalid_profile")?;
     let format = if tolerant {
         let mut settings = v["settings"].take();
@@ -128,7 +136,7 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
     };
     let input = json!({"settings":v["settings"],"presets":v["presets"],
         "platform":required(args,"platform")?,"saved":required(args,"saved")?});
-    let settings = SettingsSession::start_as(format, input.as_object().unwrap())?;
+    let settings = SettingsSession::start_as(format, input.as_object().unwrap(), phone)?;
     let reply = json!({"ok":true,"profile":v,"state":settings.state()});
     let mut movement = Movement::default();
     if tolerant {
@@ -162,12 +170,7 @@ pub(super) fn choice_revision(view: u32, v: &Value) -> Option<u32> {
     )?;
     (v["type"] == "choices" && number(&v["viewGeneration"])? == view).then_some(())?;
     for key in ["actions", "seats"] {
-        let list = v[key].as_array()?;
-        (list.len() <= 32).then_some(())?;
-        let mut seen = BTreeSet::new();
-        for value in list {
-            seen.insert(id(value)?).then_some(())?;
-        }
+        distinct_ids(&v[key], 32)?;
     }
     number(&v["revision"]).filter(|n| *n > 0)
 }

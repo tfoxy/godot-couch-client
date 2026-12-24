@@ -28,6 +28,7 @@ The following codes apply across the interface.
 | `unknown_key` | A patch names an undeclared setting. |
 | `unsupported_platform` | A patch names a setting for another platform. |
 | `invalid_value` | A patch value is invalid under its definition. |
+| `unavailable` | A patch names a setting that the host lists as unavailable. |
 | `unknown_preset` | The preset ID is undeclared. |
 | `fix_not_eligible` | The preset no longer qualifies as a health fix. |
 | `inactive_run` | A requested metrics snapshot has no matching active run. |
@@ -38,8 +39,9 @@ Array ordering is part of the contract.
 ## Settings
 
 The settings and presets definitions follow [pack formats 2 and 3](../docs/pack-format.md).
-A session profile read with a minor adds a scope and a group that these calls
-refuse, see [profile schema 1](../docs/session.md#profile-schema-1).
+A session profile read with a minor adds a scope, a group and
+`deviceDefaults` that these calls refuse, see
+[profile schema 1](../docs/session.md#profile-schema-1).
 A platform is `"native"` or `"web"`. Resolution uses only platform-supported
 settings and replaces missing or invalid stored values with their defaults.
 Extra keys in stored values are ignored. A stored value that is not an object
@@ -77,6 +79,7 @@ Session calls:
 | `apply_preset` | `{"id":"preset_id","confirm_host":false}` | Same response as `change`, with the preset's platform-filtered values as the patch. |
 | `apply_health_fix` | `{"id":"preset_id","confirm_host":false}` | Rechecks the preset using the [health fix eligibility rules](#health) and applies it with the same response as `apply_preset`. An ineligible preset returns `{"ok":false,"error":"fix_not_eligible"}` and leaves all maps intact. |
 | `begin_reconnect` | `{}` | `{"ok":true,"reconnect":{...}}` containing the promoted pending reconnect values. |
+| `host_settings` | `{"values":{...},"unavailable":[...]}` (`unavailable` optional) | `{"ok":true,"send":{...},"state":{...}}`, see [the host's record](#the-hosts-record). |
 
 A change validates the entire patch first, including each value and platform.
 If any host-scoped item is touched and confirmation is false, the response is
@@ -97,6 +100,47 @@ values is a successful no-op. Visibility does not limit a patch.
 `begin_reconnect` moves pending reconnect values into effective and clears the
 reconnect map. The session map remains pending. A new settings session resolves
 the latest persisted values afresh. The shell persists saved values itself.
+
+### The host's record
+
+`host_settings` hands the host's [settings record](../docs/session.md#host-settings-record)
+to the settings of an attached [profile](#data-profiles-and-movement), and is
+`profile_not_started` without one. It takes no `viewGeneration` or `nowMs`.
+`state` in the reply has the shape of `settings_state`. A `values` that is not
+an object, or an `unavailable` that is not a list of strings, is
+`invalid_input` and changes nothing.
+
+* A value is left out, on its own, if its key is undeclared or for another
+  platform, its setting has the scope `device`, or the setting refuses the
+  value. It never refuses the record, and it is not a report of the key.
+* The host's value wins, also for an unavailable setting: it becomes saved and
+  effective, and pending reconnect and session entries for the key go.
+* The exception is the player's wish. A `seat` setting that applies `live` has
+  one if it started from a valid stored value or, on a phone, from
+  `deviceDefaults.phone`, and the player has not changed it since. A `change`
+  or preset that leaves the setting as it is, with a value equal to the wish,
+  does not count as changing it. The first time the host reports the key, the
+  wish is kept instead. If it differs from the host's value, it is applied like
+  a change, without a question, and returned in `send`. Each key is answered
+  this way at most once per `profile_start`. Other settings are never sent by
+  themselves: `host` settings, and those that apply on reconnect or in the next
+  session.
+* A wish for an unavailable key is not sent and not lost. Reports of the key
+  do not count while it is unavailable: its first is in a record that no longer
+  lists it.
+* `unavailable` replaces the earlier list, and a call without it leaves that
+  list in place. An unavailable setting, and every setting whose `visibleWhen`
+  leads to it, leaves `visible_keys`. A setting hidden only through its parent
+  can still be changed. A `change` that names an unavailable key is the error
+  `unavailable`. A preset skips the key, both in `preset_ids` and when applied.
+  A preset with nothing left is not selected, and applying it changes nothing.
+
+After a record, `saved` also holds the host's values. A shell therefore stores
+only what the player chooses, merged into what it had stored: the patch of a
+successful `change`, and the values that a successful preset sets, none of
+them for another platform or an unavailable key. It never stores the `saved`
+map once it has called `host_settings`: the next start would take the host's
+values for the player's wishes.
 
 ## Metrics
 
@@ -284,6 +328,10 @@ See the [profile](../docs/vectors/session/profile.json) and
 * `profile_start` takes `{viewGeneration,text,platform,saved}` with positive
   generation and original profile text. Pass the optional Boolean
   `dragContinuity` from the negotiated attempt (default false).
+  `device` is optional: `"phone"` when the shell runs on a phone, else
+  `"computer"`, which is also what leaving it out means. Anything else is
+  `invalid_input`. It decides whether
+  [`deviceDefaults`](../docs/session.md#profile-schema-1) apply.
   Pass the attempt's `minor` only if `session_start` returned one. It turns on
   the [session minor](../docs/session.md#session-minor) tolerance for this
   handle, so `profile`, `state` and later replies lack what was ignored or

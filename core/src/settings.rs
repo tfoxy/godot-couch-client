@@ -12,18 +12,24 @@ pub(crate) struct SettingsSession {
     effective: Values,
     reconnect: Values,
     session: Values,
+    /// The host's list of settings that do nothing in the game now.
+    unavailable: Vec<Value>,
+    /// The player's own values that the host has yet to report while they are
+    /// available. Each is sent at most once, and a change drops it.
+    wishes: Values,
 }
 
 impl SettingsSession {
     pub(crate) fn start(input: &Map<String, Value>) -> Result<Self, &'static str> {
         let format = Format::parse(required(input, "format")?).ok_or("invalid_input")?;
-        Self::start_as(format, input)
+        Self::start_as(format, input, false)
     }
 
     /// Start under a format the caller chose rather than one the input names.
     pub(crate) fn start_as(
         format: Format,
         input: &Map<String, Value>,
+        phone: bool,
     ) -> Result<Self, &'static str> {
         let platform = required(input, "platform")?
             .as_str()
@@ -41,15 +47,21 @@ impl SettingsSession {
             }
         };
         let stored = required(input, "saved")?.as_object();
+        let mut wishes = Values::new();
         let saved: Values = items
             .iter()
             .filter(|item| item.supports(platform))
             .map(|item| {
-                let value = stored
+                let own = stored
                     .and_then(|stored| stored.get(&item.key))
                     .filter(|value| item.accepts(value))
-                    .unwrap_or(&item.default);
-                (item.key.clone(), value.clone())
+                    .or(item.phone.as_ref().filter(|_| phone));
+                if let Some(own) = own {
+                    if item.seat && matches!(item.activation, Activation::Live) {
+                        wishes.insert(item.key.clone(), own.clone());
+                    }
+                }
+                (item.key.clone(), own.unwrap_or(&item.default).clone())
             })
             .collect();
         Ok(Self {
@@ -60,6 +72,8 @@ impl SettingsSession {
             saved,
             reconnect: Values::new(),
             session: Values::new(),
+            unavailable: Vec::new(),
+            wishes,
         })
     }
 
@@ -103,12 +117,59 @@ impl SettingsSession {
                 self.apply_preset(id, confirm_host)
             }
             "begin_reconnect" => Ok(self.begin_reconnect()),
+            "host_settings" => self.host_settings(input),
             _ => Err("unknown_method"),
         }
     }
 
     fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
+    }
+
+    fn available(&self, key: &str) -> bool {
+        !self
+            .unavailable
+            .iter()
+            .any(|unavailable| unavailable == key)
+    }
+
+    /// Take the host's record. Its values win, except that the first report of
+    /// an available setting the player has a wish for is answered with it.
+    fn host_settings(&mut self, input: &Map<String, Value>) -> CoreResult {
+        let values = required(input, "values")?
+            .as_object()
+            .ok_or("invalid_input")?;
+        if let Some(list) = input.get("unavailable") {
+            self.unavailable = list
+                .as_array()
+                .filter(|list| list.iter().all(Value::is_string))
+                .ok_or("invalid_input")?
+                .clone();
+        }
+        let mut send = Values::new();
+        for item in &self.items {
+            let Some(mut value) = values.get(&item.key).filter(|value| {
+                (item.host || item.seat) && item.supports(self.platform) && item.accepts(value)
+            }) else {
+                continue;
+            };
+            let wish = if self.available(&item.key) {
+                self.wishes.remove(&item.key)
+            } else {
+                None
+            };
+            if let Some(wish) = &wish {
+                if !item.matches(wish, value) {
+                    send.insert(item.key.clone(), wish.clone());
+                    value = wish;
+                }
+            }
+            self.saved.insert(item.key.clone(), value.clone());
+            self.effective.insert(item.key.clone(), value.clone());
+            self.reconnect.remove(&item.key);
+            self.session.remove(&item.key);
+        }
+        Ok(json!({"ok": true, "send": send, "state": self.state()}))
     }
 
     /// Visibility follows manifest order; each declared dependency has
@@ -118,7 +179,7 @@ impl SettingsSession {
         for item in self
             .items
             .iter()
-            .filter(|item| item.supports(self.platform))
+            .filter(|item| item.supports(self.platform) && self.available(&item.key))
         {
             let shown = match &item.visible_when {
                 Some(rule) => {
@@ -145,7 +206,7 @@ impl SettingsSession {
     ) -> impl Iterator<Item = (&'a Item, &'a Value)> {
         self.items
             .iter()
-            .filter(|item| item.supports(self.platform))
+            .filter(|item| item.supports(self.platform) && self.available(&item.key))
             .filter_map(|item| preset.values.get(&item.key).map(|value| (item, value)))
     }
 
@@ -206,6 +267,9 @@ impl SettingsSession {
             if !item.supports(self.platform) {
                 return Err("unsupported_platform");
             }
+            if !self.available(key) {
+                return Err("unavailable");
+            }
             if !item.accepts(value) {
                 return Err("invalid_value");
             }
@@ -231,6 +295,11 @@ impl SettingsSession {
             let Some(value) = patch.get(&item.key) else {
                 continue;
             };
+            // A value that changes nothing and is the wish does not drop it.
+            let is = |held: &Values| held.get(&item.key).is_some_and(|v| item.matches(value, v));
+            if !(is(&self.saved) && is(&self.wishes)) {
+                self.wishes.remove(&item.key);
+            }
             self.saved.insert(item.key.clone(), value.clone());
             let matches_effective = self
                 .effective
