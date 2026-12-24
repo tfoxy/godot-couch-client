@@ -3,6 +3,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 pub(super) const TIERS: [&str; 3] = ["C", "B", "A"];
+/// The session minor this client speaks. A higher offer negotiates down to it.
+pub(super) const MINOR: u32 = 1;
 
 pub(super) fn tier(v: &Value) -> Option<usize> {
     TIERS.iter().position(|t| v == t)
@@ -14,12 +16,29 @@ fn ids(values: &Value) -> Option<BTreeSet<&str>> {
     (array.len() <= wire::LIMIT && set.len() == array.len()).then_some(set)
 }
 
+// Every known field must be present. Others are accepted only with a minor.
+fn record(v: &Value, fields: &[&str], tolerant: bool) -> Option<()> {
+    if !tolerant {
+        return exact(v, fields);
+    }
+    let map = v.as_object()?;
+    fields.iter().all(|k| map.contains_key(*k)).then_some(())
+}
+
+fn keep(v: &mut Value, fields: &[&str]) -> Option<()> {
+    v.as_object_mut()?
+        .retain(|key, _| fields.contains(&key.as_str()));
+    Some(())
+}
+
+/// Validate one offered layer and return its known fields.
 fn layer(
     v: &Value,
     index: usize,
     installed: &BTreeSet<&str>,
     seen: &mut BTreeSet<String>,
-) -> Option<()> {
+    tolerant: bool,
+) -> Option<Value> {
     let mut fields = vec!["layer", "features", "fallback", "requires"];
     if index > 0 {
         let version = if index == 1 { "schema" } else { "abi" };
@@ -36,20 +55,28 @@ fn layer(
             return None;
         }
     }
-    exact(v, &fields)?;
+    record(v, &fields, tolerant)?;
     if tier(&v["layer"])? != index || !ids(&v["requires"])?.is_subset(installed) {
         return None;
     }
     plain(&v["fallback"], 256)?;
     let features = v["features"].as_array()?;
     for feature in features {
-        exact(feature, &["id", "label"])?;
+        record(feature, &["id", "label"], tolerant)?;
         plain(&feature["label"], 256)?;
         if !seen.insert(id(&feature["id"])?.to_owned()) {
             return None;
         }
     }
-    (!features.is_empty()).then_some(())
+    if features.is_empty() {
+        return None;
+    }
+    let mut known = v.clone();
+    keep(&mut known, &fields)?;
+    for feature in known["features"].as_array_mut()? {
+        keep(feature, &["id", "label"])?;
+    }
+    Some(known)
 }
 
 pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
@@ -64,6 +91,16 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
             .ok_or("invalid_input")?,
     )
     .ok_or("invalid_offer")?;
+    let minor = match offer.get("minor") {
+        Some(v) => Some(
+            number(v)
+                .filter(|n| *n > 0)
+                .ok_or("invalid_offer")?
+                .min(MINOR),
+        ),
+        None => None,
+    };
+    let tolerant = minor.is_some();
     let mut fields = vec![
         "gameId",
         "sessionVersion",
@@ -75,7 +112,7 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     if offer.get("settingsAnchor").is_some() {
         fields.push("settingsAnchor");
     }
-    exact(&offer, &fields).ok_or("invalid_offer")?;
+    record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
     if versions.iter().any(|v| !matches!(number(v), Some(1..))) {
@@ -93,13 +130,13 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     }
     let layers = offer["layers"].as_array().ok_or("invalid_offer")?;
     let mut seen = BTreeSet::new();
-    let available = layers
+    let available: Vec<Value> = layers
         .iter()
         .take(TIERS.len())
         .enumerate()
-        .take_while(|(i, v)| layer(v, *i, &installed, &mut seen).is_some())
-        .count();
-    if available == 0 {
+        .map_while(|(i, v)| layer(v, i, &installed, &mut seen, tolerant))
+        .collect();
+    if available.is_empty() {
         return Err("invalid_base");
     }
     let anchors = [
@@ -114,12 +151,15 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
         .as_str()
         .filter(|s| anchors.contains(s))
         .unwrap_or("top-right");
-    let selected = preference.min(available - 1);
-    let mut result = json!({"gameId":game,"settingsAnchor":anchor,"available":&layers[..available],
+    let selected = preference.min(available.len() - 1);
+    let mut result = json!({"gameId":game,"settingsAnchor":anchor,"available":&available,
         "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}});
+    if let Some(minor) = minor {
+        result["minor"] = minor.into();
+    }
     if selected > 0
         && installed.contains("dragContinuity")
-        && layers[1]["features"]
+        && available[1]["features"]
             .as_array()
             .is_some_and(|features| features.iter().any(|f| f["id"] == "dragContinuity"))
     {

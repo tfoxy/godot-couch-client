@@ -162,8 +162,10 @@ core. Pass the original text without parsing or trimming. At most eight nested
 containers including the root, 64 unique members per object, 64 elements per
 array. Duplicate keys, trailing documents and structural overflow invalidate
 the entire record, even in optional data. Fields are required and exhaustive
-unless specified. Object order is immaterial. Use JSON booleans and finite
-numbers. Counters, sizes and versions are integral numbers in 0…4294967295.
+unless specified. A negotiated [session minor](#session-minor) relaxes only
+exhaustiveness, as described there. Object order is immaterial. Use JSON
+booleans and finite numbers. Counters, sizes and versions are integral numbers
+in 0…4294967295.
 Do not wrap counters. IDs are 1…64 ASCII bytes from `A-Za-z0-9._:-`.
 Display strings are nonblank plain text up to 256 UTF-8 bytes without control
 characters. Render them literally. Descriptor paths have the same text rules
@@ -171,7 +173,8 @@ with a 2048-byte limit. The wire uses camelCase keys except inside the existing 
 
 ## Offer
 
-GET `/client/session/offer.json` before each attempt. For example,
+GET `/client/session/offer.json` before each attempt, with the
+[session minor](#session-minor) query. For example,
 
 ```json
 {
@@ -239,6 +242,67 @@ no such member and receives unextended records. A downgrade to B keeps
 the negotiation. When draining in-flight records after a downgrade to C
 use the negotiated shape without acting on the discarded records.
 
+### Session minor
+
+A minor lets a later host add to session 1 without ending the attempt of a
+client that does not know the addition. This version speaks minor 1.
+
+A client requests `/client/session/offer.json?minor=1`. A host that predates
+minors ignores the query and answers without `minor`. A host that has one adds
+top-level `minor: 1`, and layer B's `bytes` and `sha256` then describe the
+profile at `/client/session/profile.json?minor=1`, which the client requests
+instead of the plain path.
+
+* The offer's `minor` is a positive counter. Zero, a fraction or a value that
+  is not a number is `invalid_offer`. A client accepts any higher minor and
+  negotiates its own.
+* `session_start` returns the negotiated `minor`. Pass it to `profile_start`
+  as `minor`, where anything but a positive counter is `invalid_input`.
+* The wire `join` carries `minor` in layers C, B and A, and the negotiation
+  outlives a downgrade.
+* Without `minor` in the offer the client never sends it, and none of the
+  tolerance below applies.
+
+With a negotiated minor, fields this version does not list are ignored and left
+out of what the shell receives:
+
+* in the offer, its layers and their feature entries;
+* in the profile and each of its entries: settings, options, visibility rules,
+  presets, actions, seats and gesture switches;
+* in host control records, including a stream descriptor, choices, object rows
+  and their drag source, also while draining after a downgrade to C. A row's
+  `drag` itself is known and still needs
+  [drag continuity](#optional-drag-continuity).
+
+A host control record whose type is neither in the [host table](#control) nor
+`choices` or `objects` is also ignored, without an effect or a change of state,
+if it follows the encoding rules, is at most 16,384 bytes and carries the
+current `viewGeneration`. An older generation is `stale_generation` as for any
+record. A missing, later or non-numeric generation, or a missing or non-string
+type, is `invalid_control`. `profile_route` passes an unknown type on to the
+control handle. A known type in the wrong phase, such as a second `seat` or a
+`stream` before the seat, still ends the attempt.
+
+A profile setting is left out of the returned definitions when its `scope`,
+`group`, `type` or `applies` is a string this version does not know, when its
+`impact` or `platforms` holds one, or when its `visibleWhen` names a left-out
+setting, so a chain of dependents leaves together. Its key leaves every
+preset's values, and a preset left with none is left out.
+
+Settings and presets are all checked as sent, before any is left out, so a
+malformed one refuses the profile. Only a new `type` limits that check: that
+setting's `default`, its dependents' `visibleWhen.equals` and its preset values
+must be present but may hold any JSON value, and the fields that would belong to
+the type are ignored. A new platform word takes no part in the rule that a
+dependency supports its dependent's platforms. A value of the wrong JSON type
+is not an unknown word and is refused.
+
+Nothing else relaxes. Known fields and words keep their checks. The encoding
+rules, including duplicate keys, size, depth and the 64-element limit, and the
+profile text rules also cover what is ignored or left out, member names
+included. An `impact` or `platforms` list keeps its length limit, new words
+counted. The limits of 64 settings and 6 presets count what the host sent.
+
 ## Control
 
 Open one control WebSocket at `/client/session/control` for the attempt.
@@ -251,13 +315,14 @@ send, socket loss or invalid text encoding requires a disconnect event.
 Never retry a send within the attempt.
 
 Every wire record in either direction contains `type` and `viewGeneration`
-plus exactly the listed fields. Bind the generation to the connection.
+plus exactly the listed fields, subject to the [session minor](#session-minor)
+for host records. Bind the generation to the connection.
 It starts at 1 and increases on every successful start on this handle.
 The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode:"parametersOnly"`. Both receivers must enforce this shader mode. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode:"parametersOnly"`, and the negotiated `minor` if any. Both receivers must enforce this shader mode. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
@@ -388,6 +453,11 @@ The complete profile is at most 65,536 bytes. For example,
 * Validate settings (0…64) and presets (0…6) under format 3 of the
   [settings contract](../core/CONTRACT.md#settings), including defaults,
   preset values and visibility dependencies. The profile supplies no pack.
+* With a negotiated [session minor](#session-minor), `scope` may also be `seat`,
+  a setting of the player's own seat. Changing it needs no host confirmation; a
+  change that also touches a `host` setting still asks, naming the `host` keys.
+  `group` may also be `readability`, which shells list after `display`. Signed
+  packs (formats 2 and 3) and a profile read without a minor accept neither.
 * Actions and seats each contain 0…32 definitions in display order with
   unique IDs within that list and display labels. An action has exactly
   one kind, `trigger` (explicit button) or `confirm` (explicit button

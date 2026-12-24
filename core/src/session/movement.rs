@@ -1,7 +1,7 @@
 //! Whole snapshots only. A receiver supplies current, unique visual roots for the
 //! requested instances and invalidates their generation on hierarchy changes.
-use super::{exact, id, number, wire, Object};
-use crate::{required, CoreResult};
+use super::{drop_extras, exact, id, number, wire, Object};
+use crate::{required, schema::retain_fields, CoreResult};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -22,6 +22,7 @@ pub(super) struct Movement {
     writable: usize,
     evidence_enabled: bool,
     drag_continuity: bool,
+    tolerant: bool,
     active: bool,
 }
 
@@ -40,21 +41,32 @@ pub(super) fn geometry<const N: usize>(v: &Value) -> Option<[f32; N]> {
     Some(result)
 }
 
+const FIELDS: &[&str] = &[
+    "handle",
+    "generation",
+    "instanceId",
+    "parent",
+    "group",
+    "order",
+    "bounds",
+    "pose",
+    "flags",
+    "bits",
+    "focus",
+    "lift",
+];
+
+// Fields that a later minor added to a row or its drag source.
+pub(super) fn drop_row_extras(row: &mut Value) {
+    if let Some(map) = row.as_object_mut() {
+        map.retain(|k, _| k == "drag" || FIELDS.contains(&k.as_str()));
+        if let Some(drag) = map.get_mut("drag") {
+            retain_fields(drag, &["id", "held"]);
+        }
+    }
+}
+
 pub(super) fn object(v: &Value) -> Option<()> {
-    const FIELDS: &[&str] = &[
-        "handle",
-        "generation",
-        "instanceId",
-        "parent",
-        "group",
-        "order",
-        "bounds",
-        "pose",
-        "flags",
-        "bits",
-        "focus",
-        "lift",
-    ];
     if let Some(drag) = v.get("drag") {
         let row = v.as_object()?;
         (row.len() == FIELDS.len() + 1 && FIELDS.iter().all(|k| row.contains_key(*k)))
@@ -206,6 +218,10 @@ impl Movement {
         self.drag_continuity = true;
     }
 
+    pub(super) fn enable_tolerance(&mut self) {
+        self.tolerant = true;
+    }
+
     pub(super) fn enable_evidence(&mut self) {
         // In-flight A frames can still arrive after the downgrade to B.
         self.evidence_enabled = true;
@@ -302,6 +318,9 @@ impl Movement {
             return Err("stale_snapshot");
         }
         let mut v = wire::parse_bounded(raw, 32768).ok_or("invalid_snapshot")?;
+        if self.tolerant {
+            drop_extras(&mut v);
+        }
         exact(
             &v,
             &["type", "viewGeneration", "sequence", "frame", "objects"],

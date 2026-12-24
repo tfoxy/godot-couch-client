@@ -38,6 +38,8 @@ Array ordering is part of the contract.
 ## Settings
 
 The settings and presets definitions follow [pack formats 2 and 3](../docs/pack-format.md).
+A session profile read with a minor adds a scope and a group that these calls
+refuse, see [profile schema 1](../docs/session.md#profile-schema-1).
 A platform is `"native"` or `"web"`. Resolution uses only platform-supported
 settings and replaces missing or invalid stored values with their defaults.
 Extra keys in stored values are ignored. A stored value that is not an object
@@ -267,6 +269,8 @@ The stateful calls `session_start` and `session_event` implement
 They take the original wire JSON as a string where specified. A terminal
 event returns `ok: false` with ordered cleanup effects, including on malformed
 host traffic. A local argument error leaves the current attempt intact.
+`session_start` returns `minor` only when the offer has one. What it changes
+is defined by the [session minor](../docs/session.md#session-minor).
 
 ## Data profiles and movement
 
@@ -280,6 +284,10 @@ See the [profile](../docs/vectors/session/profile.json) and
 * `profile_start` takes `{viewGeneration,text,platform,saved}` with positive
   generation and original profile text. Pass the optional Boolean
   `dragContinuity` from the negotiated attempt (default false).
+  Pass the attempt's `minor` only if `session_start` returned one. It turns on
+  the [session minor](../docs/session.md#session-minor) tolerance for this
+  handle, so `profile`, `state` and later replies lack what was ignored or
+  left out. A value that is not a positive counter is `invalid_input`.
   It validates the full definition
   and starts format-3 settings atomically. Returns
   `{ok:true,profile,state}` with decoded profile and the usual

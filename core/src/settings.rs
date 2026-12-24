@@ -17,6 +17,14 @@ pub(crate) struct SettingsSession {
 impl SettingsSession {
     pub(crate) fn start(input: &Map<String, Value>) -> Result<Self, &'static str> {
         let format = Format::parse(required(input, "format")?).ok_or("invalid_input")?;
+        Self::start_as(format, input)
+    }
+
+    /// Start under a format the caller chose rather than one the input names.
+    pub(crate) fn start_as(
+        format: Format,
+        input: &Map<String, Value>,
+    ) -> Result<Self, &'static str> {
         let platform = required(input, "platform")?
             .as_str()
             .and_then(Platform::parse)
@@ -28,7 +36,7 @@ impl SettingsSession {
                 Some(value) if value.as_array().is_some_and(Vec::is_empty) => Vec::new(),
                 _ => return Err("invalid_presets"),
             },
-            Format::Three => {
+            Format::Three | Format::Profile => {
                 parse_presets(required(input, "presets")?, &items).ok_or("invalid_presets")?
             }
         };

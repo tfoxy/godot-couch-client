@@ -114,5 +114,11 @@
     {"target": "session", "method": "change", "input": {"patch": [], "confirm_host": false}, "expected": {"error": "invalid_input"}},
     {"target": "session", "method": "change", "input": {"patch": {"music": false}, "confirm_host": 1}, "expected": {"error": "invalid_input"}},
     {"target": "session", "method": "settings_state", "input": {}, "expected": {"ok": true, "saved": {"smooth": true, "quality": "high", "scale": 1, "music": true, "diagnostics": false, "decimal": 0.3}, "visible_keys": ["smooth", "quality", "scale", "music", "diagnostics", "decimal"], "preset_ids": ["balanced", "decimal_step"], "effective": {"smooth": true, "quality": "high", "scale": 1, "music": true, "diagnostics": false, "decimal": 0.3}, "reconnect": {}, "session": {}}}
+  ],
+  "format-3-refuses-profile-words": [
+    {"target": "free", "method": "validate_settings", "input": {"format": 3, "settings": [{"key": "rate", "type": "bool", "label": "Rate", "default": true, "scope": "seat"}]}, "expected": {"ok": false}},
+    {"target": "free", "method": "resolve", "input": {"format": 3, "settings": [{"key": "rate", "type": "bool", "label": "Rate", "default": true, "scope": "seat"}], "presets": [], "platform": "web", "saved": null}, "expected": {"error": "invalid_schema"}},
+    {"target": "free", "method": "validate_settings", "input": {"format": 3, "settings": [{"key": "rate", "type": "bool", "label": "Rate", "default": true, "group": "readability"}]}, "expected": {"ok": false}},
+    {"target": "free", "method": "resolve", "input": {"format": 3, "settings": [{"key": "rate", "type": "bool", "label": "Rate", "default": true, "group": "readability"}], "presets": [], "platform": "web", "saved": null}, "expected": {"error": "invalid_schema"}}
   ]
 }

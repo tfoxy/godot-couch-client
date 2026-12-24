@@ -1,6 +1,14 @@
 //! A data profile has its own handle and lifetime, independent of control and metrics.
-use super::{exact, gesture::Gestures, id, movement::Movement, number, plain, wire, Object};
-use crate::{required, settings::SettingsSession, CoreResult};
+use super::{
+    drop_extras as drop_record_extras, exact, gesture::Gestures, id, is_plain, movement::Movement,
+    number, plain, wire, Object,
+};
+use crate::{
+    required,
+    schema::{prune_profile_settings, retain_fields, Format},
+    settings::SettingsSession,
+    CoreResult,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -13,33 +21,57 @@ pub(crate) struct Profile {
     now: u32,
     movement: Movement,
     gestures: Gestures,
+    tolerant: bool,
 }
 
-fn text(v: &Value) -> Option<()> {
+fn allowed(s: &str) -> bool {
+    is_plain(s, 256) && !s.contains(['/', '\\']) && !s.starts_with("..")
+}
+
+// `names` also checks member names, which matters only where unknown members
+// are ignored instead of refused.
+fn text(v: &Value, names: bool) -> bool {
     match v {
-        Value::String(_) => {
-            let s = plain(v, 256)?;
-            if s.contains(['/', '\\']) || s.starts_with("..") {
-                return None;
-            }
-        }
-        Value::Array(a) => {
-            for v in a {
-                text(v)?;
-            }
-        }
-        Value::Object(m) => {
-            for v in m.values() {
-                text(v)?;
-            }
-        }
-        _ => {}
+        Value::String(s) => allowed(s),
+        Value::Array(a) => a.iter().all(|v| text(v, names)),
+        Value::Object(m) => m
+            .iter()
+            .all(|(name, v)| (!names || allowed(name)) && text(v, names)),
+        _ => true,
     }
-    Some(())
 }
 
-fn definitions(raw: &str) -> Option<Value> {
-    let v = wire::parse_bounded(raw, 65536)?;
+// Fields of the profile's own records that a later minor added. Settings and
+// presets have their own pass.
+fn drop_extras(v: &mut Value) {
+    retain_fields(
+        v,
+        &[
+            "schema", "settings", "presets", "actions", "seats", "gestures",
+        ],
+    );
+    for (key, fields) in [
+        ("actions", &["id", "label", "kind"][..]),
+        ("seats", &["id", "label"][..]),
+    ] {
+        if let Some(entries) = v.get_mut(key).and_then(Value::as_array_mut) {
+            for entry in entries {
+                retain_fields(entry, fields);
+            }
+        }
+    }
+    if let Some(flags) = v.get_mut("gestures") {
+        retain_fields(flags, &["peek", "drag", "scroll"]);
+    }
+}
+
+fn definitions(raw: &str, tolerant: bool) -> Option<Value> {
+    let mut v = wire::parse_bounded(raw, 65536)?;
+    // Text rules cover what is about to be left out as well.
+    text(&v, tolerant).then_some(())?;
+    if tolerant {
+        drop_extras(&mut v);
+    }
     exact(
         &v,
         &[
@@ -47,7 +79,6 @@ fn definitions(raw: &str) -> Option<Value> {
         ],
     )?;
     (number(&v["schema"])? == 1).then_some(())?;
-    text(&v)?;
     for key in ["actions", "seats"] {
         let list = v[key].as_array()?;
         (list.len() <= 32).then_some(())?;
@@ -76,12 +107,33 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         .filter(|v| *v > 0)
         .ok_or("invalid_input")?;
     let raw = required(args, "text")?.as_str().ok_or("invalid_input")?;
-    let v = definitions(raw).ok_or("invalid_profile")?;
-    let input = json!({"format":3,"settings":v["settings"],"presets":v["presets"],
+    // Absent for a host without one; then nothing is tolerated.
+    let tolerant = match args.get("minor") {
+        Some(v) => {
+            number(v).filter(|n| *n > 0).ok_or("invalid_input")?;
+            true
+        }
+        None => false,
+    };
+    let mut v = definitions(raw, tolerant).ok_or("invalid_profile")?;
+    let format = if tolerant {
+        let mut settings = v["settings"].take();
+        let mut presets = v["presets"].take();
+        prune_profile_settings(&mut settings, &mut presets)?;
+        v["settings"] = settings;
+        v["presets"] = presets;
+        Format::Profile
+    } else {
+        Format::Three
+    };
+    let input = json!({"settings":v["settings"],"presets":v["presets"],
         "platform":required(args,"platform")?,"saved":required(args,"saved")?});
-    let settings = SettingsSession::start(input.as_object().unwrap())?;
+    let settings = SettingsSession::start_as(format, input.as_object().unwrap())?;
     let reply = json!({"ok":true,"profile":v,"state":settings.state()});
     let mut movement = Movement::default();
+    if tolerant {
+        movement.enable_tolerance();
+    }
     if let Some(enabled) = args.get("dragContinuity") {
         if enabled.as_bool().ok_or("invalid_input")? {
             movement.enable_drag_continuity();
@@ -96,6 +148,7 @@ pub(crate) fn start(args: &Object) -> Result<(Profile, SettingsSession, Value), 
         now: 0,
         movement,
         gestures: Gestures::default(),
+        tolerant,
     };
     Ok((profile, settings, reply))
 }
@@ -139,9 +192,12 @@ impl Profile {
     fn route(&mut self, raw: &str, now: u32) -> Value {
         // Leave classification failures to the strict control decoder. In
         // particular a duplicate type must never turn a denial into an update.
-        let Some(record) = wire::parse_bounded(raw, 32768) else {
+        let Some(mut record) = wire::parse_bounded(raw, 32768) else {
             return json!({"ok":true, "route":"control"});
         };
+        if self.tolerant {
+            drop_record_extras(&mut record);
+        }
         match record["type"].as_str() {
             Some("choices") => {
                 if raw.len() <= wire::MAX_BYTES && self.choices(now, record).is_some() {
@@ -193,7 +249,10 @@ impl Profile {
                 )?
             }
             "profile_choices" => {
-                let record = wire::parse(raw()?).ok_or("invalid_choices")?;
+                let mut record = wire::parse(raw()?).ok_or("invalid_choices")?;
+                if self.tolerant {
+                    drop_record_extras(&mut record);
+                }
                 self.choices(now, record).ok_or("invalid_choices")?;
                 json!({"ok":true,"choices":self.choices})
             }

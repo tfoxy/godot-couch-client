@@ -1,8 +1,10 @@
 //! Pack-format settings validation. Numeric rules mirror the shell and signing
 //! tool validators, including selectable slider ticks at very large offsets.
+//! A session profile with a negotiated minor knows a few more words and leaves
+//! out what uses a word it does not know, after checking it; packs never do.
 
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const COMMON_FIELDS: &[&str] = &["key", "type", "label", "default"];
 const METADATA_FIELDS: &[&str] = &[
@@ -15,9 +17,21 @@ const METADATA_FIELDS: &[&str] = &[
     "visibleWhen",
 ];
 const GROUPS: &[&str] = &["performance", "display", "controls", "sound", "advanced"];
+const PROFILE_GROUPS: &[&str] = &[
+    "performance",
+    "display",
+    "readability",
+    "controls",
+    "sound",
+    "advanced",
+];
+const SCOPES: &[&str] = &["device", "host"];
+const PROFILE_SCOPES: &[&str] = &["device", "host", "seat"];
+const APPLIES: &[&str] = &["live", "reconnect", "session"];
 const IMPACTS: &[&str] = &["fps", "delay", "sharpness", "battery"];
 const PLATFORMS: &[&str] = &["native", "web"];
 
+const MAX_PRESETS: usize = 6;
 const MAX_STEPS: f64 = 1000.0;
 const STEP_TOLERANCE: f64 = 1e-9;
 const RANGE_VALUE_RELATIVE_TOLERANCE: f64 = 8.881784197001252e-16;
@@ -29,6 +43,10 @@ pub(crate) type Values = BTreeMap<String, Value>;
 pub(crate) enum Format {
     Two,
     Three,
+    /// Format 3 as a session profile with a negotiated minor reads it: a new
+    /// word parses, and marks its setting as one to leave out. No input can
+    /// name it, and [`prune_profile_settings`] runs before a session uses it.
+    Profile,
 }
 
 impl Format {
@@ -147,6 +165,8 @@ enum Kind {
     Bool,
     Enum(Vec<String>),
     Range(Range),
+    /// A new type: what its values mean is not known.
+    Unknown,
 }
 
 pub(crate) struct VisibilityRule {
@@ -160,8 +180,11 @@ pub(crate) struct Item {
     pub(crate) host: bool,
     pub(crate) activation: Activation,
     pub(crate) visible_when: Option<VisibilityRule>,
+    /// The known ones; a new platform word is not listed.
     platforms: Vec<Platform>,
     kind: Kind,
+    /// False if this setting, or one it depends on, uses a new word.
+    known: bool,
 }
 
 impl Item {
@@ -176,6 +199,7 @@ impl Item {
                 .as_str()
                 .is_some_and(|value| options.iter().any(|option| option == value)),
             Kind::Range(range) => number(value).is_some_and(|value| range.accepts(value)),
+            Kind::Unknown => true,
         }
     }
 
@@ -234,33 +258,50 @@ fn options(value: &Value) -> Option<Vec<String>> {
     Some(values)
 }
 
-fn choice<'a>(
-    item: &'a Map<String, Value>,
-    field: &str,
-    default: &'a str,
-    allowed: &[&str],
-) -> Option<&'a str> {
-    let text = match item.get(field) {
-        Some(value) => value.as_str()?,
-        None => default,
-    };
-    allowed.contains(&text).then_some(text)
+/// Words from a fixed list. [`Format::Profile`] also takes new ones and
+/// records that it met one.
+struct Words {
+    open: bool,
+    met_new: bool,
 }
 
-fn choices<'a>(value: &'a Value, allowed: &[&str]) -> Option<Vec<&'a str>> {
-    let values = value.as_array()?;
-    if !(1..=allowed.len()).contains(&values.len()) {
-        return None;
+impl Words {
+    fn take(&mut self, word: &str, known: &[&str]) -> bool {
+        let new = !known.contains(&word);
+        self.met_new |= new;
+        self.open || !new
     }
-    let mut seen = Vec::new();
-    for value in values {
-        let text = value.as_str()?;
-        if !allowed.contains(&text) || seen.contains(&text) {
+
+    fn choice<'a>(
+        &mut self,
+        item: &'a Map<String, Value>,
+        field: &str,
+        default: &'a str,
+        known: &[&str],
+    ) -> Option<&'a str> {
+        let text = match item.get(field) {
+            Some(value) => value.as_str()?,
+            None => default,
+        };
+        self.take(text, known).then_some(text)
+    }
+
+    fn choices<'a>(&mut self, value: &'a Value, known: &[&str]) -> Option<Vec<&'a str>> {
+        let values = value.as_array()?;
+        // The limit counts new words too.
+        if !(1..=known.len()).contains(&values.len()) {
             return None;
         }
-        seen.push(text);
+        let mut seen = Vec::new();
+        for value in values {
+            let text = value.as_str()?;
+            if !self.take(text, known) || seen.contains(&text) {
+                return None;
+            }
+            seen.push(text);
+        }
+        Some(seen)
     }
-    Some(seen)
 }
 
 fn visibility(value: &Value, seen: &[Item], platforms: &[Platform]) -> Option<VisibilityRule> {
@@ -290,49 +331,64 @@ fn parse_item(value: &Value, format: Format, seen: &[Item]) -> Option<Item> {
     }
     short_string(item.get("label")?, 64)?;
     let default = item.get("default")?;
-    let (kind, fields): (Kind, &[&str]) = match item.get("type")?.as_str()? {
-        "bool" => (Kind::Bool, &[]),
-        "enum" => (Kind::Enum(options(item.get("options")?)?), &["options"]),
-        "range" => (Kind::Range(Range::parse(item)?), &["min", "max", "step"]),
+    let type_name = item.get("type")?.as_str()?;
+    let fields = type_fields(type_name);
+    let mut words = Words {
+        open: format == Format::Profile,
+        met_new: false,
+    };
+    let kind = match type_name {
+        "bool" => Kind::Bool,
+        "enum" => Kind::Enum(options(item.get("options")?)?),
+        "range" => Kind::Range(Range::parse(item)?),
+        _ if words.open => {
+            words.met_new = true;
+            Kind::Unknown
+        }
         _ => return None,
     };
     if !item.keys().all(|field| {
         let field = field.as_str();
         COMMON_FIELDS.contains(&field)
             || fields.contains(&field)
-            || (format == Format::Three && METADATA_FIELDS.contains(&field))
+            || (format != Format::Two && METADATA_FIELDS.contains(&field))
     }) {
         return None;
     }
-    choice(item, "group", "performance", GROUPS)?;
+    let (groups, scopes) = match format {
+        Format::Profile => (PROFILE_GROUPS, PROFILE_SCOPES),
+        Format::Two | Format::Three => (GROUPS, SCOPES),
+    };
+    words.choice(item, "group", "performance", groups)?;
     if let Some(impact) = item.get("impact") {
-        choices(impact, IMPACTS)?;
+        words.choices(impact, IMPACTS)?;
     }
     if let Some(help) = item.get("help") {
         short_string(help, 200)?;
     }
-    let host = choice(item, "scope", "device", &["device", "host"])? == "host";
-    let activation = match choice(
-        item,
-        "applies",
-        "session",
-        &["live", "reconnect", "session"],
-    )? {
+    let host = words.choice(item, "scope", "device", scopes)? == "host";
+    let activation = match words.choice(item, "applies", "session", APPLIES)? {
         "live" => Activation::Live,
         "reconnect" => Activation::Reconnect,
         _ => Activation::Session,
     };
     let platforms = match item.get("platforms") {
-        Some(value) => choices(value, PLATFORMS)?
+        Some(value) => words
+            .choices(value, PLATFORMS)?
             .into_iter()
-            .map(Platform::parse)
-            .collect::<Option<Vec<_>>>()?,
+            .filter_map(Platform::parse)
+            .collect(),
         None => vec![Platform::Native, Platform::Web],
     };
     let visible_when = match item.get("visibleWhen") {
         Some(rule) => Some(visibility(rule, seen, &platforms)?),
         None => None,
     };
+    // `visibility` found the parent among the settings already seen.
+    let known = !words.met_new
+        && visible_when
+            .as_ref()
+            .is_none_or(|rule| seen.iter().all(|item| item.key != rule.key || item.known));
     let definition = Item {
         key: key.to_owned(),
         default: default.clone(),
@@ -341,8 +397,94 @@ fn parse_item(value: &Value, format: Format, seen: &[Item]) -> Option<Item> {
         platforms,
         visible_when,
         kind,
+        known,
     };
     definition.accepts(default).then_some(definition)
+}
+
+fn type_fields(type_name: &str) -> &'static [&'static str] {
+    match type_name {
+        "enum" => &["options"],
+        "range" => &["min", "max", "step"],
+        _ => &[],
+    }
+}
+
+/// Drop every member of an object that is not named. Other values are left for
+/// the strict checks to refuse.
+pub(crate) fn retain_fields(value: &mut Value, fields: &[&str]) {
+    if let Some(map) = value.as_object_mut() {
+        map.retain(|field, _| fields.contains(&field.as_str()));
+    }
+}
+
+/// Drop the fields a definition, its options and its visibility rule do not
+/// have.
+fn drop_setting_extras(value: &mut Value) {
+    let type_name = value.get("type").and_then(Value::as_str);
+    let fields = [
+        COMMON_FIELDS,
+        METADATA_FIELDS,
+        type_fields(type_name.unwrap_or_default()),
+    ]
+    .concat();
+    retain_fields(value, &fields);
+    if let Some(options) = value.get_mut("options").and_then(Value::as_array_mut) {
+        for option in options {
+            retain_fields(option, &["value", "label"]);
+        }
+    }
+    if let Some(rule) = value.get_mut("visibleWhen") {
+        retain_fields(rule, &["key", "equals"]);
+    }
+}
+
+/// Leave out what a minor-tolerant client does not know:
+///
+/// * fields a definition, option, visibility rule or preset does not have;
+/// * settings with a new word, and those whose visibility depends on one;
+/// * the preset values of those settings, and presets that empties.
+///
+/// Everything but the unknown fields is checked as sent, before anything is
+/// left out, with the limits counting every entry. Only what a new type means
+/// cannot be checked: its default, its dependents' `equals` and its preset
+/// values need only be present.
+pub(crate) fn prune_profile_settings(
+    settings: &mut Value,
+    presets: &mut Value,
+) -> Result<(), &'static str> {
+    if let Some(items) = settings.as_array_mut() {
+        items.iter_mut().for_each(drop_setting_extras);
+    }
+    if let Some(entries) = presets.as_array_mut() {
+        for preset in entries {
+            retain_fields(preset, &["id", "label", "hint", "values"]);
+        }
+    }
+    let items = parse_settings(settings, Format::Profile).ok_or("invalid_schema")?;
+    parse_presets(presets, &items).ok_or("invalid_presets")?;
+    let omitted: BTreeSet<&str> = items
+        .iter()
+        .filter(|item| !item.known)
+        .map(|item| item.key.as_str())
+        .collect();
+    if let Some(items) = settings.as_array_mut() {
+        items.retain(|item| {
+            !item["key"]
+                .as_str()
+                .is_some_and(|name| omitted.contains(name))
+        });
+    }
+    if let Some(entries) = presets.as_array_mut() {
+        entries.retain_mut(|preset| {
+            let values = preset.get_mut("values").and_then(Value::as_object_mut);
+            values.is_none_or(|values| {
+                values.retain(|name, _| !omitted.contains(name.as_str()));
+                !values.is_empty()
+            })
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_settings(schema: &Value, format: Format) -> Option<Vec<Item>> {
@@ -360,7 +502,7 @@ pub(crate) fn parse_settings(schema: &Value, format: Format) -> Option<Vec<Item>
 
 pub(crate) fn parse_presets(presets: &Value, items: &[Item]) -> Option<Vec<Preset>> {
     let presets = presets.as_array()?;
-    if presets.len() > 6 {
+    if presets.len() > MAX_PRESETS {
         return None;
     }
     let mut seen: Vec<Preset> = Vec::with_capacity(presets.len());

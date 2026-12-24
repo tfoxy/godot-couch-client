@@ -8,6 +8,7 @@ pub(crate) mod profile;
 mod wire;
 
 use super::{required, CoreResult};
+use crate::schema::retain_fields;
 use offer::{tier, TIERS};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -26,8 +27,11 @@ fn number(v: &Value) -> Option<u32> {
 }
 
 fn plain(v: &Value, max: usize) -> Option<&str> {
-    let s = v.as_str()?;
-    (!s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)).then_some(s)
+    v.as_str().filter(|s| is_plain(s, max))
+}
+
+fn is_plain(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
 
 fn identifier(s: &str) -> bool {
@@ -89,6 +93,51 @@ fn action(v: &Value, selected: usize) -> Option<()> {
     exact(v, &fields)
 }
 
+// The host records this client knows, with the fields of each besides `type`
+// and `viewGeneration`.
+fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "denied" | "progress" => &["text"],
+        "attempt" => &["attemptId"],
+        "seat" => &["seatId"],
+        "access" => &["allowed"],
+        "stream" => &["descriptor", "presentationRevision"],
+        "settings" => &["values"],
+        "result" => &["requestId", "outcome", "hostFrame"],
+        "choices" => &["revision", "actions", "seats"],
+        "objects" => &["sequence", "frame", "objects"],
+        _ => return None,
+    })
+}
+
+/// Drop what a later minor added to a known host record. A record of an unknown
+/// type is left as it is. Only a view with a negotiated minor calls this.
+fn drop_extras(record: &mut Value) {
+    let Some(fields) = record["type"].as_str().and_then(host_fields) else {
+        return;
+    };
+    let Some(map) = record.as_object_mut() else {
+        return;
+    };
+    map.retain(|k, _| k == "type" || k == "viewGeneration" || fields.contains(&k.as_str()));
+    if let Some(stream) = map.get_mut("descriptor") {
+        retain_fields(
+            stream,
+            &[
+                "url",
+                "resourceBase",
+                "token",
+                "protocol",
+                "presentation",
+                "inputEcho",
+            ],
+        );
+    }
+    if let Some(rows) = map.get_mut("objects").and_then(Value::as_array_mut) {
+        rows.iter_mut().for_each(movement::drop_row_extras);
+    }
+}
+
 fn descriptor(v: &Value) -> Option<()> {
     let mut fields = vec!["url", "resourceBase", "token", "protocol", "presentation"];
     if let Some(echo) = v.get("inputEcho") {
@@ -143,6 +192,7 @@ struct Attempt {
     joined: bool,
     draining_profile: bool,
     drag_continuity: bool,
+    minor: Option<u32>,
     seated: bool,
     allowed: bool,
     stream_revision: Option<u32>,
@@ -176,6 +226,7 @@ impl Control {
             self.active = Some(Attempt {
                 selected,
                 drag_continuity: result["dragContinuity"] == true,
+                minor: number(&result["minor"]),
                 ..Attempt::default()
             });
             result["ok"] = true.into();
@@ -256,6 +307,9 @@ impl Attempt {
                 self.joined = true;
                 let mut message = json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
                     "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"});
+                if let Some(minor) = self.minor {
+                    message["minor"] = minor.into();
+                }
                 if self.drag_continuity && TIERS[self.selected] != "C" {
                     message["dragContinuity"] = true.into();
                 }
@@ -273,7 +327,10 @@ impl Attempt {
                 } else {
                     wire::MAX_BYTES
                 };
-                let message = wire::parse_bounded(text, limit).ok_or("invalid_control")?;
+                let mut message = wire::parse_bounded(text, limit).ok_or("invalid_control")?;
+                if self.minor.is_some() {
+                    drop_extras(&mut message);
+                }
                 // A seat relay may already have sent a final full update when
                 // the client downgrades. This exception never applies to C joins.
                 let discard = self.draining_profile
@@ -441,6 +498,9 @@ impl Attempt {
                     effects.push(m.clone());
                 }
             }
+            // A later minor's record type changes nothing. A known type gets
+            // here only in a wrong phase, and still fails.
+            kind if self.minor.is_some() && host_fields(kind).is_none() => {}
             _ => return Err(bad),
         }
         Ok(())
