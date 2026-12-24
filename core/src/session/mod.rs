@@ -237,6 +237,7 @@ struct Attempt {
     joined: bool,
     draining_profile: bool,
     drag_continuity: bool,
+    host_shaders: bool,
     minor: Option<u32>,
     seated: bool,
     allowed: bool,
@@ -273,6 +274,7 @@ impl Control {
             self.active = Some(Attempt {
                 selected,
                 drag_continuity: result["dragContinuity"] == true,
+                host_shaders: result["hostShaders"] == true,
                 minor: number(&result["minor"]),
                 ..Attempt::default()
             });
@@ -352,8 +354,9 @@ impl Attempt {
                 }
                 let name = plain(&event["name"], 256).ok_or("invalid_input")?;
                 self.joined = true;
+                let shaders = if self.host_shaders { "host" } else { "parametersOnly" };
                 let mut message = json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
-                    "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":"parametersOnly"});
+                    "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":shaders});
                 if let Some(minor) = self.minor {
                     message["minor"] = minor.into();
                 }

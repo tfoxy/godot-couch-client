@@ -13,10 +13,14 @@ import { useSettingsEdit } from './use-settings-edit'
 
 const props = withDefaults(defineProps<{
   api: CoreAdapter; statsPillOn: boolean; awake?: boolean
+  /** Whether the host's shaders move; absent when there are none to move. */
+  movingEffects?: boolean
   /** A session without control of the host: nothing may be sent to it. */
   viewOnly?: boolean
-}>(), { awake: undefined, viewOnly: false })
-const emit = defineEmits<{ close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean] }>()
+}>(), { awake: undefined, movingEffects: undefined, viewOnly: false })
+const emit = defineEmits<{
+  close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]; toggleMovingEffects: [on: boolean]
+}>()
 const slots = useSlots()
 const manifest = props.api.settings_manifest
 const state = ref(props.api.settings_state())
@@ -29,7 +33,12 @@ const statsPillRow: Setting = {
 const awakeRow: Setting = {
   key: 'shell:awake', type: 'bool', default: false, label: 'Keep screen on', group: 'display', applies: 'live',
 }
-const shellRows = props.awake === undefined ? [statsPillRow] : [statsPillRow, awakeRow]
+const movingEffectsRow: Setting = {
+  key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'display', applies: 'live',
+  help: 'Show motion in the game\'s visual effects. Turn off to hold them still.',
+}
+const shellRows = [statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
+  ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
 const sections = computed(() => shownSections(manifest.settings, state.value.visible_keys, shellRows))
 const presets = computed(() => manifest.presets.filter(preset => presetKind(preset, manifest.settings)))
 // A view-only player may still apply a preset that changes nothing on the host.
@@ -131,12 +140,14 @@ props.api.addEventListener('settings_changed', refresh)
 function value(setting: Setting): SettingValue {
   if (setting.key === statsPillRow.key) return props.statsPillOn
   if (setting.key === awakeRow.key) return props.awake === true
+  if (setting.key === movingEffectsRow.key) return props.movingEffects === true
   return state.value.saved[setting.key]!
 }
 
 function change(key: string, next: SettingValue) {
   if (key === statsPillRow.key) return emit('toggleStats', next === true)
   if (key === awakeRow.key) return emit('toggleAwake', next === true)
+  if (key === movingEffectsRow.key) return emit('toggleMovingEffects', next === true)
   apply({ [key]: next }, confirmed => props.api.change_settings({ [key]: next }, confirmed))
 }
 

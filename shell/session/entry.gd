@@ -68,6 +68,7 @@ func _ready() -> void:
 	_panel.resume.connect(_toggle_panel)
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
+	_panel.change_moving_effects.connect(_set_moving_effects)
 	_panel.resized.connect(_place_button)
 	_connecting.back_requested.connect(_leave)
 	%Layers.visibility_changed.connect(func() -> void: _connecting.cover(%Layers.visible))
@@ -128,6 +129,8 @@ func _fetch(host: SessionHost) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
+	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0":
+		installed.append("hostShaders")
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
@@ -365,6 +368,7 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.access_changed.connect(_panel.refresh)
 	_attempt.settings_changed.connect(_panel.refresh)
 	_attempt.seat_selected.connect(_switch_seat)
+	host.static_shaders = not _hosts.settings.moving_effects
 	_attempt.downgraded.connect(_downgraded)
 	_attempt.prediction_disabled.connect(func(): _preference = "B")
 	var active := _profile
@@ -376,6 +380,15 @@ func _downgraded() -> void:
 	_preference = "C"
 	_panel.close()
 	_place_button()
+
+
+func _set_moving_effects(on: bool) -> void:
+	_hosts.settings.save_moving_effects(on)
+	if _attempt != null:
+		_attempt.host.static_shaders = not on
+		if is_instance_valid(_attempt.view):
+			_attempt.view.static_shaders = not on
+	_panel.refresh()
 
 
 func _switch_seat(id: String) -> void:

@@ -315,6 +315,9 @@ event returns `ok: false` with ordered cleanup effects, including on malformed
 host traffic. A local argument error leaves the current attempt intact.
 `session_start` returns `minor` only when the offer has one. What it changes
 is defined by the [session minor](../docs/session.md#session-minor).
+It returns `hostShaders: true` only when the offer has it and `installed`
+includes it. The shell then starts its receiver with
+[host shaders](../docs/session.md#host-shaders).
 
 ## Data profiles and movement
 

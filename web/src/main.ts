@@ -148,6 +148,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     attempt.signal.throwIfAborted()
     session ??= core.createSession()
     const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity'] : ['stream']
+    installed.push('hostShaders')
     if (supportsPrediction) installed.push('prediction')
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
     if (!reconnect && await undecidedAccess(host.origin) && !attempt.signal.aborted)

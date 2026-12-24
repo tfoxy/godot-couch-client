@@ -7,6 +7,8 @@ const MAX_NAME_LENGTH: int = 32
 
 var player_name: String
 var keep_screen_on: bool = true
+## Whether a host's shaders move.
+var moving_effects: bool = true
 var _default_name: String
 
 
@@ -23,6 +25,8 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 			player_name = normalize(data["player_name"])
 		if data.get("keep_screen_on") is bool:
 			keep_screen_on = data["keep_screen_on"]
+		if data.get("moving_effects") is bool:
+			moving_effects = data["moving_effects"]
 
 
 func normalize(value: String) -> String:
@@ -34,21 +38,29 @@ func save_name(value: String) -> Error:
 	var name: String = normalize(value)
 	if name == player_name:
 		return OK
-	return _save(name, keep_screen_on)
+	return _save(name, keep_screen_on, moving_effects)
 
 
 func save_keep_screen_on(on: bool) -> Error:
 	if on == keep_screen_on:
 		return OK
-	return _save(player_name, on)
+	return _save(player_name, on, moving_effects)
 
 
-func _save(name: String, on: bool) -> Error:
-	var contents: String = JsonDocument.stringify({"player_name": name, "keep_screen_on": on}) + "\n"
+func save_moving_effects(on: bool) -> Error:
+	if on == moving_effects:
+		return OK
+	return _save(player_name, keep_screen_on, on)
+
+
+func _save(name: String, on: bool, moving: bool) -> Error:
+	var contents: String = JsonDocument.stringify(
+			{"player_name": name, "keep_screen_on": on, "moving_effects": moving}) + "\n"
 	var result: Error = AtomicFile.write(PATH, contents.to_utf8_buffer())
 	if result == OK:
 		player_name = name
 		keep_screen_on = on
+		moving_effects = moving
 	return result
 
 

@@ -7,6 +7,7 @@ const EntryScene = preload("res://shell/session/entry.tscn")
 const Fields = preload("res://shell/session/profile_fields.gd")
 const Kinds = preload("res://shell/session/setting_kinds.gd")
 const Profile = preload("res://shell/session/profile.gd")
+const Host = preload("res://shell/session/host.gd")
 const View = preload("res://shell/session/host.gd").View
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Schema = preload("res://shell/packs/settings_schema.gd")
@@ -149,6 +150,7 @@ func _run() -> void:
 		await long_list(window)
 	await size_change()
 	await no_settings()
+	await moving_effects()
 	await live_view()
 	await view_only()
 	await access_rules()
@@ -400,6 +402,37 @@ func no_settings() -> void:
 	check(Array(fields.pages()) == [Fields.SESSION] and fields.page == Fields.SESSION
 			and focus() == panel.get_node("%Resume"), "no settings opens on Session")
 	done(attempt)
+
+
+func moving_effects() -> void:
+	for definitions: Variant in [null, short_definitions()]:
+		var attempt := attempt_for(definitions, false)
+		attempt.host = Host.new("https://game.example")
+		var fields := await open(attempt)
+		check("Moving effects" not in labels_of(fields.page_rows()), "no switch without host shaders")
+		panel.close()
+		attempt.host.host_shaders = true
+		fields = await open(attempt)
+		if "display" in fields.pages():
+			panel.show_page("display")
+		var row: Fields.Row = fields.page_rows()[-1]
+		check(row.title.text == "Moving effects" and row.affects == Kinds.DEVICE,
+				"the switch is this device's: %s" % [labels_of(fields.page_rows())])
+		var toggle: Button = row.control
+		check(toggle.button_pressed and not toggle.disabled, "effects move, also without control of the host")
+		var chosen := []
+		var record := func(on: bool) -> void:
+			chosen.append(on)
+			attempt.host.static_shaders = not on
+			panel.refresh()
+		panel.change_moving_effects.connect(record)
+		toggle.button_pressed = false
+		check(chosen == [false] and not toggle.button_pressed, "held still: %s" % [chosen])
+		toggle.button_pressed = true
+		check(chosen == [false, true] and toggle.button_pressed, "moving again: %s" % [chosen])
+		panel.change_moving_effects.disconnect(record)
+		attempt.host.free()
+		done(attempt)
 
 
 func live_view() -> void:

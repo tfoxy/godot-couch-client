@@ -7,6 +7,8 @@ signal edit(method: String, args: Dictionary)
 signal choose(kind: String, id: String, revision: int)
 ## Live view only: the player chose a frame limit.
 signal rate_chosen(rate: int)
+## The player chose whether the host's shaders move.
+signal moving_effects_chosen(on: bool)
 signal row_selected(row: Row)
 signal page_changed
 
@@ -40,6 +42,7 @@ var _preset_row: Row
 var _presets: Array[Dictionary] = []
 var _definitions: Array = []
 var _frame_row: Row
+var _effects_row: Row
 var _headings := {}
 var _session: Array[Control] = []
 var _actions := {}
@@ -67,6 +70,7 @@ func clear() -> void:
 	_actions.clear()
 	_seats.clear()
 	_frame_row = null
+	_effects_row = null
 	_no_seats = null
 	_seat_heading = null
 	_seat_grid = null
@@ -79,14 +83,17 @@ func clear() -> void:
 	_revision = 0
 
 
-## Without a profile the only setting is the frame limit of a live view.
-func build(profile: Profile) -> void:
+## Without a profile the only host setting is the frame limit of a live view.
+## `effects` adds this device's own switch for the motion of the host's shaders.
+func build(profile: Profile, effects := false) -> void:
 	clear()
 	if profile == null:
 		_build_frame_limit()
 	else:
 		_build_session(profile.definitions)
 		_build_settings(profile)
+	if effects:
+		_build_moving_effects()
 	# Leave is below this, so that it is not one more game button.
 	_session.append(_heading("Session", false))
 	_arrange()
@@ -257,6 +264,15 @@ func _build_frame_limit() -> void:
 			buttons[index].unique_name_in_owner = true
 
 
+func _build_moving_effects() -> void:
+	_effects_row = _row("Moving effects", Kinds.DEVICE, "MovingEffects")
+	_effects_row.group = "display" if _frame_row == null else _frame_row.group
+	_effects_row.help = "Show motion in the game's visual effects. Turn off to hold them still."
+	_effects_row.applies = "live"
+	_effects_row.add_switch()
+	_effects_row.changed.connect(func(on: bool) -> void: moving_effects_chosen.emit(on))
+
+
 func _setting(item: Dictionary) -> void:
 	var row := _row(item.label, Kinds.kind(item), "Setting%d" % _settings.size())
 	row.group = Kinds.group(item)
@@ -354,7 +370,7 @@ func select(row: Row) -> void:
 
 ## Which rows are shown: the one place that decides it.
 func _is_shown(row: Row) -> bool:
-	if row == _preset_row or row == _frame_row:
+	if row == _preset_row or row == _frame_row or row == _effects_row:
 		return true
 	for key: String in _settings:
 		if _settings[key].row == row:
@@ -367,7 +383,7 @@ func _is_shown(row: Row) -> bool:
 func _groups() -> Dictionary:
 	var groups := {}
 	if _frame_row != null:
-		groups[_frame_row.group] = [_frame_row]
+		groups[_frame_row.group] = [_frame_row] if _effects_row == null else [_frame_row, _effects_row]
 		return groups
 	for group: String in Kinds.GROUPS:
 		for key: String in _settings:
@@ -376,6 +392,10 @@ func _groups() -> Dictionary:
 				if not groups.has(group):
 					groups[group] = []
 				groups[group].append(row)
+		if _effects_row != null and _effects_row.group == group:
+			if not groups.has(group):
+				groups[group] = []
+			groups[group].append(_effects_row)
 	if _preset_row != null and _is_shown(_preset_row):
 		_preset_row.group = Kinds.GROUPS.keys()[0] if groups.is_empty() else groups.keys()[0]
 		if groups.is_empty():
@@ -516,6 +536,11 @@ func commit() -> void:
 func refresh_rate(rate: int, allowed: bool) -> void:
 	if _frame_row != null:
 		_frame_row.show_value(RATES.find(rate), allowed)
+
+
+func refresh_moving_effects(on: bool) -> void:
+	if _effects_row != null:
+		_effects_row.show_value(on, true)
 
 
 ## `allowed` is control of the host. Without it only settings of this device, and

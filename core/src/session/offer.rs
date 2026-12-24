@@ -112,6 +112,14 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     if offer.get("settingsAnchor").is_some() {
         fields.push("settingsAnchor");
     }
+    // A minor 1 field. Without a minor it is unknown, so `record` refuses it.
+    let host_shaders = match offer.get("hostShaders") {
+        Some(v) if tolerant => {
+            fields.push("hostShaders");
+            v.as_bool().ok_or("invalid_offer")?
+        }
+        _ => false,
+    };
     record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
@@ -156,6 +164,9 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
         "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}});
     if let Some(minor) = minor {
         result["minor"] = minor.into();
+    }
+    if host_shaders && installed.contains("hostShaders") {
+        result["hostShaders"] = true.into();
     }
     if selected > 0
         && installed.contains("dragContinuity")

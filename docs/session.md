@@ -106,8 +106,9 @@ port 13337 by default and must meet the same rule. Other addresses need `https:/
 HTTP does not authenticate the host or protect traffic from others on the same
 network. They can read or change the player name, picture, input, settings and data
 profile. Label it as an unencrypted local connection before join. The client
-still enforces every size, schema and relay check and parameters-only shaders.
-Resource digests detect corruption only, since the stream names them.
+still enforces every size, schema and relay check. With [host shaders](#host-shaders)
+the picture's shader code also comes from the host, and someone on the network
+could replace it. Resource digests detect corruption only, since the stream names them.
 
 The predictor is host-supplied code, and its digest comes from the offer. Over
 HTTP neither has a verified source, so the client does not advertise `prediction`
@@ -242,6 +243,27 @@ no such member and receives unextended records. A downgrade to B keeps
 the negotiation. When draining in-flight records after a downgrade to C
 use the negotiated shape without acting on the discarded records.
 
+### Host shaders
+
+A host can let clients run the game's own shaders. It adds top-level
+`hostShaders: true` to an offer with a [minor](#session-minor). Any value that
+is not a boolean is `invalid_offer`. A shell that can run them includes
+`hostShaders` in `installed`, over HTTP as well as HTTPS. If both sides support
+it, `session_start` returns `hostShaders:true`, the core joins with
+`shaderMode:"host"` in every layer, and the receiver starts without its
+parameters-only mode. Otherwise the join has `shaderMode:"parametersOnly"` and
+the receiver must refuse shader code.
+
+While such a view plays, both clients show **Moving effects** among the settings
+of this device. It is on by default, on phones too, and the choice is kept on
+the device. Off holds the shaders' `TIME` still. Nothing is sent to the host.
+
+Shader code comes from the host and is compiled and run by the client's
+graphics driver. It draws the picture and has no access to files, the network
+or the player's input. A faulty shader can still stall or crash the graphics
+driver. HTTP does not protect the code from others on the network, so join a
+host over HTTP only on a network you trust.
+
 ### Session minor
 
 A minor lets a later host add to session 1 without ending the attempt of a
@@ -323,7 +345,7 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode:"parametersOnly"`, and the negotiated `minor` if any. Both receivers must enforce this shader mode. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |

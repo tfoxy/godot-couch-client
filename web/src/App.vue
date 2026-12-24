@@ -15,6 +15,8 @@ const props = defineProps<{
   access?: Ref<boolean>
   /** The size of the game's picture, which the view shows letterboxed. */
   picture?: readonly [number, number]
+  /** Whether the host's shaders move; absent when the host sends none. */
+  movingEffects?: Ref<boolean>
 }>()
 const viewOnly = computed(() => props.access?.value === false)
 const emit = defineEmits<{ blocked: [blocked: boolean] }>()
@@ -65,6 +67,12 @@ function setAwake(on: boolean) {
   props.api.set_keep_screen_on(on)
 }
 
+function setMovingEffects(on: boolean) {
+  // The prop is the shared setting itself, which the stream view follows.
+  const setting = props.movingEffects
+  if (setting) setting.value = on
+}
+
 async function closeHealth() {
   healthOpen.value = false
   emit('blocked', false)
@@ -91,8 +99,9 @@ async function closeSettings() {
     <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
       @settings="openSettings" />
     <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
-      :view-only="viewOnly"
-      @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake">
+      :moving-effects="movingEffects?.value" :view-only="viewOnly"
+      @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
+      @toggle-moving-effects="setMovingEffects">
       <template #stats><StatsStrip :api="api" /></template>
       <template v-if="profile || !pack" #session>
         <SessionControls v-if="profile" :profile="profile" />

@@ -29,7 +29,7 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   const receiver = {
     connect: vi.fn(), dispose: vi.fn(), setInputEcho: vi.fn(), nextTapEcho: vi.fn(),
-    cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
+    setStaticShaders: vi.fn(), cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
   }
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
   let padDown = true
@@ -39,6 +39,7 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { tick = fn; return 1 })
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
+  host.hostShaders = true
   const offer = JSON.stringify({ sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false,
     streamVersions: [24], layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }],
       fallback: 'Stream required', requires: ['stream'] }] })
@@ -107,6 +108,17 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
     expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     expect(socket.sent.filter(m => m.type === 'settings')).toMatchObject([{ values: { refreshRate: 42 } }])
     expect(slider.value).toBe('42')
+    // This device's own choice: on at first, kept, and never sent to the host.
+    expect(options.staticShaders).toBe(false)
+    const effects = () => document.querySelector<HTMLButtonElement>('[data-setting-key="shell:moving_effects"] button')!
+    const messages = socket.sent.length
+    for (const still of [true, false]) {
+      effects().click()
+      await nextTick()
+      expect(receiver.setStaticShaders).toHaveBeenLastCalledWith(still)
+      expect(localStorage.getItem('moving-effects')).toBe(still ? 'off' : 'on')
+    }
+    expect(socket.sent).toHaveLength(messages)
     const strip = document.querySelector('.stats-strip')!
     IntersectionDouble.show(strip, true)
     expect(receiver.setInputEcho).toHaveBeenCalledWith(1)

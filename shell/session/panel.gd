@@ -5,6 +5,7 @@ extends Control
 signal leave
 signal resume
 signal change_rate(rate: int)
+signal change_moving_effects(on: bool)
 
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Attempt = preload("attempt.gd")
@@ -54,6 +55,7 @@ func _ready() -> void:
 	%ProfileFields.edit.connect(_edit)
 	%ProfileFields.choose.connect(_choose)
 	%ProfileFields.rate_chosen.connect(_set_rate)
+	%ProfileFields.moving_effects_chosen.connect(change_moving_effects.emit)
 	%ProfileFields.row_selected.connect(_show_help)
 	%ProfileFields.page_changed.connect(_page_changed)
 	%HelpText.minimum_size_changed.connect(_fit_help)
@@ -294,7 +296,7 @@ func _host_allowed() -> bool:
 func open(attempt: Attempt) -> void:
 	_attempt = attempt
 	%HelpText.text = ""
-	%ProfileFields.build(attempt.profile)
+	%ProfileFields.build(attempt.profile, attempt.host != null and attempt.host.host_shaders)
 	%ProfileScroll.scroll_vertical = 0
 	show()
 	refresh()
@@ -725,6 +727,8 @@ func refresh() -> void:
 		%ProfileFields.refresh_rate(_attempt.values.get("refreshRate", 0), allowed)
 	else:
 		%ProfileFields.refresh(_attempt.profile, allowed)
+	if _attempt.host != null:
+		%ProfileFields.refresh_moving_effects(not _attempt.host.static_shaders)
 	_sync_nav()
 	if not allowed and not _pending_edit.is_empty():
 		confirmation.dismiss()

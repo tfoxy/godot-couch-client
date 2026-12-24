@@ -611,6 +611,10 @@ func run() -> void:
 	var view := host.create_view()
 	check(view.parameters_only and view.reject_resource_redirects, "strict receiver before enter tree")
 	view.free()
+	host.host_shaders = true
+	view = host.create_view()
+	check(not view.parameters_only and view.reject_resource_redirects, "negotiated host shaders")
+	view.free()
 	host.free()
 	host = Host.new(local)
 	check(host.control_url() == "ws://192.168.1.5:13337/client/session/control", "local control")

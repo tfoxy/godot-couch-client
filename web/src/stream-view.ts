@@ -1,4 +1,4 @@
-import { createApp, ref } from 'vue'
+import { createApp, ref, watch } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
 import type { Settings, SettingsManifest } from './core-api'
@@ -7,6 +7,7 @@ import type { SessionProfile } from './session-profile'
 import { attachInput } from './session-input'
 import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
+import { movingEffects } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
 
 const manifest: SettingsManifest = {
@@ -37,7 +38,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   let run = 0
   const observer: NonNullable<RenderStreamClientOptions['pacingObserver']> = {}
   const client = createReceiver({
-    ...options, canvas, pacingObserver: observer,
+    ...options, canvas, pacingObserver: observer, staticShaders: !movingEffects.value,
     extensions: profile ? [profile.receiver] : undefined,
     onStatus(status) {
       if (['failed', 'ended', 'reconnecting'].includes(status.kind))
@@ -60,6 +61,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       if (run && run === id) api.reportTap(id, tap, present, basis)
     },
   })
+  const stopEffects = watch(movingEffects, on => client.setStaticShaders?.(!on), { flush: 'sync' })
   function send(action: object, bind?: (id: number) => void, tapMs?: number) {
     const inputEcho = descriptor.inputEcho && run && tapMs !== undefined ? client.nextTapEcho?.(tapMs) : null
     dispatch({ type: 'input', displayedRevision, action, inputEcho: inputEcho ?? undefined }, bind)
@@ -99,6 +101,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
     const app = createApp(App, { api: adapter, profile, anchor, access, picture: descriptor.presentation,
+      movingEffects: host.hostShaders ? movingEffects : undefined,
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
     root.querySelector('.pack-view')!.append(canvas)
@@ -109,6 +112,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   let { adapter: api, app } = mountControls()
   function dispose() {
     lifetime.abort()
+    stopEffects()
     app.unmount()
     client.dispose()
     root.remove()

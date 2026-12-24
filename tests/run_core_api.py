@@ -290,7 +290,7 @@ def main():
                 passed += count if run_ok and f"Godot approval UI cases: {count} passed, 0 failed" in result.stdout else 0
         finally:
             server.terminate()
-    total = (4 + settings_total + metrics_total + 8 + 19 + 30 + 8 + 3 + 1 + 52 + len(cases)
+    total = (4 + settings_total + metrics_total + 8 + 19 + 32 + 8 + 3 + 1 + 52 + len(cases)
              + len(negotiation_cases) + sum(approval_cases.values()))
     print(f"Core API cases: {passed} passed, {total - passed} failed, 0 skipped")
     return int(api.returncode != 0 or passed != total)

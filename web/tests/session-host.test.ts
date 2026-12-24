@@ -69,6 +69,9 @@ describe('installed session host', () => {
         glueUrl: receiver + 'rs_gsw_wasm_client.js',
       },
     })
+    const shaders = new SessionHost(origin)
+    shaders.hostShaders = true
+    expect(shaders.receiverOptions(descriptor)).not.toHaveProperty('shaderMode')
     expect(relay(origin, descriptor)).toEqual({
       ...descriptor, resourceBase: origin + address, url: socket + address + '/ws',
     })
@@ -93,6 +96,21 @@ describe('installed session host', () => {
       await expect(host.artifact('predictor', { bytes: 3, sha256: '0'.repeat(64) }, signal)).rejects.toThrow(/HTTPS/)
       expect(request).toHaveBeenCalledOnce()
     } finally { handle.free() }
+  })
+
+  it.each([origin, local])('runs the shaders of a host at %s only after both sides agree', async origin => {
+    const withShaders = JSON.stringify({ ...JSON.parse(offer), minor: 1, hostShaders: true })
+    const cases = [[withShaders, ['stream', 'hostShaders'], true], [withShaders, ['stream'], false],
+      [offer, ['stream', 'hostShaders'], false]] as const
+    for (const [body, installed, expected] of cases) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body)))
+      const handle = core.createSession()
+      const host = new SessionHost(origin)
+      try {
+        await host.start(handle, signal, [...installed])
+        expect(host.hostShaders).toBe(expected)
+      } finally { handle.free() }
+    }
   })
 
   it.each([origin, local])('loads only the bounded offer from %s and preserves the session for control', async origin => {

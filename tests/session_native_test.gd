@@ -162,7 +162,9 @@ func run() -> void:
 	check(attempt.generation == 1 and attempt.revision == 5 and attempt.allowed, "first revision")
 	check(root.mode == Window.MODE_FULLSCREEN, "default fullscreen")
 	check(not entry._button.visible and not entry._panel.visible, "hidden controls")
-	check(attempt.view.parameters_only and attempt.view.reject_resource_redirects, "strict receiver")
+	check(attempt.view.parameters_only != attempt.host.host_shaders and attempt.view.reject_resource_redirects,
+			"receiver follows the negotiated shaders")
+	print("Host shaders ", attempt.host.host_shaders)
 	await shot("play")
 	hosts.get_node("%ShowSettings").button_pressed = true
 	entry._place_button()

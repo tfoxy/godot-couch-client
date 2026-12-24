@@ -14,6 +14,10 @@ static var _relay: RegEx = RegEx.create_from_string(r"\A/render-stream/[0-9a-fA-
 
 var origin: String
 var core: RefCounted
+# Set by the negotiated offer: the receiver runs the host's shaders.
+var host_shaders := false
+## Starts the receiver with those shaders held still.
+var static_shaders := false
 
 
 func _init(address: String) -> void:
@@ -59,8 +63,9 @@ func create_view() -> View:
 		"RS_RECEIVER_MEMORY_BUDGET_BYTES": "134217728",
 	}
 	var view := View.new(options)
-	view.parameters_only = true
+	view.parameters_only = not host_shaders
 	view.reject_resource_redirects = true
+	view.static_shaders = static_shaders
 	view.fit_presentation = true
 	view.live_client().origin = origin
 	return view
@@ -79,7 +84,9 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 			or JsonDocument._utf8.search(raw) == null:
 		return {"error": "invalid_offer"}
 	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
-	return core.call(&"call", "session_start", JSON.stringify(input))
+	var result: Dictionary = core.call(&"call", "session_start", JSON.stringify(input))
+	host_shaders = result.get("hostShaders", false)
+	return result
 
 
 ## `minor` is the negotiated session minor, or 0: a host that has one describes

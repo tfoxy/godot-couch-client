@@ -102,6 +102,10 @@ func _test() -> void:
 	var settings := PlayerSettings.new()
 	_check(not settings.keep_screen_on and settings.player_name == "Living room player",
 		"the Hosts toggle saves the screen preference alongside the player name")
+	_check(settings.moving_effects and settings.save_moving_effects(false) == OK, "effects move until switched off")
+	settings = PlayerSettings.new()
+	_check(not settings.moving_effects and not settings.keep_screen_on and settings.player_name == "Living room player",
+		"the effects choice is kept beside the others")
 
 	var saved: VBoxContainer = hosts.get_node("%Saved")
 	var row: HBoxContainer = saved.get_child(-1) as HBoxContainer

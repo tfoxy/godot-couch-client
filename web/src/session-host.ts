@@ -114,6 +114,8 @@ export class SessionHost {
   readonly origin: string
   readonly secure: boolean
   readonly control: string
+  /** Set by the negotiated offer: the receiver runs the host's shaders. */
+  hostShaders = false
 
   constructor(origin: string) {
     this.origin = sessionOrigin(origin)
@@ -181,7 +183,7 @@ export class SessionHost {
     return {
       endpoint: relay(this.origin, descriptor),
       carrier: 'websocket' as const,
-      shaderMode: 'parametersOnly' as const,
+      ...(this.hostShaders ? {} : { shaderMode: 'parametersOnly' as const }),
       rejectResourceRedirects: true,
       // The browser's local network grant applies to window fetches.
       fetchInWorker: this.secure,
@@ -204,6 +206,7 @@ export class SessionHost {
     const result = JSON.parse(core.call('session_start', JSON.stringify({ offer, installed, preference })))
     if (!result.ok) throw new Error(result.error === 'seat_unavailable'
       ? 'The host needs a seat choice before joining.' : 'The host offer is invalid or incompatible.')
+    this.hostShaders = result.hostShaders === true
     return result
   }
 
