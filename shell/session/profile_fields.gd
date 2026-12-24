@@ -538,9 +538,14 @@ func refresh_rate(rate: int, allowed: bool) -> void:
 		_frame_row.show_value(RATES.find(rate), allowed)
 
 
-func refresh_moving_effects(on: bool) -> void:
-	if _effects_row != null:
-		_effects_row.show_value(on, true)
+## `refused` is a session that goes without the host's shaders.
+func refresh_moving_effects(on: bool, refused := false) -> void:
+	if _effects_row == null:
+		return
+	if refused:
+		_effects_row.help = "Off this time, because the app closed while the game's effects were starting. Leave and join again to retry."
+		_effects_row.applies = ""
+	_effects_row.show_value(on and not refused, not refused)
 
 
 ## `allowed` is control of the host. Without it only settings of this device, and

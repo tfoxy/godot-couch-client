@@ -258,6 +258,12 @@ While such a view plays, both clients show **Moving effects** among the settings
 of this device. It is on by default, on phones too, and the choice is kept on
 the device. Off holds the shaders' `TIME` still. Nothing is sent to the host.
 
+The native client notes the host's address in a file while its shaders start. It
+removes the note after five seconds of pictures, or when the view closes. A note
+found at the next start means that the app ended in between. The next session
+with that host then leaves `hostShaders` out of `installed` and says that game
+effects are off this time. Leaving that session and joining again retries them.
+
 Shader code comes from the host and is compiled and run by the client's
 graphics driver. It draws the picture and has no access to files, the network
 or the player's input. A faulty shader can still stall or crash the graphics

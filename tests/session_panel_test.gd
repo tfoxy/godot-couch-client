@@ -7,6 +7,7 @@ const EntryScene = preload("res://shell/session/entry.tscn")
 const Fields = preload("res://shell/session/profile_fields.gd")
 const Kinds = preload("res://shell/session/setting_kinds.gd")
 const Profile = preload("res://shell/session/profile.gd")
+const ShaderGuard = preload("res://shell/session/shader_guard.gd")
 const Host = preload("res://shell/session/host.gd")
 const View = preload("res://shell/session/host.gd").View
 const Layout = preload("res://shell/ui/screen_layout.gd")
@@ -151,6 +152,7 @@ func _run() -> void:
 	await size_change()
 	await no_settings()
 	await moving_effects()
+	await shader_guard()
 	await live_view()
 	await view_only()
 	await access_rules()
@@ -433,6 +435,70 @@ func moving_effects() -> void:
 		panel.change_moving_effects.disconnect(record)
 		attempt.host.free()
 		done(attempt)
+
+
+## A start that never settles, as after a crash, costs one session its shaders.
+func shader_guard() -> void:
+	var origin := "http://127.0.0.1:9"
+	var guard := ShaderGuard.new()
+	check(not guard.refuses(origin) and not guard.refuses(""), "nothing to refuse at first")
+	guard.starting(origin)
+	guard.settled()
+	guard = ShaderGuard.new()
+	check(not guard.refuses(origin), "a start that settled refuses nothing")
+	guard.starting(origin)
+	guard = ShaderGuard.new()
+	check(guard.refuses(origin) and not guard.refuses("http://127.0.0.1:8"), "refuses the host it ended with")
+	check(not ShaderGuard.new().refuses(origin), "only the next start refuses")
+	guard.session_over()
+	check(guard.refuses(origin), "a failed connection does not use the refusal up")
+	guard.played()
+	guard.session_over()
+	check(not guard.refuses(origin), "a played session does")
+
+	guard.starting(origin)
+	var entry := EntryScene.instantiate()
+	root.add_child(entry)
+	entry._connect_host(origin, "Example")
+	var warning: Label = entry.get_node("%ConnectingWarning")
+	check(entry._host.shaders_refused and warning.visible and entry.SHADERS_REFUSED in warning.text
+			and "Unencrypted" in warning.text, "says so while connecting: %s" % warning.text)
+	# Nothing listens there, so the screen comes back by itself.
+	while entry._host != null:
+		await process_frame
+	entry._connect_host("http://127.0.0.1:8", "Other")
+	check(not entry._host.shaders_refused and warning.text == "Unencrypted local connection", "other hosts are not affected")
+	# Nothing listens there, so the screen comes back by itself.
+	while entry._host != null:
+		await process_frame
+
+	# Pictures have to last before the shaders count as working; closing the view also settles them.
+	for closed: bool in [false, true]:
+		entry._attempt = attempt_for(null)
+		var view: Node = entry._attempt.view
+		entry._guard.starting(origin)
+		entry._submitted()
+		check(FileAccess.file_exists(ShaderGuard.PATH), "the first picture is not enough")
+		if closed:
+			entry._drop_attempt()
+		else:
+			await create_timer(ShaderGuard.SETTLE_SECONDS + 0.5).timeout
+		check(not FileAccess.file_exists(ShaderGuard.PATH), "settled, closed %s" % closed)
+		entry._drop_attempt()
+		view.free()
+	entry._guard.starting(origin)
+	entry.free()
+	check(not FileAccess.file_exists(ShaderGuard.PATH), "quitting settles")
+
+	var attempt := attempt_for(null)
+	attempt.host = Host.new(origin)
+	attempt.host.shaders_refused = true
+	var fields := await open(attempt)
+	var row: Fields.Row = fields.page_rows()[-1]
+	check(row.title.text == "Moving effects" and (row.control as Button).disabled
+			and not (row.control as Button).button_pressed and "closed" in row.help, "the panel explains it")
+	attempt.host.free()
+	done(attempt)
 
 
 func live_view() -> void:

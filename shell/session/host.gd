@@ -18,6 +18,8 @@ var core: RefCounted
 var host_shaders := false
 ## Starts the receiver with those shaders held still.
 var static_shaders := false
+## Not asked for this time, because the app ended while they started.
+var shaders_refused := false
 
 
 func _init(address: String) -> void:

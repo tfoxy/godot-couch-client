@@ -3,6 +3,8 @@ extends Node
 ## therefore the core handle) survives replacement of this entire node.
 
 signal progress(text: String)
+## The receiver is about to start.
+signal opening
 signal submitted
 signal receipt_sent
 signal access_changed
@@ -189,6 +191,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 func _open_view(effect: Dictionary) -> void:
 	var descriptor := host.relay(effect.descriptor)
 	if not descriptor.is_empty():
+		opening.emit()
 		view = host.create_view()
 	if view != null and profile != null:
 		if not profile.attach(view, descriptor.presentation):

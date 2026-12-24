@@ -14,11 +14,13 @@ const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 
 const Profile = preload("res://shell/session/profile.gd")
 const Attempt = preload("res://shell/session/attempt.gd")
+const ShaderGuard = preload("res://shell/session/shader_guard.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
+const SHADERS_REFUSED := "Game effects are off this time. The app closed while they were starting."
 
 var _attempt: Attempt
 var _safe_area := Rect2()
@@ -39,6 +41,8 @@ var _selected_seat := ""
 var _offer := {}
 var _offered_generation := 0
 var _profile: Profile
+var _guard := ShaderGuard.new()
+var _settling: Timer
 var _playing: bool = false
 var _consumed: Dictionary = {}
 @onready var _panel: SessionPanel = $Panel
@@ -50,6 +54,10 @@ var _primary: Button
 
 
 func _ready() -> void:
+	_settling = Timer.new()
+	_settling.one_shot = true
+	_settling.timeout.connect(_guard.settled)
+	add_child(_settling)
 	%Layers.resized.connect(_fit_layers)
 	%JoinPrediction.pressed.connect(_choose.bind("A"))
 	%JoinProfile.pressed.connect(_choose.bind("B"))
@@ -99,6 +107,7 @@ func return_to_hosts(reason: String) -> void:
 	_selected_seat = ""
 	_abandon_offer()
 	_drop_attempt()
+	_guard.session_over()
 	_suspended = false
 	_retrying = false
 	if _previous_mode >= 0:
@@ -120,7 +129,14 @@ func _connect_host(origin: String, host_name: String) -> void:
 	var host := SessionHost.new(origin)
 	_host = host
 	add_child(host)
-	%ConnectingWarning.visible = not host.is_secure()
+	host.shaders_refused = _guard.refuses(host.origin)
+	var warnings := PackedStringArray()
+	if not host.is_secure():
+		warnings.append("Unencrypted local connection")
+	if host.shaders_refused:
+		warnings.append(SHADERS_REFUSED)
+	%ConnectingWarning.visible = not warnings.is_empty()
+	%ConnectingWarning.text = "\n".join(warnings)
 	_connecting.present(host_name)
 	_fetch(host)
 
@@ -129,7 +145,7 @@ func _fetch(host: SessionHost) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
-	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0":
+	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0" and not host.shaders_refused:
 		installed.append("hostShaders")
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
@@ -156,6 +172,9 @@ func _fetch(host: SessionHost) -> void:
 		%JoinPrediction.visible = offer.selected == "A"
 		%JoinProfile.visible = offer.selected != "C"
 		var lines := PackedStringArray()
+		# In the list, which scrolls: large text must not push the buttons away.
+		if host.shaders_refused:
+			lines.append(SHADERS_REFUSED)
 		var selectable: Array = offer.available.slice(0, {"C": 1, "B": 2, "A": 3}[offer.selected])
 		for layer: Dictionary in selectable:
 			lines.append({"C": "Live view", "B": "Extra controls", "A": "Prediction"}[layer.layer])
@@ -365,6 +384,8 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.closed.connect(_closed)
 	_attempt.progress.connect(_connecting.report)
 	_attempt.submitted.connect(_submitted)
+	if host.host_shaders:
+		_attempt.opening.connect(_guard.starting.bind(host.origin))
 	_attempt.access_changed.connect(_panel.refresh)
 	_attempt.settings_changed.connect(_panel.refresh)
 	_attempt.seat_selected.connect(_switch_seat)
@@ -408,6 +429,8 @@ func _submitted() -> void:
 		get_window().mode = Window.MODE_FULLSCREEN
 	DisplayServer.screen_set_keep_on(_hosts.settings.keep_screen_on)
 	_place_button()
+	_guard.played()
+	_settling.start(ShaderGuard.SETTLE_SECONDS)
 
 
 func _place_button() -> void:
@@ -468,6 +491,8 @@ func _drop_attempt() -> void:
 	if _attempt != null:
 		_attempt.queue_free()
 		_attempt = null
+	_settling.stop()
+	_guard.settled()
 	DisplayServer.screen_set_keep_on(_keep_on)
 
 
@@ -598,6 +623,7 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	_guard.settled()
 	if _profile != null:
 		_profile.free()
 		_profile = null

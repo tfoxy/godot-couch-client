@@ -296,7 +296,8 @@ func _host_allowed() -> bool:
 func open(attempt: Attempt) -> void:
 	_attempt = attempt
 	%HelpText.text = ""
-	%ProfileFields.build(attempt.profile, attempt.host != null and attempt.host.host_shaders)
+	%ProfileFields.build(attempt.profile, attempt.host != null
+			and (attempt.host.host_shaders or attempt.host.shaders_refused))
 	%ProfileScroll.scroll_vertical = 0
 	show()
 	refresh()
@@ -728,7 +729,7 @@ func refresh() -> void:
 	else:
 		%ProfileFields.refresh(_attempt.profile, allowed)
 	if _attempt.host != null:
-		%ProfileFields.refresh_moving_effects(not _attempt.host.static_shaders)
+		%ProfileFields.refresh_moving_effects(not _attempt.host.static_shaders, _attempt.host.shaders_refused)
 	_sync_nav()
 	if not allowed and not _pending_edit.is_empty():
 		confirmation.dismiss()

@@ -89,7 +89,7 @@ func check(value: bool, label: String) -> void:
 
 
 func setup(with_prediction := true, missing := "", requirement := "prediction",
-		local_layer := "", remembered := "", minor := 0) -> void:
+		local_layer := "", remembered := "", minor := 0, refused := false) -> void:
 	joined.clear()
 	entry = Scene.instantiate() as Entry
 	entry.get_node("HostsScreen")._discovery.targets = []
@@ -101,6 +101,7 @@ func setup(with_prediction := true, missing := "", requirement := "prediction",
 	host = FixtureHost.new("https://fixture.example" if local_layer.is_empty() else "http://192.168.1.5:13337")
 	host.stream_only = local_layer == "C"
 	host.minor = minor
+	host.shaders_refused = refused
 	entry._preference = remembered
 	host.port = listener.get_local_port()
 	host.with_prediction = with_prediction
@@ -206,8 +207,8 @@ func tap(button: JoyButton) -> void:
 
 
 ## The layer choice as a connection shows it: Hosts gone, Connecting under it.
-func setup_choice(local_layer := "", with_prediction := true) -> void:
-	await setup(with_prediction, "", "prediction", local_layer)
+func setup_choice(local_layer := "", with_prediction := true, refused := false) -> void:
+	await setup(with_prediction, "", "prediction", local_layer, "", 0, refused)
 	entry._hosts.dismiss()
 	entry.get_node("%ConnectingWarning").visible = not host.is_secure()
 	entry._connecting.present("Fixture")
@@ -279,8 +280,8 @@ func check_reach(start: Control, expected: Array[Control], at: String) -> void:
 		check(control in seen, "%s focus reaches %s" % [at, control.name])
 
 
-func check_choice(local_layer: String, with_prediction: bool, primary: String) -> void:
-	await setup_choice(local_layer, with_prediction)
+func check_choice(local_layer: String, with_prediction: bool, primary: String, refused := false) -> void:
+	await setup_choice(local_layer, with_prediction, refused)
 	var layers := entry.get_node("%Layers") as Control
 	var original: Vector2i = root.size
 	var theme: Theme = layers.theme
@@ -292,6 +293,8 @@ func check_choice(local_layer: String, with_prediction: bool, primary: String) -
 	var warning := entry.get_node("%LocalWarning") as Label
 	check(warning.visible != host.is_secure() and warning.text == WARNING + "\nPrediction needs HTTPS.",
 		"the warning shows for HTTP only")
+	check((entry.SHADERS_REFUSED in entry.get_node("%List").text) == refused
+		and ("hostShaders" in host.capabilities) != refused, "refused shaders are explained and not asked for")
 	if not host.is_secure():
 		check(warning.get_theme_color("font_color") == layers.get_theme_color("all_seats", "Couch"),
 			"amber warning")
@@ -567,6 +570,8 @@ func run() -> void:
 	await check_choice("", false, "JoinProfile")
 	await check_choice("B", true, "JoinProfile")
 	await check_choice("C", true, "JoinStream")
+	await check_choice("B", true, "JoinProfile", true)
+	await check_choice("", true, "JoinPrediction", true)
 	await check_connecting()
 	await check_gamepad()
 	await check_choice_fit()
