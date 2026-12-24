@@ -85,6 +85,7 @@ every control at least the `touch` height.
 | Text field | `LineEdit` | surface, with an edge |
 | Slider, with its number beside it | `HSlider` | accent filled part and thumb |
 | Scroll bar | `HScrollBar`, `VScrollBar` | edge-coloured handle |
+| Scrolling area that takes focus | `ScrollContainer` | the accent line around it |
 | Panel | `Panel`, `PanelContainer` | surface |
 | Selected row | `CouchRow` | raised |
 | Help strip | `CouchHelpStrip` | ground, with a line above |
@@ -95,6 +96,7 @@ every control at least the `touch` height.
 | Row that is not selected | `CouchListRow` | a divider below, with the selected row's padding |
 | Rail | `CouchRail` | `ground` |
 | Sheet | `CouchSheet` | surface, round `radius-l` top corners |
+| Switch with its label | `CheckButton` | label left, switch right, no box: the knob shows the state; focus: the accent line. `shell/ui/switch_drawing.gd` draws the switch |
 | Stepper arrow and close button | `CouchArrowButton` | an `accent` icon with no box; disabled: muted |
 
 Rail, tab and segment buttons are toggle buttons: the pressed state marks the current choice.
@@ -149,6 +151,8 @@ widest of their kinds and the latest of their effects), and says nothing while i
 
 - Wide screens: the panel is on the right, clear of the display cutout.
 - Tall screens: a sheet covers 78% of the height, and the game picture moves up so that it stays visible.
+- Native layer choice: two columns only when both fit at the current text size; the whole warning, the Join buttons
+  and Cancel stay on screen together, and only the feature list scrolls.
 - Settings that fit on one page share it, under headings. Categories are for longer lists.
 - The one-page decision counts every shown row and group heading at the list's width, against the height left by the
   header, help strip, banner and, on tall screens, tabs and Resume.

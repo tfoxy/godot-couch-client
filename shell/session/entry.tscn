@@ -19,7 +19,7 @@ visible = false
 unique_name_in_owner = true
 visible = false
 horizontal_alignment = 1
-theme_override_colors/font_color = Color(1, 0.8, 0.47, 1)
+autowrap_mode = 3
 text = "Unencrypted local connection"
 
 [node name="Settings" type="Button" parent="."]
@@ -36,54 +36,71 @@ unique_name_in_owner = true
 visible = false
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0.055, 0.075, 0.11, 1)
+theme = ExtResource("couch_theme")
 
 [node name="SafeArea" type="Control" parent="Layers"]
 
-[node name="Picker" type="VBoxContainer" parent="Layers/SafeArea"]
+[node name="Picker" type="BoxContainer" parent="Layers/SafeArea"]
 unique_name_in_owner = true
-theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="Layers/SafeArea/Picker"]
+[node name="About" type="VBoxContainer" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="Title" type="Label" parent="Layers/SafeArea/Picker/About"]
+layout_mode = 2
+theme_type_variation = &"CouchTitle"
 text = "Choose how to play"
-theme_override_font_sizes/font_size = 26
+autowrap_mode = 3
 
-[node name="LocalWarning" type="Label" parent="Layers/SafeArea/Picker"]
+[node name="LocalWarning" type="Label" parent="Layers/SafeArea/Picker/About"]
 unique_name_in_owner = true
 visible = false
-theme_override_colors/font_color = Color(1, 0.8, 0.47, 1)
+layout_mode = 2
 text = "Unencrypted local connection
 Prediction needs HTTPS."
+autowrap_mode = 3
 
-[node name="Features" type="ScrollContainer" parent="Layers/SafeArea/Picker"]
+[node name="Features" type="ScrollContainer" parent="Layers/SafeArea/Picker/About"]
 unique_name_in_owner = true
-horizontal_scroll_mode = 0
+layout_mode = 2
 size_flags_vertical = 3
+horizontal_scroll_mode = 0
 follow_focus = true
+draw_focus_border = true
 
-[node name="List" type="Label" parent="Layers/SafeArea/Picker/Features"]
+[node name="List" type="Label" parent="Layers/SafeArea/Picker/About/Features"]
 unique_name_in_owner = true
 auto_translate_mode = 2
+layout_mode = 2
 size_flags_horizontal = 3
 autowrap_mode = 3
 
-[node name="JoinPrediction" type="Button" parent="Layers/SafeArea/Picker"]
+[node name="Choices" type="VBoxContainer" parent="Layers/SafeArea/Picker"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+alignment = 1
+
+[node name="JoinPrediction" type="Button" parent="Layers/SafeArea/Picker/Choices"]
 unique_name_in_owner = true
 visible = false
-custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
 text = "Join with prediction"
 
-[node name="JoinProfile" type="Button" parent="Layers/SafeArea/Picker"]
+[node name="JoinProfile" type="Button" parent="Layers/SafeArea/Picker/Choices"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
 text = "Join with extra controls"
 
-[node name="JoinStream" type="Button" parent="Layers/SafeArea/Picker"]
+[node name="JoinStream" type="Button" parent="Layers/SafeArea/Picker/Choices"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
 text = "Join with live view only"
 
-[node name="CancelJoin" type="Button" parent="Layers/SafeArea/Picker"]
+[node name="CancelJoin" type="Button" parent="Layers/SafeArea/Picker/Choices"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
 text = "Cancel"

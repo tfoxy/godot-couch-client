@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when the session panel writes a colour, font size, margin or minimum size
+"""Fails when the session panel, the screens before a session or the layer choice writes a colour, font size, margin or minimum size
 as a literal. Those come from the theme's `Couch` values.
 
 usage: session_scan.py [repository]
@@ -19,10 +19,14 @@ FILES = (
     "shell/session/setting_row.gd",
     "shell/ui/confirm_dialog.gd",
     "shell/ui/confirm_dialog.tscn",
+    "shell/ui/hosts_screen.gd",
+    "shell/ui/hosts_screen.tscn",
+    "shell/ui/connecting_view.gd",
+    "shell/ui/connecting_view.tscn",
+    "shell/ui/switch_drawing.gd",
+    "shell/session/entry.gd",
+    "shell/session/entry.tscn",
 )
-# The entry scene holds other screens too; only these nodes belong to the panel.
-ENTRY = "shell/session/entry.tscn"
-ENTRY_NODES = ("Settings", "Panel")
 
 # A number that is a value by itself: not part of a name, not a factor or a divisor,
 # and above 1, which rounding uses.
@@ -44,15 +48,6 @@ def lines_of(root: Path, name: str):
         yield number, line
 
 
-def entry_lines(root: Path):
-    inside = False
-    for number, line in lines_of(root, ENTRY):
-        if line.startswith("["):
-            inside = any(line.startswith(f'[node name="{node}" ') and 'parent="."' in line for node in ENTRY_NODES)
-        if inside:
-            yield number, line
-
-
 def literals(lines):
     for number, line in lines:
         code = line.strip()
@@ -65,10 +60,8 @@ def literals(lines):
 
 
 def scan(root: Path) -> list[str]:
-    found = [f"{name}:{number}: literal {kind}: {code}" for name in FILES
-             for number, kind, code in literals(lines_of(root, name))]
-    found += [f"{ENTRY}:{number}: literal {kind}: {code}" for number, kind, code in literals(entry_lines(root))]
-    return found
+    return [f"{name}:{number}: literal {kind}: {code}" for name in FILES
+            for number, kind, code in literals(lines_of(root, name))]
 
 
 # What the rules must report, and what they must leave alone.
@@ -109,7 +102,7 @@ def main() -> int:
     for line in found:
         print(f"FAIL {line}", file=sys.stderr)
     failed = len(missed) + len(refused) + len(found)
-    cases = len(PLANTED) + len(ALLOWED) + len(FILES) + 1
+    cases = len(PLANTED) + len(ALLOWED) + len(FILES)
     print(f"Session literal scan: {cases - failed} passed, {failed} failed, 0 skipped")
     return int(failed > 0)
 

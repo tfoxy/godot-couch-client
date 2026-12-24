@@ -244,6 +244,12 @@ class Theme:
             {"fill": "accent", "border": "accent", "width": hairline}, (three, three), inset=(0, one)),
             {"normal": "text", "pressed": "on-accent"})
 
+        # A switch's knob shows its state. A box around one that is on would read as focus.
+        # Its label and switch are inset like a field's text.
+        self.button("CheckButton", states("check", {}, {}, (three, three)), {"normal": "text", "pressed": "text"})
+        # The limit for button icons also applies to a switch, which is wider than an icon.
+        self.set("CheckButton", "constants", icon_max_width=size["switch-width"])
+
         self.label("Label", "text", "text-m")
         for name, color, text in (
             ("CouchMutedLabel", "muted", "text-s"),
@@ -284,6 +290,9 @@ class Theme:
                  grabber_highlight=self.circle("thumb_focus", [
                      (half, "accent"), (half - focus, "on-accent"), (half - 2 * focus, "accent")]),
                  grabber_disabled=self.circle("thumb_disabled", [(half, "muted")]))
+
+        self.set("ScrollContainer", "styles", focus=self.box(
+            "scroll_area_focus", border="accent", width=focus, radius=small))
 
         bar = {"radius": track // 2, "margin": (track / 2, track / 2)}
         bar_styles = {

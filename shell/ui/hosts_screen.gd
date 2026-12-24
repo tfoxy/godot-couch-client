@@ -8,13 +8,21 @@ const HostOrigin = preload("res://shell/net/host_origin.gd")
 const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const ScreenLayout = preload("screen_layout.gd")
+const SwitchDrawing = preload("switch_drawing.gd")
+const ForgetIcon = preload("icons/close.svg")
+const ConnectingView = preload("connecting_view.gd")
+const Prompt = preload("confirm_dialog.gd")
+const UNENCRYPTED := "Unencrypted local connection"
 
 var layered: bool = false
 var mobile_controls := OS.has_feature("mobile")
 var edge_settings := OS.has_feature("mobile") and not OS.has_feature("android")
 var saved_hosts: SavedHosts
 var settings: PlayerSettings
+var gamepad := ConnectingView.Gamepad.new()
 
+## A press that only brought the focused control back into view.
+var _revealing := Prompt.Presses.new()
 var _discovery: Discovery = Discovery.new()
 var _nearby_rows: Dictionary[String, Control] = {}
 
@@ -25,14 +33,20 @@ var _nearby_rows: Dictionary[String, Control] = {}
 @onready var _saved: VBoxContainer = %Saved
 @onready var _player_name: LineEdit = %PlayerName
 @onready var _address: LineEdit = %Address
+@onready var _margin: MarginContainer = $SafeArea/Margin
+@onready var _scroll: ScrollContainer = $SafeArea/Margin/Body/Scroll
+@onready var _sections: BoxContainer = %Sections
 
 
 func _ready() -> void:
+	_style()
 	add_child(_discovery)
 	_discovery.host_found.connect(_add_nearby)
 	_discovery.host_lost.connect(_remove_nearby)
 	_player_name.focus_exited.connect(_save_name)
-	_player_name.text_submitted.connect(func(_value: String) -> void: _player_name.release_focus())
+	# Leaving the field saves the name. The focus moves on rather than away, since
+	# Tab and the arrows need a control to start from.
+	_player_name.text_submitted.connect(func(_value: String) -> void: _keep_screen_on.grab_focus())
 	_address.text_submitted.connect(func(_value: String) -> void: _connect_address())
 	%Connect.pressed.connect(_connect_address)
 	%Packs.pressed.connect(_open_packs)
@@ -41,7 +55,62 @@ func _ready() -> void:
 	_fit()
 
 
+func _input(event: InputEvent) -> void:
+	if _revealing.released(self, event, false) or _reveal(event):
+		return
+	gamepad.take(self, event, _back, _focus_default)
+
+
+## A or Enter on a control scrolled out of view only brings it back, so nothing
+## is done, or forgotten, unseen. The next press acts.
+func _reveal(event: InputEvent) -> bool:
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	if not is_visible_in_tree() or focused == null or not _scroll.is_ancestor_of(focused) or _focus_in_view():
+		return false
+	var accepts: bool = Prompt.is_accept(event)
+	# Space presses a button, and is only text in a field.
+	if focused is LineEdit and event is InputEventKey:
+		accepts = event.is_action_pressed(&"ui_text_submit", true)
+	if accepts:
+		_revealing.use(self, event)
+		_scroll.ensure_control_visible(focused)
+	return accepts
+
+
+## Back does nothing on this screen, except to end typing.
+func _back() -> void:
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	if focused is LineEdit:
+		(focused as LineEdit).unedit()
+
+
+## The first host, or else the way to enter one. A focused text field would open
+## a phone's keyboard, so a phone starts on Connect.
+func _default_focus() -> Control:
+	for list: VBoxContainer in [_nearby, _saved]:
+		for row: Node in list.get_children():
+			if row is HBoxContainer:
+				return row.get_child(0) as Control
+	return %Connect as Control if mobile_controls else _address as Control
+
+
+func _focus_default() -> void:
+	_default_focus().grab_focus()
+
+
+## For a row made in this frame: it is not laid out yet, so a scroll made for it
+## now would go astray. The scroll follows once it is.
+func _focus_new(control: Control) -> void:
+	_scroll.follow_focus = false
+	control.grab_focus()
+	_scroll.follow_focus = true
+	_follow_focus()
+
+
 func _notification(what: int) -> void:
+	if what in Prompt.AWAY:
+		gamepad.presses.clear()
+		_revealing.clear()
 	if not is_node_ready() or not is_visible_in_tree():
 		return
 	if what in [NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE]:
@@ -51,16 +120,12 @@ func _notification(what: int) -> void:
 
 
 func present(reason: String) -> void:
+	var returned: bool = not reason.is_empty()
 	%Packs.visible = not layered
 	_address.placeholder_text = "192.168.1.5 or https://host" if layered else "host or host:port"
 	%SessionHint.visible = layered
 	%ShowSettings.visible = layered and mobile_controls
 	if layered:
-		# Keep nearby hosts in view on short landscape screens.
-		var sections := _nearby.get_parent()
-		sections.move_child(_nearby, 1)
-		sections.move_child(_saved, 2)
-		sections.move_child(%Manual, 3)
 		%SessionHint.text = "Ctrl+Shift+Alt+S for settings · Ctrl+Shift+Alt+F for fullscreen"
 		if mobile_controls:
 			%SessionHint.text = "Swipe in from the left edge for settings." if edge_settings else "Back opens settings."
@@ -73,17 +138,87 @@ func present(reason: String) -> void:
 	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
 	_discovery.start()
+	_scroll.scroll_vertical = 0
+	# A message is read beside Connect; a host further down would scroll it away.
+	_focus_new(%Connect as Control if returned else _default_focus())
 
 
 func dismiss() -> void:
 	_discovery.stop()
+	# Hidden first, so that removing the rows moves no focus.
+	hide()
 	for origin: String in _nearby_rows.keys():
 		_remove_nearby(origin)
-	hide()
 
 
 func _fit() -> void:
 	ScreenLayout.fit_phone(self, _area)
+	_arrange()
+
+
+## The theme gives colours and text sizes; the lengths it has no style for are set here.
+func _style() -> void:
+	$Background.color = get_theme_color("ground", "Couch")
+	$SafeArea/Margin/Body.add_theme_constant_override("separation", _size("space_2"))
+	for box: BoxContainer in [%Form, %Lists]:
+		box.add_theme_constant_override("separation", _size("space_3"))
+	for box: BoxContainer in [%Manual, _nearby, _saved, %Manual.get_node("Entry"),
+			_player_name.get_parent(), _keep_screen_on.get_parent()]:
+		box.add_theme_constant_override("separation", _size("space_2"))
+	for control: Control in [_address, %Connect, _player_name, _keep_screen_on, %Packs, %ShowSettings]:
+		control.custom_minimum_size.y = _size("touch")
+	var switch_drawing := SwitchDrawing.new()
+	for button: CheckButton in [_keep_screen_on, %ShowSettings]:
+		switch_drawing.apply(button)
+
+
+func _size(value: String) -> int:
+	return get_theme_constant(value, "Couch")
+
+
+## A wide screen has the hosts left of the form. A tall one, or one too small for
+## two columns at this text size, has the form above them.
+func _arrange() -> void:
+	var side: int = maxi(_size("space_4"), ceili((_area.size.x - _size("hosts_width")) / 2.0))
+	var bar: float = _scroll.get_v_scroll_bar().get_combined_minimum_size().x
+	var column: float = (_area.size.x - side * 2 - bar - _size("space_6")) / 2
+	var wide: bool = _area.size.x > _area.size.y and column >= _column_width()
+	_sections.vertical = not wide
+	_sections.move_child(%Form, 1 if wide else 0)
+	_sections.add_theme_constant_override("separation", _size("space_6" if wide else "space_4"))
+	for margin: String in ["margin_left", "margin_right"]:
+		_margin.add_theme_constant_override(margin, side)
+	for margin: String in ["margin_top", "margin_bottom"]:
+		_margin.add_theme_constant_override(margin, _size("space_3"))
+	_follow_focus()
+
+
+## A column holds the form's controls whole, and a host row with its warning on one line.
+func _column_width() -> float:
+	var warning: float = get_theme_font("font", "CouchMutedLabel").get_string_size(UNENCRYPTED,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_font_size("font_size", "CouchMutedLabel")).x
+	return maxf(%Form.get_combined_minimum_size().x,
+		warning + _size("space_3") * 2 + _size("space_2") + _size("touch"))
+
+
+## The focused control may have moved out of view. The containers settle in the next frame.
+func _follow_focus() -> void:
+	if is_inside_tree() and not get_tree().process_frame.is_connected(_show_focus):
+		get_tree().process_frame.connect(_show_focus, CONNECT_ONE_SHOT)
+
+
+func _show_focus() -> void:
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	if focused != null and _scroll.is_ancestor_of(focused):
+		_scroll.ensure_control_visible(focused)
+
+
+## A row that comes or goes keeps a focused control in view, unless it was scrolled away.
+func _focus_in_view() -> bool:
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	# The scroll moves by whole units, so a row it showed can miss by one, scaled.
+	return focused != null and _scroll.is_ancestor_of(focused) \
+		and _scroll.get_global_rect().grow(_area.scale.y + 1).encloses(focused.get_global_rect())
 
 
 func _add_nearby(info: Dictionary) -> void:
@@ -92,16 +227,28 @@ func _add_nearby(info: Dictionary) -> void:
 	var host_name: String = info.name if info.name is String else ""
 	_nearby_rows[info.origin] = _add_host(_nearby, info.origin, host_name, false)
 	%NoNearby.hide()
+	if _focus_in_view():
+		_follow_focus()
 
 
 func _remove_nearby(origin: String) -> void:
 	if not _nearby_rows.has(origin):
 		return
 	var row: Control = _nearby_rows[origin]
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	var held: bool = focused != null and row.is_ancestor_of(focused)
+	var follow: bool = held or _focus_in_view()
+	var index: int = row.get_index()
 	_nearby_rows.erase(origin)
 	_nearby.remove_child(row)
 	row.queue_free()
 	%NoNearby.visible = _nearby_rows.is_empty()
+	if held:
+		var other: Node = _nearby.get_child(mini(index, _nearby.get_child_count() - 1))
+		var next: Control = other.get_child(0) as Control if other is HBoxContainer else _default_focus()
+		next.grab_focus()
+	if follow:
+		_follow_focus()
 
 
 func _refresh_saved() -> void:
@@ -121,53 +268,89 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 	var address: String = ScreenLayout.display_text(origin)
 	var title: String = ScreenLayout.display_text(host_name).strip_edges()
 	var show_title: bool = not title.is_empty() and title != address
-	choose.custom_minimum_size.y = 54 if show_title else 44
+	choose.theme_type_variation = &"CouchRailButton"
+	choose.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	choose.accessibility_name = "%s, %s" % [title, address] if show_title else address
 	choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	choose.pressed.connect(_select.bind(origin, host_name))
 	row.add_child(choose)
+	var lines := _add_lines(choose)
 	if show_title:
-		_add_line(choose, title, 4.0, 25.0, 17)
-	_add_line(choose, address, 26.0 if show_title else 8.0, 50.0 if show_title else 36.0, 15)
+		_add_line(lines, title, &"")
+	_add_line(lines, address, &"CouchMutedLabel" if show_title else &"")
 	if layered and origin.begins_with("http://"):
-		var top := 48.0 if show_title else 30.0
-		choose.custom_minimum_size.y = top + 28.0
-		var warning := _add_line(choose, "Unencrypted local connection", top, top + 24.0, 15)
-		warning.add_theme_color_override("font_color", Color(1, 0.8, 0.47))
+		var warning := _add_line(lines, UNENCRYPTED, &"CouchMutedLabel")
+		# The warning is never cut short.
+		warning.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warning.add_theme_color_override("font_color", get_theme_color("all_seats", "Couch"))
 	if can_forget:
 		var forget := Button.new()
-		forget.text = "Forget"
-		forget.custom_minimum_size.x = 80
+		forget.theme_type_variation = &"CouchArrowButton"
+		forget.icon = ForgetIcon
+		for state: String in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			forget.add_theme_color_override("icon_%s_color" % state, get_theme_color("muted", "Couch"))
+		forget.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		forget.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		forget.accessibility_name = "Forget %s" % address
+		forget.custom_minimum_size = Vector2(_size("touch"), _size("touch"))
+		forget.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		forget.pressed.connect(_forget.bind(origin))
 		row.add_child(forget)
+	row.draw.connect(_draw_divider.bind(row))
 	list.add_child(row)
 	return row
 
 
-func _add_line(button: Button, value: String, top: float, bottom: float, font_size: int) -> Label:
-	var line := Control.new()
-	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	line.clip_contents = true
-	button.add_child(line)
-	line.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	line.offset_left = 12.0
-	line.offset_right = -12.0
-	line.offset_top = top
-	line.offset_bottom = bottom
+## A button does not size itself to its children, so it follows the height of its lines.
+func _add_lines(button: Button) -> VBoxContainer:
+	var lines := VBoxContainer.new()
+	lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lines.alignment = BoxContainer.ALIGNMENT_CENTER
+	lines.add_theme_constant_override("separation", 0)
+	button.add_child(lines)
+	lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lines.offset_left = _size("space_3")
+	lines.offset_right = -_size("space_3")
+	lines.minimum_size_changed.connect(_fit_row.bind(button, lines))
+	return lines
+
+
+func _fit_row(button: Button, lines: VBoxContainer) -> void:
+	button.custom_minimum_size.y = maxf(_size("host_row"),
+		lines.get_combined_minimum_size().y + _size("space_2") * 2)
+
+
+## One line that ends in an ellipsis, however long the text a host sends.
+func _add_line(lines: VBoxContainer, value: String, variation: StringName) -> Label:
 	var label := Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	label.theme_type_variation = variation
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	label.add_theme_font_size_override("font_size", font_size)
 	label.text = value
-	line.add_child(label)
-	label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	label.offset_top = top - bottom
-	label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	lines.add_child(label)
+	_fit_row(lines.get_parent() as Button, lines)
 	return label
 
 
+func _draw_divider(row: Control) -> void:
+	row.draw_line(Vector2(0, row.size.y), row.size, get_theme_color("line", "Couch"), _size("hairline"))
+
+
 func _forget(origin: String) -> void:
+	# Forget removes the focused button with its row: the focus goes to the row that takes its place.
+	var focused: Control = get_viewport().gui_get_focus_owner()
+	var index: int = -1
+	if focused != null and _saved.is_ancestor_of(focused):
+		index = focused.get_parent().get_index()
 	saved_hosts.forget(origin)
 	_refresh_saved()
+	if index < 0:
+		return
+	var row: Node = _saved.get_child(mini(index, _saved.get_child_count() - 1))
+	var next: Control = row.get_child(0) as Control if row is HBoxContainer else %Connect as Control
+	_focus_new(next)
 
 
 func _connect_address() -> void:

@@ -41,6 +41,8 @@ var _consumed: Dictionary = {}
 @onready var _button: Button = $Settings
 @onready var _hosts: HostsScreen = $HostsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
+var _gamepad := ConnectingView.Gamepad.new()
+var _primary: Button
 
 
 func _ready() -> void:
@@ -63,6 +65,11 @@ func _ready() -> void:
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
 	_panel.resized.connect(_place_button)
+	_connecting.back_requested.connect(_leave)
+	%Layers.visibility_changed.connect(func() -> void: _connecting.cover(%Layers.visible))
+	%Features.resized.connect(_fit_features)
+	%List.resized.connect(_fit_features)
+	_style_layers()
 	_hosts.present("")
 
 
@@ -139,8 +146,10 @@ func _fetch(host: SessionHost) -> void:
 		%Features.scroll_vertical = 0
 		%Layers.show()
 		_fit_layers()
-		var primary: Button = {"A": %JoinPrediction, "B": %JoinProfile, "C": %JoinStream}[offer.selected]
-		primary.grab_focus()
+		_primary = {"A": %JoinPrediction, "B": %JoinProfile, "C": %JoinStream}[offer.selected]
+		for button: Button in [%JoinPrediction, %JoinProfile, %JoinStream]:
+			button.theme_type_variation = &"CouchMainButton" if button == _primary else &""
+		_primary.grab_focus()
 	else:
 		_choose(offer.selected)
 
@@ -162,8 +171,112 @@ func _fit_layers() -> void:
 		return
 	var area: Control = %Layers.get_node("SafeArea")
 	Layout.fit_phone(%Layers, area)
-	%Picker.size = Vector2(minf(480, area.size.x - 48), minf(500, area.size.y - 40))
-	%Picker.position = (area.size - %Picker.size) / 2
+	# A wide screen has the choices beside the text when both still fit, else below it.
+	var wide: bool = area.size.x > area.size.y
+	var margin := _layer_size("space_6" if wide else "space_4")
+	var gap := _layer_size("space_4")
+	var within := _layer_size("space_2")
+	var width: float = minf(_layer_size("hosts_width"), area.size.x - margin * 2)
+	var column: float = (width - gap) / 2
+	var needed: float = maxf(_about_height(column, within), _choices_height(within))
+	if not wide or %Choices.get_combined_minimum_size().x > column or needed > area.size.y - margin * 2:
+		wide = false
+		width = minf(_layer_size("panel_min"), area.size.x - margin * 2)
+		needed = _about_height(width, within) + gap + _choices_height(within)
+		if needed > area.size.y:
+			# Closer spacing, rather than an action or the warning off the screen.
+			gap = _layer_size("space_1")
+			within = gap
+			needed = _about_height(width, within) + gap + _choices_height(within)
+		if needed > area.size.y:
+			# A narrower side margin gives the text longer lines, so fewer of them.
+			margin = _layer_size("space_4")
+			width = minf(_layer_size("panel_min"), area.size.x - margin * 2)
+			needed = _about_height(width, within) + gap + _choices_height(within)
+	_space_layers(gap, within)
+	%Picker.vertical = not wide
+	# Larger text takes a taller box, so that the list keeps some lines. The margin
+	# gives way before the warning or an action leaves the screen.
+	var text_scale: float = float(%Picker.get_theme_default_font_size()) / _layer_size("text_m")
+	var height: float = maxf(minf(_layer_size("panel_min") * text_scale, area.size.y - margin * 2),
+		minf(needed, area.size.y))
+	var room := Vector2(width, height)
+	# Offsets rather than a size: wrapped text is very tall until it has a width, and a size
+	# set then would stay.
+	%Picker.set_begin((area.size - room) / 2)
+	%Picker.set_end((area.size + room) / 2)
+
+
+## The least height of the text side at a width: the whole title and warning, and a
+## touch height of the list.
+func _about_height(width: float, spacing: int) -> float:
+	var height: float = %Features.get_combined_minimum_size().y
+	for label: Label in [%About.get_node("Title"), %LocalWarning]:
+		if not label.visible:
+			continue
+		var font := label.get_theme_font("font")
+		var font_size := label.get_theme_font_size("font_size")
+		var text := font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, width, font_size).y
+		var lines := roundi(text / font.get_height(font_size))
+		height += ceilf(text + maxi(lines - 1, 0) * label.get_theme_constant("line_spacing")) + spacing
+	return height
+
+
+func _choices_height(spacing: int) -> float:
+	var height := -spacing
+	for button: Button in %Choices.get_children():
+		if button.visible:
+			height += ceili(button.get_combined_minimum_size().y) + spacing
+	return height
+
+
+func _space_layers(between: int, within: int) -> void:
+	%Picker.add_theme_constant_override("separation", between)
+	for box: BoxContainer in [%About, %Choices]:
+		box.add_theme_constant_override("separation", within)
+
+
+func _layer_size(value: String) -> int:
+	return %Layers.get_theme_constant(value, "Couch")
+
+
+func _style_layers() -> void:
+	%Layers.color = %Layers.get_theme_color("ground", "Couch")
+	for warning: Label in [%LocalWarning, %ConnectingWarning]:
+		warning.add_theme_color_override("font_color", %Layers.get_theme_color("all_seats", "Couch"))
+	_space_layers(_layer_size("space_4"), _layer_size("space_2"))
+	for control: Control in [%Features, %JoinPrediction, %JoinProfile, %JoinStream, %CancelJoin]:
+		control.custom_minimum_size.y = _layer_size("touch")
+
+
+## A list too long to show whole takes focus, so that up and down can read it.
+func _fit_features() -> void:
+	var features: ScrollContainer = %Features
+	var long: bool = %List.get_combined_minimum_size().y > features.size.y
+	var focused: bool = features.has_focus()
+	features.focus_mode = Control.FOCUS_ALL if long else Control.FOCUS_NONE
+	if focused and not long:
+		_primary.grab_focus()
+
+
+## Up and down scroll the focused list, and leave it from its ends.
+func _scroll_features(event: InputEvent) -> bool:
+	var features: ScrollContainer = %Features
+	if not features.has_focus():
+		return false
+	var bar := features.get_v_scroll_bar()
+	for move: StringName in [&"ui_up", &"ui_down"]:
+		if not event.is_action_pressed(move, true):
+			continue
+		var up: bool = move == &"ui_up"
+		if (up and bar.value <= 0) or (not up and bar.value >= bar.max_value - bar.page):
+			return false
+		# A tilted stick reports again and again, and scrolls once for each tilt.
+		if not event is InputEventJoypadMotion or Input.is_action_just_pressed_by_event(move, event):
+			features.scroll_vertical += _layer_size("row") * (-1 if up else 1)
+		get_viewport().set_input_as_handled()
+		return true
+	return false
 
 
 func _choose(layer: String) -> void:
@@ -354,6 +467,9 @@ func _retry(host: SessionHost) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# The layer choice has no script of its own.
+	if _gamepad.take(%Layers, event, _leave, func() -> void: _primary.grab_focus()) or _scroll_features(event):
+		return
 	if not _playing or not _focused or _suspended:
 		return
 	if _hosts.edge_settings and _edge_gesture(event):
@@ -416,13 +532,15 @@ func _notification(what: int) -> void:
 			_focused = true
 		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 			_focused = false
+			_gamepad.presses.clear()
 			_edge_finger = -1
 			_consumed.clear()
 			if _attempt != null:
 				_attempt.cancel_input()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			# A gamepad can report its B as Back too, and one press does one thing.
-			if _panel.holds_back_button():
+			if _panel.holds_back_button() or _gamepad.holds_back_button() \
+					or _connecting.gamepad.holds_back_button() or _hosts.gamepad.holds_back_button():
 				return
 			if _playing:
 				back_requested.emit()

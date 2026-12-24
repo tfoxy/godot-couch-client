@@ -10,11 +10,10 @@ signal changed(value: Variant)
 
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Kinds = preload("setting_kinds.gd")
+const SwitchDrawing = preload("res://shell/ui/switch_drawing.gd")
 
 ## How long a slider waits after the last key before it applies its number.
 const COMMIT_DELAY := 0.6
-## Sharp drawings are rastered at this many times their size, more than any phone scale.
-const RASTER := 4.0
 const ON := "on"
 const OFF := "off"
 
@@ -123,6 +122,7 @@ var _enabled := true
 ## The choices that can be used; empty when all of them can.
 var _usable: Array = []
 var _press := Vector2.INF
+var _switch := SwitchDrawing.new()
 
 
 func _init(text := "", of := Kinds.UNKNOWN) -> void:
@@ -486,47 +486,11 @@ func _fit_control(width: float) -> void:
 static func _sharp(texture: Texture2D) -> Texture2D:
 	if not texture is DPITexture:
 		return texture
-	return _raster((texture as DPITexture).get_source(), texture.get_size())
-
-
-static func _raster(svg: String, size_units: Vector2) -> Texture2D:
-	var image := Image.new()
-	image.load_svg_from_string(svg, RASTER)
-	var texture := ImageTexture.create_from_image(image)
-	texture.set_size_override(Vector2i(size_units))
-	return texture
-
-
-var _switch_textures := {}
-
-
-## The knob's side and the fill show the state; muted colours show that it is disabled.
-func _switch_texture(on: bool, enabled: bool) -> Texture2D:
-	var id := "%s %s" % [on, enabled]
-	if _switch_textures.has(id):
-		return _switch_textures[id]
-	var width: float = get_theme_constant("switch_width", "Couch")
-	var height: float = get_theme_constant("switch_height", "Couch")
-	var knob: float = get_theme_constant("switch_knob", "Couch")
-	var line: float = get_theme_constant("hairline", "Couch")
-	var fill := _hex(("accent" if enabled else "muted") if on else "ground")
-	var edge := fill if on else _hex("edge" if enabled else "line")
-	var dot := _hex(("on_accent" if enabled else "surface") if on else "muted")
-	var svg := ('<svg xmlns="http://www.w3.org/2000/svg" width="%f" height="%f">' % [width, height]
-			+ '<rect x="%f" y="%f" width="%f" height="%f" rx="%f" fill="%s" stroke="%s" stroke-width="%f"/>' % [
-				line / 2, line / 2, width - line, height - line, (height - line) / 2, fill, edge, line]
-			+ '<circle cx="%f" cy="%f" r="%f" fill="%s"/></svg>' % [
-				width - height / 2 if on else height / 2, height / 2, knob / 2, dot])
-	_switch_textures[id] = _raster(svg, Vector2(width, height))
-	return _switch_textures[id]
-
-
-func _hex(name_in_theme: String) -> String:
-	return "#" + get_theme_color(name_in_theme, "Couch").to_html(false)
+	return SwitchDrawing.raster((texture as DPITexture).get_source(), texture.get_size())
 
 
 func _draw_switch(button: Button) -> void:
-	var texture := _switch_texture(button.button_pressed, not button.disabled)
+	var texture := _switch.texture(self, button.button_pressed, not button.disabled)
 	var at := ((button.size - texture.get_size()) / 2).floor()
 	button.draw_texture_rect(texture, Rect2(at, texture.get_size()), false)
 
