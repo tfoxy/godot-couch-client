@@ -5,6 +5,7 @@ import { SessionHost } from '../src/session-host'
 import { play } from '../src/session'
 import { core, live_sessions } from './test-core'
 import { IntersectionDouble } from './intersection-double'
+import { CloseWatcherDouble } from './close-watcher-double'
 
 vi.mock('@scenewire/render-stream-client', () => ({ createRenderStreamClient: vi.fn() }))
 
@@ -264,6 +265,69 @@ it('paces pointer samples on core results without delaying input edges or replay
     expect(inputs()).toHaveLength(count + 3)
   } finally {
     attempt.leave()
+    session.free()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+  expect(live_sessions()).toBe(0)
+})
+
+it('leaves nothing for Back to close when a session ends with the panel open', async () => {
+  CloseWatcherDouble.install()
+  vi.stubGlobal('WebSocket', Control)
+  vi.mocked(createRenderStreamClient).mockReturnValue({
+    connect: vi.fn(), dispose: vi.fn(),
+  } as unknown as RenderStreamClient)
+  const session = core.createSession()
+  const host = new SessionHost('https://host.example')
+  const offer = JSON.stringify({ sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false,
+    streamVersions: [24], layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }],
+      fallback: 'Stream required', requires: ['stream'] }] })
+  const attempts: ReturnType<typeof play>[] = []
+  const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
+  async function connect() {
+    const { viewGeneration, settingsAnchor } = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed: ['stream'] })))
+    const closed = vi.fn()
+    const attempt = play(core, session, host, viewGeneration, settingsAnchor, vi.fn(), vi.fn(), closed)
+    attempts.push(attempt)
+    attempt.join('Alex')
+    const socket = Control.current
+    const receive = (record: object) => socket.receive({ viewGeneration, ...record })
+    socket.onopen()
+    receive({ type: 'seat', seatId: 'one' })
+    receive({ type: 'access', allowed: true })
+    const resourceBase = '/render-stream/' + 'a'.repeat(32)
+    receive({ type: 'stream', presentationRevision: 7, descriptor: {
+      protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', presentation: [800, 600],
+    } })
+    vi.mocked(createRenderStreamClient).mock.lastCall![0].onPresentation!([800, 600], 'view')
+    expect(document.querySelector('.settings-panel')).toBeNull()
+    expect(CloseWatcherDouble.back()).toBe(false)
+    button('.settings-button').click()
+    await nextTick()
+    expect(CloseWatcherDouble.open).toHaveLength(1)
+    return { socket, closed }
+  }
+  try {
+    const lost = await connect()
+    lost.socket.onclose()
+    expect(lost.closed).toHaveBeenCalledOnce()
+    expect(CloseWatcherDouble.back()).toBe(false)
+
+    // The next view starts with the panel closed, and Back closes it once opened.
+    const next = await connect()
+    expect(CloseWatcherDouble.back()).toBe(true)
+    await nextTick()
+    expect(document.querySelector('.settings-panel')).toBeNull()
+    expect(next.closed).not.toHaveBeenCalled()
+
+    button('.settings-button').click()
+    await nextTick()
+    button('.leave').click()
+    expect(next.closed).toHaveBeenCalledOnce()
+    expect(CloseWatcherDouble.back()).toBe(false)
+  } finally {
+    for (const attempt of attempts) attempt.leave()
     session.free()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()

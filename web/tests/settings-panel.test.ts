@@ -4,6 +4,7 @@ import App from '../src/App.vue'
 import type { SettingsManifest, WebPack } from '../src/core-api'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core } from './test-core'
+import { CloseWatcherDouble } from './close-watcher-double'
 import { fixturePack } from '../src/fixture-pack'
 
 let app: VueApp | undefined
@@ -160,6 +161,40 @@ describe('settings panel', () => {
     key(element('.settings-panel'), 'Escape')
     await nextTick()
     expect(host.querySelector('.settings-panel')).toBeNull()
+  })
+
+  it('closes on Back, which then leaves the page as before', async () => {
+    CloseWatcherDouble.install()
+    await mount()
+    expect(CloseWatcherDouble.back()).toBe(false)
+    for (let round = 0; round < 2; round++) {
+      await click('.settings-button')
+      await settle()
+      expect(CloseWatcherDouble.open).toHaveLength(1)
+      expect(CloseWatcherDouble.back()).toBe(true)
+      await settle()
+      expect(host.querySelector('.settings-panel')).toBeNull()
+      expect(document.activeElement).toBe(element('.settings-button'))
+      expect(CloseWatcherDouble.back()).toBe(false)
+    }
+  })
+
+  it.each(['Resume', 'Close', 'Escape', 'unmount'])('leaves nothing for Back to close after %s', async way => {
+    CloseWatcherDouble.install()
+    vi.stubGlobal('innerWidth', 400)
+    vi.stubGlobal('innerHeight', 889)
+    await open()
+    expect(CloseWatcherDouble.open).toHaveLength(1)
+    if (way === 'Resume') element('.panel-resume').click()
+    else if (way === 'Close') element('.panel-close').click()
+    else if (way === 'Escape') key(element('.settings-panel'), 'Escape')
+    else {
+      app!.unmount()
+      app = undefined
+    }
+    await settle()
+    expect(host.querySelector('.settings-panel')).toBeNull()
+    expect(CloseWatcherDouble.back()).toBe(false)
   })
 
   it('offers Session first only when there is something in it', async () => {
@@ -560,6 +595,23 @@ describe('settings panel', () => {
     expect(changed).not.toHaveBeenCalled()
     expect(host.querySelector('.settings-panel')).toBeNull()
     expect(api.settings_state().saved.rate).toBe(50)
+  })
+
+  it('asks about an unsent number on Back, and closes on a later Back', async () => {
+    CloseWatcherDouble.install()
+    const { input } = await slider('host')
+    input.focus()
+    key(input, 'ArrowLeft')
+    expect(CloseWatcherDouble.back()).toBe(true)
+    await settle()
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull()
+    expect(host.querySelector('.settings-panel')).not.toBeNull()
+    await click('.confirm-actions button:not(.confirm-primary)')
+    await settle()
+    expect(CloseWatcherDouble.back()).toBe(true)
+    await settle()
+    expect(host.querySelector('.settings-panel')).toBeNull()
+    expect(CloseWatcherDouble.back()).toBe(false)
   })
 
   it('asks about an unsent number when the row loses focus, and stays open', async () => {

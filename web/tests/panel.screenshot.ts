@@ -284,6 +284,43 @@ for (const press of ['Enter', 'Space']) {
   }
 }
 
+// Away from the panel's own keys, Escape reaches it as Android's Back does: as a close request.
+test('a close request takes one layer at a time and adds no history', async ({ page }) => {
+  await openSession(page, '&profile=host')
+  const dialog = page.getByRole('alertdialog')
+  const entries = await page.evaluate(() => history.length)
+  const request = async () => {
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+    await page.keyboard.press('Escape')
+    await settled(page)
+  }
+  await page.getByRole('switch', { name: 'Host effects' }).click()
+  await expect(dialog).toBeVisible()
+  await request()
+  await expect(dialog).toHaveCount(0)
+  await expect(settingsPanel(page)).toBeVisible()
+  await request()
+  await expect(settingsPanel(page)).toHaveCount(0)
+
+  // A number still being edited is asked about, and the panel can still be closed after it.
+  await openSettings(page)
+  const slider = page.getByRole('slider', { name: 'Host frame limit' })
+  await slider.focus()
+  await page.keyboard.press('ArrowLeft')
+  await page.evaluate(() => document.querySelector('.settings-panel')!
+    .addEventListener('keydown', event => event.stopImmediatePropagation(), { capture: true, once: true }))
+  await page.keyboard.press('Escape')
+  await settled(page)
+  await expect(dialog).toBeVisible()
+  await expect(settingsPanel(page)).toBeVisible()
+  await request()
+  await expect(dialog).toHaveCount(0)
+  await expect(settingsPanel(page)).toBeVisible()
+  await request()
+  await expect(settingsPanel(page)).toHaveCount(0)
+  expect(await page.evaluate(() => history.length)).toBe(entries)
+})
+
 test('Enter on a slider asks about the new number and waits for the answer', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'the keys do not depend on the size')
   await openSession(page, '&profile=host')

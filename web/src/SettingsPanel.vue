@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, watch } from 'vue'
+import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Setting, SettingGroup, SettingValue } from './core-api'
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
@@ -177,6 +178,7 @@ function close() {
   if (active instanceof HTMLInputElement && panel.value?.contains(active)) active.blur()
   if (!confirmation.value) emit('close')
 }
+onCloseRequest(close)
 
 function focusTab(id: TabId) {
   panel.value?.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus()
@@ -309,7 +311,7 @@ onBeforeUnmount(() => {
 
 <template>
   <aside id="settings-panel" ref="panel" class="settings-panel" :class="wide ? 'wide' : 'tall'" role="dialog"
-    aria-label="Settings" @keydown.esc.stop="close">
+    aria-label="Settings" @keydown.esc.stop.prevent="close">
     <div class="panel-grid">
       <div class="panel-tabs" role="tablist" aria-label="Categories" :aria-orientation="wide ? 'vertical' : 'horizontal'"
         @keydown="tabKey">
