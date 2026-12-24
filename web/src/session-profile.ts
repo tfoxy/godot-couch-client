@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 import { MovementReceiver, type MovementPicture, type MovementRow } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
-import type { SettingsManifest } from './core-api'
+import type { SessionMinor, SettingsManifest } from './core-api'
 import type { Artifact, SessionHost } from './session-host'
 import { Predictor, type GuestInput, type GuestCurrent } from './predictor'
 import { WasmSession } from './wasm-session'
@@ -48,11 +48,11 @@ interface View {
 }
 
 export async function loadProfile(core: Core, host: SessionHost, viewGeneration: number, spec: Artifact,
-  signal: AbortSignal, dragContinuity = false) {
-  const bytes = await host.artifact('profile', spec, signal)
+  signal: AbortSignal, dragContinuity = false, minor?: SessionMinor) {
+  const bytes = await host.artifact('profile', spec, signal, minor)
   signal.throwIfAborted()
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  return new SessionProfile(core, viewGeneration, text, dragContinuity)
+  return new SessionProfile(core, viewGeneration, text, dragContinuity, minor)
 }
 
 // One validated data profile per control generation. Rust owns the gesture,
@@ -84,11 +84,12 @@ export class SessionProfile {
   private predictor?: Predictor
   private evidenceIds: string[] = []
 
-  constructor(core: Core, private readonly viewGeneration: number, text: string, dragContinuity = false) {
+  constructor(core: Core, private readonly viewGeneration: number, text: string, dragContinuity = false,
+    minor?: SessionMinor) {
     this.session = new WasmSession(core)
     try {
       this.definition = this.session.require<{ profile: Definition }>('profile_start', {
-        viewGeneration, text, platform: 'web', saved: null, dragContinuity,
+        viewGeneration, text, platform: 'web', saved: null, dragContinuity, minor,
       }).profile
       this.receiver = new MovementReceiver(picture => this.applied(picture))
     } catch (error) {

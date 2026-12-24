@@ -7,6 +7,9 @@ const View = preload("res://shell/render_stream/render_stream_view.gd")
 const ROUTES := {"offer": "/client/session/offer.json", "profile": "/client/session/profile.json",
 	"predictor": "/client/session/predictor.wasm"}
 const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288}
+# Asks a host for what session minor 1 adds. A host that predates minors ignores
+# the query and offers no minor.
+const MINOR_QUERY := "?minor=1"
 static var _relay: RegEx = RegEx.create_from_string(r"\A/render-stream/[0-9a-fA-F]{32}\z")
 
 var origin: String
@@ -64,7 +67,7 @@ func create_view() -> View:
 
 
 func start(installed: Array = ["stream"], preference: String = "C", current := Callable()) -> Dictionary:
-	var response: Dictionary = await _read("offer", LIMITS.offer)
+	var response: Dictionary = await _read("offer", LIMITS.offer, MINOR_QUERY)
 	if current.is_valid() and not current.call():
 		return {"error": "cancelled"}
 	if response.has("error"):
@@ -79,11 +82,13 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 	return core.call(&"call", "session_start", JSON.stringify(input))
 
 
-func artifact(kind: String, spec: Dictionary) -> Dictionary:
+## `minor` is the negotiated session minor, or 0: a host that has one describes
+## its profile for the query.
+func artifact(kind: String, spec: Dictionary, minor := 0) -> Dictionary:
 	if kind != "profile" and not (kind == "predictor" and is_secure()):
 		return {"error": "invalid_artifact"}
 	var size: int = int(spec.get("bytes", 0))
-	var response: Dictionary = await _read(kind, size)
+	var response: Dictionary = await _read(kind, size, MINOR_QUERY if kind == "profile" and minor > 0 else "")
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes
@@ -101,7 +106,7 @@ static func matches(bytes: PackedByteArray, size: int, expected: String) -> bool
 	return hash.finish().hex_encode() == expected
 
 
-func _read(kind: String, limit: int) -> Dictionary:
+func _read(kind: String, limit: int, query := "") -> Dictionary:
 	if origin.is_empty() or limit < 1 or limit > int(LIMITS[kind]):
 		return {"error": "invalid_request"}
 	var http := HTTPRequest.new()
@@ -110,7 +115,7 @@ func _read(kind: String, limit: int) -> Dictionary:
 	http.body_size_limit = limit
 	http.accept_gzip = false
 	add_child(http)
-	if http.request(origin + str(ROUTES[kind]), ["Cache-Control: no-store"]) != OK:
+	if http.request(origin + str(ROUTES[kind]) + query, ["Cache-Control: no-store"]) != OK:
 		http.queue_free()
 		return {"error": "unavailable"}
 	var reply: Array = await http.request_completed

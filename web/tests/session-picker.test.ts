@@ -27,6 +27,8 @@ const layers = [
     abi: 1, bytes: predictor.length, sha256: digest(predictor) },
 ]
 const offerPath = '/client/session/offer.json'
+// The whole address the offer is asked at; the response fixture matches on the path.
+const offerRequest = offerPath + '?minor=1'
 const profilePath = '/client/session/profile.json'
 const predictorPath = '/client/session/predictor.wasm'
 const savedHostsKey = 'couch-client.saved-hosts'
@@ -283,7 +285,7 @@ it('does not retry failed HTTPS over HTTP', async () => {
   await import('../src/main')
   button().click()
   await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/Cannot reach this host/))
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(secure + offerPath, expect.anything())
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(secure + offerRequest, expect.anything())
 })
 
 it('keeps HTTP and HTTPS saved separately and clears the warning when switching hosts', async () => {
@@ -432,7 +434,7 @@ it('checks the host a pasted link names, shows its address and waits for Join', 
   button().click()
   await vi.waitFor(() => expect(button().textContent).toBe('Join'))
   expect(address.value).toBe(local)
-  expect(fetched.mock.calls.map(call => call[0])).toEqual([local + offerPath])
+  expect(fetched.mock.calls.map(call => call[0])).toEqual([local + offerRequest])
   expect(savedOrigins()).toEqual([local])
   expect(Control.sockets).toHaveLength(0)
 })

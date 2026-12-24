@@ -5,7 +5,7 @@ import type {
 } from './core-api'
 import type { MetricsScenario } from './fixture-metrics'
 import { MetricsFeed } from './metrics'
-import { changesHost, sentToHost } from './setting-kinds'
+import { changesHost, namedSettings, sentToHost } from './setting-kinds'
 import { WasmSession } from './wasm-session'
 
 type SessionState = SettingsState & { effective: Settings }
@@ -174,8 +174,9 @@ export class WasmCoreAdapter implements CoreAdapter {
   acceptHostRate(rate: number): void { this.acceptHostSettings({ refresh_rate: rate }) }
 
   acceptHostSettings(values: Settings): void {
-    const patch = Object.fromEntries(this.settings_manifest.settings
-      .filter(s => sentToHost(s) && Object.hasOwn(values, s.key) && this.state.effective[s.key] !== values[s.key])
+    // The core refuses a whole patch that names a setting of another platform.
+    const patch = Object.fromEntries(namedSettings(this.settings_manifest.settings, values)
+      .filter(s => sentToHost(s) && this.state.effective[s.key] !== values[s.key])
       .map(s => [s.key, values[s.key]]))
     if (!Object.keys(patch).length) return
     const result = this.session.require<SettingsResult>('change', { patch, confirm_host: true })

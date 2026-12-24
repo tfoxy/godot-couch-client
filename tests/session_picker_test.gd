@@ -13,9 +13,13 @@ var joined: Array[String] = []
 
 class FixtureHost extends "res://shell/session/host.gd":
 	const PROFILE := '{"schema":1,"settings":[],"presets":[],"actions":[],"seats":[{"id":"02","label":"Second"}],"gestures":{"peek":true,"drag":true,"scroll":true}}'
+	# What the query for session minor 1 describes: the seat scope needs the minor.
+	const MINOR_PROFILE := '{"schema":1,"settings":[{"key":"freeze","type":"bool","label":"Freeze","default":false,"scope":"seat","group":"readability","applies":"live"}],"presets":[],"actions":[],"seats":[{"id":"02","label":"Second"}],"gestures":{"peek":true,"drag":true,"scroll":true}}'
 	# One fixed memory page and a step function that returns zero.
 	const MODULE := "0061736d0100000001060160017f017f03020100050401010101071102066d656d6f72790200047374657000000a0601040041000b"
 	var requests: Array[String] = []
+	var paths: Array[String] = []
+	var minor := 0
 	var with_prediction := true
 	var stream_only := false
 	var capabilities: Array
@@ -34,21 +38,24 @@ class FixtureHost extends "res://shell/session/host.gd":
 		maximum = preference
 		return await super.start(installed, preference, current)
 
-	func _read(kind: String, _limit: int) -> Dictionary:
+	func _read(kind: String, _limit: int, query := "") -> Dictionary:
 		requests.append(kind)
+		paths.append(kind + query)
 		if kind == missing:
 			return {"error": "unavailable"}
 		if kind == "profile":
-			return {"bytes": PROFILE.to_utf8_buffer()}
+			return {"bytes": (MINOR_PROFILE if query == "?minor=1" else PROFILE).to_utf8_buffer()}
 		var guest := MODULE.hex_decode()
 		if kind == "predictor":
 			return {"bytes": guest}
+		var offered := minor if query == "?minor=1" else 0
+		var profile := MINOR_PROFILE if offered > 0 else PROFILE
 		var layers: Array[Dictionary] = [
 			{"layer": "C", "features": [{"id": "view", "label": "Live view"}],
 				"fallback": "Live view required", "requires": ["stream"]},
 			{"layer": "B", "features": [{"id": "controls", "label": "Extra controls"}],
 				"fallback": "Live view only", "requires": ["profile", "movement"],
-				"schema": 1, "bytes": PROFILE.length(), "sha256": PROFILE.sha256_text()},
+				"schema": 1, "bytes": profile.length(), "sha256": profile.sha256_text()},
 		]
 		if stream_only:
 			layers.resize(1)
@@ -59,8 +66,11 @@ class FixtureHost extends "res://shell/session/host.gd":
 			layers.append({"layer": "A", "features": [{"id": "local", "label": "Local aiming"}],
 				"fallback": "Extra controls only", "requires": [requirement],
 				"abi": 1, "bytes": guest.size(), "sha256": digest.finish().hex_encode()})
-		return {"bytes": JSON.stringify({"sessionVersion": 1, "gameId": "fixture", "streamVersions": [24],
-			"autoSeat": true, "hostLobby": false, "layers": layers}).to_utf8_buffer()}
+		var offer := {"sessionVersion": 1, "gameId": "fixture", "streamVersions": [24],
+			"autoSeat": true, "hostLobby": false, "layers": layers}
+		if offered > 0:
+			offer.minor = offered
+		return {"bytes": JSON.stringify(offer).to_utf8_buffer()}
 
 
 func _initialize() -> void:
@@ -76,7 +86,7 @@ func check(value: bool, label: String) -> void:
 
 
 func setup(with_prediction := true, missing := "", requirement := "prediction",
-		local_layer := "", remembered := "") -> void:
+		local_layer := "", remembered := "", minor := 0) -> void:
 	joined.clear()
 	entry = Scene.instantiate() as Entry
 	entry.get_node("HostsScreen")._discovery.targets = []
@@ -87,6 +97,7 @@ func setup(with_prediction := true, missing := "", requirement := "prediction",
 			entry._attempt.set_process(false))
 	host = FixtureHost.new("https://fixture.example" if local_layer.is_empty() else "http://192.168.1.5:13337")
 	host.stream_only = local_layer == "C"
+	host.minor = minor
 	entry._preference = remembered
 	host.port = listener.get_local_port()
 	host.with_prediction = with_prediction
@@ -165,6 +176,21 @@ func check_local(layer: String, remembered: String = "") -> void:
 	entry.free()
 
 
+## Both requests ask for minor 1; only a host that offered one is asked for its profile.
+func check_minor() -> void:
+	for minor: int in [0, 1]:
+		await setup(true, "", "prediction", "", "", minor)
+		choose("A")
+		expect_join("A", ["offer", "profile", "predictor"], "minor %d" % minor)
+		var profile := "profile?minor=1" if minor > 0 else "profile"
+		check(host.paths == ["offer?minor=1", profile, "predictor"], "minor %d asked %s" % [minor, host.paths])
+		var active: Object = entry._attempt.profile if entry._attempt != null else null
+		var settings: Array = active.definitions.settings if active != null else []
+		check(settings.map(func(item: Dictionary) -> String: return item.scope) == (["seat"] if minor > 0 else []),
+			"minor %d profile settings %s" % [minor, settings])
+		entry.free()
+
+
 func run() -> void:
 	if listener.listen(0, "127.0.0.1") != OK:
 		printerr("FAIL could not start picker fixture listener")
@@ -175,6 +201,7 @@ func run() -> void:
 	await check_local("C")
 	await check_local("B")
 	await check_local("B", "B")
+	await check_minor()
 	await setup()
 	check(entry.get_node("%JoinPrediction").has_focus(), "A has default focus")
 	check(host.requests == ["offer"] and joined.is_empty(), "picker fetches only the offer")

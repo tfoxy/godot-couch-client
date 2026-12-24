@@ -25,7 +25,7 @@ offer = json.dumps(dict(sessionVersion=1, gameId="example", streamVersions=[24],
                                                      fallback="Stream required", requires=["stream"])])).encode()
 responses = [(404, b""), (410, b""), (403, b""), (302, b""), (200, b"<html>"),
              (200, b"\xef\xbb\xbf" + offer), (200, b" " * 16385), (200, offer), (200, b"abc"), (200, b"xyz"),
-             (302, b""), (200, offer), (200, b"abc"), (200, offer)]
+             (200, b"abc"), (302, b""), (200, offer), (200, b"abc"), (200, offer)]
 paths = []
 
 
@@ -59,6 +59,7 @@ with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, \
         local.shutdown()
         thread.join()
         local_thread.join()
-if paths != (["/client/session/offer.json"] * 8 + ["/client/session/profile.json"] * 2
-             + ["/client/session/offer.json"] * 2 + ["/client/session/profile.json", "/client/session/offer.json"]):
+offers = "/client/session/offer.json?minor=1"
+profile = "/client/session/profile.json"
+if paths != ([offers] * 8 + [profile] * 2 + [profile + "?minor=1"] + [offers] * 2 + [profile, offers]):
     raise RuntimeError(f"Unexpected requests: {paths}")

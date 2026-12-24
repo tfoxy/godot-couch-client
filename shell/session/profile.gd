@@ -42,7 +42,8 @@ func _init() -> void:
 	add_child(_deadline)
 
 
-func start(generation: int, bytes: PackedByteArray, drag_continuity := false) -> bool:
+## `minor` is the negotiated session minor, or 0 for a host without one.
+func start(generation: int, bytes: PackedByteArray, drag_continuity := false, minor := 0) -> bool:
 	var raw := bytes.get_string_from_ascii()
 	if bytes.is_empty() or bytes.size() > 65536 or raw.length() != bytes.size() \
 			or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
@@ -50,8 +51,12 @@ func start(generation: int, bytes: PackedByteArray, drag_continuity := false) ->
 	_core = ClassDB.instantiate(&"CouchCore") as RefCounted
 	_generation = generation
 	_start_ms = Time.get_ticks_msec()
-	var reply := _invoke("profile_start", {"viewGeneration": generation, "platform": "native",
-		"text": bytes.get_string_from_utf8(), "saved": null, "dragContinuity": drag_continuity})
+	var args := {"viewGeneration": generation, "platform": "native",
+		"text": bytes.get_string_from_utf8(), "saved": null, "dragContinuity": drag_continuity}
+	# The core refuses a minor that is present and not positive.
+	if minor > 0:
+		args.minor = minor
+	var reply := _invoke("profile_start", args)
 	if not reply.get("ok", false):
 		return false
 	definitions = reply.profile

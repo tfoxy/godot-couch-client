@@ -1,10 +1,14 @@
 import type { CoreSession } from '../core'
+import type { SessionMinor } from './core-api'
 
 const routes = {
   offer: ['/client/session/offer.json', 16384],
   profile: ['/client/session/profile.json', 65536],
   predictor: ['/client/session/predictor.wasm', 524288],
 } as const
+// Asks a host for what session minor 1 adds. A host that predates minors
+// ignores the query and offers no minor.
+const minorQuery = '?minor=1'
 
 export interface Artifact { bytes: number; sha256: string }
 export interface Descriptor {
@@ -117,8 +121,9 @@ export class SessionHost {
     this.control = this.origin.replace(/^http/, 'ws') + '/client/session/control'
   }
 
-  private async read(kind: keyof typeof routes, signal: AbortSignal, exact?: number) {
-    const [path, limit] = routes[kind]
+  private async read(kind: keyof typeof routes, signal: AbortSignal, exact?: number, query = '') {
+    const [route, limit] = routes[kind]
+    const path = route + query
     const max = exact ?? limit
     if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
     // Only the first request of a check can open the prompt.
@@ -189,7 +194,7 @@ export class SessionHost {
   }
 
   async start(core: CoreSession, signal: AbortSignal, installed = ['stream'], preference = 'C') {
-    const bytes = await this.read('offer', signal)
+    const bytes = await this.read('offer', signal, undefined, minorQuery)
     const offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     signal.throwIfAborted()
     if (!this.secure) {
@@ -202,9 +207,10 @@ export class SessionHost {
     return result
   }
 
-  async artifact(kind: 'profile' | 'predictor', spec: Artifact, signal: AbortSignal) {
+  /** `minor` is the negotiated session minor: a host that has one describes its profile for the query. */
+  async artifact(kind: 'profile' | 'predictor', spec: Artifact, signal: AbortSignal, minor?: SessionMinor) {
     if (kind === 'predictor' && !this.secure) throw new Error('Prediction requires HTTPS.')
-    const bytes = await this.read(kind, signal, spec.bytes)
+    const bytes = await this.read(kind, signal, spec.bytes, kind === 'profile' && minor ? minorQuery : '')
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     if (bytes.length !== spec.bytes || Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== spec.sha256)
       throw new Error('The download does not match the offer.')

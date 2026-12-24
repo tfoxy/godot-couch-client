@@ -19,7 +19,9 @@ const contentTypes = new Map([
   ['.json', 'application/json'], ['.wasm', 'application/wasm'],
   ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'], ['.txt', 'text/plain'],
 ])
-const offerPath = '/client/session/offer.json'
+const offerPath = '/client/session/offer.json?minor=1'
+// OLD is a client from before session minors, which a rollback serves again.
+const oldOfferPath = '/client/session/offer.json'
 const redirectPath = '/redirected-offer.json'
 const offer = JSON.stringify({
   sessionVersion: 1, gameId: 'example', streamVersions: [24], autoSeat: true, hostLobby: false,
@@ -129,7 +131,7 @@ async function verifyRollout(browser, tls) {
     if (request.url === offerPath && redirectTo) {
       servedRedirect = redirectTo
       response.writeHead(307, { ...cors, Location: redirectTo }).end()
-    } else if ([offerPath, redirectPath].includes(request.url)) {
+    } else if ([offerPath, oldOfferPath, redirectPath].includes(request.url)) {
       response.writeHead(200, cors).end(offer)
     } else {
       response.writeHead(404).end()
@@ -248,7 +250,7 @@ async function verifyRollout(browser, tls) {
     await rolledBack.getByRole('button', { name: 'Check host', exact: true }).click()
     await expect(rolledBack.getByRole('status')).toHaveText('Live view')
     await expect(rolledBack.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
-    expectedHostTraffic.push('GET ' + offerPath)
+    expectedHostTraffic.push('GET ' + oldOfferPath)
     assert.deepEqual(hostTraffic, expectedHostTraffic)
     assert.deepEqual(sockets, [])
     assert.deepEqual(errors, [])

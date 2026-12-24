@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Preset, Setting } from '../src/core-api'
 import { shownSections } from '../src/panel-pages'
 import {
-  changesHost, kinds, lastTick, markedChanges, presetKind, rangeText, sameValue, sentToHost, settingGroup, settingKind,
+  changesHost, groupInfo, kinds, lastTick, markedChanges, presetKind, rangeText, sameValue, sentToHost, settingGroup, settingKind,
   tickOf, tickValue,
 } from '../src/setting-kinds'
 
@@ -21,6 +21,17 @@ const preset = (values: Preset['values']): Preset => ({ id: 'p', label: 'P', val
 
 describe('setting kinds', () => {
   it('names, marks and sends each kind', () => {
+    const seat = bool('seat', { scope: 'seat', group: 'readability' })
+    expect(settingKind(seat)).toBe(kinds.seat)
+    expect(sentToHost(seat)).toBe(true)
+    expect(changesHost([seat], { seat: false }, { seat: true })).toBe(true)
+    expect(markedChanges([seat, host], { seat: false, host: false }, { seat: true, host: true }).map(c => c.setting.key))
+      .toEqual(['host'])
+    expect(presetKind(preset({ local: true, seat: true }), [local, seat])).toBe(kinds.seat)
+    expect(presetKind(preset({ seat: true, host: true }), [seat, host])).toBe(kinds.allSeats)
+    expect(groupInfo.readability).toEqual({ name: 'Readability', icon: 'readability' })
+    expect(shownSections([seat, bool('wide', { group: 'display' }), bool('pad', { group: 'controls' })],
+      ['seat', 'wide', 'pad'], []).map(section => section.group)).toEqual(['display', 'readability', 'controls'])
     expect(settingKind(local)).toBe(kinds.device)
     expect(settingKind(device)).toBe(kinds.device)
     expect(settingKind(host)).toBe(kinds.allSeats)

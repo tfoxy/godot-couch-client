@@ -20,12 +20,13 @@ const KINDS := {
 	SEAT: {"name": "This seat", "marked": false, "sent": true},
 	ALL_SEATS: {"name": "All seats", "marked": true, "sent": true},
 }
-## A setting without a scope is a device setting. No scope stands for This seat.
-const SCOPES := {"device": DEVICE, "host": ALL_SEATS}
+## A setting without a scope is a device setting.
+const SCOPES := {"device": DEVICE, "seat": SEAT, "host": ALL_SEATS}
 ## In the order the panel lists them. A setting without a group is a performance one.
 const GROUPS := {
 	"performance": {"name": "Performance", "icon": "performance"},
 	"display": {"name": "Display", "icon": "display"},
+	"readability": {"name": "Readability", "icon": "readability"},
 	"controls": {"name": "Controls", "icon": "controls"},
 	"sound": {"name": "Sound", "icon": "sound"},
 	"advanced": {"name": "Advanced", "icon": "advanced"},

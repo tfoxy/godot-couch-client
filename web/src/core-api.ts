@@ -1,17 +1,20 @@
 export type SettingValue = boolean | string | number
 export type Settings = Readonly<Record<string, SettingValue>>
 
-export const groups = ['performance', 'display', 'controls', 'sound', 'advanced'] as const
+export const groups = ['performance', 'display', 'readability', 'controls', 'sound', 'advanced'] as const
 export type SettingGroup = typeof groups[number]
 export type Impact = 'fps' | 'delay' | 'sharpness' | 'battery'
 export type Applies = 'live' | 'reconnect' | 'session'
+export type SettingScope = 'device' | 'host' | 'seat'
+/** The session minor a host and this client agreed on. A host that predates minors has none. */
+export type SessionMinor = number
 
 interface SettingBase {
   key: string
   label: string
   group?: SettingGroup
   impact?: Impact[]
-  scope?: 'device' | 'host'
+  scope?: SettingScope
   applies?: Applies
   platforms?: ('native' | 'web')[]
   help?: string
@@ -36,7 +39,14 @@ export interface SettingsManifest {
   presets: readonly Preset[]
 }
 
+/** What a signed pack may declare. The seat scope and the readability group come only from a session profile. */
+export type PackSetting = Setting & {
+  scope?: Exclude<SettingScope, 'seat'>
+  group?: Exclude<SettingGroup, 'readability'>
+}
+
 export interface WebPackManifest extends SettingsManifest {
+  settings: readonly PackSetting[]
   format: 3
   game: string
   packId: string

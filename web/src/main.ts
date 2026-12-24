@@ -167,7 +167,8 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
       let profile
       if (offer.selected !== 'C') {
         try {
-          profile = await loadProfile(core, host, offer.viewGeneration, offer.available[1], attempt.signal, offer.dragContinuity)
+          profile = await loadProfile(core, host, offer.viewGeneration, offer.available[1], attempt.signal,
+            offer.dragContinuity, offer.minor)
         } catch {
           if (attempt.signal.aborted) return
         }

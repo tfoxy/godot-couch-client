@@ -15,16 +15,18 @@ export interface Kind {
 
 export const kinds = {
   device: { name: 'This device', marked: false, toHost: false, width: 0 },
-  // No scope stands for this kind yet.
   seat: { name: 'This seat', marked: false, toHost: true, width: 1 },
   allSeats: { name: 'All seats', marked: true, toHost: true, width: 2 },
 } as const satisfies Record<string, Kind>
 
-const scopeKinds: Record<NonNullable<Setting['scope']>, Kind> = { device: kinds.device, host: kinds.allSeats }
+const scopeKinds: Record<NonNullable<Setting['scope']>, Kind> = {
+  device: kinds.device, seat: kinds.seat, host: kinds.allSeats,
+}
 
 export const groupInfo: Record<SettingGroup, { name: string; icon: IconName }> = {
   performance: { name: 'Performance', icon: 'performance' },
   display: { name: 'Display', icon: 'display' },
+  readability: { name: 'Readability', icon: 'readability' },
   controls: { name: 'Controls', icon: 'controls' },
   sound: { name: 'Sound', icon: 'sound' },
   advanced: { name: 'Advanced', icon: 'advanced' },
@@ -33,8 +35,9 @@ export const groupInfo: Record<SettingGroup, { name: string; icon: IconName }> =
 const seatSettings = new WeakSet<Setting>()
 
 /**
- * The built-in live view has a setting for this seat alone. The core knows no
- * scope for that and holds it as a host setting, so it is named here.
+ * The built-in live view has a setting for this seat alone. The core takes the
+ * seat scope only from a session profile, so that definition says host and the
+ * setting is named here.
  */
 export function forThisSeat(setting: Setting): Setting {
   seatSettings.add(setting)

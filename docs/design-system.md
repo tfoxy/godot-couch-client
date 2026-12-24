@@ -133,14 +133,14 @@ old and new values, and Cancel has the first focus.
 The host declares its settings as data and the client draws them. A category appears when it has settings. The
 client tells the player who a change reaches:
 
-| Kind | Mark on the row | Help strip starts with | Asks first |
-|---|---|---|---|
-| This device | none | This device | no |
-| This seat | none | This seat | no |
-| All seats | "All seats" mark | All seats | yes |
+| Kind | Scope | Mark on the row | Help strip starts with | Asks first |
+|---|---|---|---|---|
+| This device | `device` | none | This device | no |
+| This seat | `seat` | none | This seat | no |
+| All seats | `host` | "All seats" mark | All seats | yes |
 
-These are display rules. A [pack setting](pack-format.md) has the scope `device` or `host`: `device` is This device
-and `host` is All seats. No scope stands for This seat.
+These are display rules. A [pack setting](pack-format.md) has the scope `device` or `host`. A session profile with a
+negotiated [session minor](session.md#session-minor) may also use `seat`.
 
 A help strip appears once per panel. A preset row describes the focused preset, or else those shown as current (the
 widest of their kinds and the latest of their effects), and says nothing while it shows Custom and no preset has focus.

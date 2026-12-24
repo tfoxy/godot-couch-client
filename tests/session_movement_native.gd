@@ -3,6 +3,12 @@ extends SceneTree
 
 const Entry = preload("res://shell/session/entry.gd")
 const Saved = preload("res://shell/net/saved_hosts.gd")
+## The value the check gives each setting, away from the profile's default.
+const CHANGES := {"refresh_rate": 30, "stream_freeze_spines": true}
+# What the run expects of its host. Both come from the runner, never from the
+# offer, so a client or host that disagrees fails the check.
+var expect_minor := OS.get_environment("SESSION_EXPECT_MINOR")
+var expect_scope := OS.get_environment("SESSION_EXPECT_SCOPE")
 var entry: Entry
 var folder: String
 var failed := false
@@ -14,12 +20,105 @@ var results: Array[Dictionary] = []
 class DelayedHost extends "res://shell/session/host.gd":
 	signal resume_download
 
-	func artifact(kind: String, _spec: Dictionary) -> Dictionary:
+	func artifact(kind: String, _spec: Dictionary, _minor := 0) -> Dictionary:
 		if kind == "profile":
 			return {"bytes": JSON.stringify({"schema": 1, "settings": [], "presets": [], "actions": [],
 				"seats": [], "gestures": {"drag": true, "peek": true, "scroll": true}}).to_utf8_buffer()}
 		await resume_download
 		return {"error": "cancelled"}
+
+
+## Passes every call to the host's core and keeps the records exchanged.
+class Recorder extends RefCounted:
+	var sent: Array[Dictionary] = []
+	var replies: Array[Dictionary] = []
+	var _core: RefCounted
+
+	func _init(core: RefCounted) -> void:
+		_core = core
+
+	func session_start(input: String) -> Dictionary:
+		return _core.call(&"call", "session_start", input)
+
+	func session_event(input: String) -> Dictionary:
+		var request: Dictionary = JSON.parse_string(input)
+		if request.event.type == "receive":
+			var record: Variant = JSON.parse_string(request.event.text)
+			if record is Dictionary and record.get("type") == "settings":
+				replies.append(record)
+		var reply: Dictionary = _core.call(&"call", "session_event", input)
+		for effect: Dictionary in reply.get("effects", []):
+			if effect.type == "send":
+				sent.append(effect.message)
+		return reply
+
+
+class RecordingHost extends "res://shell/session/host.gd":
+	var asked: Array[String] = []
+
+	func _read(kind: String, limit: int, query := "") -> Dictionary:
+		asked.append(kind + query)
+		return await super._read(kind, limit, query)
+
+
+## Takes over from the host that fetched the offer, with the same session.
+func record_host() -> RecordingHost:
+	var old := entry._host
+	var host := RecordingHost.new(old.origin)
+	host.core = Recorder.new(old.core)
+	entry.add_child(host)
+	entry._host = host
+	old.queue_free()
+	return host
+
+
+func check_join(records: Array[Dictionary]) -> void:
+	var joins := records.filter(func(record: Dictionary) -> bool: return record.type == "join")
+	var minor := expect_minor.to_int()
+	check(joins.size() == 1 and joins[0].has("minor") == (minor > 0) and joins[0].get("minor", 0) == minor,
+		"join with minor %d: %s" % [minor, joins])
+
+
+func check_scopes(settings: Array) -> void:
+	var scopes := {}
+	for item: Dictionary in settings:
+		if CHANGES.has(item.key):
+			scopes[item.key] = item.get("scope", "device")
+	check(scopes.size() == CHANGES.size() and scopes.values().all(
+		func(scope: String) -> bool: return scope == expect_scope), "%s scope: %s" % [expect_scope, scopes])
+
+
+func only(values: Dictionary, key: String) -> bool:
+	return values.keys() == [key] and values[key] == CHANGES[key]
+
+
+## Changes one setting with its row's control. Only a change that reaches every
+## seat is asked about.
+func change(panel: Node, profile: Node, recorder: Recorder, key: String) -> void:
+	var settings := func(record: Dictionary) -> bool: return record.type == "settings"
+	var sent_before := recorder.sent.filter(settings).size()
+	var replies_before := recorder.replies.size()
+	var found: Dictionary = panel.get_node("%ProfileFields").get("_settings")[key]
+	var definition: Dictionary = found.definition
+	if definition.type == "bool":
+		(found.row.control as Button).button_pressed = CHANGES[key]
+	else:
+		var slider := found.row.control.get_node("Slider") as HSlider
+		slider.value = roundf((CHANGES[key] - definition.min) / definition.step)
+		found.row.commit()
+	var asked: bool = panel.confirmation.visible
+	check(asked == (expect_scope == "host"), key + " question")
+	if asked:
+		panel.confirmation.get_ok_button().pressed.emit()
+	var records := recorder.sent.filter(settings).slice(sent_before)
+	check(records.size() == 1 and only(records[0].values, key), "%s record: %s" % [key, records])
+	for frame in 300:
+		if recorder.replies.size() > replies_before:
+			break
+		await process_frame
+	var replies := recorder.replies.slice(replies_before)
+	check(replies.size() == 1 and only(replies[0].values, key), "%s reply: %s" % [key, replies])
+	check(profile.state.saved[key] == CHANGES[key], key + " saved after the reply")
 
 
 func cancel_download() -> void:
@@ -108,6 +207,14 @@ func drag_completed(profile: Node) -> bool:
 
 
 func run() -> void:
+	if expect_minor.is_empty():
+		expect_minor = "1"
+	if expect_scope.is_empty():
+		expect_scope = "seat"
+	if expect_minor not in ["0", "1"] or expect_scope not in ["host", "seat"]:
+		printerr("FAIL SESSION_EXPECT_MINOR is 0 or 1 and SESSION_EXPECT_SCOPE host or seat")
+		quit(1)
+		return
 	if prediction:
 		cancel_download()
 	var args := OS.get_cmdline_user_args()
@@ -133,6 +240,8 @@ func run() -> void:
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
 	await layers.visibility_changed
 	check(layers.visible, "optional features offered")
+	var host := record_host()
+	var recorder := host.core as Recorder
 	await process_frame
 	var prediction_button := entry.get_node("%JoinPrediction") as Button
 	var primary: Button = prediction_button if prediction_button.visible else entry.get_node("%JoinProfile")
@@ -162,6 +271,12 @@ func run() -> void:
 	await entry.session_ready
 	var attempt := entry._attempt
 	await attempt.submitted
+	check_join(recorder.sent)
+	var profile_path := "profile?minor=1" if expect_minor == "1" else "profile"
+	var asked: Array[String] = [profile_path]
+	if prediction:
+		asked.append("predictor")
+	check(host.asked == asked, "requests %s: %s" % [asked, host.asked])
 	if local:
 		var live := attempt.view.live_client()
 		var socket := address.replace("http://", "ws://")
@@ -178,6 +293,7 @@ func run() -> void:
 	while profile.active_ids.is_empty():
 		await profile.updated
 	check(profile.active_ids.size() == 1, "one resolved target")
+	check_scopes(profile.definitions.settings)
 	var picture: Dictionary = attempt.view.movement_picture()
 	check(picture.get("sequence") == 1, "initial picture")
 	check(not entry._panel.visible and not attempt.view._report_frame.is_valid(), "metrics initially off")
@@ -238,6 +354,8 @@ func run() -> void:
 	check(scroll.get_global_rect().grow(panel.get_node("SafeArea").scale.y + 1).encloses(last.get_global_rect()),
 		"the last row scrolls into view")
 	await shot("settings-scrolled")
+	for key: String in CHANGES:
+		await change(panel, profile, recorder, key)
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(not entry._panel.visible and not attempt.view._report_frame.is_valid(), "settings close stops metrics")
 	check(before == results.size() and attempt._pending == 0, "settings sent no input")

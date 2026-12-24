@@ -181,12 +181,13 @@ func _choose(layer: String) -> void:
 	_preference = layer
 	if layer != "C":
 		_connecting.report("Loading controls…")
-		var data := await host.artifact("profile", offer.available[1])
+		var minor := int(offer.get("minor", 0))
+		var data := await host.artifact("profile", offer.available[1], minor)
 		if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 			return
 		var active := Profile.new()
 		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray()),
-				offer.get("dragContinuity", false)):
+				offer.get("dragContinuity", false), minor):
 			active.free()
 			active = null
 		elif layer == "A":

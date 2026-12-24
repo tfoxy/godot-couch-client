@@ -39,7 +39,7 @@ test('dedicated entry requests the offer without loading the host application', 
   await page.getByLabel('Host address').fill('https://host.example')
   await page.getByRole('button', { name: 'Check host' }).click()
   await expect(page.getByRole('status')).toHaveText('Live view')
-  expect(requests).toEqual(['https://host.example/client/session/offer.json'])
+  expect(requests).toEqual(['https://host.example/client/session/offer.json?minor=1'])
   await page.screenshot({ path: fileURLToPath(new URL('../../artifacts/web/entry-' + info.project.name + '.png', import.meta.url)) })
 })
 
@@ -66,7 +66,7 @@ test('submits bare local addresses with and without a port', async ({ page }, in
     await expect(join).toBeVisible()
     await expect(warning).toBeVisible()
   }
-  expect(requests).toEqual([13337, 13338].map(port => 'http://192.168.1.5:' + port + '/client/session/offer.json'))
+  expect(requests).toEqual([13337, 13338].map(port => 'http://192.168.1.5:' + port + '/client/session/offer.json?minor=1'))
   const capture = (suffix: string) => page.screenshot({
     path: fileURLToPath(new URL('../../artifacts/web/entry-http-' + info.project.name + suffix + '.png', import.meta.url)),
   })

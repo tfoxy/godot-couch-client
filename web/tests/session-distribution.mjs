@@ -35,7 +35,7 @@ let stalledIcon
 let corruptPath
 let unavailable = false
 let current = site
-const offerPath = '/client/session/offer.json'
+const offerPath = '/client/session/offer.json?minor=1'
 const controlPath = '/client/session/control'
 const offer = JSON.stringify({
   sessionVersion: 1, gameId: 'example', streamVersions: [24], autoSeat: true, hostLobby: false,

@@ -136,7 +136,7 @@ async function verify(port, local) {
     await page.getByLabel('Player name').fill(name)
     await page.getByLabel('Host address').fill(address)
     const failedOffer = unbound && page.waitForEvent('requestfailed', {
-      predicate: request => request.url() === address + '/client/session/offer.json', timeout: 6000,
+      predicate: request => request.url() === address + '/client/session/offer.json?minor=1', timeout: 6000,
     })
     await button('Check host').click()
     if (unbound) {
@@ -213,7 +213,7 @@ async function verify(port, local) {
   const relay = address + '/render-stream/'
   assert(remote.some(([url]) => url.startsWith(relay)))
   for (const [url, type] of remote) {
-    assert(url === address + '/client/session/offer.json' || url.startsWith(relay), 'Unexpected host request')
+    assert(url === address + '/client/session/offer.json?minor=1' || url.startsWith(relay), 'Unexpected host request')
     assert.equal(type, 'fetch')
   }
   assert(sockets.every(url => url.startsWith(address.replace(/^http/, 'ws') + '/')))

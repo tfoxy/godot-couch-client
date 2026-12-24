@@ -175,6 +175,8 @@ func run() -> void:
 	check(valid.get("bytes") == "abc".to_utf8_buffer(), "verified profile")
 	var changed: Dictionary = await actual.artifact("profile", spec)
 	check(changed.get("error") == "artifact_mismatch", "changed profile")
+	valid = await actual.artifact("profile", spec, 1)
+	check(valid.get("bytes") == "abc".to_utf8_buffer(), "profile of a minor")
 	actual.queue_free()
 	actual = Host.new(OS.get_cmdline_user_args()[1])
 	root.add_child(actual)

@@ -101,9 +101,30 @@ describe('installed session host', () => {
     const handle = core.createSession()
     try {
       expect(await new SessionHost(origin).start(handle, signal)).toMatchObject({ selected: 'C', viewGeneration: 1 })
-      expect(request).toHaveBeenCalledExactlyOnceWith(origin + '/client/session/offer.json', expect.objectContaining({
+      expect(request).toHaveBeenCalledExactlyOnceWith(origin + '/client/session/offer.json?minor=1', expect.objectContaining({
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       }))
+    } finally { handle.free() }
+  })
+
+  it.each([
+    ['a host from before minors', {}, undefined, '/client/session/profile.json'],
+    ['this minor', { minor: 1 }, 1, '/client/session/profile.json?minor=1'],
+    ['a later minor', { minor: 2 }, 1, '/client/session/profile.json?minor=1'],
+  ])('asks %s for its profile', async (_, extra, minor, path) => {
+    const request = vi.fn(async (url: string) => new Response(
+      url.includes('offer') ? JSON.stringify({ ...JSON.parse(offer), ...extra }) : 'abc'))
+    vi.stubGlobal('fetch', request)
+    const host = new SessionHost(origin)
+    const handle = core.createSession()
+    try {
+      const negotiated = await host.start(handle, signal)
+      expect(negotiated.minor).toBe(minor)
+      const spec = { bytes: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
+      await host.artifact('profile', spec, signal, negotiated.minor)
+      await host.artifact('predictor', spec, signal, negotiated.minor)
+      expect(request.mock.calls.map(call => call[0])).toEqual(
+        ['/client/session/offer.json?minor=1', path, '/client/session/predictor.wasm'].map(asked => origin + asked))
     } finally { handle.free() }
   })
 

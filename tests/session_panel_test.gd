@@ -153,6 +153,7 @@ func _run() -> void:
 	await view_only()
 	await access_rules()
 	await received_values()
+	await seat_rules()
 	await asking()
 	await focus_returns()
 	await several_match()
@@ -210,6 +211,11 @@ func kinds() -> void:
 			"another platform's setting does not count")
 	check(Kinds.to_send([device, host, scope, group], {"a": 1, "b": 2, "c": 3, "d": 4}) == {"b": 2},
 			"only host values are sent")
+	var seat := setting("h", "bool", "readability", "seat")
+	check(Kinds.kind(seat) == Kinds.SEAT and Kinds.group(seat) == "readability"
+			and Kinds.to_send([seat], {"h": true}) == {"h": true}, "the seat scope is this seat's and is sent")
+	var order := Kinds.GROUPS.keys()
+	check(order.find("readability") == order.find("display") + 1, "readability follows display")
 	var step := setting("g", "range", "display", "device", {"min": 0, "max": 1, "step": 0.1})
 	check(Kinds.same(step, 0.3, 0.1 + 0.2) and not Kinds.same(step, 0.3, 0.4), "ticks compare ranges")
 
@@ -477,13 +483,29 @@ func access_definitions() -> Dictionary:
 	return data
 
 
-func access_attempt(allowed := true) -> OfflineAttempt:
+## Only a profile with a session minor may name the seat scope.
+func seat_definitions() -> Dictionary:
+	var data := short_definitions()
+	data.settings = [
+		setting("speed", "range", "performance", "host"),
+		setting("stats", "bool", "display"),
+		setting("rate", "range", "readability", "seat"),
+		setting("freeze", "bool", "readability", "seat"),
+	]
+	data.presets = [
+		{"id": "calm", "label": "Calm", "values": {"freeze": true}},
+		{"id": "mixed", "label": "Mixed", "values": {"speed": 3, "freeze": false}},
+	]
+	return data
+
+
+func access_attempt(allowed := true, definitions := access_definitions(), minor := 0) -> OfflineAttempt:
 	var attempt := OfflineAttempt.new()
 	attempt.view = View.new({} as Dictionary[String, String])
 	attempt.allowed = allowed
 	var profile := Profile.new()
 	root.add_child(profile)
-	check(profile.start(1, JSON.stringify(access_definitions(), "", false, true).to_utf8_buffer()),
+	check(profile.start(1, JSON.stringify(definitions, "", false, true).to_utf8_buffer(), false, minor),
 			"access profile starts")
 	profile.access(allowed)
 	attempt.profile = profile
@@ -566,6 +588,67 @@ func received_values() -> void:
 	attempt.profile.free()
 	attempt.view.free()
 	attempt.free()
+
+
+func seat_rules() -> void:
+	await resize(SIZES[0])
+	var old := Profile.new()
+	root.add_child(old)
+	check(not old.start(1, JSON.stringify(seat_definitions()).to_utf8_buffer()),
+			"a seat scope is refused without a minor")
+	old.shutdown()
+	old.free()
+
+	var attempt := access_attempt(true, seat_definitions(), 1)
+	var fields := await open(attempt)
+	var dialog: CanvasLayer = panel.confirmation
+	var rows: Array = fields.find_children("*", "", true, false).filter(func(node: Node) -> bool:
+		return node is Fields.Row and node.title.text in ["Rate", "Freeze"])
+	check(rows.size() == 2 and rows.all(func(row: Fields.Row) -> bool:
+		return row.group == "readability" and row.affects == Kinds.SEAT and row.mark == null),
+			"seat rows are unmarked readability rows: %s" % [labels_of(rows)])
+
+	edit(fields, "rate", 4)
+	var values: Dictionary = attempt.profile.state.saved
+	check(not dialog.visible and values.rate == 4 and sent_values(attempt) == [{"rate": 4}],
+			"a seat edit sends one record and asks nothing: %s" % [sent_values(attempt)])
+	attempt.events.clear()
+	preset(fields, "calm")
+	values = attempt.profile.state.saved
+	check(not dialog.visible and values.freeze and sent_values(attempt) == [{"freeze": true}],
+			"a seat preset asks nothing: %s" % [sent_values(attempt)])
+	attempt.events.clear()
+	preset(fields, "mixed")
+	check(dialog.visible and dialog.details == PackedStringArray(["Speed: 2 → 3"]) and attempt.events.is_empty(),
+			"a preset with seat and host keys asks: %s" % [dialog.details])
+	dialog.get_ok_button().pressed.emit()
+	values = attempt.profile.state.saved
+	check(values.speed == 3 and not values.freeze and sent_values(attempt) == [{"speed": 3, "freeze": false}],
+			"then sends both: %s" % [sent_values(attempt)])
+
+	edit(fields, "stats", true)
+	attempt.profile.acknowledge({"rate": 6, "stats": false})
+	panel.refresh()
+	values = attempt.profile.state.saved
+	var slider: HSlider = null
+	for row: Fields.Row in rows:
+		if row.title.text == "Rate":
+			slider = row.control.get_child(1) as HSlider
+	check(values.rate == 6 and slider != null and slider.value == 5,
+			"the host's seat value wins over the edit: %s" % [values.rate])
+	check(values.stats, "a device setting keeps its value when the host answers")
+
+	set_access(attempt, false)
+	attempt.events.clear()
+	edit(fields, "rate", 2)
+	preset(fields, "calm")
+	values = attempt.profile.state.saved
+	check(values.rate == 6 and not values.freeze and not dialog.visible and attempt.events.is_empty(),
+			"a seat edit and preset are refused without control")
+	check(attempt.profile.change("change", {"patch": {"rate": 2}}, true).is_empty()
+			and attempt.profile.change("apply_preset", {"id": "calm"}, true).is_empty(),
+			"the profile refuses them too")
+	done(attempt)
 
 
 func asking() -> void:

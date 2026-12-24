@@ -5,6 +5,7 @@ import replay from '../../docs/vectors/session/replay.json'
 import { SessionHost } from '../src/session-host'
 import { loadProfile, SessionProfile } from '../src/session-profile'
 import { play } from '../src/session'
+import { WasmCoreAdapter } from '../src/wasm-core'
 import type { GuestInput, Predictor } from '../src/predictor'
 import { core, live_sessions } from './test-core'
 import { IntersectionDouble } from './intersection-double'
@@ -81,19 +82,20 @@ afterEach(() => {
   expect(live_sessions()).toBe(0)
 })
 
-function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false) {
+function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false,
+  { data = definition, minor }: { data?: string; minor?: number } = {}) {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   const installed = ['stream', 'profile', 'movement']
   if (layer !== 'B') installed.push('prediction')
-  const advertised = JSON.parse(offer)
+  const advertised = { ...JSON.parse(offer), minor }
   if (dragContinuity) {
     installed.push('dragContinuity')
     advertised.layers[1].features.push({ id: 'dragContinuity', label: 'Continuous drag' })
   }
   const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer: JSON.stringify(advertised), installed })))
   expect(negotiated.selected).toBe(layer === 'B' ? 'B' : 'A')
-  const profile = new SessionProfile(core, viewGeneration, definition, negotiated.dragContinuity)
+  const profile = new SessionProfile(core, viewGeneration, data, negotiated.dragContinuity, negotiated.minor)
   const shown = { frame, sequence }
   const movement = profile.receiver
   vi.spyOn(movement, 'movementPicture').mockReturnValue(shown)
@@ -125,6 +127,7 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   const socket = Control.current
   socket.onopen()
   expect(socket.sent[0]).toMatchObject({ layer: layer === 'A' ? 'A' : 'B', name: 'Alex' })
+  expect(socket.sent[0]!.minor).toBe(minor)
   socket.receive({ type: 'seat', seatId: 'one' })
   socket.receive({ type: 'access', allowed: true })
   socket.receive({ type: 'attempt', attemptId: 'first' })
@@ -209,6 +212,118 @@ it('cancels a held drag on settings open and excludes the game during an edit', 
   expect(changed).toHaveBeenCalledExactlyOnceWith({ name: 'Alex', seatId: '01' })
 })
 
+const seated = JSON.stringify({
+  ...JSON.parse(definition),
+  settings: [
+    { key: 'refresh_rate', label: 'Frame limit', type: 'range', min: 15, max: 60, step: 5, default: 60,
+      scope: 'seat', applies: 'live' },
+    { key: 'stream_freeze_spines', label: 'Freeze character animations', type: 'bool', default: false,
+      scope: 'seat', applies: 'live' },
+    { key: 'outlines', label: 'Outlines', type: 'bool', default: false, group: 'readability' },
+    { key: 'contrast', label: 'Contrast', type: 'bool', default: false, group: 'display' },
+    { key: 'shared', label: 'Shared', type: 'bool', default: false, scope: 'host', applies: 'live' },
+    { key: 'native_flag', label: 'Native only', type: 'bool', default: false, scope: 'seat', applies: 'live',
+      platforms: ['native'] },
+  ],
+  presets: [
+    { id: 'saver', label: 'Saver', values: { refresh_rate: 30, stream_freeze_spines: true } },
+    { id: 'mixed', label: 'Mixed', values: { refresh_rate: 45, shared: true } },
+  ],
+})
+
+async function openSeatPanel() {
+  const run = start(undefined, 'B', false, { data: seated, minor: 1 })
+  const element = <T extends HTMLElement = HTMLButtonElement>(selector: string) => document.querySelector<T>(selector)!
+  element('[aria-label=Settings]').click()
+  await nextTick()
+  const toggle = (key: string) => element(`[data-setting-key="${key}"] [role="switch"]`)
+  return {
+    ...run, element, toggle,
+    on: (key: string) => toggle(key).getAttribute('aria-checked'),
+    rate: () => element('[data-setting-key="refresh_rate"] .range-control output').textContent,
+    asked: () => element('[role="alertdialog"]'),
+    records: () => run.socket.sent.filter(m => m.type === 'settings').map(m => m.values),
+    async answer(values: Record<string, unknown>) {
+      run.socket.receive({ type: 'settings', values })
+      await nextTick()
+    },
+  }
+}
+
+it('sends a seat edit as one record without asking, and shows the value the host returns', async () => {
+  const panel = await openSeatPanel()
+  const { element, toggle, on, rate, asked, records, answer } = panel
+  expect([...document.querySelectorAll('.setting-group h3')].map(heading => heading.textContent))
+    .toEqual(['Performance', 'Display', 'Readability'])
+  expect(element('[data-setting-key="stream_freeze_spines"] .kind-mark')).toBeNull()
+  toggle('stream_freeze_spines').focus()
+  await nextTick()
+  expect(element('.panel-help').textContent).toMatch(/^\s*This seat/)
+  toggle('stream_freeze_spines').click()
+  await nextTick()
+  expect(asked()).toBeNull()
+  expect(records()).toEqual([{ stream_freeze_spines: true }])
+  const slider = element<HTMLInputElement>('input[type="range"]')
+  for (const key of ['Home', 'Enter'])
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  await nextTick()
+  expect(asked()).toBeNull()
+  expect(records().slice(1)).toEqual([{ refresh_rate: 15 }])
+  toggle('outlines').click()
+  await nextTick()
+  // The host answers with its own values: they win for the seat, and a setting of this device keeps its own.
+  await answer({ refresh_rate: 25, stream_freeze_spines: false, outlines: false })
+  expect([rate(), on('stream_freeze_spines'), on('outlines')]).toEqual(['25', 'false', 'true'])
+  expect(records()).toHaveLength(2)
+})
+
+it('takes a host reply that also names a setting of the native client only', async () => {
+  const { toggle, on, records, answer } = await openSeatPanel()
+  toggle('stream_freeze_spines').click()
+  toggle('outlines').click()
+  await nextTick()
+  expect([on('stream_freeze_spines'), records().length]).toEqual(['true', 1])
+  await answer({ stream_freeze_spines: false, native_flag: true, outlines: false })
+  expect([on('stream_freeze_spines'), on('outlines')]).toEqual(['false', 'true'])
+  expect(toggle('native_flag')).toBeNull()
+  expect(records()).toHaveLength(1)
+})
+
+it('still asks about a preset that also changes all seats', async () => {
+  const { element, asked, records, rate, on } = await openSeatPanel()
+  element('[data-preset-id="saver"]').click()
+  await nextTick()
+  expect(asked()).toBeNull()
+  expect(records()).toEqual([{ refresh_rate: 30, stream_freeze_spines: true }])
+  element('[data-preset-id="mixed"]').click()
+  await nextTick()
+  expect([...asked().querySelectorAll('li')].map(line => line.textContent)).toEqual(['Shared: Off → On'])
+  expect(records()).toHaveLength(1)
+  element('.confirm-primary').click()
+  await nextTick()
+  expect(records().slice(1)).toEqual([{ refresh_rate: 45, shared: true }])
+  expect([rate(), on('shared')]).toEqual(['45', 'true'])
+})
+
+it('refuses a seat edit and a seat preset after access is lost', async () => {
+  const { socket, profile, element, toggle, on, records } = await openSeatPanel()
+  socket.receive({ type: 'access', allowed: false })
+  await nextTick()
+  expect([toggle('stream_freeze_spines'), element('[data-preset-id="saver"]')].map(button => button.disabled))
+    .toEqual([true, true])
+  expect(toggle('outlines').disabled).toBe(false)
+  toggle('stream_freeze_spines').click()
+  element('[data-preset-id="saver"]').click()
+  await nextTick()
+  expect([on('stream_freeze_spines'), records()]).toEqual(['false', []])
+  const api = new WasmCoreAdapter(core, profile.definition, {}, undefined, undefined,
+    { hostAccess: () => false, inputEcho: false, profile: profile.session })
+  const refused = { ok: false, error: expect.stringContaining('view-only') }
+  expect(api.change_settings({ stream_freeze_spines: true })).toEqual(refused)
+  expect(api.apply_preset('saver')).toEqual(refused)
+  api.dispose()
+})
+
 it('restores the host on a rejected replacement and downgrades without reconnecting', async () => {
   const { socket, apply, clear, attempt, receiver } = start()
   apply.mockReturnValueOnce(false)
@@ -278,13 +393,36 @@ it('rejects malformed optional data and can still join the base view with no pro
   const read = vi.spyOn(host, 'artifact').mockResolvedValue(data)
   const signal = new AbortController().signal
   await expect(loadProfile(core, host, viewGeneration, negotiated.available[1], signal)).rejects.toThrow('profile_start')
-  expect(read).toHaveBeenCalledExactlyOnceWith('profile', negotiated.available[1], signal)
+  expect(read).toHaveBeenCalledExactlyOnceWith('profile', negotiated.available[1], signal, undefined)
   attempt.fallback()
   attempt.join('Alex')
   const socket = Control.current
   socket.onopen()
   expect(socket.sent).toHaveLength(1)
   expect(socket.sent[0]).toMatchObject({ type: 'join', name: 'Alex', layer: 'C' })
+})
+
+it.each([1, undefined])('reads a seat setting only with the negotiated minor %s', async minor => {
+  const host = new SessionHost('https://host.example')
+  const session = core.createSession()
+  cleanup = () => session.free()
+  const negotiated = JSON.parse(session.call('session_start', JSON.stringify({
+    offer: JSON.stringify({ ...JSON.parse(offer), minor }), installed: ['stream', 'profile', 'movement'],
+  })))
+  expect(negotiated.minor).toBe(minor)
+  const data = new TextEncoder().encode(JSON.stringify({ ...JSON.parse(definition), presets: [], settings: [
+    { key: 'outlines', label: 'Outlines', type: 'bool', default: false, scope: 'seat', group: 'readability' },
+  ] }))
+  const read = vi.spyOn(host, 'artifact').mockResolvedValue(data)
+  const signal = new AbortController().signal
+  const loaded = loadProfile(core, host, viewGeneration, negotiated.available[1], signal, false, negotiated.minor)
+  if (minor === undefined) await expect(loaded).rejects.toThrow('profile_start')
+  else {
+    const profile = await loaded
+    expect(profile.definition.settings).toMatchObject([{ key: 'outlines', scope: 'seat', group: 'readability' }])
+    profile.dispose()
+  }
+  expect(read).toHaveBeenCalledExactlyOnceWith('profile', negotiated.available[1], signal, minor)
 })
 
 it('does not use a profile returned after its view has been cancelled', async () => {

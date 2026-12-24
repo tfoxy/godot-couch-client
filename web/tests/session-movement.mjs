@@ -4,10 +4,13 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { chromium, expect } from '@playwright/test'
 import { preview } from 'vite'
+import { changes, checkExchange, checkJoin, checkQuestion, checkScopes, expectation, offerPath, profilePath }
+  from './session-expect.mjs'
 import { siteHeaders } from './site-headers.mjs'
 import { sessionMask, sessionOptions, sessionPage } from '../../scripts/lib/session-http.mjs'
 
 const prediction = process.env.SESSION_PREDICTION === '1'
+const expected = expectation()
 const [cert, key, dist, folder, size] = process.argv.slice(2)
 const [width, height] = size.split('x').map(Number)
 const server = await preview({
@@ -30,18 +33,27 @@ try {
   let releaseId, snapshots = 0
   const predictorUrl = address + '/client/session/predictor.wasm'
   let pageErrors = 0, remoteRequests = 0, unexpectedRequests = 0
-  let profileRequests = 0, predictorRequests = 0, predictorResponses = 0, predictorSuccesses = 0
+  const offerUrl = address + offerPath, profileUrl = address + profilePath(expected)
+  const isProfile = url => url.startsWith(address + '/client/session/profile.json')
+  const profileUrls = []
+  let profileBody
+  let offerRequests = 0, predictorRequests = 0, predictorResponses = 0, predictorSuccesses = 0
   page.on('pageerror', () => pageErrors++)
   page.on('request', request => {
     const url = request.url()
     if (new URL(url).origin === origin) return
     remoteRequests++
-    if (url === address + '/client/session/profile.json') profileRequests++
+    if (isProfile(url)) profileUrls.push(url)
     else if (url === predictorUrl) predictorRequests++
-    else if (url !== address + '/client/session/offer.json' && !url.startsWith(address + '/render-stream/'))
+    else if (url === offerUrl) offerRequests++
+    else if (!url.startsWith(address + '/render-stream/'))
       unexpectedRequests++
   })
   page.on('response', response => {
+    if (isProfile(response.url())) {
+      profileBody = response.json()
+      profileBody.catch(() => {}) // Reported where it is awaited.
+    }
     if (response.url() !== predictorUrl) return
     predictorResponses++
     if (response.status() === 200) predictorSuccesses++
@@ -159,6 +171,10 @@ try {
   await button('Join').click()
   await button('Settings').waitFor({ timeout: 30000 })
   await Promise.all([first.promise, refreshed.promise])
+  assert(offerRequests > 0, 'Missing session offer request')
+  assert.deepEqual([...new Set(profileUrls)], [profileUrl], 'Session profile address')
+  checkJoin(sent.find(record => record.type === 'join'), expected)
+  checkScopes(await profileBody, expected)
   await expect(page.locator('[data-metric="fps"]')).not.toBeVisible()
   await shot('play', [[960, 600, true], [960, 360, false]])
   await touch('touchStart')
@@ -188,6 +204,21 @@ try {
   await button('Settings').click()
   await expect(page.locator('[data-preset-id]').first()).toBeVisible()
   await shot('settings')
+  const settingRecords = records => records.filter(record => record.type === 'settings')
+  async function change(key, edit) {
+    const sentBefore = settingRecords(sent).length, receivedBefore = settingRecords(received).length
+    await edit(page.locator(`[data-setting-key="${key}"]`))
+    await frames()
+    const question = page.getByRole('alertdialog')
+    const asked = await question.count() > 0
+    checkQuestion(key, asked, expected)
+    if (asked) await question.getByRole('button', { name: 'Change', exact: true }).click()
+    await expect.poll(() => settingRecords(received).length, key + ' reply').toBe(receivedBefore + 1)
+    assert.equal(settingRecords(sent).length, sentBefore + 1, key + ' record count')
+    checkExchange(key, settingRecords(sent).at(-1), settingRecords(received).at(-1))
+  }
+  await change('refresh_rate', row => row.getByRole('slider').fill(String(changes.refresh_rate)))
+  await change('stream_freeze_spines', row => row.getByRole('switch').click())
   await sessionTab.click()
   await expect(page.locator('[data-action-id]').first()).toBeEnabled()
   await page.locator('.settings-scroll').evaluate(panel => { panel.scrollTop = panel.scrollHeight })
@@ -212,7 +243,6 @@ try {
   const results = received.filter(m => m.type === 'result')
   assert.equal(results.length, inputs().length, 'Control result count')
   assert(results.every(m => m.outcome === 'ok'), 'Unexpected control result outcome')
-  assert(profileRequests > 0, 'Missing session profile request')
   assert.equal(predictorRequests, prediction ? 1 : 0, 'Prediction module request count')
   assert.equal(predictorResponses, prediction ? 1 : 0, 'Prediction module response count')
   assert.equal(predictorSuccesses, prediction ? 1 : 0, 'Successful prediction module response count')
