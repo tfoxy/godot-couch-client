@@ -36,7 +36,6 @@ try {
   const offerUrl = address + offerPath, profileUrl = address + profilePath(expected)
   const isProfile = url => url.startsWith(address + '/client/session/profile.json')
   const profileUrls = []
-  let profileBody
   let offerRequests = 0, predictorRequests = 0, predictorResponses = 0, predictorSuccesses = 0
   page.on('pageerror', () => pageErrors++)
   page.on('request', request => {
@@ -50,10 +49,6 @@ try {
       unexpectedRequests++
   })
   page.on('response', response => {
-    if (isProfile(response.url())) {
-      profileBody = response.json()
-      profileBody.catch(() => {}) // Reported where it is awaited.
-    }
     if (response.url() !== predictorUrl) return
     predictorResponses++
     if (response.status() === 200) predictorSuccesses++
@@ -149,6 +144,16 @@ try {
       }
     }
   })
+  // The client cancels its reader once it has everything, and the browser can then drop the body before
+  // the test asks for it. Keep a copy in the page instead.
+  await page.addInitScript(prefix => {
+    const { fetch } = window
+    window.fetch = async (...args) => {
+      const response = await fetch(...args)
+      if (response.url.startsWith(prefix)) window.profileText = response.clone().text()
+      return response
+    }
+  }, address + '/client/session/profile.json')
   await page.goto(origin + '/#host=' + address)
   await expect(page.getByLabel('Host address')).toHaveValue(address)
   assert.equal(page.url(), origin + '/')
@@ -174,7 +179,7 @@ try {
   assert(offerRequests > 0, 'Missing session offer request')
   assert.deepEqual([...new Set(profileUrls)], [profileUrl], 'Session profile address')
   checkJoin(sent.find(record => record.type === 'join'), expected)
-  checkScopes(await profileBody, expected)
+  checkScopes(JSON.parse(await page.evaluate(() => window.profileText)), expected)
   await expect(page.locator('[data-metric="fps"]')).not.toBeVisible()
   await shot('play', [[960, 600, true], [960, 360, false]])
   await touch('touchStart')
