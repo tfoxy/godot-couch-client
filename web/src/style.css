@@ -1,50 +1,115 @@
 @import './tokens.css';
 :root {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  color: #edf4f3;
-  background: #0c171e;
+  color: var(--color-text);
+  background: var(--color-ground);
   font-synthesis: none;
   color-scheme: dark;
-  --surface: #16252d;
-  --raised: #21343c;
-  --line: #3a4d55;
-  --muted: #acbfc2;
-  --accent: #9ce1c7;
 }
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 button, select, input { font: inherit; }
 button { cursor: pointer; color: inherit; }
-button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: var(--size-focus); }
 .shell, .pack-view { position: absolute; inset: 0; }
-.entry { height: 100%; overflow: auto; display: grid; place-items: safe center; padding: 24px; }
-#hosts { width: min(100%, 26rem); display: flex; flex-direction: column; gap: 14px; }
-#hosts h1 { margin: 0 0 8px; }
-#hosts input, #hosts button { min-width: 0; padding: 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
-#hosts button { background: var(--accent); color: var(--surface); font-weight: 650; }
-#hosts output { color: var(--muted); overflow-wrap: anywhere; }
-#unencrypted { color: #ffd292; }
-#action { display: grid; gap: inherit; }
-/* Scrolling must never leave Join in view without its warning. */
-#action:has(#unencrypted:not([hidden])) { position: sticky; top: 0; bottom: 0; z-index: 1; padding-block: 8px; background: #0c171e; }
-@media (max-height: 450px) {
-  .entry { padding-block: 12px; }
-  #hosts { gap: 8px; }
-  #hosts h1 { font-size: 1.5rem; margin: 0; }
+
+/* Hosts. A tall screen has the form above the saved hosts and scrolls as one page. */
+.entry {
+  /* The layouts below go by the room inside the safe areas, counted in text sizes. */
+  container-type: size;
+  --entry-top: max(var(--size-space-4), env(safe-area-inset-top));
+  --entry-bottom: max(var(--size-space-4), env(safe-area-inset-bottom));
+  height: 100%; overflow: auto;
+  padding: var(--entry-top) max(var(--size-space-4), env(safe-area-inset-right))
+    var(--entry-bottom) max(var(--size-space-4), env(safe-area-inset-left));
+  /* Focus must not scroll a control under the edge of the screen. */
+  scroll-padding-block: var(--entry-top) var(--entry-bottom);
 }
-#hosts #update { color: var(--accent); background: var(--surface); }
-#update-message { margin: 0; color: var(--muted); }
+#hosts {
+  --hosts-form: calc((var(--size-hosts-width) - var(--size-space-6)) * 4 / 9);
+  width: min(100%, var(--hosts-form)); margin-inline: auto; display: flex; flex-direction: column; gap: var(--size-space-2);
+}
+/* The fields are items of the page itself, so that Join can stay pinned over the whole of it. */
+.hosts-form { display: contents; }
+.hosts-saved:has(#saved-hosts[hidden]) { display: none; }
+#hosts h1 { margin: 0 0 var(--size-space-1); font-size: var(--size-text-xl); overflow-wrap: anywhere; }
+.hosts-form > label:not(.extra-controls) { margin-bottom: calc(-1 * var(--size-space-1)); color: var(--color-muted); font-size: var(--size-text-s); }
+#hosts input, #hosts button { min-width: 0; min-height: var(--size-touch); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); }
+#hosts input { padding: var(--size-space-2) var(--size-space-3); background: var(--color-surface); color: var(--color-text); font-size: var(--size-text-l); }
+#hosts input:disabled { color: var(--color-muted); }
+#hosts input[type="checkbox"] { min-height: 0; }
+#hosts button { padding: var(--size-space-2) var(--size-space-3); background: var(--color-raised); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+#hosts button:disabled { color: var(--color-muted); cursor: default; }
+#hosts input:focus-visible, #hosts button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+#hosts h1:focus-visible, #saved-hosts legend:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+#action { display: grid; gap: var(--size-space-2); }
+#hosts #action button { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); font-weight: 650; }
+#hosts #action button:disabled { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-muted); }
+#hosts #action button:focus-visible { outline-color: var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
+#unencrypted { color: var(--color-warn); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+/* Scrolling must never leave Join in view without its warning. */
+#action:has(#unencrypted:not([hidden])) { position: sticky; top: 0; bottom: 0; z-index: 1; padding-block: var(--size-space-2); background: var(--color-ground); }
+#hosts output { color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+#update-message { margin: 0; color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+.extra-controls { display: flex; align-items: center; gap: var(--size-space-2); min-height: var(--size-touch); padding-inline: var(--size-space-2); border-radius: var(--size-radius-s); font-size: var(--size-text-m); cursor: pointer; }
+.extra-controls input { flex: none; width: var(--size-icon); height: var(--size-icon); margin: 0; accent-color: var(--color-accent); }
+/* The whole line is the target, so it takes the focus mark of its box. */
+.extra-controls:has(input:focus-visible) { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+#hosts .extra-controls input:focus-visible { outline: 0; }
 #saved-hosts { min-width: 0; padding: 0; margin: 0; border: 0; }
-#saved-hosts legend { padding: 0; font-weight: 650; }
-#saved-hosts ul { display: grid; gap: 8px; padding: 0; margin: 8px 0 0; list-style: none; }
-#saved-hosts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-#hosts #saved-hosts button { color: inherit; background: var(--surface); font-weight: normal; }
-#hosts #saved-hosts button:first-child { text-align: left; overflow-wrap: anywhere; }
-#hosts #saved-hosts button:disabled { color: var(--muted); cursor: default; }
+#saved-hosts legend { padding: 0; color: var(--color-accent); font-size: var(--size-text-s); font-weight: 650; }
+#saved-hosts ul { padding: 0; margin: var(--size-space-1) 0 0; list-style: none; }
+#saved-hosts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--size-space-2); min-height: var(--size-host-row); border-bottom: var(--size-hairline) solid var(--color-line); }
+#hosts #saved-hosts button { border: 0; background: transparent; }
+#hosts #saved-hosts .host-choose { display: flex; flex-wrap: wrap; align-items: center; align-content: center; column-gap: var(--size-space-2); min-height: var(--size-host-row); padding-inline: var(--size-space-2); text-align: left; }
+.host-address { min-width: 0; }
+.host-open { color: var(--color-warn); font-size: var(--size-text-s); }
+#hosts #saved-hosts .host-forget { display: grid; place-items: center; width: var(--size-touch); height: var(--size-touch); padding: 0; }
+.host-forget svg { width: var(--size-icon); height: var(--size-icon); fill: none; stroke: currentColor; stroke-width: var(--size-icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+
+@media (orientation: landscape) {
+  .entry { padding-inline: max(var(--size-space-6), env(safe-area-inset-left)) max(var(--size-space-6), env(safe-area-inset-right)); }
+}
+@container (orientation: landscape) {
+  #hosts { width: min(100%, var(--size-hosts-width)); }
+}
+/*
+ * A wide screen has the saved hosts and the form side by side, and each side scrolls on its own.
+ * A short one, or one with large text, has no room for that beside the pinned Join block, and
+ * scrolls as one page like a tall one.
+ */
+@container (orientation: landscape) and (min-width: 22em) and (min-height: 10em) {
+  #hosts {
+    height: 100%; display: grid; align-content: start;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); grid-template-rows: auto minmax(0, 1fr);
+    column-gap: var(--size-space-6);
+  }
+  #hosts h1 { grid-column: 1 / -1; }
+  .hosts-saved { grid-area: 2 / 1; min-height: 0; overflow: auto; }
+  .hosts-form { grid-area: 2 / 2; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--size-space-2); }
+  .hosts-form > * { flex: none; }
+  #hosts:has(#saved-hosts[hidden]) { grid-template-columns: minmax(0, var(--hosts-form)); justify-content: center; }
+  #hosts:has(#saved-hosts[hidden]) .hosts-form { grid-column: 1; }
+}
+/* Where height is short for the text, Join goes beside its warning, so that the pinned block leaves room. */
+@container (max-height: 15em) {
+  #action { display: flex; flex-wrap: wrap; align-items: center; }
+  #unencrypted { flex: 999 1 60%; }
+  #action button { flex: 1 0 auto; }
+}
+/* A narrow screen that is also short wraps the warning: smaller and unpadded, the block leaves the controls room. */
+@container (max-height: 15em) and (max-width: 12em) {
+  #unencrypted { font-size: var(--size-text-s); }
+  #action:has(#unencrypted:not([hidden])) { padding-block: 0; }
+}
+@media (max-height: 450px) {
+  .entry {
+    --entry-top: max(var(--size-space-3), env(safe-area-inset-top));
+    --entry-bottom: max(var(--size-space-3), env(safe-area-inset-bottom));
+  }
+}
 .stream { width: 100%; height: 100%; display: block; object-fit: contain; touch-action: none; }
 .session-page h3 { margin: var(--size-space-3) 0 var(--size-space-2); color: var(--color-accent); font-size: var(--size-text-s); }
 .leave { width: 100%; min-height: var(--size-touch); padding: 0 var(--size-space-4); border: var(--size-hairline) solid var(--color-danger); border-radius: var(--size-radius-s); background: transparent; color: var(--color-danger); font-size: var(--size-text-m); }
 .leave:focus-visible { outline: var(--size-focus) solid var(--color-danger); outline-offset: calc(-1 * var(--size-space-1)); }
 .entry[hidden] { display: none; }
-.extra-controls { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
-.extra-controls input { width: 20px; height: 20px; accent-color: var(--accent); }

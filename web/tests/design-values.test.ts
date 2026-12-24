@@ -1,4 +1,4 @@
-// The panel takes every colour and length from design/tokens.json.
+// The web client takes every colour and length from design/tokens.json.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -42,16 +42,13 @@ function inComponent(source: string): string[] {
   return [...written(text, css), ...painted]
 }
 
-// style.css also holds the document's base and the host page, which keep their
-// own values. Every other rule belongs to the panel or the game view.
-const outsidePanel = /#(hosts|saved-hosts|unencrypted|action|update-message|app)(?![\w-])|\.entry\b|\.extra-controls\b|^(:root|\*|html|body|button|select|input)\b|^(:root|\*)/
-
-function inPanelRules(source: string): string[] {
+function inStyleSheet(source: string): string[] {
   const rules = unconditional(uncommented(source)).replace(/@import[^;]*;/g, '')
   return [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .filter(([, selector]) => !outsidePanel.test(selector!.trim()))
     .flatMap(([, selector, body]) => written(body!, body!).map(value => `${selector!.trim()} → ${value}`))
 }
+
+const themeColour = /<meta name="theme-color" content="([^"]*)"/
 
 describe('shared design values', () => {
   it('finds a written colour or length, and allows what draws no size of its own', () => {
@@ -73,11 +70,24 @@ describe('shared design values', () => {
     expect(found).toEqual([])
   })
 
-  it('writes no colour or length in the panel rules of style.css', () => {
-    expect(inPanelRules(readFileSync(join(src, 'style.css'), 'utf8'))).toEqual([])
-    // The filter must not swallow a rule of the panel's own.
-    expect(inPanelRules('.leave { color: red } #hosts input { padding: 14px }')).toEqual(['.leave → color: red'])
-    expect(inPanelRules('#settings-panel .leave { color: red; width: 50px } #saved-hosts li { gap: 8px }'))
-      .toEqual(['#settings-panel .leave → 50px', '#settings-panel .leave → color: red'])
+  it('writes no colour or length in style.css', () => {
+    expect(inStyleSheet(readFileSync(join(src, 'style.css'), 'utf8'))).toEqual([])
+    // Selectors and conditions are read past; every declaration is read, the host page's too.
+    expect(inStyleSheet('#add { margin: 0 } @media (max-height: 450px) { #hosts input { padding: 14px } }'))
+      .toEqual(['#hosts input → 14px'])
+    expect(inStyleSheet(':root { --accent: #9ce1c7 }')).toEqual([':root → #9ce1c7'])
+  })
+
+  it('writes no colour or length in the host page, whose theme colour is the ground', () => {
+    const html = readFileSync(join(src, '../index.html'), 'utf8')
+    const tokens = JSON.parse(readFileSync(join(src, '../../design/tokens.json'), 'utf8'))
+    expect(html.match(themeColour)?.[1]).toBe(tokens.color.ground)
+    expect(inComponent(html.replace(themeColour, ''))).toEqual([])
+  })
+
+  it('gives the installed app the ground colour', () => {
+    const manifest = JSON.parse(readFileSync(join(src, '../public/manifest.webmanifest'), 'utf8'))
+    const tokens = JSON.parse(readFileSync(join(src, '../../design/tokens.json'), 'utf8'))
+    expect([manifest.theme_color, manifest.background_color]).toEqual([tokens.color.ground, tokens.color.ground])
   })
 })

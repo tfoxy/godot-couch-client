@@ -156,7 +156,8 @@ widest of their kinds and the latest of their effects), and says nothing while i
 - When a size change removes the tab that has focus, the current page's tab takes it.
 - Game buttons, seat and Leave are never mixed with settings.
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
-- Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones.
+- Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones, and on
+  wide ones too small for two columns at the current text size.
 
 ## Changing a value
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#101a20" />
+    <meta name="theme-color" content="#0c171e" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-180.png" />
@@ -13,22 +13,26 @@
   <body>
     <main class="entry">
       <form id="hosts">
-        <h1>Hosts</h1>
-        <label for="address">Host address</label>
-        <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
-        <label for="player">Player name</label>
-        <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
-        <div id="action">
-          <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
-          <button type="submit">Check host</button>
+        <h1 tabindex="-1">Hosts</h1>
+        <div class="hosts-form">
+          <label for="address">Host address</label>
+          <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+          <label for="player">Player name</label>
+          <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
+          <div id="action">
+            <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
+            <button type="submit">Check host</button>
+          </div>
+          <output aria-live="polite"></output>
+          <button id="update" type="button" hidden>Update</button>
+          <p id="update-message" aria-live="polite" hidden></p>
         </div>
-        <output aria-live="polite"></output>
-        <fieldset id="saved-hosts" hidden>
-          <legend>Saved hosts</legend>
-          <ul></ul>
-        </fieldset>
-        <button id="update" type="button" hidden>Update</button>
-        <p id="update-message" aria-live="polite" hidden></p>
+        <div class="hosts-saved">
+          <fieldset id="saved-hosts" hidden>
+            <legend tabindex="-1">Saved hosts</legend>
+            <ul></ul>
+          </fieldset>
+        </div>
       </form>
     </main>
     <script type="module" src="/src/main.ts"></script>

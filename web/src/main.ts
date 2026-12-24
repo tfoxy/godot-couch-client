@@ -5,6 +5,7 @@ import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
 import { appUpdates } from './app-update'
+import { icons } from './icons'
 import './style.css'
 
 type Layer = 'A' | 'B' | 'C'
@@ -13,6 +14,7 @@ const localConnectionHelp = 'Cannot reach this host. Allow local network access 
   'or use an HTTPS address, the native client or the game’s own address.'
 const form = document.querySelector<HTMLFormElement>('#hosts')!
 const entry = form.parentElement!
+const title = form.querySelector('h1')!
 const address = form.querySelector<HTMLInputElement>('input')!
 const player = form.querySelector<HTMLInputElement>('#player')!
 const button = form.querySelector('button')!
@@ -21,6 +23,7 @@ const action = warning.parentElement!
 const status = form.querySelector<HTMLOutputElement>('output')!
 const savedHosts = form.querySelector<HTMLFieldSetElement>('#saved-hosts')!
 const savedList = savedHosts.querySelector('ul')!
+const savedTitle = savedHosts.querySelector('legend')!
 let pending: AbortController | undefined
 let session: CoreSession | undefined
 let current: ReturnType<typeof play> | undefined
@@ -45,25 +48,64 @@ preference.className = 'extra-controls'
 preference.append(extras, 'Use extra controls and local movement')
 
 function renderSavedHosts(hosts: SavedHost[]) {
+  const focused = document.activeElement
+  const held = focused instanceof HTMLButtonElement && savedList.contains(focused)
+    ? { control: focused.className, origin: focused.closest('li')!.querySelector('.host-address')!.textContent } : undefined
+  const onSavedTitle = focused === savedTitle
   savedHosts.hidden = hosts.length === 0
   savedList.replaceChildren(...hosts.map(host => {
     const row = document.createElement('li')
     const choose = document.createElement('button')
     choose.type = 'button'
-    choose.textContent = host.origin
+    choose.className = 'host-choose'
+    const where = document.createElement('span')
+    where.className = 'host-address'
+    where.textContent = host.origin
+    choose.append(where)
+    if (host.origin.startsWith('http:')) {
+      const mark = document.createElement('span')
+      mark.className = 'host-open'
+      mark.textContent = 'Not encrypted'
+      choose.append(' ', mark)
+    }
     choose.onclick = () => {
       if (joining || entry.hidden) return
       reset()
       address.value = host.origin
+      // The offer above the list is gone, which moves the focused row with no new focus.
+      revealFocus()
     }
     const forget = document.createElement('button')
     forget.type = 'button'
-    forget.textContent = 'Forget'
+    forget.className = 'host-forget'
+    forget.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${icons.close}"/></svg>`
     forget.setAttribute('aria-label', 'Forget ' + host.origin)
-    forget.onclick = () => renderSavedHosts(forgetHost(host.origin))
+    forget.onclick = event => {
+      // This chooses its own place for focus, so the redraw must not.
+      forget.blur()
+      renderSavedHosts(forgetHost(host.origin))
+      // The button is gone. A heading takes focus, where a repeated key acts on nothing.
+      // A pointer leaves the page where it is.
+      const heading = savedHosts.hidden ? title : savedTitle
+      heading.focus({ preventScroll: event.detail > 0 })
+    }
     row.append(choose, forget)
     return row
   }))
+  // The list's heading goes with its last host.
+  if (onSavedTitle && savedHosts.hidden) title.focus({ preventScroll: true })
+  if (!held) return
+  const row = [...savedList.children].find(row => row.querySelector('.host-address')!.textContent === held.origin)
+  const next = row?.querySelector<HTMLButtonElement>('.' + held.control) ?? (savedHosts.hidden ? button : savedTitle)
+  next.focus({ preventScroll: true })
+}
+
+// A new check takes the layer choices off the page until its offer. Focus goes back to the one used.
+async function recheck(choice: HTMLInputElement) {
+  const focused = document.activeElement === choice
+  await check()
+  if (focused && document.activeElement === document.body)
+    (choice.isConnected ? choice : button).focus({ preventScroll: true })
 }
 
 function reset() {
@@ -152,12 +194,12 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
       // artifact descriptors must never be reused for a newly selected layer.
       extras.onchange = () => {
         if (!extras.checked) prediction.checked = false
-        void check()
+        void recheck(extras)
       }
       // A host can list layer A with only movement as a requirement.
       if (host.secure && supportsPrediction && extras.checked && offer.available[2]?.layer === 'A') {
         action.before(predictionChoice)
-        prediction.onchange = () => { void check() }
+        prediction.onchange = () => { void recheck(prediction) }
       }
     }
     describe()
@@ -201,6 +243,8 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     }
     warning.hidden = host.secure
     button.textContent = 'Join'
+    // The offer's controls move the focused one, with no event to say so.
+    revealFocus()
     if (reconnect) join(reconnect.name)
   } catch (error) {
     if (attempt.signal.aborted) return
@@ -231,6 +275,30 @@ function join(name = player.value.trim()) {
   status.textContent = 'Joining…'
   void begin?.(name)
 }
+
+// The pinned Join block covers what scrolls under it, so keyboard focus moves clear of it.
+function revealFocus() {
+  const target = document.activeElement
+  if (!(target instanceof HTMLElement) || !form.contains(target) || !target.matches(':focus-visible')) return
+  // A layer checkbox shows its focus on the whole line.
+  const marked = target.closest<HTMLElement>('.extra-controls') ?? target
+  const cover = action.getBoundingClientRect()
+  const box = marked.getBoundingClientRect()
+  const clear = warning.hidden || action.contains(target) || box.right <= cover.left || box.left >= cover.right
+  const room = clear ? 0 : cover.height
+  // The block pins to the bottom for what comes before it and to the top for what follows.
+  const before = action.compareDocumentPosition(marked) & Node.DOCUMENT_POSITION_PRECEDING
+  // A line taller than what is left cannot show whole, so its box is brought into view after it.
+  for (const part of new Set([marked, target])) {
+    part.style.scrollMargin = before ? `0 0 ${room}px` : `${room}px 0 0`
+    part.scrollIntoView({ block: 'nearest' })
+    part.style.scrollMargin = ''
+  }
+}
+form.addEventListener('focusin', revealFocus)
+window.addEventListener('resize', revealFocus)
+// A new text size moves the page without a window resize. The heading grows with it.
+new ResizeObserver(revealFocus).observe(title)
 
 form.onsubmit = event => {
   event.preventDefault()

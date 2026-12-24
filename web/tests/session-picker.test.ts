@@ -34,7 +34,7 @@ const predictorPath = '/client/session/predictor.wasm'
 const savedHostsKey = 'couch-client.saved-hosts'
 
 function savedOrigins() {
-  return [...document.querySelectorAll('#saved-hosts li button:first-child')].map(button => button.textContent)
+  return [...document.querySelectorAll('#saved-hosts li button:first-child .host-address')].map(part => part.textContent)
 }
 
 class Control {
@@ -294,6 +294,9 @@ it('keeps HTTP and HTTPS saved separately and clears the warning when switching 
   document.querySelector<HTMLInputElement>('#address')!.value = local
   await checkHost()
   expect(savedOrigins()).toEqual([local, secure])
+  expect([...document.querySelectorAll('#saved-hosts li button:first-child')].map(choose => choose.textContent))
+    .toEqual([local + ' Not encrypted', secure])
+  expect(document.querySelector('#saved-hosts li button:last-child')!.getAttribute('aria-label')).toBe('Forget ' + local)
   window.dispatchEvent(new Event('storage'))
   expect(savedOrigins()).toEqual([local, secure])
   document.querySelector<HTMLButtonElement>('#saved-hosts li:last-child button')!.click()
@@ -373,6 +376,76 @@ it('chooses a saved address without contacting it and forgets it persistently', 
   expect(JSON.parse(localStorage.getItem(savedHostsKey)!)).toEqual([{ origin, lastUse: expect.any(Number) }])
   expect(requests).toEqual([offerPath])
   expect(Control.sockets).toHaveLength(0)
+})
+
+it('moves focus to a heading when a host is forgotten', async () => {
+  localStorage.setItem(savedHostsKey, JSON.stringify([{ origin: 'https://second.example', lastUse: 1 }]))
+  await checkHost()
+  const forget = () => document.querySelector<HTMLButtonElement>('#saved-hosts li button:last-child')!
+  forget().focus()
+  forget().click()
+  expect(document.activeElement).toBe(document.querySelector('#saved-hosts legend'))
+  // The list is hidden with its last host, so the page heading takes focus.
+  forget().focus()
+  forget().click()
+  expect(document.activeElement).toBe(document.querySelector('#hosts h1'))
+})
+
+it.each([
+  ['extra controls', () => extra()],
+  ['prediction', () => prediction()!],
+])('keeps focus on the %s checkbox through the check it starts', async (_, choice) => {
+  await checkHost()
+  choice().focus()
+  await choose(choice())
+  expect(document.activeElement).toBe(choice())
+})
+
+it('moves focus to the form button when a toggled checkbox does not come back', async () => {
+  await checkHost()
+  extra().focus()
+  offered = 0
+  extra().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/invalid or incompatible/))
+  await vi.waitFor(() => expect(document.activeElement).toBe(button()))
+})
+
+it('leaves focus where the player moved it during the check a checkbox started', async () => {
+  await checkHost()
+  extra().focus()
+  extra().click()
+  const name = document.querySelector<HTMLInputElement>('#player')!
+  name.focus()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(document.activeElement).toBe(name)
+})
+
+it('keeps focus in the saved list when it is redrawn', async () => {
+  const hosts = ['https://first.example', 'https://second.example'].map((origin, i) => ({ origin, lastUse: 2 - i }))
+  const redraw = (saved: typeof hosts) => {
+    localStorage.setItem(savedHostsKey, JSON.stringify(saved))
+    window.dispatchEvent(new Event('storage'))
+  }
+  localStorage.setItem(savedHostsKey, JSON.stringify(hosts))
+  await import('../src/main')
+  const row = (index: number, control: string) =>
+    document.querySelectorAll('#saved-hosts li')[index]!.querySelector<HTMLButtonElement>(control)!
+  for (const control of ['.host-choose', '.host-forget']) {
+    row(1, control).focus()
+    redraw([{ ...hosts[1]!, lastUse: 3 }, hosts[0]!])
+    expect(document.activeElement).toBe(row(0, control))
+    redraw(hosts)
+    expect(document.activeElement).toBe(row(1, control))
+  }
+  redraw([hosts[0]!])
+  expect(document.activeElement).toBe(document.querySelector('#saved-hosts legend'))
+  // The heading of the list goes with its last host, so the page heading takes focus.
+  redraw([])
+  expect(document.activeElement).toBe(document.querySelector('#hosts h1'))
+  redraw(hosts)
+  row(0, '.host-choose').focus()
+  redraw([])
+  expect(document.activeElement).toBe(button())
 })
 
 it.each([
