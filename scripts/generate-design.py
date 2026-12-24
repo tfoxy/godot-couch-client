@@ -250,11 +250,17 @@ class Theme:
             ("CouchHeading", "accent", "text-s"),
             ("CouchTitle", "text", "text-xl"),
             ("CouchAllSeatsMark", "all-seats", "text-s"),
+            ("CouchBanner", "danger", "text-s"),
         ):
             self.variation(name, "Label")
             self.label(name, color, text)
+        # The help strip colours one part of its text, which a plain label cannot.
+        self.variation("CouchHelpText", "RichTextLabel")
+        self.set("CouchHelpText", "colors", default_color=self.color("muted"))
+        self.set("CouchHelpText", "font_sizes", normal_font_size=size["text-s"])
         self.set("CouchAllSeatsMark", "styles", normal=self.box(
             "mark", "all-seats-back", radius=mark, margin=(one, 0)))
+        self.set("CouchBanner", "styles", normal=self.box("banner", "danger-back", margin=(three, one)))
 
         field = {"radius": small, "margin": (three, three)}
         self.set("LineEdit", "styles",
@@ -300,6 +306,27 @@ class Theme:
         ):
             self.variation(name, "PanelContainer")
             self.set(name, "styles", panel=style)
+
+        # The session panel: a row that is not selected keeps the selected row's padding and draws the
+        # divider; the rail sits on the ground colour; the sheet has round top corners.
+        for name, style in (
+            ("CouchListRow", self.box("list_row", border="line", width=(0, 0, 0, hairline), margin=(three, 0))),
+            ("CouchRail", self.box("rail", "ground")),
+            ("CouchSheet", self.box("sheet", "surface")),
+        ):
+            self.variation(name, "PanelContainer")
+            self.set(name, "styles", panel=style)
+        large = size["radius-l"]
+        self.resources[-1] += f"\ncorner_radius_top_left = {large}\ncorner_radius_top_right = {large}"
+
+        # A stepper's arrows and the close button: an icon with no box, muted when it cannot be used.
+        empty = self.box("arrow_normal", radius=small, margin=(two, two))
+        self.variation("CouchArrowButton", "Button")
+        self.button("CouchArrowButton", {
+            "normal": empty, "disabled": empty,
+            "pressed": self.box("arrow_pressed", "raised", radius=small, margin=(two, two)),
+            "focus": self.box("arrow_focus", border="accent", width=focus, radius=small, margin=(two, two)),
+        }, {"normal": "accent", "pressed": "accent"})
 
         # The raw values, for code that draws or lays out by hand. Theme names cannot hold hyphens.
         self.set("Couch", "colors", **{name.replace("-", "_"): self.color(name) for name in self.colors})

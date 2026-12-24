@@ -1,192 +1,566 @@
 extends VBoxContainer
-## Stable controls for one profile. Availability updates only change button
-## states, so an incoming revision cannot erase a focused row or slider edit.
+## The panel's list: the settings rows and the session page's buttons, one page
+## at a time. Controls are stable for one session, so an incoming revision cannot
+## erase a focused row or slider edit, and a size change keeps the selection.
 
-signal edit(method: String, args: Dictionary, title: String)
+signal edit(method: String, args: Dictionary)
 signal choose(kind: String, id: String, revision: int)
+## Live view only: the player chose a frame limit.
+signal rate_chosen(rate: int)
+signal row_selected(row: Row)
+signal page_changed
 
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Schema = preload("res://shell/packs/settings_schema.gd")
 const Profile = preload("profile.gd")
-const MUTED := Color(0.68, 0.78, 0.88)
+const Kinds = preload("setting_kinds.gd")
+const Row = preload("setting_row.gd")
 
+const SESSION := "session"
+## The single page that holds every setting when they all fit.
+const SETTINGS := "settings"
+const RATES: Array[int] = [30, 60]
+## Enum options this short, and at most this many, are shown side by side.
+const SEGMENT_LABEL := 12
+const SEGMENTS := 3
+## Beyond these, a range number is written in scientific notation.
+const MAX_DECIMALS := 17
+
+## The leave button belongs to the scene; the session page shows it below the list.
+var leave: Control
+var page := ""
+## True while each group of settings has its own page.
+var categories := false
+var selected: Row
+## The row whose change was last sent out through `edit`.
+var asked: Row
+
+var _settings := {}
+var _preset_row: Row
+var _presets: Array[Dictionary] = []
+var _definitions: Array = []
+var _frame_row: Row
+var _headings := {}
+var _session: Array[Control] = []
 var _actions := {}
 var _seats := {}
-var _settings := {}
-var _presets := {}
 var _no_seats: Label
+var _seat_heading: Label
+var _seat_grid: GridContainer
+var _available_seats: Array = []
 var _revision := 0
 var _state := {}
 var _allowed := false
 
 
 func clear() -> void:
+	# Its buttons report the focus they lose on the way out.
+	_preset_row = null
 	for child: Node in get_children():
 		remove_child(child)
 		child.queue_free()
-	_actions.clear()
-	_seats.clear()
 	_settings.clear()
 	_presets.clear()
+	_definitions = []
+	_headings.clear()
+	_session.clear()
+	_actions.clear()
+	_seats.clear()
+	_frame_row = null
+	_no_seats = null
+	_seat_heading = null
+	_seat_grid = null
+	asked = null
+	selected = null
+	page = ""
+	categories = false
+	_available_seats = []
 	_state = {}
 	_revision = 0
 
 
-func _label(text: String, size_px: int, parent: Control = null) -> Label:
+## Without a profile the only setting is the frame limit of a live view.
+func build(profile: Profile) -> void:
+	clear()
+	if profile == null:
+		_build_frame_limit()
+	else:
+		_build_session(profile.definitions)
+		_build_settings(profile)
+	# Leave is below this, so that it is not one more game button.
+	_session.append(_heading("Session", false))
+	_arrange()
+
+
+func _build_session(data: Dictionary) -> void:
+	var grid: GridContainer
+	if not data.actions.is_empty():
+		_session.append(_heading("Game controls", false))
+		grid = _grid("Actions")
+	for item: Dictionary in data.actions:
+		var action := _button(grid, item.label, "Action%d" % _actions.size())
+		action.pressed.connect(_select.bind("action", item.id))
+		_actions[item.id] = action
+	if not data.seats.is_empty():
+		_seat_heading = _heading("Change seat", false)
+		_session.append(_seat_heading)
+		_no_seats = _heading("No other seats available", false)
+		_no_seats.theme_type_variation = &"CouchMutedLabel"
+		_session.append(_no_seats)
+		_seat_grid = _grid("Seats")
+	for item: Dictionary in data.seats:
+		var seat := _button(_seat_grid, item.label, "Seat%d" % _seats.size())
+		seat.pressed.connect(_select.bind("seat", item.id))
+		_seats[item.id] = seat
+
+
+func _build_settings(profile: Profile) -> void:
+	var data := profile.definitions
+	_definitions = data.settings
+	var named: Array[Dictionary] = []
+	for preset: Dictionary in data.presets:
+		var items := Kinds.named(preset, data.settings)
+		if Kinds.widest(items) == Kinds.UNKNOWN:
+			continue
+		_presets.append(preset)
+		named.append_array(items)
+	if not _presets.is_empty():
+		_preset_row = _row("Preset", Kinds.widest(named), "Presets")
+		var labels := PackedStringArray()
+		for preset: Dictionary in _presets:
+			labels.append(Layout.display_text(preset.label))
+		if labels.size() == 1:
+			_preset_row.add_toggle(labels[0], "Custom")
+		elif labels.size() <= SEGMENTS:
+			_preset_row.add_segments(labels, "Custom")
+		else:
+			_preset_row.add_stepper(labels, "Custom")
+		_preset_row.changed.connect(_apply_preset)
+		for button: Button in _preset_row.control.find_children("*", "Button", true, false):
+			button.focus_entered.connect(_describe_presets)
+			button.focus_exited.connect(_describe_presets)
+	for item: Dictionary in data.settings:
+		if profile.state.saved.has(item.key) and Kinds.supported(item) and Kinds.kind(item) != Kinds.UNKNOWN:
+			_setting(item)
+
+
+## When the last of a preset's settings takes effect.
+static func _latest(items: Array[Dictionary]) -> String:
+	var order := ["live", "reconnect", "session"]
+	var found := 0
+	for item: Dictionary in items:
+		found = maxi(found, order.find(item.get("applies", "session")))
+	return order[found]
+
+
+## Whom a row's change reaches, its help and when it applies. The preset row
+## speaks for the focused preset, else for those shown as current; while it
+## shows Custom it has nothing to say.
+func about(row: Row, focused: Control) -> Dictionary:
+	if row != _preset_row:
+		return {"affects": row.affects, "help": row.help, "applies": row.applies}
+	var items: Array[Dictionary] = []
+	for index: int in row.spoken(focused):
+		items.append_array(Kinds.named(_presets[index], _definitions))
+	return {"affects": Kinds.widest(items), "help": "", "applies": _latest(items)}
+
+
+func _describe_presets() -> void:
+	if _preset_row == null or not is_inside_tree():
+		return
+	var spoken := about(_preset_row, get_viewport().gui_get_focus_owner())
+	_preset_row.affects = spoken.affects
+	_preset_row.applies = spoken.applies
+	_preset_row.set_marked(Kinds.marked(spoken.affects))
+	if selected == _preset_row:
+		row_selected.emit(selected)
+
+
+## The row the panel opens on: the first that can be used, else the first.
+func opening_row() -> Row:
+	var first: Row
+	for rows: Array in _groups().values():
+		for row: Row in rows:
+			if row.focus_target() != null:
+				return row
+			if first == null:
+				first = row
+	return first
+
+
+## A setting's value as the panel writes it.
+static func value_text(item: Dictionary, value: Variant) -> String:
+	match item.type:
+		"bool":
+			return "On" if value else "Off"
+		"range":
+			return _fixed(Schema.range_value(item, roundf(Schema.range_ticks(item, value))), _decimals(item))
+	for option: Dictionary in item.options:
+		if option.value == value:
+			return Layout.display_text(option.label)
+	return ""
+
+
+## The fewest decimals that write every tick of a range to within a thousandth of
+## a step, or -1 when no number of them does. A tick must read as its real value:
+## 0.25 is never 0.2.
+static func _decimals(item: Dictionary) -> int:
+	var last := int(Schema.range_last_tick(item))
+	var slack: float = item["step"] / 1000.0
+	for decimals: int in MAX_DECIMALS + 1:
+		var exact := true
+		for tick: int in last + 1:
+			var value := Schema.range_value(item, tick)
+			exact = absf(_fixed(value, decimals).to_float() - value) <= slack
+			if not exact:
+				break
+		if exact:
+			return decimals
+	return -1
+
+
+static func _fixed(value: float, decimals: int) -> String:
+	if decimals < 0:
+		return String.num_scientific(value)
+	var text := "%.*f" % [decimals, value]
+	# Rounding can leave the sign on nothing.
+	return text.trim_prefix("-") if text.to_float() == 0.0 else text
+
+
+## One line for each All seats setting that a change or preset would give
+## another value.
+func describe_changes(profile: Profile, method: String, args: Dictionary) -> PackedStringArray:
+	var patch := profile.patch_of(method, args)
+	var lines := PackedStringArray()
+	for item: Dictionary in Kinds.named({"values": patch}, profile.definitions.settings):
+		var saved: Variant = profile.state.saved.get(item.key)
+		if Kinds.kind(item) == Kinds.ALL_SEATS and not Kinds.same(item, saved, patch[item.key]):
+			lines.append("%s: %s → %s" % [Layout.display_text(item.label), value_text(item, saved),
+					value_text(item, patch[item.key])])
+	return lines
+
+
+func _build_frame_limit() -> void:
+	_frame_row = _row("Frame limit", Kinds.SEAT, "Setting0")
+	_frame_row.group = Kinds.GROUPS.keys()[0]
+	var labels := PackedStringArray()
+	for rate: int in RATES:
+		labels.append("%d FPS" % rate)
+	_frame_row.add_segments(labels)
+	_frame_row.applies = "live"
+	_frame_row.changed.connect(func(index: int) -> void: rate_chosen.emit(RATES[index]))
+	var buttons := _frame_row.control.get_children()
+	for index: int in RATES.size():
+		buttons[index].name = "Rate%d" % RATES[index]
+		if owner != null:
+			buttons[index].owner = owner
+			buttons[index].unique_name_in_owner = true
+
+
+func _setting(item: Dictionary) -> void:
+	var row := _row(item.label, Kinds.kind(item), "Setting%d" % _settings.size())
+	row.group = Kinds.group(item)
+	row.help = Layout.display_text(item.get("help", ""))
+	row.applies = item.get("applies", "session")
+	match item.type:
+		"bool":
+			row.add_switch()
+		"enum":
+			var labels := PackedStringArray()
+			var short: bool = item.options.size() > 1 and item.options.size() <= SEGMENTS
+			for option: Dictionary in item.options:
+				labels.append(Layout.display_text(option.label))
+				short = short and labels[-1].length() <= SEGMENT_LABEL
+			if short:
+				row.add_segments(labels)
+			else:
+				row.add_stepper(labels)
+		"range":
+			row.add_slider(Schema.range_last_tick(item), func(tick: float) -> String:
+				return value_text(item, Schema.range_value(item, tick)))
+	row.changed.connect(_set_value.bind(item))
+	_settings[item.key] = {"row": row, "definition": item}
+
+
+func _row(text: String, of: String, node_name: String) -> Row:
+	var row := Row.new(text, of)
+	row.name = node_name
+	add_child(row)
+	row.picked.connect(select.bind(row))
+	return row
+
+
+## With `indent`, in line with the rows' labels.
+func _heading(text: String, indent := true) -> Label:
 	var label := Label.new()
 	label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	label.text = Layout.display_text(text)
+	label.text = text
+	label.theme_type_variation = &"CouchHeading"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", size_px)
-	(self if parent == null else parent).add_child(label)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	add_child(label)
+	if indent:
+		var padding := StyleBoxEmpty.new()
+		padding.content_margin_left = label.get_theme_constant("space_3", "Couch")
+		label.add_theme_stylebox_override("normal", padding)
+	label.custom_minimum_size.y = label.get_theme_constant("bar", "Couch")
 	return label
 
 
-func _button(text: String, node_name: String, parent: Control = null) -> Button:
+## Equal columns, as many as fit at the theme's least width for a game button.
+func _grid(node_name: String) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.name = node_name
+	grid.mouse_filter = Control.MOUSE_FILTER_PASS
+	add_child(grid)
+	var gap := grid.get_theme_constant("space_2", "Couch")
+	grid.add_theme_constant_override("h_separation", gap)
+	grid.add_theme_constant_override("v_separation", gap)
+	grid.resized.connect(_fit_grid.bind(grid))
+	_session.append(grid)
+	return grid
+
+
+func _fit_grid(grid: GridContainer) -> void:
+	var gap := grid.get_theme_constant("h_separation")
+	var least := grid.get_theme_constant("game_button", "Couch")
+	grid.columns = maxi(1, floori((grid.size.x + gap) / (least + gap)))
+
+
+func _button(grid: GridContainer, text: String, node_name: String) -> Button:
 	var button := Button.new()
 	button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	button.name = node_name
 	button.text = Layout.display_text(text)
 	button.accessibility_name = button.text
-	button.clip_text = true
-	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	button.custom_minimum_size.y = 44
-	(self if parent == null else parent).add_child(button)
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.mouse_filter = Control.MOUSE_FILTER_PASS
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(button)
+	button.custom_minimum_size.y = button.get_theme_constant("touch", "Couch")
 	return button
 
 
-func build(profile: Profile) -> void:
-	clear()
-	var data := profile.definitions
-	if not data.actions.is_empty():
-		_label("Actions", 19)
-	for item: Dictionary in data.actions:
-		var action := _button(item.label, "Action%d" % _actions.size())
-		action.pressed.connect(_select.bind("action", item.id))
-		_actions[item.id] = action
-	if not data.seats.is_empty():
-		_label("Switch seats", 19)
-		_no_seats = _label("No other seats available", 16)
-		_no_seats.modulate = MUTED
-	for item: Dictionary in data.seats:
-		var seat := _button(item.label, "Seat%d" % _seats.size())
-		seat.pressed.connect(_select.bind("seat", item.id))
-		_seats[item.id] = seat
-	if not data.presets.is_empty():
-		_label("Presets", 19)
-	for item: Dictionary in data.presets:
-		var preset := _button(item.label, "Preset%d" % _presets.size())
-		preset.toggle_mode = true
-		preset.pressed.connect(_change.bind("apply_preset", {"id": item.id}, item.label))
-		_presets[item.id] = preset
-	for item: Dictionary in data.settings:
-		if profile.state.saved.has(item.key):
-			_setting(item)
+func select(row: Row) -> void:
+	if selected == row:
+		return
+	if selected != null:
+		selected.set_selected(false)
+	selected = row
+	if row != null:
+		row.set_selected(true)
+	row_selected.emit(row)
+
+
+## Which rows are shown: the one place that decides it.
+func _is_shown(row: Row) -> bool:
+	if row == _preset_row or row == _frame_row:
+		return true
+	for key: String in _settings:
+		if _settings[key].row == row:
+			return key in _state.get("visible_keys", [])
+	return false
+
+
+## The shown rows of each group that has any, in the order the panel lists them.
+## The preset row leads the first one.
+func _groups() -> Dictionary:
+	var groups := {}
+	if _frame_row != null:
+		groups[_frame_row.group] = [_frame_row]
+		return groups
+	for group: String in Kinds.GROUPS:
+		for key: String in _settings:
+			var row: Row = _settings[key].row
+			if row.group == group and _is_shown(row):
+				if not groups.has(group):
+					groups[group] = []
+				groups[group].append(row)
+	if _preset_row != null and _is_shown(_preset_row):
+		_preset_row.group = Kinds.GROUPS.keys()[0] if groups.is_empty() else groups.keys()[0]
+		if groups.is_empty():
+			groups[_preset_row.group] = []
+		groups[_preset_row.group].push_front(_preset_row)
+	return groups
+
+
+func pages() -> PackedStringArray:
+	var result := PackedStringArray([SESSION])
+	var groups := _groups()
+	if groups.is_empty():
+		return result
+	if not categories:
+		result.append(SETTINGS)
+	else:
+		result.append_array(PackedStringArray(groups.keys()))
+	return result
+
+
+## The page the panel opens on.
+func first_page() -> String:
+	var all := pages()
+	return all[1] if all.size() > 1 else SESSION
+
+
+## One page when every shown row and heading fits the list, else a page for each
+## group. The panel asks on opening and on size changes only.
+func decide(width: float, height: float) -> void:
+	var total := 0.0
+	var groups := _groups()
+	for group: String in groups:
+		if _frame_row == null:
+			total += _group_heading(group).get_combined_minimum_size().y
+		for row: Row in groups[group]:
+			total += row.height_for(width)
+	categories = not groups.is_empty() and total > height
+	if page.is_empty():
+		return
+	if page != SESSION:
+		var group := selected.group if selected != null else ""
+		show_page(group if categories and groups.has(group) else
+				(first_page() if categories else SETTINGS))
+
+
+func _group_heading(group: String) -> Label:
+	if not _headings.has(group):
+		var heading := _heading(Kinds.GROUPS[group].name)
+		# A wrapping label reports a tall minimum before its first layout.
+		heading.autowrap_mode = TextServer.AUTOWRAP_OFF
+		_headings[group] = heading
+	return _headings[group]
+
+
+## Shows one page. A page that has nothing left gives way to the first one.
+func show_page(id: String) -> void:
+	page = id if id in pages() else first_page()
+	_arrange()
+	if page != SESSION:
+		var rows := page_rows()
+		if selected not in rows:
+			select(rows[0] if not rows.is_empty() else null)
+	page_changed.emit()
+
+
+## The session page's game and seat buttons that can be used, in reading order.
+func session_targets() -> Array[Control]:
+	var targets: Array[Control] = []
+	for button: Button in _actions.values() + _seats.values():
+		if button.is_visible_in_tree() and not button.disabled:
+			targets.append(button)
+	return targets
+
+
+## The settings rows of the current page, top to bottom.
+func page_rows() -> Array[Row]:
+	var rows: Array[Row] = []
+	for child: Node in get_children():
+		if child is Row and child.visible:
+			rows.append(child)
+	return rows
+
+
+func _arrange() -> void:
+	var session := page == SESSION
+	for control: Control in _session:
+		control.visible = session
+	for id: String in _seats:
+		_seats[id].visible = id in _available_seats
+	if _seat_grid != null:
+		_seat_grid.visible = session and not _available_seats.is_empty()
+	if _no_seats != null:
+		_no_seats.visible = session and _available_seats.is_empty()
+	if leave != null:
+		leave.visible = session
+	var shown: Array[Control] = []
+	var groups := _groups()
+	for group: String in groups:
+		if page != SETTINGS and page != group:
+			continue
+		if page == SETTINGS and _frame_row == null:
+			shown.append(_group_heading(group))
+		shown.append_array(groups[group])
+	for index: int in shown.size():
+		move_child(shown[index], index)
+	for child: Node in get_children():
+		if child is Row or child in _headings.values():
+			child.visible = child in shown
 
 
 func _select(kind: String, id: String) -> void:
 	choose.emit(kind, id, _revision)
 
 
-func _change(method: String, args: Dictionary, title: String) -> void:
-	edit.emit(method, args, Layout.display_text(title))
-
-
-func _setting(item: Dictionary) -> void:
-	var row := VBoxContainer.new()
-	row.name = "Setting%d" % _settings.size()
-	add_child(row)
-	var title := Layout.display_text(item.label)
-	_label(title, 19, row)
-	var help: String = item.get("help", "")
-	if item.get("scope") == "host":
-		help = "For everyone. " + help
-	if not help.is_empty():
-		_label(help, 15, row).modulate = MUTED
-	var control: Control
-	match item.type:
-		"bool":
-			var toggle := CheckButton.new()
-			toggle.text = "Enabled"
-			toggle.toggled.connect(_set_value.bind(item))
-			control = toggle
-		"enum":
-			var options := OptionButton.new()
-			options.fit_to_longest_item = false
-			options.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			for option: Dictionary in item.options:
-				options.add_item(Layout.display_text(option.label))
-				options.set_item_auto_translate_mode(options.item_count - 1, Node.AUTO_TRANSLATE_MODE_DISABLED)
-			options.item_selected.connect(_option.bind(item))
-			control = options
-		"range":
-			var slider := HSlider.new()
-			slider.max_value = Schema.range_last_tick(item)
-			slider.step = 1
-			var apply := _button("Apply", "Apply", row)
-			slider.value_changed.connect(_preview.bind(item, apply))
-			apply.pressed.connect(_set_range.bind(slider, item))
-			control = slider
-	control.custom_minimum_size.y = 44
-	control.name = "Value"
-	control.accessibility_name = title
-	row.add_child(control)
-	if control is HSlider:
-		row.move_child(control, row.get_child_count() - 2)
-	_settings[item.key] = {"row": row, "control": control, "definition": item}
-
-
-func _preview(tick: float, item: Dictionary, apply: Button) -> void:
-	var number := String.num_scientific(Schema.range_value(item, tick))
-	apply.text = "Apply " + number
-	apply.accessibility_name = Layout.display_text(item.label) + " · " + apply.text
-	apply.disabled = not _allowed or tick == roundf(Schema.range_ticks(item, _state.saved[item.key]))
-
-
-func _set_range(slider: HSlider, item: Dictionary) -> void:
-	_set_value(Schema.range_value(item, slider.value), item)
-
-
-func _option(index: int, item: Dictionary) -> void:
-	_set_value(item.options[index].value, item)
+func _apply_preset(index: int) -> void:
+	var preset := _presets[index]
+	asked = _preset_row
+	edit.emit("apply_preset", {"id": preset.id})
 
 
 func _set_value(value: Variant, item: Dictionary) -> void:
-	_change("change", {"patch": {item.key: value}}, item.label)
+	match item.type:
+		"enum":
+			value = item.options[value].value
+		"range":
+			value = Schema.range_value(item, value)
+	asked = _settings[item.key].row
+	edit.emit("change", {"patch": {item.key: value}})
 
 
+## Applies the slider numbers that are waiting.
+func commit() -> void:
+	for key: String in _settings:
+		_settings[key].row.commit()
+
+
+## The frame limit of a live view, with 0 for unknown.
+func refresh_rate(rate: int, allowed: bool) -> void:
+	if _frame_row != null:
+		_frame_row.show_value(RATES.find(rate), allowed)
+
+
+## `allowed` is control of the host. Without it only settings of this device, and
+## presets that name no other, can be changed.
 func refresh(profile: Profile, allowed: bool, reset := false) -> void:
 	var choices := profile.choices
 	_revision = choices.get("revision", 0)
 	for id: String in _actions:
 		_actions[id].disabled = not allowed or id not in choices.get("actions", [])
 	for id: String in _seats:
-		_seats[id].visible = id in choices.get("seats", [])
 		_seats[id].disabled = not allowed
-	if not _seats.is_empty():
-		_no_seats.visible = choices.get("seats", []).is_empty()
+	if _available_seats != choices.get("seats", []):
+		_available_seats = choices.get("seats", []).duplicate()
+		_arrange()
+	elif page == SESSION:
+		_arrange()
 	if not reset and _allowed == allowed and _state == profile.state:
 		return
 	_allowed = allowed
-	_state = profile.state
-	for id: String in _presets:
-		_presets[id].disabled = not allowed
-		_presets[id].set_pressed_no_signal(id in _state.preset_ids)
+	_state = profile.state.duplicate(true)
 	for key: String in _settings:
-		var record: Dictionary = _settings[key]
-		var item: Dictionary = record.definition
-		var control: Control = record.control
+		var item: Dictionary = _settings[key].definition
 		var value: Variant = _state.saved[key]
-		record.row.visible = key in _state.visible_keys
-		if control is HSlider:
-			control.editable = allowed
-			control.set_value_no_signal(roundf(Schema.range_ticks(item, value)))
-			_preview(control.value, item, record.row.get_node("Apply"))
-		elif control is OptionButton:
-			control.disabled = not allowed
-			for i: int in item.options.size():
-				if item.options[i].value == value:
-					control.select(i)
-		elif control is CheckButton:
-			control.disabled = not allowed
-			control.set_pressed_no_signal(value)
+		match item.type:
+			"enum":
+				var current := -1
+				for index: int in item.options.size():
+					if item.options[index].value == value:
+						current = index
+				value = current
+			"range":
+				value = roundf(Schema.range_ticks(item, value))
+		var row: Row = _settings[key].row
+		row.show_value(value, allowed or row.affects == Kinds.DEVICE)
+	if _preset_row != null:
+		var current: Array = []
+		var usable: Array = []
+		for index: int in _presets.size():
+			var id: String = _presets[index].id
+			if id in _state.preset_ids:
+				current.append(index)
+			if allowed or profile.device_only("apply_preset", {"id": id}):
+				usable.append(index)
+		_preset_row.show_value(current, not usable.is_empty(), usable)
+		_describe_presets()
+	if not page.is_empty():
+		# A change can show or hide rows, which can empty the page.
+		show_page(page)

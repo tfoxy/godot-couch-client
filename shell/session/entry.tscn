@@ -1,9 +1,10 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://shell/session/entry.gd" id="1"]
 [ext_resource type="PackedScene" path="res://shell/ui/hosts_screen.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://shell/ui/connecting_view.tscn" id="3"]
 [ext_resource type="PackedScene" path="res://shell/session/panel.tscn" id="4"]
+[ext_resource type="Theme" path="res://shell/ui/theme.tres" id="couch_theme"]
 
 [node name="SessionShell" type="Node"]
 script = ExtResource("1")
@@ -23,7 +24,9 @@ text = "Unencrypted local connection"
 
 [node name="Settings" type="Button" parent="."]
 visible = false
+theme = ExtResource("couch_theme")
 text = "Settings"
+accessibility_name = "Settings"
 
 [node name="Panel" parent="." instance=ExtResource("4")]
 visible = false

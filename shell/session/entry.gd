@@ -271,7 +271,8 @@ func _place_button() -> void:
 		return
 	var area := Layout.safe_rect(_panel)
 	var factor := minf(area.size.x / 440, area.size.y / 400)
-	_button.size = Vector2(100, 44)
+	var touch: float = _button.get_theme_constant("touch", "Couch")
+	_button.size = _button.get_combined_minimum_size().max(Vector2(touch * 2, touch))
 	_button.scale = Vector2.ONE * factor
 	var room := area.size - _button.size * factor
 	var x := 0.0 if _anchor.ends_with("left") else (0.5 if _anchor.ends_with("center") else 1.0)
@@ -419,6 +420,9 @@ func _notification(what: int) -> void:
 			if _attempt != null:
 				_attempt.cancel_input()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
+			# A gamepad can report its B as Back too, and one press does one thing.
+			if _panel.holds_back_button():
+				return
 			if _playing:
 				back_requested.emit()
 			elif _host != null:

@@ -5,12 +5,18 @@ static var _unsafe_characters: RegEx = RegEx.create_from_string(
 )
 
 
+## Tests set this to stand in for a display cutout; the app leaves it empty.
+static var safe_override := Rect2()
+
+
 static func display_text(value: String) -> String:
 	return _unsafe_characters.sub(value, " ", true)
 
 
 static func safe_rect(screen: Control) -> Rect2:
 	var available := Rect2(Vector2.ZERO, screen.size)
+	if safe_override.has_area():
+		return available.intersection(safe_override)
 	var display_area := Rect2(DisplayServer.get_display_safe_area())
 	if display_area.has_area():
 		display_area.position -= Vector2(DisplayServer.window_get_position())

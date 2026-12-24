@@ -1,98 +1,138 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://shell/session/panel.gd" id="1"]
-
 [ext_resource type="Script" path="res://shell/session/profile_fields.gd" id="2"]
+[ext_resource type="Theme" path="res://shell/ui/theme.tres" id="3"]
+[ext_resource type="Texture2D" path="res://shell/ui/icons/close.svg" id="4"]
+[ext_resource type="Texture2D" path="res://shell/ui/icons/info.svg" id="5"]
 
-[sub_resource type="StyleBoxFlat" id="Card"]
-bg_color = Color(0.055, 0.075, 0.11, 0.98)
-corner_radius_top_left = 12
-corner_radius_top_right = 12
-corner_radius_bottom_left = 12
-corner_radius_bottom_right = 12
-content_margin_left = 20.0
-content_margin_top = 16.0
-content_margin_right = 20.0
-content_margin_bottom = 16.0
-
-[node name="Panel" type="ColorRect"]
+[node name="Panel" type="Control"]
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0, 0, 0, 0.36)
+theme = ExtResource("3")
 script = ExtResource("1")
 
+[node name="Backdrop" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+
+[node name="RailBackdrop" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+theme_type_variation = &"CouchRail"
+
 [node name="SafeArea" type="Control" parent="."]
+mouse_filter = 2
 
-[node name="Card" type="PanelContainer" parent="SafeArea"]
+[node name="Card" type="Control" parent="SafeArea"]
 unique_name_in_owner = true
-theme_override_styles/panel = SubResource("Card")
+mouse_filter = 2
 
-[node name="Body" type="VBoxContainer" parent="SafeArea/Card"]
-theme_override_constants/separation = 10
-
-[node name="Title" type="Label" parent="SafeArea/Card/Body"]
-theme_override_font_sizes/font_size = 26
-text = "Session settings"
-
-[node name="Status" type="HBoxContainer" parent="SafeArea/Card/Body"]
-
-[node name="Access" type="Label" parent="SafeArea/Card/Body/Status"]
-unique_name_in_owner = true
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.65, 0.83, 0.94, 1)
-
-[node name="Fps" type="Label" parent="SafeArea/Card/Body/Status"]
+[node name="Rail" type="VBoxContainer" parent="SafeArea/Card"]
 unique_name_in_owner = true
 
-[node name="Rule" type="HSeparator" parent="SafeArea/Card/Body"]
-
-[node name="Limit" type="Label" parent="SafeArea/Card/Body"]
-text = "Frame limit for everyone"
-
-[node name="Rates" type="HBoxContainer" parent="SafeArea/Card/Body"]
-theme_override_constants/separation = 10
-
-[node name="Rate30" type="Button" parent="SafeArea/Card/Body/Rates"]
+[node name="NavScroll" type="ScrollContainer" parent="SafeArea/Card/Rail"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-size_flags_horizontal = 3
-text = "30 FPS"
-
-[node name="Rate60" type="Button" parent="SafeArea/Card/Body/Rates"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-size_flags_horizontal = 3
-text = "60 FPS"
-
-[node name="ProfileScroll" type="ScrollContainer" parent="SafeArea/Card/Body"]
-unique_name_in_owner = true
-visible = false
-horizontal_scroll_mode = 0
 size_flags_vertical = 3
 follow_focus = true
 
-[node name="ProfileFields" type="VBoxContainer" parent="SafeArea/Card/Body/ProfileScroll"]
+[node name="Nav" type="BoxContainer" parent="SafeArea/Card/Rail/NavScroll"]
 unique_name_in_owner = true
 size_flags_horizontal = 3
-theme_override_constants/separation = 8
+vertical = true
+
+[node name="RailResume" type="MarginContainer" parent="SafeArea/Card/Rail"]
+unique_name_in_owner = true
+
+[node name="Resume" type="Button" parent="SafeArea/Card/Rail/RailResume"]
+unique_name_in_owner = true
+theme_type_variation = &"CouchMainButton"
+autowrap_mode = 3
+text = "Resume"
+accessibility_name = "Resume"
+
+[node name="Main" type="VBoxContainer" parent="SafeArea/Card"]
+unique_name_in_owner = true
+
+[node name="Header" type="MarginContainer" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true
+
+[node name="Row" type="HBoxContainer" parent="SafeArea/Card/Main/Header"]
+
+[node name="Access" type="Label" parent="SafeArea/Card/Main/Header/Row"]
+unique_name_in_owner = true
+theme_type_variation = &"CouchMutedLabel"
+
+[node name="Fps" type="Label" parent="SafeArea/Card/Main/Header/Row"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+theme_type_variation = &"CouchMutedLabel"
+
+[node name="Close" type="Button" parent="SafeArea/Card/Main/Header/Row"]
+unique_name_in_owner = true
+accessibility_name = "Close"
+theme_type_variation = &"CouchArrowButton"
+icon = ExtResource("4")
+icon_alignment = 1
+
+[node name="Banner" type="Label" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true
+visible = false
+theme_type_variation = &"CouchBanner"
+autowrap_mode = 3
+text = "View only. The host has not given you control."
+
+[node name="ProfileScroll" type="ScrollContainer" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true
+size_flags_vertical = 3
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="ListMargin" type="MarginContainer" parent="SafeArea/Card/Main/ProfileScroll"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+
+[node name="List" type="VBoxContainer" parent="SafeArea/Card/Main/ProfileScroll/ListMargin"]
+unique_name_in_owner = true
+
+[node name="ProfileFields" type="VBoxContainer" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
+unique_name_in_owner = true
 script = ExtResource("2")
 
-[node name="Spacer" type="Control" parent="SafeArea/Card/Body"]
-size_flags_vertical = 3
-
-[node name="Footer" type="BoxContainer" parent="SafeArea/Card/Body"]
-vertical = true
-theme_override_constants/separation = 8
-
-[node name="Resume" type="Button" parent="SafeArea/Card/Body/Footer"]
-size_flags_horizontal = 3
+[node name="Leave" type="Button" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-text = "Resume"
-
-[node name="Leave" type="Button" parent="SafeArea/Card/Body/Footer"]
-size_flags_horizontal = 3
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
-theme_override_colors/font_color = Color(1, 0.72, 0.67, 1)
+theme_type_variation = &"CouchDangerButton"
+autowrap_mode = 3
+mouse_filter = 1
 text = "Leave session"
+accessibility_name = "Leave session"
+
+[node name="Help" type="PanelContainer" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true
+theme_type_variation = &"CouchHelpStrip"
+
+[node name="Row" type="HBoxContainer" parent="SafeArea/Card/Main/Help"]
+
+[node name="HelpIcon" type="TextureRect" parent="SafeArea/Card/Main/Help/Row"]
+unique_name_in_owner = true
+size_flags_vertical = 4
+texture = ExtResource("5")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="HelpScroll" type="ScrollContainer" parent="SafeArea/Card/Main/Help/Row"]
+unique_name_in_owner = true
+size_flags_horizontal = 3
+horizontal_scroll_mode = 0
+
+[node name="HelpText" type="RichTextLabel" parent="SafeArea/Card/Main/Help/Row/HelpScroll"]
+unique_name_in_owner = true
+auto_translate_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 6
+theme_type_variation = &"CouchHelpText"
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+autowrap_mode = 3
+
+[node name="SheetResume" type="MarginContainer" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true

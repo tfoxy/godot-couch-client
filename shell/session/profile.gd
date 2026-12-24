@@ -11,6 +11,7 @@ signal prediction_unavailable
 const Predictor = preload("res://shell/session/predictor.gd")
 
 const JsonDocument = preload("res://shell/net/json_document.gd")
+const Kinds = preload("setting_kinds.gd")
 
 var definitions := {}
 var state := {}
@@ -259,18 +260,44 @@ func selection(kind: String, id: String, revision: int) -> Dictionary:
 	return _timed("profile_select", {"kind": kind, "id": id, "revision": revision}).get("selection", {})
 
 
+## The values a change or a preset names.
+func patch_of(method: String, args: Dictionary) -> Dictionary:
+	if method == "change":
+		return args.patch
+	for preset: Dictionary in definitions.get("presets", []):
+		if method == "apply_preset" and preset.id == args.id:
+			return preset.values
+	return {}
+
+
+## Whether a change or preset names settings of this device only. Only those are
+## allowed without control of the host.
+func device_only(method: String, args: Dictionary) -> bool:
+	var items := Kinds.named({"values": patch_of(method, args)}, definitions.get("settings", []))
+	return Kinds.widest(items) == Kinds.DEVICE
+
+
 func change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
-	if not _allowed:
+	if not _allowed and not device_only(method, args):
 		return {}
+	return _change(method, args, confirmed)
+
+
+func _change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
 	var reply := _invoke(method, args.merged({"confirm_host": confirmed}, true))
 	if reply.get("ok", false):
 		state = _invoke("settings_state", {})
 	return reply
 
 
+## Values received from the host. It can set only the settings that are sent to
+## it, never one of this device, and nothing without control.
 func acknowledge(values: Dictionary) -> void:
-	if not values.is_empty():
-		change("change", {"patch": values}, true)
+	if not _allowed:
+		return
+	var patch := Kinds.to_send(definitions.get("settings", []).filter(Kinds.supported), values)
+	if not patch.is_empty():
+		_change("change", {"patch": patch}, true)
 
 
 func _applied(_frame: int, _sequence: int) -> void:

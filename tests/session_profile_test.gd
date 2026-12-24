@@ -232,9 +232,11 @@ func _run() -> void:
 	check(profile.selection("action", "go", 2).is_empty(), "stale revision")
 	var fields := Fields.new()
 	root.add_child(fields)
+	fields.theme = load("res://shell/ui/theme.tres")
 	fields.build(profile)
 	fields.refresh(profile, true)
-	check(fields.get_node("Seat0").visible and not fields.get_node("Action0").disabled, "available controls")
+	fields.show_page(Fields.SESSION)
+	check(fields.get_node("Seats/Seat0").visible and not fields.get_node("Actions/Action0").disabled, "available controls")
 	var preset := {"id": "fast"}
 	check(profile.change("apply_preset", preset, false).get("needs_host_confirm", false)
 		and profile.state.saved.speed == 2, "host confirmation leaves values unchanged")
@@ -305,7 +307,7 @@ func _run() -> void:
 	check(view.rows.is_empty() and profile.active_ids.is_empty(), "transport skip cancels movement")
 	profile.access(false)
 	fields.refresh(profile, false)
-	check(profile.selection("action", "go", 1).is_empty() and fields.get_node("Action0").disabled,
+	check(profile.selection("action", "go", 1).is_empty() and fields.get_node("Actions/Action0").disabled,
 		"access loss clears availability")
 	check(profile.has_seat("02") and not profile.has_seat("2"), "fresh profile requires the exact seat ID")
 	var attempt := OfflineAttempt.new()

@@ -71,6 +71,12 @@ func confirm_local() -> void:
 	join.pressed.emit()
 
 
+## Goes to one of the panel's pages by its button, then expects a control there.
+func open_page(panel: Control, page: String, control: String) -> void:
+	panel.get_node("%Nav").get_node(page).pressed.emit()
+	check(panel.get_node(control).is_visible_in_tree(), "%s page shows %s" % [page, control])
+
+
 func check_transport() -> void:
 	var live := entry._attempt.view.live_client()
 	var socket := address.replace("http://", "ws://")
@@ -181,14 +187,16 @@ func run() -> void:
 	await create_timer(1.15).timeout
 	await shot("settings")
 	var panel := entry._panel
-	panel.get_node("%Rate30").pressed.emit()
-	check(panel.confirmation.visible, "host confirmation")
+	open_page(panel, "Session", "%Leave")
+	panel.get_node("%Leave").pressed.emit()
+	check(panel.confirmation.visible, "Leave asks")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(not panel.confirmation.visible and panel.visible, "Back dismisses dialog first")
+	open_page(panel, "Settings", "%Rate30")
 	panel.get_node("%Rate30").pressed.emit()
-	panel.confirmation.get_ok_button().pressed.emit()
+	check(not panel.confirmation.visible, "the frame limit applies without a question")
 	await attempt.settings_changed
-	check(attempt.values.refreshRate == 30, "host applied confirmed setting")
+	check(attempt.values.refreshRate == 30, "host applied the frame limit")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(not panel.visible and not attempt.view._report_frame.is_valid() and not panel.is_processing(), "Back stops metrics")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
@@ -292,6 +300,7 @@ func run() -> void:
 	key(KEY_B)
 	check(attempt.controls.held.is_empty(), "revoked input blocked")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	open_page(panel, "Session", "%Leave")
 	panel.get_node("%Leave").pressed.emit()
 	panel.confirmation.get_ok_button().pressed.emit()
 	check(hosts.visible and entry._host == null and root.mode == original_mode, "explicit Leave")

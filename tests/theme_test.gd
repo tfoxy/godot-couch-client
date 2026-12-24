@@ -21,6 +21,12 @@ const VARIATIONS: Dictionary[String, String] = {
 	"CouchRow": "PanelContainer",
 	"CouchHelpStrip": "PanelContainer",
 	"CouchDialog": "PanelContainer",
+	"CouchBanner": "Label",
+	"CouchHelpText": "RichTextLabel",
+	"CouchListRow": "PanelContainer",
+	"CouchRail": "PanelContainer",
+	"CouchSheet": "PanelContainer",
+	"CouchArrowButton": "Button",
 }
 ## The styles each styled base type must define.
 const BASE_STYLES: Dictionary[String, Array] = {
@@ -101,6 +107,9 @@ func _check_types(theme: Theme) -> void:
 			"Label":
 				_check("label " + variation, theme.has_color("font_color", variation)
 						and theme.has_font_size("font_size", variation))
+			"RichTextLabel":
+				_check("text " + variation, theme.has_color("default_color", variation)
+						and theme.has_font_size("normal_font_size", variation))
 			_:
 				_check_styles(theme, variation, ["panel"])
 	_check_styles(theme, "Button", BUTTON_STYLES)

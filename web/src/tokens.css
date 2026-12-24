@@ -41,7 +41,10 @@
   --size-rail: 128px;
   --size-rail-narrow: 52px;
   --size-panel: 580px;
+  --size-panel-min: 480px;
+  --size-panel-share: 66%;
   --size-sheet: 78%;
+  --size-help-share: 30%;
   --size-slider: 132px;
   --size-slider-track: 4px;
   --size-slider-thumb: 20px;
@@ -50,5 +53,6 @@
   --size-switch-knob: 15px;
   --size-dialog: 360px;
   --size-host-row: 52px;
+  --size-game-button: 120px;
   --size-hosts-width: 1040px;
 }

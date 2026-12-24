@@ -54,7 +54,9 @@ edges at least 3 (the lowest is 3.5). `scripts/test-design.py` checks these pair
 | Corners | `radius-mark`, `-s`, `-m`, `-l` | 4 marks, 6 controls, 10 dialogs, 16 portrait sheet |
 | Lines | `focus`, `hairline` | 2, 1 |
 | Rail | `rail`, `rail-narrow` | 128, 52 |
-| Panel | `panel`, `sheet` | 580 wide; 78% of the height as a sheet |
+| Panel | `panel`, `panel-min`, `panel-share`, `sheet` | 66% of the width, at least 480 and at most 580; 78% of the height as a sheet |
+| Help strip | `help-share` | at most 30% of the panel's height, then it scrolls |
+| Game button | `game-button` | 120 wide at least; the session page puts as many in a line as fit |
 | Slider | `slider`, `slider-track`, `slider-thumb` | 132, 4, 20 |
 | Switch | `switch-width`, `switch-height`, `switch-knob` | 42, 24, 15 |
 | Dialog | `dialog` | 360 |
@@ -86,6 +88,12 @@ every control at least the `touch` height.
 | Help strip | `CouchHelpStrip` | ground, with a line above |
 | Dialog | `CouchDialog` | raised, with an edge |
 | All seats mark | `CouchAllSeatsMark` | `all-seats` on `all-seats-back` |
+| Banner | `CouchBanner` | `danger` on `danger-back`, at 12 |
+| Help strip text | `CouchHelpText` (`RichTextLabel`) | `muted` at 12; its first part takes the kind's colour |
+| Row that is not selected | `CouchListRow` | a divider below, with the selected row's padding |
+| Rail | `CouchRail` | `ground` |
+| Sheet | `CouchSheet` | surface, round `radius-l` top corners |
+| Stepper arrow and close button | `CouchArrowButton` | an `accent` icon with no box; disabled: muted |
 
 Rail, tab and segment buttons are toggle buttons: the pressed state marks the current choice.
 
@@ -132,13 +140,18 @@ client tells the player who a change reaches:
 These are display rules. A [pack setting](pack-format.md) has the scope `device` or `host`: `device` is This device
 and `host` is All seats. No scope stands for This seat.
 
-A help strip appears once per panel.
+A help strip appears once per panel. A preset row describes the focused preset, or else those shown as current (the
+widest of their kinds and the latest of their effects), and says nothing while it shows Custom and no preset has focus.
 
 ## Layout
 
 - Wide screens: the panel is on the right, clear of the display cutout.
 - Tall screens: a sheet covers 78% of the height, and the game picture moves up so that it stays visible.
 - Settings that fit on one page share it, under headings. Categories are for longer lists.
+- The one-page decision counts every shown row and group heading at the list's width, against the height left by the
+  header, help strip, banner and, on tall screens, tabs and Resume.
+- A group that does not fit the list gets its own page, even when it is the only group.
+- When a size change removes the tab that has focus, the current page's tab takes it.
 - Game buttons, seat and Leave are never mixed with settings.
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
 - Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones.
