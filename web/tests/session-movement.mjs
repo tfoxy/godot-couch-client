@@ -31,6 +31,10 @@ try {
   const sent = [], received = [], sockets = []
   const first = Promise.withResolvers(), refreshed = Promise.withResolvers(), released = Promise.withResolvers()
   let releaseId, snapshots = 0
+  // The core drops movement grants the host has not renewed for 500 ms, which ends the gesture. A loaded
+  // computer can stall the host that long, so a wrong picture names the longest wait.
+  let renewed = 0, longestWait = 0
+  const waited = () => Math.round(longestWait = Math.max(longestWait, renewed && performance.now() - renewed))
   const predictorUrl = address + '/client/session/predictor.wasm'
   let pageErrors = 0, remoteRequests = 0, unexpectedRequests = 0
   const offerUrl = address + offerPath, profileUrl = address + profilePath(expected)
@@ -72,6 +76,10 @@ try {
     socket.on('framereceived', ({ payload }) => {
       const record = parseControlFrame(payload, 'received')
       received.push(record)
+      if (record.type === 'objects') {
+        waited()
+        renewed = performance.now()
+      }
       if (record.type === 'objects' && record.objects.length === 1 && ++snapshots === 2) refreshed.resolve()
       if (record.type === 'result' && record.requestId === releaseId) released.resolve()
     })
@@ -99,7 +107,7 @@ try {
       points: probes.map(([x, y]) => [width / 2 + (x - 960) * scale, height / 2 + (y - 540) * scale]),
     })
     assert.deepEqual(values.map(([r, g, b]) => r < 50 && g > 200 && b < 50),
-      probes.map(([, , green]) => green), label + ' ' + JSON.stringify(values))
+      probes.map(([, , green]) => green), `${label} ${JSON.stringify(values)}, longest wait for a grant ${waited()} ms`)
   }
   if (prediction) await page.addInitScript(() => {
     const Installed = window.Worker
