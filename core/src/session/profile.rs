@@ -1,7 +1,10 @@
 //! A data profile has its own handle and lifetime, independent of control and metrics.
 use super::{
-    distinct_ids, drop_extras as drop_record_extras, exact, gesture::Gestures, id, is_plain,
-    movement::Movement, number, plain, wire, Object,
+    distinct_ids, drop_extras as drop_record_extras, exact,
+    gesture::{Gestures, HostGestures},
+    id, is_plain,
+    movement::Movement,
+    number, plain, wire, Object,
 };
 use crate::{
     required,
@@ -176,6 +179,24 @@ pub(super) fn choice_revision(view: u32, v: &Value) -> Option<u32> {
 }
 
 impl Profile {
+    /// The host's record. Its values go to the settings; its `gestures` stay
+    /// here, for the gesture service. A refused call changes neither.
+    pub(crate) fn host_settings(
+        &mut self,
+        settings: &mut SettingsSession,
+        args: &Object,
+    ) -> CoreResult {
+        let gestures = match args.get("gestures") {
+            Some(v) => Some(HostGestures::parse(v).ok_or("invalid_input")?),
+            None => None,
+        };
+        let reply = settings.call("host_settings", args)?;
+        if let Some(gestures) = gestures {
+            self.gestures.set_host(gestures);
+        }
+        Ok(reply)
+    }
+
     fn choices(&mut self, now: u32, v: Value) -> Option<()> {
         let revision = choice_revision(self.view, &v).filter(|n| *n > self.revision)?;
         for key in ["actions", "seats"] {
@@ -280,7 +301,7 @@ impl Profile {
             }
             "profile_clear" => {
                 self.choices = None;
-                self.gestures = Gestures::default();
+                self.gestures.reset();
                 self.movement.clear()
             }
             "movement_update" => self.movement.update(self.view, now, raw()?, args)?,

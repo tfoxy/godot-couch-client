@@ -159,7 +159,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 				shared_screen = effect.get("sharedScreen", shared_screen)
 				# With a minor the core settles the record, also before there is a view.
 				if profile != null and profile.minor > 0:
-					profile.host_settings(effect.values, effect.get("unavailable"))
+					profile.host_settings(effect.values, effect.get("unavailable"), effect.get("gestures"))
 				elif profile != null:
 					profile.acknowledge(effect.values)
 				settings_changed.emit()

@@ -79,7 +79,7 @@ Session calls:
 | `apply_preset` | `{"id":"preset_id","confirm_host":false}` | Same response as `change`, with the preset's platform-filtered values as the patch. |
 | `apply_health_fix` | `{"id":"preset_id","confirm_host":false}` | Rechecks the preset using the [health fix eligibility rules](#health) and applies it with the same response as `apply_preset`. An ineligible preset returns `{"ok":false,"error":"fix_not_eligible"}` and leaves all maps intact. |
 | `begin_reconnect` | `{}` | `{"ok":true,"reconnect":{...}}` containing the promoted pending reconnect values. |
-| `host_settings` | `{"values":{...},"unavailable":[...]}` (`unavailable` optional) | `{"ok":true,"send":{...},"state":{...}}`, see [the host's record](#the-hosts-record). |
+| `host_settings` | `{"values":{...},"unavailable":[...],"gestures":{...}}` (`unavailable` and `gestures` optional) | `{"ok":true,"send":{...},"state":{...}}`, see [the host's record](#the-hosts-record). |
 
 A change validates the entire patch first, including each value and platform.
 If any host-scoped item is touched and confirmation is false, the response is
@@ -107,8 +107,14 @@ the latest persisted values afresh. The shell persists saved values itself.
 to the settings of an attached [profile](#data-profiles-and-movement), and is
 `profile_not_started` without one. It takes no `viewGeneration` or `nowMs`.
 `state` in the reply has the shape of `settings_state`. A `values` that is not
-an object, or an `unavailable` that is not a list of strings, is
-`invalid_input` and changes nothing.
+an object, an `unavailable` that is not a list of strings, or a `gestures` that
+is not the record's object is `invalid_input` and changes nothing.
+
+`gestures` is that object as it is, with its five members. The profile handle
+keeps the last one, also over `profile_clear`: a call without it leaves it in
+place, and a new `profile_start` begins without. No reply repeats it. The
+[gesture service](../docs/session.md#the-hosts-gestures) obeys it from the next
+call, and the next `gesture_sync` or pointer `gesture_event` draws a change.
 
 * A value is left out, on its own, if its key is undeclared or for another
   platform, its setting has the scope `device`, or the setting refuses the

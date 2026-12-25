@@ -422,7 +422,10 @@ The members of `gestures` mean:
 
 A shell with a profile (B or A) passes every such record the control handle
 hands it to [`host_settings`](../core/CONTRACT.md#the-hosts-record) on the
-profile handle, with its `values`, and its `unavailable` if it has one. The
+profile handle, with its `values`, and its `unavailable` and `gestures` if it
+has them. The [gesture service](#the-hosts-gestures) obeys the latter. The
+reply draws nothing, so after a record with `gestures` a shell that has a view
+and access runs `gesture_sync`, which shows a change on a still picture. The
 reply says what to show and which of the player's own values the host is
 still to receive. Send a `send` that is not empty as the `values` of a
 `settings` event, only while access is allowed. A refused event ends nothing:
@@ -818,6 +821,41 @@ wire release and the shell performs only local cleanup.
 The [gesture vectors](vectors/session/gestures.json) replay these calls
 in all three bindings against the [shared traces](vectors/session/replay.json).
 
+#### The host's gestures
+
+Once [`host_settings`](../core/CONTRACT.md#the-hosts-record) has given the
+profile handle the `gestures` of a
+[host settings record](#host-settings-record), the service obeys them as
+follows for touch. Until then the rules above hold unchanged.
+`returnsCanceled` is the control handle's.
+
+* `oneTapActs: true`: a tap on a target that is not focused sends its `move`,
+  then press and release, all at the place where the finger was lifted, and
+  leaves nothing focused. A focused target acts as above.
+* `releaseClearsFocus: true`: the release that ends a peek clears the focus
+  and then sends one `move` to the middle of the presentation, taken from the
+  event's `presentation`. An event without one sends no move and still clears.
+  A tap that focuses is no peek and keeps its focus.
+* `peekLift` and `dragLift`: a peek is drawn `peekLift` above its place and a
+  drag `dragLift` above the finger, straight up, instead of the row's `lift`.
+  0 is no lift. A mouse drag has no lift, because the host lifts only for
+  touch.
+* The lift is only drawn, and the host gets the finger's place. A captured
+  touch needs no `hit` from the moment it peeks or has moved more than 8
+  logical pixels. The moves and the release of its drag carry the event's
+  `at`, given an `at` inside the presentation and the still eligible target. A
+  lost contact, a null `at` or a target that is gone cancels. The press keeps
+  the place where the finger came down, also after a peek. A hold past its peek
+  time counts as a peek here even before the tick, and a release without a
+  `hit` is never a tap. An event without a valid `hit`, and a drag's move or
+  release, also need the `presentation`. Mouse drags map as above.
+
+A change applies to what is drawn and to the next release. A gesture in
+progress goes on. The next `gesture_sync` or pointer `gesture_event` draws it.
+The `move`, press and release that these rules send are marked
+`touchGesture`. A change also retires a predictor batch in flight, but not the
+layout. The [predictor's input](#input-layout) carries the `dragLift`.
+
 ## Layer A predictor ABI 1
 
 A predictor can suggest visual overrides for a single applied picture.
@@ -919,6 +957,12 @@ bits have no shell-defined interpretation.
 | | 28, 36, 44 | Drawn xy, mapped xy, event flags |
 | Reply | 0, 4, 8, 12, 16, 20 | Gesture ID, request ID, edge kind, outcome, host frame, elapsed ms |
 | Picture | 0, 4, 8, 12, 16, 20 | Applied transaction sequence, frame, handle, generation, parent or 0, opaque evidence bits |
+
+The lift xy of an object is its row's `lift`. With the
+[host's gestures](#the-hosts-gestures) it is `[0, -dragLift]` for every row
+whose own `lift` is not zero, whatever the pointer, also for a row that the
+host holds. A zero lift stays zero. Layout revision, version and events are
+not affected.
 
 Objects are the grants for that input's geometry table. A replay input
 uses the table captured with its samples. The live snapshot uses the

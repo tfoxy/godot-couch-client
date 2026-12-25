@@ -112,12 +112,10 @@ impl Session {
                 Ok(state)
             }
             // Only a profile's settings take the host's record.
-            "host_settings" => self
-                .profile
-                .as_ref()
-                .and(self.settings.as_mut())
-                .ok_or("profile_not_started")?
-                .call(method, input),
+            "host_settings" => match (&mut self.profile, &mut self.settings) {
+                (Some(profile), Some(settings)) => profile.host_settings(settings, input),
+                _ => Err("profile_not_started"),
+            },
             "settings_state" | "change" | "apply_preset" | "apply_health_fix"
             | "begin_reconnect" => self
                 .settings

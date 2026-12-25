@@ -125,6 +125,8 @@ pub(super) struct Prediction {
     current: Option<Value>,
     redraw: bool,
     pub overrides: BTreeMap<String, Value>,
+    // The host's `dragLift`, which stands for the lift of every lifting row.
+    pub drag_lift: Option<f32>,
 }
 
 impl Prediction {
@@ -626,11 +628,11 @@ impl Prediction {
                     .ok_or("invariant")?
                     .map(f32::to_bits),
             );
-            data.extend(
-                geometry::<2>(&o["lift"])
-                    .ok_or("invariant")?
-                    .map(f32::to_bits),
-            );
+            let mut lift = geometry::<2>(&o["lift"]).ok_or("invariant")?;
+            if let Some(up) = self.drag_lift.filter(|_| lift != [0., 0.]) {
+                lift = [0., 0. - up];
+            }
+            data.extend(lift.map(f32::to_bits));
         }
         for sample in &events {
             data.extend(sample.words);

@@ -1,4 +1,4 @@
-use super::{id, json, number, point, Outcomes, Point, Value, LIMIT};
+use super::{id, json, number, point, HostGestures, Outcomes, Point, Value, LIMIT};
 
 #[derive(Default)]
 pub(super) struct Pointers {
@@ -7,6 +7,8 @@ pub(super) struct Pointers {
     scroll: Option<Scroll>,
     // A contact consumed by B must not finish as a C click after cancellation.
     ignored: Vec<u32>,
+    // The last `gestures` of the host; none until it sent one.
+    pub(super) host: Option<HostGestures>,
 }
 
 struct Focus {
@@ -30,6 +32,8 @@ struct Press {
     can_peek: bool,
     peeking: bool,
     dragging: bool,
+    // Travelled more than 8 logical pixels at some time.
+    moved: bool,
     transfer: Option<Transfer>,
 }
 
@@ -171,6 +175,30 @@ impl Press {
             kind,
         );
     }
+
+    // What a captured touch is over once it needs no hit: its own target, under
+    // an `at` inside the presentation. Off a hit it keeps its mapped place.
+    // The presentation may be missing only for an event with its own hit that
+    // is no part of a drag, which hands `at` to the host.
+    fn unhit<'a>(
+        &self,
+        event: &Value,
+        objects: &'a [Value],
+        at: Point,
+        hit: Option<(&Value, Point)>,
+        travels: bool,
+    ) -> Option<(&'a Value, Point)> {
+        let item = target(objects, &self.handle)
+            .filter(|o| number(&o["generation"]) == Some(self.generation))?;
+        let drags = self.dragging || travels && flags(item) & 8 != 0;
+        match point(&event["presentation"]) {
+            Some(size) if !inside(at, size) => return None,
+            None if hit.is_none() || drags => return None,
+            _ => {}
+        }
+        Some((item, hit.map_or(self.mapped, |(_, mapped)| mapped)))
+    }
+
     fn deadline(&self) -> Option<u32> {
         (!self.mouse && !self.peeking && !self.dragging && self.can_peek)
             .then_some(self.start.saturating_add(100))
@@ -406,7 +434,18 @@ impl Pointers {
     pub fn motion<'a>(&self, objects: &'a [Value]) -> Option<(&'a Value, Point)> {
         if let Some(held) = self.held.as_ref().filter(|p| p.dragging || p.peeking) {
             let item = target(objects, &held.handle)?;
-            let mut shift = point(&item["lift"])?;
+            let mut shift = match self.host {
+                None => point(&item["lift"])?,
+                Some(host) => {
+                    // The host lifts only for touch.
+                    let up = match (held.dragging, held.mouse) {
+                        (false, _) => host.peek_lift,
+                        (true, false) => host.drag_lift,
+                        (true, true) => 0.,
+                    };
+                    [0., -up]
+                }
+            };
             if held.dragging {
                 // A later host picture may already contain part of the drag.
                 // Keep the original local grab under the same fingertip.
@@ -577,8 +616,28 @@ impl Pointers {
                 return Ok(true);
             }
         }
+        // With `gestures` a lift is only drawn. Once a captured touch peeks or
+        // travels, the lifted pose no longer decides whether it holds on. A hold
+        // past its peek time is a peek also before the tick.
+        let free = self.host.is_some()
+            && !mouse
+            && self.held.as_ref().is_some_and(|p| {
+                !p.mouse
+                    && (p.peeking
+                        || p.moved
+                        || p.deadline().is_some_and(|t| now >= t)
+                        || logical.is_some_and(|xy| distance(xy, p.logical) > 8.))
+            });
+        let own = at.and_then(|at| hit(event, objects, at, self.held.as_ref()));
         let Some((at, logical, (item, mapped))) = at.zip(logical).and_then(|(at, logical)| {
-            hit(event, objects, at, self.held.as_ref()).map(|h| (at, logical, h))
+            match &self.held {
+                Some(p) if free => {
+                    let travels = config["drag"] == true && distance(logical, p.logical) > 8.;
+                    p.unhit(event, objects, at, own, travels)
+                }
+                _ => own,
+            }
+            .map(|h| (at, logical, h))
         }) else {
             if self.held.is_some() {
                 self.cancel(state, effects);
@@ -634,6 +693,7 @@ impl Pointers {
                 can_peek: config["peek"] == true && flags(item) & 4 != 0,
                 peeking: false,
                 dragging: false,
+                moved: false,
                 transfer: grants
                     .iter()
                     .find(|o| o["handle"] == handle)
@@ -651,6 +711,7 @@ impl Pointers {
         let mut p = self.held.take().unwrap();
         let travelled = distance(logical, p.logical) > 8.;
         let started = !p.dragging;
+        p.moved |= travelled;
         if travelled && !p.dragging {
             p.can_peek = false;
             if config["drag"] == true && flags(item) & 8 != 0 {
@@ -661,7 +722,8 @@ impl Pointers {
         }
         let reanchored = kind == "move" && p.dragging && p.reanchor(state, &event["bounds"]);
         p.at = at;
-        p.mapped = mapped;
+        // The host gets the finger's place, not the place under the lifted pose.
+        p.mapped = if free && p.dragging { at } else { mapped };
         if started && p.dragging && !p.mouse {
             p.button(state, effects, 3);
         }
@@ -694,12 +756,34 @@ impl Pointers {
                 p.hover(state, effects, 2);
             }
             p.record(state, 6, false);
-            self.focus = Some(Focus {
-                handle: p.handle,
-                armed: None,
-            });
-        } else if !travelled {
-            if !p.focused {
+            if self.host.is_some_and(|h| h.release_clears_focus) {
+                self.focus = None;
+                // Nothing is under the middle for the host to keep hovering.
+                if let Some([w, h]) = point(&event["presentation"]) {
+                    let mut action = json!({"kind":"move","x":w / 2.,"y":h / 2.});
+                    if state.marks {
+                        action["pointer"] = "touchGesture".into();
+                    }
+                    state.input(effects, "", 0, "motion", action);
+                }
+            } else {
+                self.focus = Some(Focus {
+                    handle: p.handle,
+                    armed: None,
+                });
+            }
+        } else if !travelled && own.is_some() {
+            // Only a release with its own hit is a tap: a kept mapped place can
+            // be on another target.
+            if !p.focused && self.host.is_some_and(|h| h.one_tap_acts) {
+                // One tap acts: move, press and release, all at one place.
+                p.original = p.at;
+                p.grab = p.mapped;
+                p.hover(state, effects, 2);
+                p.button(state, effects, 3);
+                p.button(state, effects, 6);
+                self.focus = None;
+            } else if !p.focused {
                 p.hover(state, effects, 2);
                 p.record(state, 6, false);
                 self.focus = Some(Focus {

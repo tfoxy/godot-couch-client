@@ -392,6 +392,8 @@ func _run() -> void:
 	full_and_broken_storage()
 	without_a_minor()
 	touch_marks()
+	still_picture_lift()
+	gestures_after_prediction()
 	if failures == 0:
 		print("PROFILE_OK ", checks)
 	else:
@@ -1158,7 +1160,8 @@ func mouse_unmarked(attempt: WireAttempt, at: Vector2, to: Vector2, label: Strin
 
 
 ## A contact the profile owns: the core's gesture makes the actions.
-func owned_contact(attempt: WireAttempt, mark: String, cancelled: String, label: String) -> void:
+func owned_contact(attempt: WireAttempt, mark: String, cancelled: String, label: String,
+		one_tap := false) -> void:
 	var down := ("button down " + mark).strip_edges()
 	var up := ("button up " + mark).strip_edges()
 	var move := ("move " + mark).strip_edges()
@@ -1169,7 +1172,8 @@ func owned_contact(attempt: WireAttempt, mark: String, cancelled: String, label:
 	expect(attempt, [], label + " press waits for the gesture")
 	finger(attempt, ON, false)
 	var lines := settled(attempt)
-	check(lines == [move], "%s first tap looks: %s" % [label, lines])
+	var first := [move, down, up] if one_tap else [move]
+	check(lines == first, "%s first tap, one tap acts %s: %s" % [label, one_tap, lines])
 	# Past the debounce, the second tap on the same target clicks it.
 	attempt.profile._start_ms -= 300
 	redraw(attempt)
@@ -1206,7 +1210,7 @@ func touch_marks() -> void:
 		mouse_unmarked(attempt, BESIDE, BESIDE_MOVED, layer + " beside")
 		mouse_unmarked(attempt, ON, ON_MOVED, layer + " over the target")
 		if layer == "B":
-			owned_contact(attempt, "touchGesture", "cancelled", "B owned")
+			owned_contact(attempt, "touchGesture", "cancelled", "B owned", true)
 		stop(attempt)
 		# A host that reports no gestures, and one from before the minor, get the
 		# same actions without the fields.
@@ -1217,7 +1221,10 @@ func touch_marks() -> void:
 				owned_contact(attempt, "", "", "B owned without gestures, minor %d" % minor)
 			stop(attempt)
 	var attempt := playing("B", keeps)
-	owned_contact(attempt, "touchGesture", "", "B owned on a host that keeps a cancelled drag")
+	owned_contact(attempt, "touchGesture", "", "B owned on a host that keeps a cancelled drag", true)
+	stop(attempt)
+	attempt = playing("B", gestures.merged({"oneTapActs": false}, true))
+	owned_contact(attempt, "touchGesture", "cancelled", "B owned on a host that focuses first")
 	stop(attempt)
 	# A fallback from B to C keeps the marks of the shell's own actions.
 	attempt = playing("B", gestures)
@@ -1226,3 +1233,51 @@ func touch_marks() -> void:
 	expect(attempt, ["button down touch", "button up touch"], "a held touch at a fallback")
 	stop(attempt)
 	forget_choices()
+
+
+## The record passes through the attempt, and nothing else happens after it.
+func still_picture_lift() -> void:
+	forget_choices()
+	var gestures := {"oneTapActs": true, "releaseClearsFocus": false, "peekLift": 24, "dragLift": 48,
+		"returnsCanceled": true}
+	var attempt := playing("B", gestures)
+	var receiver: Receiver = attempt.profile.get_node("Picture")
+	finger(attempt, ON, true)
+	attempt.profile._start_ms -= 100
+	attempt.profile._timeout()
+	check(receiver.rows[0].drawn[5] == -24, "a peek is drawn at the host's lift: %s" % [receiver.rows[0].drawn])
+	for lift: int in [40, 0]:
+		report(attempt, PLAIN, {"gestures": gestures.merged({"peekLift": lift}, true)})
+		check(receiver.rows[0].drawn[5] == -lift,
+				"a still picture shows the new lift %d: %s" % [lift, receiver.rows[0].drawn])
+	finger(attempt, ON, false)
+	stop(attempt)
+	forget_choices()
+
+
+## A fallback from A to B keeps the profile handle, and so the host's gestures.
+func gestures_after_prediction() -> void:
+	profile = Profile.new()
+	view = Receiver.new()
+	root.add_child(profile)
+	root.add_child(view)
+	view.applied = true
+	sent.clear()
+	check(profile.start(1, JSON.stringify(DEFINITION).to_utf8_buffer(), false, 1), "prediction profile")
+	profile._predictor = DelayedRunner.new()
+	profile.input_requested.connect(_sent)
+	# The record comes before there is a view.
+	profile.host_settings({}, null, {"oneTapActs": true, "releaseClearsFocus": false, "peekLift": 24,
+		"dragLift": 48, "returnsCanceled": true})
+	check(profile.attach(view, [100, 100]), "prediction receiver")
+	profile.access(true)
+	profile.stop_prediction()
+	snapshot(1)
+	view.movement_applied.emit(7, 1)
+	touch(true)
+	touch(false)
+	check(sent.map(func(action: Dictionary) -> String: return action.kind) == ["move", "button", "button"],
+			"one tap acts after prediction stops: %s" % [sent])
+	profile.shutdown()
+	profile.free()
+	view.free()

@@ -83,7 +83,7 @@ afterEach(() => {
 })
 
 function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false,
-  { data = definition, minor }: { data?: string; minor?: number } = {}) {
+  { data = definition, minor, early }: { data?: string; minor?: number; early?: object } = {}) {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   const installed = ['stream', 'profile', 'movement']
@@ -131,6 +131,7 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   socket.receive({ type: 'seat', seatId: 'one' })
   socket.receive({ type: 'access', allowed: true })
   socket.receive({ type: 'attempt', attemptId: 'first' })
+  if (early) socket.receive(early)
   const resourceBase = '/render-stream/' + 'a'.repeat(32)
   socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
     protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', inputEcho: true, presentation: replay.fixture.presentation,
@@ -802,6 +803,40 @@ it.each(['A', 'B'] as const)('keeps one physical drag across a verified hierarch
 
 // Pointer marks, as the host receives them.
 const touchRules = { oneTapActs: true, releaseClearsFocus: false, peekLift: 0, dragLift: 0, returnsCanceled: true }
+const lifts = { ...touchRules, peekLift: 24, dragLift: 48 }
+const record = (gestures: object) => ({ type: 'settings', values: {}, gestures })
+type Run = ReturnType<typeof start>
+const drawnAt = (run: Run) => run.apply.mock.lastCall?.[1].find(row => row.handle === 'b')?.drawn
+
+it('draws a changed lift at once on a still picture', () => {
+  const run = start(undefined, 'B', false, { minor: 1 })
+  run.socket.receive(record(lifts))
+  run.socket.receive(grant)
+  run.touch('pointerdown')
+  vi.advanceTimersByTime(100)
+  const [a, b, c, d, x, y] = drawnAt(run)!
+  const sent = run.inputs().length
+  run.socket.receive(record({ ...lifts, peekLift: 40 }))
+  expect(drawnAt(run)).toEqual([a, b, c, d, x, y - 16])
+  run.socket.receive(record({ ...lifts, peekLift: 0 }))
+  expect(drawnAt(run)).toEqual([a, b, c, d, x, y + 24])
+  expect(run.inputs()).toHaveLength(sent)
+})
+
+it.each(['B', 'A'] as const)('obeys gestures that came before the view, joined in %s and playing B', layer => {
+  const run = start(undefined, layer, false, { minor: 1, early: record(lifts) })
+  if (layer === 'A') {
+    run.attempt.disablePrediction()
+    expect(runner.dispose).toHaveBeenCalled()
+    expect(run.socket.sent.at(-1)).toMatchObject({ type: 'fallback', layer: 'B' })
+  }
+  run.socket.receive(grant)
+  run.touch('pointerdown')
+  run.touch('pointerup')
+  expect(run.inputs()).toMatchObject([{ kind: 'move' }, { kind: 'button', pressed: true },
+    { kind: 'button', pressed: false }])
+})
+
 type Sent = { kind: string; pressed?: boolean; pointer?: string; cancelled?: boolean }
 interface Marked { layer?: 'B' | 'C'; over?: boolean; minor?: number; gestures?: object | null }
 
@@ -841,12 +876,15 @@ function marked({ layer = 'B', over = false, minor = 1, gestures = touchRules }:
 }
 
 it.each([
-  ['C', false, 'touch'], ['B', false, 'touch'], ['B', true, 'touchGesture'],
-] as const)('marks a tap and a drag by touch in %s, over a target: %s', (layer, over, mark) => {
-  const run = marked({ layer, over })
+  ['C', false, 'touch', true], ['B', false, 'touch', true], ['B', true, 'touchGesture', true],
+  ['B', true, 'touchGesture', false],
+] as const)('marks a tap and a drag by touch in %s, over a target: %s, as %s, one tap acts: %s',
+  (layer, over, mark, oneTapActs) => {
+  const run = marked({ layer, over, gestures: { ...touchRules, oneTapActs } })
   run.tap('touch')
-  // A first tap on a target only focuses it.
-  const tapped = over ? [['move', undefined, mark]] : [['button', true, mark], ['button', false, mark]]
+  // Without one tap acting, a first tap on a target only focuses it.
+  const clicked = [['button', true, mark], ['button', false, mark]]
+  const tapped = !over ? clicked : [['move', undefined, mark], ...(oneTapActs ? clicked : [])]
   expect(run.marks()).toEqual(tapped)
   run.drag('touch')
   expect(run.marks().slice(tapped.length)).toEqual([

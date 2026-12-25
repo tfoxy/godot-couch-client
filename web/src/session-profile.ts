@@ -117,9 +117,12 @@ export class SessionProfile {
 
   // The host's settings record, for a host with a minor. The core keeps the
   // player's own values until the host has them.
-  hostSettings(values: Settings, unavailable?: readonly string[]) {
+  hostSettings(values: Settings, unavailable?: readonly string[], gestures?: object) {
     if (unavailable) this.unavailable = new Set(unavailable)
-    this.held.hold(this.session.require<{ send: Settings }>('host_settings', { values, unavailable }).send)
+    this.held.hold(this.session.require<{ send: Settings }>('host_settings',
+      { values, unavailable, gestures }).send)
+    // The reply draws nothing, and a still picture brings no next drawing.
+    if (gestures && this.view && this.allowed) this.sync()
   }
 
   /** What the host is to receive, once the player has control of it. */

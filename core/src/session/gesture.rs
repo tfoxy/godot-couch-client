@@ -24,6 +24,28 @@ fn point(value: &Value) -> Option<Point> {
     Some([value[0].as_f64()?, value[1].as_f64()?])
 }
 
+/// What the host's `gestures` change in this service. `returnsCanceled` is the
+/// control handle's.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct HostGestures {
+    one_tap_acts: bool,
+    release_clears_focus: bool,
+    peek_lift: f64,
+    drag_lift: f64,
+}
+
+impl HostGestures {
+    pub(super) fn parse(v: &Value) -> Option<Self> {
+        super::host_gestures(v)?;
+        Some(Self {
+            one_tap_acts: v["oneTapActs"].as_bool()?,
+            release_clears_focus: v["releaseClearsFocus"].as_bool()?,
+            peek_lift: v["peekLift"].as_f64()?,
+            drag_lift: v["dragLift"].as_f64()?,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Gestures {
     pending: Option<Waiting>,
@@ -37,6 +59,8 @@ pub(super) struct Gestures {
     published: Vec<Value>,
     pointers: Pointers,
     outcomes: Outcomes,
+    // The host's gestures changed after the last drawing.
+    stale: bool,
 }
 
 struct Waiting {
@@ -51,6 +75,25 @@ fn ids(objects: &[Value]) -> Vec<Value> {
 }
 
 impl Gestures {
+    /// Obey the host's `gestures` from now on. A gesture in progress goes on.
+    pub(super) fn set_host(&mut self, host: HostGestures) {
+        if self.pointers.host != Some(host) {
+            self.pointers.host = Some(host);
+            self.stale = true;
+            // A predicted pose still has the old lift. The layout stays.
+            if let Some(p) = &mut self.outcomes.prediction {
+                p.invalidate();
+            }
+        }
+    }
+
+    /// Forget everything but the host's `gestures`, which last as the view does.
+    pub(super) fn reset(&mut self) {
+        let host = self.pointers.host;
+        *self = Self::default();
+        self.pointers.host = host;
+    }
+
     pub(super) fn queue(
         &mut self,
         now: u32,
@@ -341,6 +384,7 @@ impl Gestures {
     }
 
     fn publish(&mut self, movement: &mut Movement, effects: &mut Vec<Value>) {
+        self.stale = false;
         let Some((frame, sequence)) = self.picture else {
             return;
         };
@@ -383,7 +427,7 @@ impl Gestures {
             let prior = self.picture;
             let pending = self.pending.is_some();
             self.sync(args, view, now, movement, &mut effects)?;
-            if prior != self.picture || (pending && self.pending.is_none()) {
+            if prior != self.picture || (pending && self.pending.is_none()) || self.stale {
                 self.publish(movement, &mut effects);
             }
         } else {
@@ -442,6 +486,7 @@ impl Gestures {
                     if let Some(p) = &mut self.outcomes.prediction {
                         match event["type"].as_str() {
                             Some("prediction_take") => {
+                                p.drag_lift = self.pointers.host.map(|h| h.drag_lift as f32);
                                 match p.take(
                                     view,
                                     self.picture,
@@ -489,6 +534,7 @@ impl Gestures {
                     }
                     if self.pointers.motion(&self.objects) != before
                         || self.outcomes.prediction.is_some()
+                        || self.stale
                     {
                         self.publish(movement, &mut effects);
                     }

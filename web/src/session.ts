@@ -12,7 +12,7 @@ type Effect =
   | { type: 'access'; allowed: boolean }
   | { type: 'progress' | 'denied'; text: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
-  | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean }
+  | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean; gestures?: object }
   | { type: 'result' } & InputResult
   | { type: 'discardAbove'; layer: 'B' | 'C' }
   | { type: 'release' | 'seat' }
@@ -103,7 +103,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             break
           }
           // With a minor the core settles the record, also before there is a view.
-          profile.hostSettings(effect.values, effect.unavailable)
+          profile.hostSettings(effect.values, effect.unavailable, effect.gestures)
           view?.reload()
           sendWishes()
           break

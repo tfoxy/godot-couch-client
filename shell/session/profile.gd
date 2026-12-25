@@ -345,12 +345,14 @@ func _chosen(patch: Dictionary) -> void:
 
 
 ## The host's settings record, for a host with a minor, with its list of
-## unavailable settings or null. The core keeps the player's own values until the
-## host has them.
-func host_settings(values: Dictionary, unavailable: Variant = null) -> void:
+## unavailable settings or null, and its gestures or null. The core keeps the
+## player's own values until the host has them.
+func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Variant = null) -> void:
 	var args := {"values": values}
 	if unavailable != null:
 		args.unavailable = unavailable
+	if gestures != null:
+		args.gestures = gestures
 	var reply := _invoke("host_settings", args)
 	if not reply.get("ok", false):
 		return
@@ -358,6 +360,9 @@ func host_settings(values: Dictionary, unavailable: Variant = null) -> void:
 		_unavailable = unavailable
 	state = reply.state
 	_held.hold(reply.send)
+	# The reply draws nothing, and a still picture brings no next drawing.
+	if gestures != null and _allowed:
+		sync_picture()
 
 
 ## What the host is to receive, once the player has control of it.
