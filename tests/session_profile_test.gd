@@ -4,6 +4,9 @@ extends SceneTree
 
 const Profile = preload("res://shell/session/profile.gd")
 const Fields = preload("res://shell/session/profile_fields.gd")
+const Host = preload("res://shell/session/host.gd")
+const Held = preload("res://shell/session/held_settings.gd")
+const Choices = preload("res://shell/storage/player_choices.gd")
 const FIT := Rect2(20, 10, 200, 200)
 const CONTENT := Rect2(0, 0, 100, 100)
 const DEFINITION := {
@@ -15,6 +18,32 @@ const DEFINITION := {
 	"seats": [{"id": "02", "label": "Second seat"}],
 	"gestures": {"peek": true, "drag": true, "scroll": true},
 }
+## A seat setting with a phone default, two plain ones, one of this device, one of
+## the host and one of the web, with a preset over all of them.
+const CHOICES := {
+	"schema": 1,
+	"settings": [
+		{"key": "text", "type": "enum", "label": "Text", "scope": "seat", "applies": "live",
+			"options": [{"value": "normal", "label": "Normal"}, {"value": "large", "label": "Large"}],
+			"default": "normal", "deviceDefaults": {"phone": "large"}},
+		{"key": "controls", "type": "bool", "label": "Controls", "scope": "seat", "applies": "live",
+			"default": false},
+		{"key": "quiet", "type": "bool", "label": "Quiet", "scope": "seat", "applies": "live", "default": false},
+		{"key": "stats", "type": "bool", "label": "Stats", "scope": "device", "applies": "live",
+			"default": false},
+		{"key": "speed", "type": "range", "label": "Speed", "min": 1, "max": 8, "step": 1, "default": 2,
+			"scope": "host", "applies": "live"},
+		{"key": "web_only", "type": "bool", "label": "Web only", "scope": "seat", "applies": "live",
+			"default": false, "platforms": ["web"]},
+	],
+	"presets": [{"id": "all", "label": "All", "values": {"text": "large", "controls": false, "quiet": true,
+		"stats": true, "speed": 6, "web_only": true}}],
+	"actions": [],
+	"seats": [],
+	"gestures": {"peek": true, "drag": true, "scroll": true},
+}
+## What a host that has not been told anything reports.
+const PLAIN := {"text": "normal", "controls": false, "quiet": false, "speed": 2}
 const TARGET := {"handle": "a", "generation": 1, "parent": null, "instanceId": "9007199254740993",
 	"group": "group", "flags": 15, "order": 0, "bits": 0, "bounds": [0, 0, 100, 100],
 	"pose": [1, 0, 0, 1, 0, 0], "focus": [0, 0], "lift": [0, -12]}
@@ -25,6 +54,25 @@ class OfflineAttempt extends "res://shell/session/attempt.gd":
 
 	func event(data: Dictionary, _token: int = 0) -> void:
 		events.append(data)
+
+
+# The real attempt, core handle and profile, with the socket and the receiver left
+# out: what would go on the wire is kept.
+class WireAttempt extends "res://shell/session/attempt.gd":
+	var wire := []
+
+	func _send(message: Dictionary) -> Error:
+		wire.append(JSON.parse_string(JSON.stringify(message)))
+		return OK
+
+	func _open_view(effect: Dictionary) -> void:
+		revision = effect.presentationRevision
+
+	func sent(type: String) -> Array:
+		return wire.filter(func(message: Dictionary) -> bool: return message.type == type)
+
+	func wishes() -> Array:
+		return sent("settings").map(func(message: Dictionary) -> Dictionary: return message.values)
 
 
 class ScheduledAttempt extends OfflineAttempt:
@@ -154,6 +202,12 @@ class Receiver extends Node:
 
 	func movement_clear() -> void:
 		rows = []
+
+
+## The target covers the left half of the picture, so a contact can fall beside it.
+class HalfReceiver extends Receiver:
+	func movement_pick(at: Vector2, handle: String) -> Dictionary:
+		return super(at, handle) if at.x < 50 or not handle.is_empty() else {}
 
 
 class AdvancingReceiver extends Receiver:
@@ -332,6 +386,12 @@ func _run() -> void:
 	continued_drag(false)
 	continued_drag(true)
 	await advancing_prediction()
+	held_values()
+	host_records()
+	stored_choices()
+	full_and_broken_storage()
+	without_a_minor()
+	touch_marks()
 	if failures == 0:
 		print("PROFILE_OK ", checks)
 	else:
@@ -631,3 +691,538 @@ func advancing_prediction() -> void:
 		"detaching the receiver stops the runner and disconnects the draw callback")
 	receiver.free()
 	attempt.free()
+
+
+## A session of layer B up to the seat, before any stream. `minor` 0 is a host
+## without one.
+func join_session(device := "computer", definition := CHOICES, minor := 1, game := "example",
+		preference := "B") -> WireAttempt:
+	var attempt := WireAttempt.new()
+	attempt.host = Host.new("https://example.com")
+	var offer := {"gameId": game, "sessionVersion": 1, "streamVersions": [24],
+		"autoSeat": true, "hostLobby": false, "layers": [
+			{"layer": "C", "features": [{"id": "stream", "label": "Stream"}],
+				"fallback": "Unavailable", "requires": ["stream"]},
+			{"layer": "B", "features": [{"id": "movement", "label": "Movement"}],
+				"fallback": "Unavailable", "requires": ["movement"], "schema": 1,
+				"bytes": 65536, "sha256": "a".repeat(64)}]}
+	if minor > 0:
+		offer.minor = minor
+	var start: Dictionary = attempt.host.core.call(&"call", "session_start", JSON.stringify({
+		"offer": JSON.stringify(offer), "installed": ["stream", "movement"], "preference": preference}))
+	check(start.get("selected") == preference, "joined in the layer asked for")
+	attempt.generation = start.viewGeneration
+	if preference == "B":
+		var active := Profile.new()
+		active.device = device
+		root.add_child(active)
+		check(active.start(start.viewGeneration, JSON.stringify(definition).to_utf8_buffer(), false,
+				int(start.get("minor", 0)), start.gameId), "joined with a profile")
+		attempt.profile = active
+		attempt._had_profile = true
+		active.input_requested.connect(attempt._profile_input)
+	attempt.event({"type": "join", "name": "Guest"})
+	receive(attempt, {"type": "seat", "seatId": "01"})
+	return attempt
+
+
+func receive(attempt: WireAttempt, record: Dictionary) -> void:
+	record.viewGeneration = attempt.generation
+	var text := JSON.stringify(record)
+	if attempt.profile == null or not attempt.profile.route(text):
+		attempt.event({"type": "receive", "text": text})
+
+
+func report(attempt: WireAttempt, values: Dictionary, extra := {}) -> void:
+	receive(attempt, {"type": "settings", "values": values}.merged(extra))
+
+
+func allow(attempt: WireAttempt, allowed := true) -> void:
+	receive(attempt, {"type": "access", "allowed": allowed})
+
+
+func change(attempt: WireAttempt, key: String, value: Variant) -> Dictionary:
+	return attempt.profile.change("change", {"patch": {key: value}}, true)
+
+
+func end(attempt: WireAttempt) -> void:
+	if attempt.profile != null:
+		attempt.profile.shutdown()
+		attempt.profile.free()
+		attempt.profile = null
+	attempt.host.free()
+	attempt.free()
+
+
+func forget_choices() -> void:
+	DirAccess.remove_absolute(Choices.PATH)
+
+
+func store(text: String) -> void:
+	var file := FileAccess.open(Choices.PATH, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+## The queue of its own: only what is held can be replaced, and it is given once.
+func held_values() -> void:
+	var held := Held.new()
+	held.hold({"text": "large", "controls": true})
+	held.change({"text": "normal", "quiet": true})
+	check(held.take() == {"text": "normal", "controls": true}, "a later change replaces the held value")
+	check(held.take().is_empty(), "held values are given once")
+	held.change({"text": "large"})
+	check(held.take().is_empty(), "a change alone holds nothing")
+
+
+func host_records() -> void:
+	forget_choices()
+	# A record that comes before the stream, and before there is a view.
+	var attempt := join_session("phone")
+	report(attempt, PLAIN.merged({"speed": 5}, true))
+	check(attempt.view == null and attempt.profile.state.saved.speed == 5,
+			"a record before the stream is taken: %s" % [attempt.profile.state.saved])
+	check(attempt.wishes().is_empty(), "nothing is sent while access is refused")
+	check(attempt.profile.change("change", {"patch": {"controls": true}}, false).is_empty()
+			and not attempt.profile.state.saved.controls, "a seat edit without access stays refused")
+	allow(attempt)
+	check(attempt.wishes() == [{"text": "large"}], "the phone default is sent once access is allowed: %s"
+			% [attempt.wishes()])
+	report(attempt, PLAIN)
+	allow(attempt, false)
+	allow(attempt)
+	check(attempt.wishes().size() == 1 and attempt.profile.state.saved.text == "normal",
+			"the default is not offered again, and the host's value stands")
+	check(Choices.load_game("example") == null, "neither the host's values nor a default are stored")
+	end(attempt)
+
+	attempt = join_session("computer")
+	allow(attempt)
+	report(attempt, PLAIN)
+	check(attempt.wishes().is_empty(), "a computer sends nothing of its own: %s" % [attempt.wishes()])
+	end(attempt)
+
+	# A wish is held through refused access, and ends with a fallback to C.
+	attempt = join_session("phone")
+	report(attempt, PLAIN)
+	attempt.event({"type": "settings", "values": {"text": "large"}})
+	check(not attempt._done and attempt.wishes().is_empty(), "a refused settings event ends nothing")
+	attempt.fallback()
+	allow(attempt)
+	check(attempt.profile == null and attempt.wishes().is_empty(), "a fallback to C drops what was held")
+	receive(attempt, {"type": "settings", "values": PLAIN, "sharedScreen": true})
+	check(attempt.shared_screen, "live view hears of the shared screen")
+	end(attempt)
+
+	attempt = join_session()
+	check(not attempt.shared_screen, "no shared screen before the host says so")
+	report(attempt, PLAIN, {"sharedScreen": true})
+	report(attempt, PLAIN)
+	check(attempt.shared_screen, "a record without the field leaves the shared screen")
+	report(attempt, PLAIN, {"sharedScreen": false})
+	check(not attempt.shared_screen, "the shared screen goes")
+	end(attempt)
+
+
+func stored_choices() -> void:
+	forget_choices()
+	var attempt := join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	change(attempt, "speed", 4)
+	check(Choices.load_game("example") == null, "a host setting is never stored")
+	change(attempt, "controls", true)
+	change(attempt, "stats", true)
+	check(Choices.load_game("example") == {"controls": true, "stats": true},
+			"the player's seat and device choices are stored: %s" % [Choices.load_game("example")])
+	report(attempt, PLAIN.merged({"text": "large"}, true))
+	check(Choices.load_game("example") == {"controls": true, "stats": true}, "the host's value is not stored")
+	end(attempt)
+
+	# The stored choice wins over the phone default and is sent once.
+	store('[{"game":"example","values":{"text":"normal","controls":true}}]')
+	attempt = join_session("phone")
+	allow(attempt)
+	report(attempt, PLAIN.merged({"text": "large"}, true))
+	report(attempt, PLAIN.merged({"text": "large"}, true))
+	check(attempt.wishes() == [{"text": "normal", "controls": true}],
+			"the stored choice is sent once: %s" % [attempt.wishes()])
+	end(attempt)
+
+	# One value unchanged, one unavailable and one for another platform.
+	forget_choices()
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN, {"unavailable": ["quiet"]})
+	check(not attempt.profile.state.saved.controls, "one value of the preset is already so")
+	check(attempt.profile.change("apply_preset", {"id": "all"}, true).get("ok", false), "preset applied")
+	var stored: Variant = Choices.load_game("example")
+	check(stored == {"text": "large", "controls": false, "stats": true},
+			"a preset stores what it sets, also the unchanged: %s" % [stored])
+	end(attempt)
+	attempt = join_session()
+	check(attempt.profile.state.saved.text == "large" and attempt.profile.state.saved.stats
+			and not attempt.profile.state.saved.quiet, "a fresh join starts from the choices")
+	allow(attempt)
+	report(attempt, PLAIN.merged({"controls": true}, true))
+	check(attempt.wishes() == [{"text": "large", "controls": false}],
+			"and sends what the host has otherwise: %s" % [attempt.wishes()])
+	end(attempt)
+
+	forget_choices()
+	attempt = join_session("computer", CHOICES, 1, "first")
+	allow(attempt)
+	change(attempt, "controls", true)
+	end(attempt)
+	attempt = join_session("computer", CHOICES, 1, "second")
+	allow(attempt)
+	change(attempt, "quiet", true)
+	end(attempt)
+	check(Choices.load_game("first") == {"controls": true} and Choices.load_game("second") == {"quiet": true},
+			"two games keep apart")
+	for index: int in 19:
+		Choices.remember("game%d" % index, {"controls": true}, [])
+	check(Choices.load_game("first") == null and Choices.load_game("second") != null,
+			"past twenty games the least recently changed goes")
+	Choices.remember("second", {"quiet": false}, [])
+	Choices.remember("another", {"quiet": false}, [])
+	check(Choices.load_game("second") != null and Choices.load_game("game0") == null,
+			"a change makes a game the most recent")
+	var numbers := {"small": 2e-21, "long": 10000000000000.25, "whole": 60.0}
+	Choices.remember("numbers", numbers, [])
+	check(Choices.load_game("numbers") == numbers, "a number is kept in full: %s" % [Choices.load_game("numbers")])
+
+
+func full_and_broken_storage() -> void:
+	# A full entry: a known key that was stored first stays, unknown ones go.
+	var values := {"controls": true}
+	# Stored from the last name down, so that no sorting passes for that order.
+	for index: int in range(62, -1, -1):
+		values["later%d" % index] = index + 0.5
+	store(JSON.stringify([{"game": "example", "values": values}], "", false))
+	var attempt := join_session()
+	check(attempt.profile.state.saved.controls, "a full entry is read")
+	allow(attempt)
+	change(attempt, "quiet", true)
+	var stored: Variant = Choices.load_game("example")
+	check(stored is Dictionary and stored.size() == 64 and stored.get("quiet") == true
+			and stored.get("controls") == true and not stored.has("later62") and stored.get("later61") == 61.5,
+			"a new choice is kept, the longest stored unknown key goes")
+	end(attempt)
+
+	# What the profile does not know may hold anything the format allows.
+	store('[{"game":"example","values":{"retired":"\\u000b","tiny":2e-40,"controls":true}}]')
+	attempt = join_session()
+	check(attempt.profile != null and attempt.profile.state.saved.controls, "odd text and numbers cost nothing")
+	end(attempt)
+
+	var many: Array = [{"game": "example", "values": {"controls": true}}]
+	for index: int in 20:
+		many.append({"game": "game%d" % index, "values": {}})
+	for text: String in [JSON.stringify(many), JSON.stringify([many[0], {"game": "example", "values": {"controls": false}}]),
+			"", "not json", '{"game":"example"}', '[{"game":"example","values":{"controls":[1]}}]',
+			'[{"game":1,"values":{}}]', '[{"game":"example","values":{"controls":true}},null]']:
+		store(text)
+		attempt = join_session()
+		check(Choices.load_game("example") == null and not attempt.profile.state.saved.controls,
+				"foreign content is nothing stored: %s" % text)
+		allow(attempt)
+		change(attempt, "controls", true)
+		check(Choices.load_game("example") == {"controls": true}, "and is replaced: %s" % text)
+		end(attempt)
+
+	forget_choices()
+	DirAccess.make_dir_absolute(Choices.PATH)
+	attempt = join_session()
+	allow(attempt)
+	check(change(attempt, "controls", true).get("ok", false) and attempt.profile.state.saved.controls,
+			"a change still acts when it cannot be stored")
+	check(Choices.load_game("example") == null, "nothing was stored")
+	end(attempt)
+	DirAccess.remove_absolute(Choices.PATH)
+
+
+func without_a_minor() -> void:
+	var kept := '[{"game":"example","values":{"stats":true}}]'
+	store(kept)
+	var data := CHOICES.duplicate(true)
+	data.settings = data.settings.filter(func(item: Dictionary) -> bool: return item.key in ["stats", "speed"])
+	data.presets = []
+	var attempt := join_session("phone", data, 0)
+	check(not attempt.profile.state.saved.stats, "without a minor nothing is read")
+	report(attempt, {"speed": 5})
+	check(attempt.profile.state.saved.speed == 2, "without a minor a record waits for no one")
+	allow(attempt)
+	report(attempt, {"speed": 5})
+	change(attempt, "stats", true)
+	change(attempt, "stats", false)
+	check(attempt.profile.state.saved.speed == 5 and attempt.wishes().is_empty(),
+			"the host's values are taken as before and nothing is sent")
+	check(FileAccess.get_file_as_string(Choices.PATH) == kept, "without a minor nothing is written")
+	end(attempt)
+	forget_choices()
+
+
+## A drawn stream of `layer`, so that an event takes the shell's own way to the
+## wire. The picture is 100 units wide, shown at twice that with a bar of 20 above
+## and below. `gestures` is what the host reports, null for a host that does not.
+func playing(layer: String, gestures: Variant, minor := 1) -> WireAttempt:
+	var definition := CHOICES.duplicate(true)
+	definition.gestures = {"peek": true, "drag": true, "scroll": false}
+	var values := PLAIN
+	if minor == 0:
+		definition.settings = definition.settings.filter(
+				func(item: Dictionary) -> bool: return item.key in ["stats", "speed"])
+		definition.presets = []
+		values = {"speed": 2}
+	var attempt := join_session("computer", definition, minor, "example", layer)
+	receive(attempt, {"type": "stream", "descriptor": {"url": "/relay/ws", "resourceBase": "/relay",
+		"token": "test", "protocol": 24, "presentation": [100, 100]}, "presentationRevision": 5})
+	allow(attempt)
+	attempt.event({"type": "submitted", "displayedRevision": 5})
+	attempt.displayed = true
+	report(attempt, values, {} if gestures == null else {"gestures": gestures})
+	attempt.view = attempt.host.create_view()
+	attempt.view._host_content_rect = CONTENT
+	attempt._viewport = SubViewport.new()
+	attempt._viewport.size = Vector2i(100, 100)
+	attempt.image = TextureRect.new()
+	attempt.image.size = Vector2(200, 240)
+	if attempt.profile != null:
+		var receiver := HalfReceiver.new()
+		receiver.name = "Picture"
+		attempt.profile.add_child(receiver)
+		check(attempt.profile.attach(receiver), "the picture supports movement")
+		receiver.applied = true
+		redraw(attempt)
+		check(receiver.rows.size() == 1, "the target is drawn")
+	attempt.wire.clear()
+	return attempt
+
+
+## The next host frame with the target in it. A cancelled gesture clears the
+## drawn rows until one arrives.
+func redraw(attempt: WireAttempt) -> void:
+	if attempt.profile == null:
+		return
+	var receiver: Receiver = attempt.profile.get_node("Picture")
+	receiver.frame += 1
+	receiver.sequence += 1
+	check(attempt.profile.route(JSON.stringify({"type": "objects", "viewGeneration": attempt.generation,
+		"frame": receiver.frame, "sequence": receiver.sequence, "objects": [TARGET]})), "the target arrives")
+	receiver.movement_applied.emit(receiver.frame, receiver.sequence)
+
+
+func stop(attempt: WireAttempt) -> void:
+	check(not attempt._done, "the session goes on")
+	attempt.view.free()
+	attempt._viewport.free()
+	attempt.image.free()
+	end(attempt)
+
+
+func finger(attempt: WireAttempt, at: Vector2, pressed: bool, canceled := false) -> void:
+	var event := InputEventScreenTouch.new()
+	event.position = at
+	event.pressed = pressed
+	event.canceled = canceled
+	attempt.forward(event)
+
+
+func slide(attempt: WireAttempt, at: Vector2, pressure := 0.0) -> void:
+	var event := InputEventScreenDrag.new()
+	event.position = at
+	event.pressure = pressure
+	attempt.forward(event)
+
+
+func click(attempt: WireAttempt, at: Vector2, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = at
+	event.pressed = pressed
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	attempt.forward(event)
+
+
+func hover(attempt: WireAttempt, at: Vector2, held := true) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if held else 0
+	attempt.forward(event)
+
+
+## What went on the wire since the last call, one line for each action: its kind,
+## edge and marks. The host answers each one and draws the next frame.
+func marks(attempt: WireAttempt) -> Array:
+	attempt._flush_motion()
+	var lines := []
+	var messages := attempt.sent("input")
+	attempt.wire.clear()
+	for message: Dictionary in messages:
+		var action: Dictionary = message.action
+		var words := [action.kind]
+		if action.has("pressed"):
+			words.append("down" if action.pressed else "up")
+		if action.has("pointer"):
+			words.append(action.pointer)
+		if action.has("cancelled"):
+			words.append("cancelled" if action.cancelled else "cancelled false")
+		lines.append(" ".join(words))
+		receive(attempt, {"type": "result", "requestId": int(message.requestId), "outcome": "ok",
+			"hostFrame": 7 if attempt.profile == null else attempt.profile.get_node("Picture").frame})
+	if not messages.is_empty():
+		redraw(attempt)
+	return lines
+
+
+## The same until the gesture has nothing more to send: it waits for the host's
+## answer before it clicks.
+func settled(attempt: WireAttempt) -> Array:
+	var lines := []
+	var got := marks(attempt)
+	while not got.is_empty():
+		lines.append_array(got)
+		got = marks(attempt)
+	return lines
+
+
+func expect(attempt: WireAttempt, lines: Array, label: String) -> void:
+	var got := marks(attempt)
+	check(got == lines, "%s: %s, not %s" % [label, got, lines])
+
+
+## The points are on the left half, where the target is, and beside it.
+const ON := Vector2(40, 60)
+const ON_MOVED := Vector2(80, 60)
+const BESIDE := Vector2(140, 160)
+const BESIDE_MOVED := Vector2(180, 160)
+const BAR := Vector2(140, 5)
+
+
+## A contact the shell forwards itself: `mark` is what the host is to read of it.
+func forwarded(attempt: WireAttempt, mark: String, label: String) -> void:
+	var down := ("button down " + mark).strip_edges()
+	var up := ("button up " + mark).strip_edges()
+	var move := ("move " + mark).strip_edges()
+	finger(attempt, BESIDE, true)
+	finger(attempt, BESIDE, false)
+	expect(attempt, [down, up], label + " tap")
+	finger(attempt, BESIDE, true)
+	slide(attempt, BESIDE_MOVED)
+	expect(attempt, [down, move], label + " drag")
+	finger(attempt, BESIDE_MOVED, false)
+	expect(attempt, [up], label + " drag release")
+	finger(attempt, BESIDE, true)
+	slide(attempt, BAR)
+	finger(attempt, BAR, false)
+	expect(attempt, [down, up], label + " release in the bars")
+	for at: Vector2 in [BESIDE, BAR]:
+		finger(attempt, BESIDE, true)
+		finger(attempt, at, false, true)
+		expect(attempt, [down, up], label + " cancelled contact")
+	# Blocked by the panel, lost focus and a resize all come this way.
+	finger(attempt, BESIDE, true)
+	attempt.cancel_input()
+	expect(attempt, [down, up], label + " blocked")
+	finger(attempt, BESIDE_MOVED, false)
+	expect(attempt, [], label + " lift after the balancing release")
+	# A screen pen that Godot reports as a touch.
+	finger(attempt, BESIDE, true)
+	slide(attempt, BESIDE_MOVED, 0.6)
+	expect(attempt, [down, move], label + " pen")
+	finger(attempt, BESIDE_MOVED, false)
+	expect(attempt, [up], label + " pen release")
+
+
+func mouse_unmarked(attempt: WireAttempt, at: Vector2, to: Vector2, label: String) -> void:
+	redraw(attempt)
+	var owned := attempt.profile != null and at == ON
+	click(attempt, at, true)
+	check(attempt.controls.held.is_empty() == owned, label + " mouse takes its own way")
+	var lines := settled(attempt)
+	hover(attempt, to)
+	lines.append_array(settled(attempt))
+	click(attempt, to, false)
+	lines.append_array(settled(attempt))
+	check("button down" in lines and "button up" in lines
+			and lines.all(func(line: String) -> bool: return line in ["move", "button down", "button up"]),
+			"%s mouse is not marked: %s" % [label, lines])
+	redraw(attempt)
+	click(attempt, at, true)
+	lines = settled(attempt)
+	attempt.cancel_input()
+	lines.append_array(settled(attempt))
+	check(lines.all(func(line: String) -> bool: return line in ["move", "button down", "button up"]),
+			"%s blocked mouse is not marked: %s" % [label, lines])
+
+
+## A contact the profile owns: the core's gesture makes the actions.
+func owned_contact(attempt: WireAttempt, mark: String, cancelled: String, label: String) -> void:
+	var down := ("button down " + mark).strip_edges()
+	var up := ("button up " + mark).strip_edges()
+	var move := ("move " + mark).strip_edges()
+	var cut := (up + " " + cancelled).strip_edges()
+	redraw(attempt)
+	finger(attempt, ON, true)
+	check(attempt.controls.held.is_empty(), label + " contact belongs to the profile")
+	expect(attempt, [], label + " press waits for the gesture")
+	finger(attempt, ON, false)
+	var lines := settled(attempt)
+	check(lines == [move], "%s first tap looks: %s" % [label, lines])
+	# Past the debounce, the second tap on the same target clicks it.
+	attempt.profile._start_ms -= 300
+	redraw(attempt)
+	finger(attempt, ON, true)
+	finger(attempt, ON, false)
+	lines = settled(attempt)
+	check(down in lines and up in lines and lines.all(func(line: String) -> bool: return line in [move, down, up]),
+			"%s second tap clicks: %s" % [label, lines])
+	for ending: String in ["up", "cancelled contact", "blocked"]:
+		redraw(attempt)
+		finger(attempt, ON, true)
+		slide(attempt, ON_MOVED, 0.6 if ending == "up" else 0.0)
+		lines = settled(attempt)
+		check(down in lines and lines.all(func(line: String) -> bool: return line in [move, down]),
+				"%s drag before %s: %s" % [label, ending, lines])
+		if ending == "blocked":
+			attempt.cancel_input()
+		else:
+			finger(attempt, ON_MOVED, false, ending != "up")
+		lines = settled(attempt)
+		var release := up if ending == "up" else cut
+		check(lines.count(release) == 1 and lines.all(func(line: String) -> bool: return line in [move, release]),
+				"%s drag %s: %s" % [label, ending, lines])
+
+
+func touch_marks() -> void:
+	forget_choices()
+	var gestures := {"oneTapActs": true, "releaseClearsFocus": false, "peekLift": 24, "dragLift": 48,
+		"returnsCanceled": true}
+	var keeps := gestures.merged({"returnsCanceled": false}, true)
+	for layer: String in ["C", "B"]:
+		var attempt := playing(layer, gestures)
+		forwarded(attempt, "touch", layer)
+		mouse_unmarked(attempt, BESIDE, BESIDE_MOVED, layer + " beside")
+		mouse_unmarked(attempt, ON, ON_MOVED, layer + " over the target")
+		if layer == "B":
+			owned_contact(attempt, "touchGesture", "cancelled", "B owned")
+		stop(attempt)
+		# A host that reports no gestures, and one from before the minor, get the
+		# same actions without the fields.
+		for minor: int in [1, 0]:
+			attempt = playing(layer, null, minor)
+			forwarded(attempt, "", "%s without gestures, minor %d" % [layer, minor])
+			if layer == "B":
+				owned_contact(attempt, "", "", "B owned without gestures, minor %d" % minor)
+			stop(attempt)
+	var attempt := playing("B", keeps)
+	owned_contact(attempt, "touchGesture", "", "B owned on a host that keeps a cancelled drag")
+	stop(attempt)
+	# A fallback from B to C keeps the marks of the shell's own actions.
+	attempt = playing("B", gestures)
+	finger(attempt, BESIDE, true)
+	attempt.fallback()
+	expect(attempt, ["button down touch", "button up touch"], "a held touch at a fallback")
+	stop(attempt)
+	forget_choices()

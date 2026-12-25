@@ -124,7 +124,7 @@ The theme has no style for these; screens build them from the values.
   text is too large, the control moves below the label.
 - **Switch:** the state shows by the knob's side and the fill, not by colour alone.
 - **Stepper:** for longer lists of choices. It stops at the ends.
-- **Banner:** one line above the list, for errors and lost access.
+- **Banner:** one line above the list, for errors, lost access and a shared screen.
 - **Stats:** one line, measured only while visible.
 
 A slider applies its value on release, and left and right keys move it one step. A dialog names the setting and its
@@ -144,8 +144,12 @@ client tells the player who a change reaches:
 These are display rules. A [pack setting](pack-format.md) has the scope `device` or `host`. A session profile with a
 negotiated [session minor](session.md#session-minor) may also use `seat`.
 
+While the host reports that the player's settings also change a screen that others look at, the panel says so
+above the list. A row keeps the name of its kind.
+
 A help strip appears once per panel. A preset row describes the focused preset, or else those shown as current (the
 widest of their kinds and the latest of their effects), and says nothing while it shows Custom and no preset has focus.
+An unavailable setting counts for none of these, nor for whether a viewer may apply the preset.
 
 ## Layout
 

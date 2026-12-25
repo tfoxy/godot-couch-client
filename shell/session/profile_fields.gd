@@ -40,6 +40,8 @@ var asked: Row
 var _settings := {}
 var _preset_row: Row
 var _presets: Array[Dictionary] = []
+## What each of them does now, without the unavailable settings.
+var _preset_values: Array[Dictionary] = []
 var _definitions: Array = []
 var _frame_row: Row
 var _effects_row: Row
@@ -64,6 +66,7 @@ func clear() -> void:
 		child.queue_free()
 	_settings.clear()
 	_presets.clear()
+	_preset_values.clear()
 	_definitions = []
 	_headings.clear()
 	_session.clear()
@@ -130,6 +133,7 @@ func _build_settings(profile: Profile) -> void:
 		if Kinds.widest(items) == Kinds.UNKNOWN:
 			continue
 		_presets.append(preset)
+		_preset_values.append(preset.values)
 		named.append_array(items)
 	if not _presets.is_empty():
 		_preset_row = _row("Preset", Kinds.widest(named), "Presets")
@@ -168,7 +172,7 @@ func about(row: Row, focused: Control) -> Dictionary:
 		return {"affects": row.affects, "help": row.help, "applies": row.applies}
 	var items: Array[Dictionary] = []
 	for index: int in row.spoken(focused):
-		items.append_array(Kinds.named(_presets[index], _definitions))
+		items.append_array(Kinds.named({"values": _preset_values[index]}, _definitions))
 	return {"affects": Kinds.widest(items), "help": "", "applies": _latest(items)}
 
 
@@ -237,7 +241,7 @@ static func _fixed(value: float, decimals: int) -> String:
 ## One line for each All seats setting that a change or preset would give
 ## another value.
 func describe_changes(profile: Profile, method: String, args: Dictionary) -> PackedStringArray:
-	var patch := profile.patch_of(method, args)
+	var patch := profile.available(profile.patch_of(method, args))
 	var lines := PackedStringArray()
 	for item: Dictionary in Kinds.named({"values": patch}, profile.definitions.settings):
 		var saved: Variant = profile.state.saved.get(item.key)
@@ -562,8 +566,13 @@ func refresh(profile: Profile, allowed: bool, reset := false) -> void:
 		_arrange()
 	elif page == SESSION:
 		_arrange()
-	if not reset and _allowed == allowed and _state == profile.state:
+	# A setting can become unavailable and leave the state as it was.
+	var values: Array[Dictionary] = []
+	for preset: Dictionary in _presets:
+		values.append(profile.available(preset.values))
+	if not reset and _allowed == allowed and _state == profile.state and _preset_values == values:
 		return
+	_preset_values = values
 	_allowed = allowed
 	_state = profile.state.duplicate(true)
 	for key: String in _settings:
@@ -587,6 +596,10 @@ func refresh(profile: Profile, allowed: bool, reset := false) -> void:
 			var id: String = _presets[index].id
 			if id in _state.preset_ids:
 				current.append(index)
+			# A preset that does nothing now never becomes the current one, so the
+			# stepper could not get past it.
+			if Kinds.named({"values": values[index]}, _definitions).is_empty():
+				continue
 			if allowed or profile.device_only("apply_preset", {"id": id}):
 				usable.append(index)
 		_preset_row.show_value(current, not usable.is_empty(), usable)

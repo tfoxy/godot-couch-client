@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import type { Core, CoreSession } from '../core'
 import type { Settings } from './core-api'
 import type { Descriptor, SessionHost } from './session-host'
@@ -11,7 +12,7 @@ type Effect =
   | { type: 'access'; allowed: boolean }
   | { type: 'progress' | 'denied'; text: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
-  | { type: 'settings'; values: Settings }
+  | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean }
   | { type: 'result' } & InputResult
   | { type: 'discardAbove'; layer: 'B' | 'C' }
   | { type: 'release' | 'seat' }
@@ -34,6 +35,13 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   let allowed = false
   let done = false
   let message = ''
+  // A record can precede the view, so the attempt keeps what the panel says.
+  const sharedScreen = ref(false)
+
+  function sendWishes() {
+    const values = profile?.takeSettings()
+    if (values) dispatch({ type: 'settings', values })
+  }
 
   function disablePrediction() {
     if (!done && !downgraded && !predictionDisabled) dispatch({ type: 'fallback', layer: 'B' })
@@ -74,20 +82,31 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           allowed = effect.allowed
           profile?.access(allowed)
           view?.access(allowed)
+          sendWishes()
           break
         case 'stream':
           try {
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
               () => { playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
-              })
+              }, sharedScreen)
             view.access(allowed)
           } catch {
             message = 'The host stream is unavailable. Check the seat relay and browser support.'
             return dispatch({ type: 'disconnect' })
           }
           break
-        case 'settings': view?.settings(effect.values); break
+        case 'settings':
+          sharedScreen.value = effect.sharedScreen ?? sharedScreen.value
+          if (profile?.minor === undefined) {
+            view?.settings(effect.values)
+            break
+          }
+          // With a minor the core settles the record, also before there is a view.
+          profile.hostSettings(effect.values, effect.unavailable)
+          view?.reload()
+          sendWishes()
+          break
         case 'result':
           inFlight--
           profile?.result(effect)

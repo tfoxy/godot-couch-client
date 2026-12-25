@@ -73,6 +73,13 @@ theme_type_variation = &"CouchArrowButton"
 icon = ExtResource("4")
 icon_alignment = 1
 
+[node name="SharedScreen" type="Label" parent="SafeArea/Card/Main"]
+unique_name_in_owner = true
+visible = false
+theme_type_variation = &"CouchMutedLabel"
+autowrap_mode = 3
+text = "Your settings also change the shared screen."
+
 [node name="Banner" type="Label" parent="SafeArea/Card/Main"]
 unique_name_in_owner = true
 visible = false

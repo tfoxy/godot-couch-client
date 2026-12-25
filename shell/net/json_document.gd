@@ -78,6 +78,37 @@ static func stringify(value: Variant) -> String:
 	return "".join(parts)
 
 
+static func encode(value: Variant, depth: int = 0) -> String:
+	# Godot's regular JSON writer rounds very small numbers to zero. Preserve
+	# the full numeric value and reject non-JSON values instead of coercing them.
+	if depth > MAX_DEPTH:
+		return ""
+	match typeof(value):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING:
+			return stringify(value)
+		TYPE_FLOAT:
+			return String.num_scientific(value) if is_finite(value) else ""
+		TYPE_ARRAY:
+			var elements: PackedStringArray = []
+			for element: Variant in value:
+				var encoded: String = encode(element, depth + 1)
+				if encoded.is_empty():
+					return ""
+				elements.append(encoded)
+			return "[" + ",".join(elements) + "]"
+		TYPE_DICTIONARY:
+			var fields: PackedStringArray = []
+			for key: Variant in value:
+				if not key is String:
+					return ""
+				var encoded: String = encode(value[key], depth + 1)
+				if encoded.is_empty():
+					return ""
+				fields.append(stringify(key) + ":" + encoded)
+			return "{" + ",".join(fields) + "}"
+	return ""
+
+
 static func _nesting_within_limit(bytes: PackedByteArray) -> bool:
 	# Bound recursion before the grammar regex sees the document.
 	var depth: int = 0

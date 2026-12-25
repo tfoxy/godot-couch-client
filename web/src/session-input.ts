@@ -2,14 +2,20 @@ import type { RenderStreamClient } from '@scenewire/render-stream-client'
 import type { SessionProfile } from './session-profile'
 
 type Point = { x: number; y: number }
+type Mark = { pointer?: 'touch' }
 type Action =
-  | ({ kind: 'move' } & Point)
-  | ({ kind: 'button'; button: string; pressed: boolean } & Point)
+  | ({ kind: 'move' } & Point & Mark)
+  | ({ kind: 'button'; button: string; pressed: boolean } & Point & Mark)
   | ({ kind: 'wheel'; ticks: number } & Point)
   | { kind: 'key'; key: string; pressed: boolean }
   | { kind: 'pad'; input: string; pressed: boolean }
 
 type Sample = Extract<Action, { kind: 'move' | 'wheel' }>
+
+// Tells the host that a touch made the action. A pen counts as a finger, as in
+// the gestures. The control handle drops the mark for a host that reads none.
+const mark = ({ pointerType }: PointerEvent): Mark =>
+  pointerType === 'touch' || pointerType === 'pen' ? { pointer: 'touch' } : {}
 
 const buttons = ['left', 'middle', 'right']
 const controls = ['faceSouth', 'faceEast', 'faceWest', 'faceNorth', 'leftBumper', 'rightBumper',
@@ -19,7 +25,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   transmit: (action: Action, tapMs?: number) => void, signal: AbortSignal, canSample: () => boolean, profile?: SessionProfile) {
   let enabled = false
   let frame = 0
-  let held: { id: number; button: string; point: Point } | undefined
+  let held: { id: number; button: string; point: Point; mark: Mark } | undefined
   const keys = new Set<string>()
   const pad = new Set<string>()
   const options = { signal }
@@ -51,10 +57,10 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
 
   function releasePointer(tapMs?: number) {
     if (!held) return
-    const { id, point, button } = held
+    const { id, point, button, mark } = held
     held = undefined
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
-    send({ kind: 'button', button, ...point, pressed: false }, tapMs)
+    send({ kind: 'button', button, ...point, pressed: false, ...mark }, tapMs)
   }
 
   function reset(balance: boolean) {
@@ -111,8 +117,8 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     }
     if (!event.isPrimary) return
     canvas.setPointerCapture(event.pointerId)
-    held = { id: event.pointerId, point, button: buttons[event.button] }
-    send({ kind: 'button', ...point, button: held.button, pressed: true })
+    held = { id: event.pointerId, point, button: buttons[event.button], mark: mark(event) }
+    send({ kind: 'button', ...point, button: held.button, pressed: true, ...held.mark })
   }, options)
   canvas.addEventListener('pointermove', event => {
     if (!enabled || (held && held.id !== event.pointerId)) return
@@ -138,7 +144,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     }
     if (!point || !event.isPrimary) return
     if (held) held.point = point
-    sample({ kind: 'move', ...point })
+    sample({ kind: 'move', ...point, ...mark(event) })
   }, options)
   canvas.addEventListener('pointerup', event => {
     if (!held && enabled && profile) {

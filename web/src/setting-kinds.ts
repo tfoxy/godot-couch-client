@@ -58,6 +58,12 @@ export function settingGroup(setting: Setting): SettingGroup | undefined {
   return groups.includes(group) ? group : undefined
 }
 
+/** A choice about this player alone, which this device keeps. A host setting belongs to the host. */
+export function playersOwn(setting: Setting): boolean {
+  const kind = settingKind(setting)
+  return kind === kinds.device || kind === kinds.seat
+}
+
 export function sentToHost(setting: Setting): boolean {
   return settingKind(setting)?.toHost === true
 }

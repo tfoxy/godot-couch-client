@@ -81,6 +81,12 @@ func _style() -> void:
 	%Close.custom_minimum_size = Vector2(touch, touch)
 	%Resume.custom_minimum_size = Vector2(touch, touch)
 	%Leave.custom_minimum_size = Vector2(touch, touch)
+	var padding := StyleBoxEmpty.new()
+	padding.content_margin_left = _size("space_3")
+	padding.content_margin_right = _size("space_3")
+	padding.content_margin_top = _size("space_2")
+	padding.content_margin_bottom = _size("space_2")
+	%SharedScreen.add_theme_stylebox_override("normal", padding)
 	%Help/Row.add_theme_constant_override("separation", _size("space_2"))
 	%HelpIcon.custom_minimum_size = Vector2(_size("icon_small"), _size("icon_small"))
 	%HelpIcon.self_modulate = get_theme_color("muted", "Couch")
@@ -271,8 +277,9 @@ func _decide() -> void:
 		return
 	var height: float = %Main.size.y - %Header.get_combined_minimum_size().y \
 			- %Help.get_theme_stylebox("panel").get_minimum_size().y - _opening_help_height(%Main.size.x)
-	if %Banner.visible:
-		height -= _banner_height(%Main.size.x)
+	for line: Label in [%SharedScreen, %Banner]:
+		if line.visible:
+			height -= _line_height(line, %Main.size.x)
 	if _portrait:
 		height -= %NavScroll.get_combined_minimum_size().y + %SheetResume.get_combined_minimum_size().y
 	%ProfileFields.decide(%Main.size.x, height)
@@ -280,11 +287,11 @@ func _decide() -> void:
 
 
 ## Worked out from the font: a wrapping label has no height before its layout.
-func _banner_height(width: float) -> float:
-	var style: StyleBox = %Banner.get_theme_stylebox("normal")
-	var font: Font = %Banner.get_theme_font("font")
-	return font.get_multiline_string_size(%Banner.text, HORIZONTAL_ALIGNMENT_LEFT,
-			width - style.get_minimum_size().x, %Banner.get_theme_font_size("font_size")).y \
+func _line_height(line: Label, width: float) -> float:
+	var style: StyleBox = line.get_theme_stylebox("normal")
+	var font: Font = line.get_theme_font("font")
+	return font.get_multiline_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT,
+			width - style.get_minimum_size().x, line.get_theme_font_size("font_size")).y \
 			+ style.get_minimum_size().y
 
 
@@ -724,6 +731,7 @@ func refresh() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	%Access.text = "Playing" if _attempt.allowed else "View only"
 	%Banner.visible = not _attempt.allowed
+	%SharedScreen.visible = _attempt.shared_screen
 	if _attempt.profile == null:
 		%ProfileFields.refresh_rate(_attempt.values.get("refreshRate", 0), allowed)
 	else:

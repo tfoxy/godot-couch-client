@@ -5,6 +5,7 @@ import type {
 } from './core-api'
 import type { MetricsScenario } from './fixture-metrics'
 import { MetricsFeed } from './metrics'
+import type { SessionProfile } from './session-profile'
 import { changesHost, namedSettings, sentToHost } from './setting-kinds'
 import { WasmSession } from './wasm-session'
 
@@ -30,7 +31,11 @@ export class WasmCoreAdapter implements CoreAdapter {
     saved: Readonly<Record<string, unknown>> = {},
     private readonly onLeave: (reason: string) => void = () => {},
     scenario?: MetricsScenario,
-    private readonly stream?: { hostAccess: () => boolean; inputEcho: boolean; profile?: WasmSession },
+    private readonly stream?: {
+      hostAccess: () => boolean; inputEcho: boolean; profile?: WasmSession
+      /** What a session profile keeps of the player's choices. */
+      player?: Pick<SessionProfile, 'available' | 'chosen'>
+    },
   ) {
     this.session = stream?.profile ?? new WasmSession(core)
     try {
@@ -60,19 +65,33 @@ export class WasmCoreAdapter implements CoreAdapter {
 
   change_settings(patch: Settings, confirm_host = false): SettingsResult {
     if (this.refused(patch)) return this.viewOnly()
-    return this.edit('change', { patch, confirm_host })
+    return this.edit('change', { patch, confirm_host }, patch)
   }
 
   apply_preset(id: string, confirm_host = false): SettingsResult {
-    const values = this.settings_manifest.presets.find(item => item.id === id)?.values
-    if (values && this.refused(values)) return this.viewOnly()
-    return this.edit('apply_preset', { id, confirm_host })
+    const values = this.presetValues(id)
+    if (this.refused(this.available(values))) return this.viewOnly()
+    return this.edit('apply_preset', { id, confirm_host }, values)
   }
 
   apply_health_fix(id: string, confirm_host = false): SettingsResult {
-    const values = this.settings_manifest.presets.find(item => item.id === id)?.values
-    if (values && this.refused(values)) return this.viewOnly()
-    return this.edit('apply_health_fix', { id, confirm_host })
+    const values = this.presetValues(id)
+    if (this.refused(this.available(values))) return this.viewOnly()
+    return this.edit('apply_health_fix', { id, confirm_host }, values)
+  }
+
+  available(values: Settings): Settings {
+    return this.stream?.player?.available(values) ?? values
+  }
+
+  /** The core took a record of the host: show what it holds now. */
+  reload(): void {
+    this.state = this.session.require<SessionState>('settings_state', {})
+    this.emit('settings_changed', { live: {}, reconnect: {}, session: {} })
+  }
+
+  private presetValues(id: string): Settings {
+    return this.settings_manifest.presets.find(item => item.id === id)?.values ?? {}
   }
 
   private refused(patch: Settings): boolean {
@@ -84,10 +103,13 @@ export class WasmCoreAdapter implements CoreAdapter {
     return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
   }
 
-  private edit(method: 'change' | 'apply_preset' | 'apply_health_fix', input: object): SettingsResult {
+  private edit(method: 'change' | 'apply_preset' | 'apply_health_fix', input: object,
+    values: Settings): SettingsResult {
     const result = this.session.call<SettingsResult>(method, input)
     if ('error' in result) return { ok: false, error: result.error }
     if (!result.ok) return result
+    // Also a value that was already so is the player's choice.
+    this.stream?.player?.chosen(values)
     const previous = this.state.saved
     this.state = this.session.require<SessionState>('settings_state', {})
     if (Object.keys(previous).some(key => previous[key] !== this.state.saved[key])) {

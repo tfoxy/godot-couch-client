@@ -13,6 +13,8 @@ const props = defineProps<{
   pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile
   /** A session's control of the host; absent outside a session. */
   access?: Ref<boolean>
+  /** The host's last word on whether this player's settings reach a shared screen. */
+  sharedScreen?: Ref<boolean>
   /** The size of the game's picture, which the view shows letterboxed. */
   picture?: readonly [number, number]
   /** Whether the host's shaders move; absent when the host sends none. */
@@ -99,7 +101,7 @@ async function closeSettings() {
     <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
       @settings="openSettings" />
     <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
-      :moving-effects="movingEffects?.value" :view-only="viewOnly"
+      :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
       @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
       @toggle-moving-effects="setMovingEffects">
       <template #stats><StatsStrip :api="api" /></template>

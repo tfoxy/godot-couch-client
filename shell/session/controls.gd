@@ -123,6 +123,11 @@ func translate(event: InputEvent, image: Rect2, content: Rect2) -> Dictionary:
 		return {}
 	var point: Vector2 = content.position + (event.position - image.position) * content.size / image.size
 	var action := {"x": point.x, "y": point.y}
+	# The mark follows how Godot reports the contact: a pen it reports as a touch is
+	# marked, and one it reports as a mouse, as on Android, is not. A held press
+	# keeps the mark, so the release that balances it has it too.
+	if event is InputEventScreenTouch or event is InputEventScreenDrag:
+		action.pointer = "touch"
 	if not button.is_empty():
 		action.merge({"kind": "button", "button": button})
 		return _edge(button, action, pressed)

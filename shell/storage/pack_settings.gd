@@ -124,7 +124,7 @@ func set_health_hints(hints: Dictionary) -> Dictionary:
 
 
 static func _call(handle: RefCounted, method: String, input: Dictionary) -> Dictionary:
-	var encoded: String = _encode_json(input)
+	var encoded: String = JsonDocument.encode(input)
 	if encoded.is_empty():
 		return {"ok": false, "error": "invalid_json"}
 	var result: Dictionary = handle.call(&"call", method, encoded)
@@ -134,38 +134,7 @@ static func _call(handle: RefCounted, method: String, input: Dictionary) -> Dict
 
 
 static func save(pack_id: String, values: Dictionary) -> Error:
-	var encoded: String = _encode_json(values)
+	var encoded: String = JsonDocument.encode(values)
 	if encoded.is_empty():
 		return ERR_INVALID_DATA
 	return AtomicFile.write(PATH % pack_id, (encoded + "\n").to_utf8_buffer())
-
-
-static func _encode_json(value: Variant, depth: int = 0) -> String:
-	# Godot's regular JSON writer rounds very small numbers to zero. Preserve
-	# the full numeric value and reject non-JSON values instead of coercing them.
-	if depth > JsonDocument.MAX_DEPTH:
-		return ""
-	match typeof(value):
-		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING:
-			return JsonDocument.stringify(value)
-		TYPE_FLOAT:
-			return String.num_scientific(value) if is_finite(value) else ""
-		TYPE_ARRAY:
-			var elements: PackedStringArray = []
-			for element: Variant in value:
-				var encoded: String = _encode_json(element, depth + 1)
-				if encoded.is_empty():
-					return ""
-				elements.append(encoded)
-			return "[" + ",".join(elements) + "]"
-		TYPE_DICTIONARY:
-			var fields: PackedStringArray = []
-			for key: Variant in value:
-				if not key is String:
-					return ""
-				var encoded: String = _encode_json(value[key], depth + 1)
-				if encoded.is_empty():
-					return ""
-				fields.append(JsonDocument.stringify(key) + ":" + encoded)
-			return "{" + ",".join(fields) + "}"
-	return ""

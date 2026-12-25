@@ -53,6 +53,12 @@ static func sent(of: String) -> bool:
 	return KINDS.has(of) and KINDS[of].sent
 
 
+## A choice about this player alone, which this device keeps. A host setting
+## belongs to the host.
+static func players_own(item: Dictionary) -> bool:
+	return kind(item) in [DEVICE, SEAT]
+
+
 static func supported(item: Dictionary) -> bool:
 	return Schema.supports_platform(item, PLATFORM)
 

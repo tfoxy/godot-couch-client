@@ -1,4 +1,4 @@
-import { createApp, ref, watch } from 'vue'
+import { createApp, ref, watch, type Ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
 import type { Settings, SettingsManifest } from './core-api'
@@ -23,7 +23,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   displayedRevision: number, dispatch: (event: object, bind?: (id: number) => void) => void,
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
   fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
-  createReceiver = createRenderStreamClient) {
+  sharedScreen: Ref<boolean> = ref(false), createReceiver = createRenderStreamClient) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -82,6 +82,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     const adapter = new WasmCoreAdapter(core, profile?.definition ?? manifest, {},
       () => dispatch({ type: 'leave' }), undefined, {
         hostAccess: () => access.value, inputEcho: descriptor.inputEcho === true, profile: profile?.session,
+        player: profile,
       })
     adapter.addEventListener('metrics_changed', ({ detail }) => {
       run = detail
@@ -100,7 +101,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       if (access.value && typeof live.refresh_rate === 'number')
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
-    const app = createApp(App, { api: adapter, profile, anchor, access, picture: descriptor.presentation,
+    const app = createApp(App, { api: adapter, profile, anchor, access, sharedScreen, picture: descriptor.presentation,
       movingEffects: host.hostShaders ? movingEffects : undefined,
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
@@ -133,6 +134,8 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       if (!value) input(false, false)
       refresh()
     },
+    /** The profile's settings took a record of the host. */
+    reload() { api.reload() },
     settings(values: Settings) {
       if (profile) api.acceptHostSettings(values)
       else if (typeof values.refreshRate === 'number') api.acceptHostRate(values.refreshRate)

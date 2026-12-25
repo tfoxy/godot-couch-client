@@ -150,6 +150,41 @@ describe('stats surfaces', () => {
     expect(host.querySelector('.health-card [data-fix-id="smooth"]')).toBeNull()
   })
 
+  it('offers a view-only player a health fix for what it does now, as soon as the host says so', async () => {
+    const pack: WebPack = {
+      ...fixturePack,
+      manifest: {
+        ...fixturePack.manifest,
+        presets: [...fixturePack.manifest.presets, {
+          id: 'host_fix', label: 'Host fix', values: { freeze_background: true },
+        }],
+      },
+    }
+    const unavailable = new Set<string>()
+    api = new WasmCoreAdapter(core, pack.manifest, {}, undefined, 'slow-game', {
+      hostAccess: () => false, inputEcho: false,
+      player: {
+        available: values => Object.fromEntries(Object.entries(values).filter(([key]) => !unavailable.has(key))),
+        chosen: () => {},
+      },
+    })
+    app = createApp(App, { pack, api, access: ref(false) })
+    app.mount(host)
+    api.set_health_hints({ game: ['host_fix'] })
+    await openHealth()
+    await advance(750)
+    const fix = () => element('[data-fix-id="host_fix"]') as HTMLButtonElement
+    expect(fix().disabled).toBe(true)
+    unavailable.add('freeze_background')
+    api.reload()
+    await nextTick()
+    expect(fix().disabled).toBe(false)
+    unavailable.clear()
+    api.reload()
+    await nextTick()
+    expect(fix().disabled).toBe(true)
+  })
+
   it('requests host confirmation when a health hint includes a host setting', async () => {
     const pack: WebPack = {
       ...fixturePack,

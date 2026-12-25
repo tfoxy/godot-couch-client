@@ -340,7 +340,7 @@ func _choose(layer: String) -> void:
 			return
 		var active := Profile.new()
 		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray()),
-				offer.get("dragContinuity", false), minor):
+				offer.get("dragContinuity", false), minor, offer.get("gameId", "")):
 			active.free()
 			active = null
 		elif layer == "A":

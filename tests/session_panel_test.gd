@@ -162,6 +162,10 @@ func _run() -> void:
 	await focus_returns()
 	await several_match()
 	await preset_availability()
+	await unavailable_presets()
+	await empty_preset()
+	await host_reports()
+	await shared_screen_line()
 	await updates_keep_focus()
 	await help_strip()
 	await session_page()
@@ -676,6 +680,72 @@ func access_rules() -> void:
 	done(attempt)
 
 
+## A record refreshes an open panel, also under an open question.
+func host_reports() -> void:
+	await resize(SIZES[0])
+	var attempt := access_attempt(true, seat_definitions(), 1)
+	var profile: Profile = attempt.profile
+	var plain := {"speed": 2, "rate": 2, "freeze": false}
+	profile.host_settings(plain.merged({"rate": 7}, true), ["freeze"])
+	var fields := await open(attempt)
+	var titles := func() -> Array:
+		return labels_of(fields.page_rows())
+	check(titles.call() == ["Preset", "Speed", "Stats", "Rate"] and profile.state.saved.rate == 7,
+			"a record from before the panel is shown: %s" % [titles.call()])
+	profile.host_settings(plain, [])
+	panel.refresh()
+	check(titles.call() == ["Preset", "Speed", "Stats", "Rate", "Freeze"],
+			"an unavailable setting comes back: %s" % [titles.call()])
+	var freeze: Fields.Row = fields.page_rows().back()
+	freeze.focus_target().grab_focus()
+	profile.host_settings(plain, ["freeze"])
+	panel.refresh()
+	check(titles.call() == ["Preset", "Speed", "Stats", "Rate"] and focus() != null
+			and panel.is_ancestor_of(focus()) and focus().is_visible_in_tree(),
+			"a setting goes from an open panel and the focus stays in it: %s" % [focus()])
+
+	var dialog: CanvasLayer = panel.confirmation
+	profile.host_settings(plain, [])
+	panel.refresh()
+	edit(fields, "speed", 4)
+	check(dialog.visible and attempt.events.is_empty(), "a host edit asks")
+	profile.host_settings(plain, ["speed"])
+	panel.refresh()
+	check(not dialog.visible and profile.state.saved.speed == 2 and attempt.events.is_empty(),
+			"a question about a setting that goes is dropped")
+	profile.host_settings(plain, [])
+	panel.refresh()
+	preset(fields, "mixed")
+	check(dialog.details == PackedStringArray(["Speed: 2 → 3"]), "a preset asks: %s" % [dialog.details])
+	profile.host_settings(plain.merged({"freeze": true}, true), ["speed"])
+	panel.refresh()
+	check(not dialog.visible and not profile.state.saved.freeze and profile.state.saved.speed == 2
+			and sent_values(attempt) == [{"freeze": false}],
+			"the rest of a preset is applied, without the unavailable: %s" % [sent_values(attempt)])
+	done(attempt)
+
+
+func shared_screen_line() -> void:
+	for window: Vector2i in SIZES:
+		await resize(window)
+		for definitions: Variant in [seat_definitions(), null]:
+			var attempt: OfflineAttempt = attempt_for(null) if definitions == null \
+					else access_attempt(true, definitions, 1)
+			attempt.shared_screen = true
+			await open(attempt)
+			var line: Label = panel.get_node("%SharedScreen")
+			var scroll: Control = panel.get_node("%ProfileScroll")
+			check(line.visible and line.text == "Your settings also change the shared screen."
+					and line.size.y > 1
+					and line.get_global_rect().end.y <= scroll.get_global_rect().position.y + 1,
+					"the shared screen is said above the list at %s: %s %s" % [window, line.get_global_rect(),
+					scroll.get_global_rect()])
+			attempt.shared_screen = false
+			panel.refresh()
+			check(not line.visible, "and goes")
+			done(attempt)
+
+
 func received_values() -> void:
 	var attempt := access_attempt()
 	attempt.profile.acknowledge({"speed": 5, "stats": true, "refreshRate": 30})
@@ -884,6 +954,78 @@ func preset_availability() -> void:
 			"the stepper passes back over the host's presets: %s" % [attempt.profile.state.preset_ids])
 	next.pressed.emit()
 	check(saved(attempt) == [2, false], "and forwards over them: %s" % [attempt.profile.state.preset_ids])
+	done(attempt)
+
+
+## Access, the kind shown and the timing count only what a preset does now.
+func unavailable_presets() -> void:
+	await resize(SIZES[0])
+	var data := short_definitions()
+	# The host setting is hidden through its parent, so that a record which makes
+	# it unavailable changes nothing else that the panel reads.
+	data.settings = [setting("stats", "bool", "display"), setting("gate", "bool", "display"),
+			setting("speed", "range", "performance", "host",
+					{"applies": "reconnect", "visibleWhen": {"key": "gate", "equals": true}})]
+	data.presets = [{"id": "both", "label": "Both", "values": {"stats": true, "speed": 7}},
+			{"id": "far", "label": "Far", "values": {"speed": 7}}]
+	var attempt := access_attempt(false, data, 1)
+	var profile: Profile = attempt.profile
+	profile.host_settings({"speed": 2}, [])
+	var fields := await open(attempt)
+	var row: Fields.Row = fields.page_rows()[0]
+	var buttons: Array = row.control.find_children("*", "Button", false, false)
+	var disabled := func() -> Array:
+		return buttons.map(func(button: Button) -> bool: return button.disabled)
+	check(disabled.call() == [true, true], "a host setting keeps both presets from a viewer")
+	var before := profile.state.duplicate(true)
+	profile.host_settings({"speed": 2}, ["speed"])
+	panel.refresh()
+	check(profile.state == before and disabled.call() == [false, true],
+			"a viewer may apply what is left of the first, nothing is left of the second: %s" % [disabled.call()])
+	(buttons[0] as Button).grab_focus()
+	check(not row.mark.visible and help_line() == "This device. Takes effect now.",
+			"the preset is named for what is left of it: %s" % help_line())
+	(buttons[1] as Button).grab_focus()
+	check(not row.mark.visible and help_line().is_empty(), "nothing is left to say: %s" % help_line())
+	check(profile.change("apply_preset", {"id": "far"}, false).get("ok", false), "nothing left is accepted")
+	(buttons[0] as Button).pressed.emit()
+	check(profile.state.saved.stats and profile.state.saved.speed == 2 and attempt.events.is_empty()
+			and not panel.confirmation.visible, "and applied to this device alone: %s" % [profile.state.saved])
+	profile.host_settings({"speed": 2}, [])
+	panel.refresh()
+	check(disabled.call() == [true, true] and profile.change("apply_preset", {"id": "both"}, true).is_empty(),
+			"the setting comes back and keeps a viewer out: %s" % [disabled.call()])
+	set_access(attempt, true)
+	(buttons[0] as Button).grab_focus()
+	check(row.mark.visible and help_line() == "All seats. Reconnects the stream.",
+			"and names All seats again: %s" % help_line())
+	done(attempt)
+
+
+## The stepper passes over a preset with nothing left to do, both ways.
+func empty_preset() -> void:
+	var data := short_definitions()
+	data.settings = [setting("rate", "range", "performance"), setting("freeze", "bool", "display", "host")]
+	data.presets = [{"id": "one", "label": "One", "values": {"rate": 1}},
+			{"id": "still", "label": "Still", "values": {"freeze": true}},
+			{"id": "two", "label": "Two", "values": {"rate": 2}}, {"id": "three", "label": "Three", "values": {"rate": 3}}]
+	var attempt := access_attempt(true, data, 1)
+	var profile: Profile = attempt.profile
+	profile.host_settings({"freeze": false}, ["freeze"])
+	profile.change("change", {"patch": {"rate": 1}}, true)
+	var fields := await open(attempt)
+	var row: Fields.Row = fields.page_rows()[0]
+	var next: Button = row.control.get_node("Next")
+	var previous: Button = row.control.get_node("Previous")
+	var press := func(button: Button) -> float:
+		button.pressed.emit()
+		if panel.confirmation.visible:
+			panel.confirmation.get_ok_button().pressed.emit()
+		return profile.state.saved.rate
+	check([press.call(next), press.call(next)] == [2.0, 3.0] and next.disabled,
+			"forwards over the empty preset: %s" % [profile.state.saved])
+	check([press.call(previous), press.call(previous)] == [2.0, 1.0] and previous.disabled,
+			"and back over it: %s" % [profile.state.saved])
 	done(attempt)
 
 

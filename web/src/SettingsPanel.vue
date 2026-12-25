@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, watch } from 'vue'
 import { onCloseRequest } from './close-request'
-import type { Applies, CoreAdapter, Setting, SettingGroup, SettingValue } from './core-api'
+import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
 import { shownSections } from './panel-pages'
@@ -17,7 +17,9 @@ const props = withDefaults(defineProps<{
   movingEffects?: boolean
   /** A session without control of the host: nothing may be sent to it. */
   viewOnly?: boolean
-}>(), { awake: undefined, movingEffects: undefined, viewOnly: false })
+  /** The host says that this player's settings also change a screen that others look at. */
+  sharedScreen?: boolean
+}>(), { awake: undefined, movingEffects: undefined, viewOnly: false, sharedScreen: false })
 const emit = defineEmits<{
   close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]; toggleMovingEffects: [on: boolean]
 }>()
@@ -41,9 +43,20 @@ const shellRows = [statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
   ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
 const sections = computed(() => shownSections(manifest.settings, state.value.visible_keys, shellRows))
 const presets = computed(() => manifest.presets.filter(preset => presetKind(preset, manifest.settings)))
+// What each preset does now, without the unavailable settings. The adapter is
+// not reactive: a new state is what brings a new reading.
+const presetValues = computed(() => {
+  void state.value
+  return new Map(presets.value.map(preset => [preset.id, props.api.available(preset.values)]))
+})
+const valuesNow = (preset: Preset) => presetValues.value.get(preset.id)!
+/** Undefined when nothing is left of the preset. */
+const kindNow = (preset: Preset) => presetKind({ ...preset, values: valuesNow(preset) }, manifest.settings)
 // A view-only player may still apply a preset that changes nothing on the host.
-const refusedPresets = computed(() => props.viewOnly ? presets.value
-  .filter(preset => changesHost(manifest.settings, state.value.saved, preset.values)).map(preset => preset.id) : [])
+// One that does nothing now never becomes the current one, so the stepper could
+// not get past it.
+const refusedPresets = computed(() => presets.value.filter(preset => !kindNow(preset) ||
+  props.viewOnly && changesHost(manifest.settings, state.value.saved, valuesNow(preset))).map(preset => preset.id))
 const firstGroup = computed(() => sections.value[0]!.group)
 
 const isWide = () => window.innerWidth > window.innerHeight
@@ -99,17 +112,18 @@ const shownPresets = computed(() => {
   if (!currentPreset.value) return presets.value.length === 1 ? presets.value : []
   return presetStepping.value ? [currentPreset.value] : matchedPresets.value
 })
-const presetsKind = computed(() => shownPresets.value.map(preset => presetKind(preset, manifest.settings)!)
-  .reduce<Kind | undefined>((widest, kind) => !widest || kind.width > widest.width ? kind : widest, undefined))
+const presetsKind = computed(() => shownPresets.value.map(kindNow)
+  .reduce<Kind | undefined>((widest, kind) => kind && (!widest || kind.width > widest.width) ? kind : widest, undefined))
 const presetsMark = computed(() => presets.value.map(preset => presetKind(preset, manifest.settings)!)
   .find(kind => kind.marked)?.name)
 const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   if (selected.value === PRESETS) {
     const [preset] = shownPresets.value
     if (!preset) return { rest: [] }
-    const latest = shownPresets.value.flatMap(shown => namedSettings(manifest.settings, shown.values))
+    const named = shownPresets.value.flatMap(shown => namedSettings(manifest.settings, valuesNow(shown)))
+    const latest = named
       .reduce((found, setting) => Math.max(found, appliesOrder.indexOf(setting.applies ?? 'session')), 0)
-    return { kind: presetsKind.value, rest: [preset.hint, appliesText[appliesOrder[latest]!]] }
+    return { kind: presetsKind.value, rest: [preset.hint, named.length ? appliesText[appliesOrder[latest]!] : undefined] }
   }
   const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
   if (!setting) return { rest: [] }
@@ -196,13 +210,15 @@ function focusTab(id: TabId) {
 }
 
 // A category that goes takes the player to another page, and they stay there
-// when it returns. Runs before the rows are redrawn, while focus is still known.
+// when it returns. A record of the host can also take only the row that has
+// focus. Runs before the rows are redrawn, while focus is still known.
 watch(sections, async shown => {
-  if (shown.some(section => section.group === category.value)) return
   const active = document.activeElement as HTMLElement | null
   const held = panel.value?.contains(active)
-  category.value = shown[0]!.group
-  picked.value = selected.value
+  if (!shown.some(section => section.group === category.value)) {
+    category.value = shown[0]!.group
+    picked.value = selected.value
+  }
   await nextTick()
   if (!held || panel.value?.contains(document.activeElement)) return
   if (active!.dataset.tab) focusTab(tab.value)
@@ -335,6 +351,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="panel-stats"><slot name="stats"></slot></div>
       <div class="panel-banner">
+        <p v-if="sharedScreen" class="shared-screen" role="status">Your settings also change the shared screen.</p>
         <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error" :view-only="viewOnly"
           :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
       </div>
@@ -401,6 +418,7 @@ button:focus-visible { outline: var(--size-focus) solid var(--color-accent); out
 .tall .panel-tabs .panel-icon { display: none; }
 .panel-stats { grid-area: stats; display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 var(--size-space-3); }
 .panel-banner { grid-area: banner; min-width: 0; }
+.shared-screen { margin: 0; padding: var(--size-space-2) var(--size-space-3); border-bottom: var(--size-hairline) solid var(--color-line); color: var(--color-muted); font-size: var(--size-text-s); }
 .settings-scroll { grid-area: list; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .setting-group h3 { margin: 0; padding: var(--size-space-3) var(--size-space-3) var(--size-space-1); color: var(--color-accent); font-size: var(--size-text-s); }
 .paged .setting-group h3, .off { display: none; }

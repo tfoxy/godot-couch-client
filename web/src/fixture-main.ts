@@ -72,7 +72,7 @@ function sessionFixture(core: Core) {
     }
     if (message.type === 'settings') queueMicrotask(() => view.settings(message.values!))
     if (message.type === 'leave') view.dispose()
-  }, () => {}, () => true, profile, () => {}, () => {}, () => {}, receiver)
+  }, () => {}, () => true, profile, () => {}, () => {}, () => {}, undefined, receiver)
 
   const allowed = query.get('access') !== 'view'
   profile?.access(allowed)

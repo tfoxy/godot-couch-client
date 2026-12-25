@@ -30,7 +30,7 @@ export function useSettingsEdit(api: CoreAdapter, refresh: () => void = () => {}
 
   // The core asks about every host setting named, changed or not.
   function listed(values: Settings) {
-    return markedChanges(api.settings_manifest.settings, api.settings_state().saved, values)
+    return markedChanges(api.settings_manifest.settings, api.settings_state().saved, api.available(values))
   }
 
   function ask(values: Settings, request: (confirmed: boolean) => SettingsResult) {
@@ -38,7 +38,9 @@ export function useSettingsEdit(api: CoreAdapter, refresh: () => void = () => {}
     if (!changes.value.length) return finish(request(true))
     confirmation.value = () => {
       // The host may have moved while the question was open. Only what was
-      // listed is sent: a list that differs is shown again.
+      // listed is sent: a list that differs is shown again. When nothing of the
+      // change is left in this game, it is dropped.
+      if (!Object.keys(api.available(values)).length) return
       if (sameChanges(changes.value, listed(values))) finish(request(true))
       else ask(values, request)
     }

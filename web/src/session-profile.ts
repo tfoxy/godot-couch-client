@@ -1,7 +1,10 @@
 import { shallowRef } from 'vue'
 import { MovementReceiver, type MovementPicture, type MovementRow } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
-import type { SessionMinor, SettingsManifest } from './core-api'
+import type { SessionMinor, Settings, SettingsManifest } from './core-api'
+import { HeldSettings } from './held-settings'
+import { loadChoices, rememberChoices } from './player-choices'
+import { namedSettings, playersOwn } from './setting-kinds'
 import type { Artifact, SessionHost } from './session-host'
 import { Predictor, type GuestInput, type GuestCurrent } from './predictor'
 import { WasmSession } from './wasm-session'
@@ -47,12 +50,20 @@ interface View {
   switchSeat(id: string): void
 }
 
+/** Whether a finger plays here, which makes a tablet a phone. */
+export function playerDevice(): 'phone' | 'computer' {
+  const mobile = (navigator as { userAgentData?: { mobile?: unknown } }).userAgentData?.mobile
+  const phone = typeof mobile === 'boolean' ? mobile : /Mobi|Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+  const touchOnly = matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
+  return phone || touchOnly ? 'phone' : 'computer'
+}
+
 export async function loadProfile(core: Core, host: SessionHost, viewGeneration: number, spec: Artifact,
-  signal: AbortSignal, dragContinuity = false, minor?: SessionMinor) {
+  signal: AbortSignal, dragContinuity = false, minor?: SessionMinor, game?: string) {
   const bytes = await host.artifact('profile', spec, signal, minor)
   signal.throwIfAborted()
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  return new SessionProfile(core, viewGeneration, text, dragContinuity, minor)
+  return new SessionProfile(core, viewGeneration, text, dragContinuity, minor, game)
 }
 
 // One validated data profile per control generation. Rust owns the gesture,
@@ -83,19 +94,52 @@ export class SessionProfile {
   predictionReason?: string
   private predictor?: Predictor
   private evidenceIds: string[] = []
+  private readonly held = new HeldSettings()
+  private unavailable: ReadonlySet<string> = new Set()
 
   constructor(core: Core, private readonly viewGeneration: number, text: string, dragContinuity = false,
-    minor?: SessionMinor) {
+    readonly minor?: SessionMinor, private readonly game?: string) {
     this.session = new WasmSession(core)
     try {
       this.definition = this.session.require<{ profile: Definition }>('profile_start', {
-        viewGeneration, text, platform: 'web', saved: null, dragContinuity, minor,
+        viewGeneration, text, platform: 'web', dragContinuity, minor, device: playerDevice(),
+        saved: this.kept === undefined ? null : loadChoices(this.kept),
       }).profile
       this.receiver = new MovementReceiver(picture => this.applied(picture))
     } catch (error) {
       this.session.free()
       throw error
     }
+  }
+
+  // The game whose choices this device keeps. A host without a minor has none.
+  private get kept() { return this.minor === undefined ? undefined : this.game }
+
+  // The host's settings record, for a host with a minor. The core keeps the
+  // player's own values until the host has them.
+  hostSettings(values: Settings, unavailable?: readonly string[]) {
+    if (unavailable) this.unavailable = new Set(unavailable)
+    this.held.hold(this.session.require<{ send: Settings }>('host_settings', { values, unavailable }).send)
+  }
+
+  /** What the host is to receive, once the player has control of it. */
+  takeSettings() { return this.allowed ? this.held.take() : undefined }
+
+  /** The values of a patch or preset that do something in this game now. */
+  available(values: Settings): Settings {
+    return Object.fromEntries(Object.entries(values).filter(([key]) => !this.unavailable.has(key)))
+  }
+
+  /** The values the player has just set. */
+  chosen(values: Settings) {
+    const set = this.available(values)
+    this.held.change(set)
+    const game = this.kept
+    if (game === undefined) return
+    const own = namedSettings(this.definition.settings, set).filter(playersOwn)
+    if (!own.length) return
+    rememberChoices(game, Object.fromEntries(own.map(({ key }) => [key, values[key]!])),
+      new Set(this.definition.settings.map(setting => setting.key)))
   }
 
   // The installed shell supplies the verified bytes before joining. Start only

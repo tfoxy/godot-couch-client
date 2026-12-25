@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { CoreAdapter, Settings } from './core-api'
 import MetricsGrid from './MetricsGrid.vue'
 import PanelIcon from './PanelIcon.vue'
@@ -14,6 +14,11 @@ const { surface, snapshot } = useMetrics(props.api)
 const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(props.api, undefined, () => !!props.viewOnly)
 const closeButton = ref<HTMLButtonElement | null>(null)
 onMounted(() => closeButton.value?.focus({ preventScroll: true }))
+// The adapter is not reactive: a record of the host can change what a fix does.
+const state = ref(props.api.settings_state())
+function refresh() { state.value = props.api.settings_state() }
+props.api.addEventListener('settings_changed', refresh)
+onBeforeUnmount(() => props.api.removeEventListener('settings_changed', refresh))
 
 const headings = {
   healthy: 'Your session is running smoothly.',
@@ -38,7 +43,8 @@ const guidance = computed(() => {
 })
 
 function refused(values: Settings): boolean {
-  return !!props.viewOnly && changesHost(props.api.settings_manifest.settings, props.api.settings_state().saved, values)
+  return !!props.viewOnly &&
+    changesHost(props.api.settings_manifest.settings, state.value.saved, props.api.available(values))
 }
 
 function applyFix(id: string) {

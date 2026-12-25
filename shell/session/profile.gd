@@ -12,6 +12,8 @@ const Predictor = preload("res://shell/session/predictor.gd")
 
 const JsonDocument = preload("res://shell/net/json_document.gd")
 const Kinds = preload("setting_kinds.gd")
+const Held = preload("held_settings.gd")
+const Choices = preload("res://shell/storage/player_choices.gd")
 
 var definitions := {}
 var state := {}
@@ -21,6 +23,14 @@ var pending_ids := []
 var capture := {}
 var rows := []
 var prediction_reason := ""
+## Whether a finger plays here, which makes a tablet a phone.
+var device := "phone" if OS.has_feature("mobile") else "computer"
+## The negotiated session minor, or 0 for a host without one.
+var minor := 0
+## The game whose choices this device keeps. A host without a minor has none.
+var _game := ""
+var _held := Held.new()
+var _unavailable: Array = []
 var _generation: int
 var _core: RefCounted
 var _start_ms: int
@@ -42,8 +52,10 @@ func _init() -> void:
 	add_child(_deadline)
 
 
-## `minor` is the negotiated session minor, or 0 for a host without one.
-func start(generation: int, bytes: PackedByteArray, drag_continuity := false, minor := 0) -> bool:
+## `session_minor` is the negotiated one, or 0. With one, the stored choices for
+## `game` are the player's wishes.
+func start(generation: int, bytes: PackedByteArray, drag_continuity := false, session_minor := 0,
+		game := "") -> bool:
 	var raw := bytes.get_string_from_ascii()
 	if bytes.is_empty() or bytes.size() > 65536 or raw.length() != bytes.size() \
 			or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
@@ -51,12 +63,16 @@ func start(generation: int, bytes: PackedByteArray, drag_continuity := false, mi
 	_core = ClassDB.instantiate(&"CouchCore") as RefCounted
 	_generation = generation
 	_start_ms = Time.get_ticks_msec()
-	var args := {"viewGeneration": generation, "platform": "native",
-		"text": bytes.get_string_from_utf8(), "saved": null, "dragContinuity": drag_continuity}
+	minor = session_minor
+	_game = game if minor > 0 else ""
+	var args := {"viewGeneration": generation, "platform": "native", "device": device,
+		"text": bytes.get_string_from_utf8(), "dragContinuity": drag_continuity,
+		"saved": null if _game.is_empty() else Choices.load_game(_game)}
 	# The core refuses a minor that is present and not positive.
 	if minor > 0:
-		args.minor = minor
-	var reply := _invoke("profile_start", args)
+		args["minor"] = minor
+	# Stored numbers and text reach the core as they are, whatever they hold.
+	var reply: Dictionary = _core.call(&"call", "profile_start", JsonDocument.encode(args))
 	if not reply.get("ok", false):
 		return false
 	definitions = reply.profile
@@ -276,16 +292,26 @@ func patch_of(method: String, args: Dictionary) -> Dictionary:
 
 
 ## Whether a change or preset names settings of this device only. Only those are
-## allowed without control of the host.
+## allowed without control of the host. A preset counts only what it does now,
+## which can be nothing.
 func device_only(method: String, args: Dictionary) -> bool:
-	var items := Kinds.named({"values": patch_of(method, args)}, definitions.get("settings", []))
+	var patch := patch_of(method, args)
+	var items := Kinds.named({"values": patch}, definitions.get("settings", []))
+	if method == "apply_preset" and not items.is_empty():
+		items = Kinds.named({"values": available(patch)}, definitions.settings)
+		if items.is_empty():
+			return true
 	return Kinds.widest(items) == Kinds.DEVICE
 
 
 func change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
 	if not _allowed and not device_only(method, args):
 		return {}
-	return _change(method, args, confirmed)
+	var reply := _change(method, args, confirmed)
+	if reply.get("ok", false):
+		# Also a value that was already so is the player's choice.
+		_chosen(patch_of(method, args))
+	return reply
 
 
 func _change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
@@ -295,7 +321,51 @@ func _change(method: String, args: Dictionary, confirmed: bool) -> Dictionary:
 	return reply
 
 
-## Values received from the host. It can set only the settings that are sent to
+## The values of a patch or preset that do something in this game now.
+func available(values: Dictionary) -> Dictionary:
+	var result := {}
+	for key: String in values:
+		if key not in _unavailable:
+			result[key] = values[key]
+	return result
+
+
+## The values the player has just set.
+func _chosen(patch: Dictionary) -> void:
+	var values := available(patch)
+	_held.change(values)
+	if _game.is_empty():
+		return
+	var own := {}
+	for item: Dictionary in Kinds.named({"values": values}, definitions.settings):
+		if Kinds.players_own(item):
+			own[item.key] = values[item.key]
+	if not own.is_empty():
+		Choices.remember(_game, own, definitions.settings.map(func(item: Dictionary) -> String: return item.key))
+
+
+## The host's settings record, for a host with a minor, with its list of
+## unavailable settings or null. The core keeps the player's own values until the
+## host has them.
+func host_settings(values: Dictionary, unavailable: Variant = null) -> void:
+	var args := {"values": values}
+	if unavailable != null:
+		args.unavailable = unavailable
+	var reply := _invoke("host_settings", args)
+	if not reply.get("ok", false):
+		return
+	if unavailable != null:
+		_unavailable = unavailable
+	state = reply.state
+	_held.hold(reply.send)
+
+
+## What the host is to receive, once the player has control of it.
+func take_settings() -> Dictionary:
+	return _held.take() if _allowed and not _closed else {}
+
+
+## Values received from a host without a minor. It can set only the settings that are sent to
 ## it, never one of this device, and nothing without control.
 func acknowledge(values: Dictionary) -> void:
 	if not _allowed:

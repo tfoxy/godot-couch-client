@@ -90,7 +90,7 @@ beforeEach(() => {
   vi.mocked(streamView).mockImplementation((...args) => {
     args[5]({ type: 'submitted', displayedRevision: args[4] })
     args[6]()
-    return { access: vi.fn(), settings: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
+    return { access: vi.fn(), settings: vi.fn(), reload: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
   })
   const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
   document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)

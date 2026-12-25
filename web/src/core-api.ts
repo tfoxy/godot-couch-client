@@ -136,6 +136,8 @@ export interface CoreApi {
 
 // The shell uses this session boundary.
 export interface CoreAdapter extends CoreApi {
+  /** The values of a patch or preset that do something in this game now. */
+  available(values: Settings): Settings
   dispose(): void
 }
 

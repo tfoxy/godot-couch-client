@@ -36,6 +36,9 @@ var displayed := false
 var allowed := false
 var controls := Controls.new()
 var values := {}
+## The host's last word on whether the player's settings also change a screen
+## that others look at.
+var shared_screen := false
 var image: TextureRect
 var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
@@ -108,7 +111,8 @@ func event(data: Dictionary, token: int = 0) -> void:
 	var request := {"viewGeneration": generation, "event": data}
 	var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify(request))
 	if reply.has("error"):
-		if reply.error != "stale_generation":
+		# A refused settings event ends nothing.
+		if reply.error != "stale_generation" and data.type != "settings":
 			_reason = "Cannot process session request."
 			event({"type": "disconnect"})
 		return
@@ -122,7 +126,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 					if effect.message.action.kind == "seat":
 						_seat_request = effect.message.requestId
 						_requested_seat = effect.message.action.id
-				if _peer.send_text(JSON.stringify(effect.message)) != OK:
+				if _send(effect.message) != OK:
 					if reply.ok:
 						event({"type": "disconnect"})
 						return
@@ -149,11 +153,17 @@ func event(data: Dictionary, token: int = 0) -> void:
 				if profile != null:
 					profile.access(allowed)
 				access_changed.emit()
+				_send_wishes()
 			"settings":
 				values.merge(effect.values, true)
-				if profile != null:
+				shared_screen = effect.get("sharedScreen", shared_screen)
+				# With a minor the core settles the record, also before there is a view.
+				if profile != null and profile.minor > 0:
+					profile.host_settings(effect.values, effect.get("unavailable"))
+				elif profile != null:
 					profile.acknowledge(effect.values)
 				settings_changed.emit()
+				_send_wishes()
 			"discardAbove":
 				if effect.layer == "B" and profile != null:
 					profile.stop_prediction()
@@ -186,6 +196,17 @@ func event(data: Dictionary, token: int = 0) -> void:
 					closed.emit(effect.reason, _reason)
 				else:
 					seat_selected.emit(_next_seat)
+
+
+func _send(message: Dictionary) -> Error:
+	return _peer.send_text(JSON.stringify(message))
+
+
+## The player's own values that the host is still to receive.
+func _send_wishes() -> void:
+	var wishes := profile.take_settings() if profile != null else {}
+	if not wishes.is_empty():
+		event({"type": "settings", "values": wishes})
 
 
 func _open_view(effect: Dictionary) -> void:

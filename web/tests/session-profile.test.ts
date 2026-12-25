@@ -799,3 +799,126 @@ it.each(['A', 'B'] as const)('keeps one physical drag across a verified hierarch
   expect(profile.owns(7)).toBe(false)
   expect(socket.sent.filter(m => m.type === 'fallback')).toEqual([])
 })
+
+// Pointer marks, as the host receives them.
+const touchRules = { oneTapActs: true, releaseClearsFocus: false, peekLift: 0, dragLift: 0, returnsCanceled: true }
+type Sent = { kind: string; pressed?: boolean; pointer?: string; cancelled?: boolean }
+interface Marked { layer?: 'B' | 'C'; over?: boolean; minor?: number; gestures?: object | null }
+
+// Over a target the profile owns the contact. Beside it, and in C, the shell
+// forwards the contact itself.
+function marked({ layer = 'B', over = false, minor = 1, gestures = touchRules }: Marked = {}) {
+  let tick!: FrameRequestCallback
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { tick = fn; return 1 })
+  const run = start(undefined, 'B', false, { minor: minor || undefined })
+  run.socket.receive({ type: 'settings', values: {}, ...(gestures && { gestures }) })
+  if (layer === 'C') run.attempt.fallback()
+  else {
+    run.socket.receive(grant)
+    if (!over) run.pick.mockReturnValue(null)
+  }
+  const canvas = run.options.canvas
+  const pointer = (pointerType: string, type: string, x = 45) => canvas.dispatchEvent(new PointerEvent(type,
+    { pointerType, isPrimary: true, pointerId: 7, button: 0, clientX: x, clientY: 30 }))
+  function tap(pointerType: string) {
+    pointer(pointerType, 'pointerdown')
+    pointer(pointerType, 'pointerup')
+  }
+  function press(pointerType: string) {
+    pointer(pointerType, 'pointerdown')
+    pointer(pointerType, 'pointermove', 54)
+    tick(0)
+  }
+  function drag(pointerType: string) {
+    press(pointerType)
+    pointer(pointerType, 'pointermove', 60)
+    tick(0)
+    pointer(pointerType, 'pointerup', 60)
+  }
+  const actions = () => run.inputs() as Sent[]
+  const marks = () => actions().map(({ kind, pressed, pointer }) => [kind, pressed, pointer])
+  return { ...run, pointer, tap, press, drag, actions, marks, frame: () => tick(0) }
+}
+
+it.each([
+  ['C', false, 'touch'], ['B', false, 'touch'], ['B', true, 'touchGesture'],
+] as const)('marks a tap and a drag by touch in %s, over a target: %s', (layer, over, mark) => {
+  const run = marked({ layer, over })
+  run.tap('touch')
+  // A first tap on a target only focuses it.
+  const tapped = over ? [['move', undefined, mark]] : [['button', true, mark], ['button', false, mark]]
+  expect(run.marks()).toEqual(tapped)
+  run.drag('touch')
+  expect(run.marks().slice(tapped.length)).toEqual([
+    ['button', true, mark], ['move', undefined, mark], ['move', undefined, mark], ['button', false, mark],
+  ])
+  expect(run.actions().filter(action => 'cancelled' in action)).toEqual([])
+})
+
+it.each([
+  ['pen', false, 'touch'], ['pen', true, 'touchGesture'], ['mouse', false, undefined], ['mouse', true, undefined],
+] as const)('marks a %s like a finger or not at all, over a target: %s', (device, over, mark) => {
+  const run = marked({ over })
+  run.pointer(device, 'pointermove')
+  run.frame()
+  // A hovering pen is never the profile's, so the shell forwards it itself.
+  expect(run.marks()).toEqual([['move', undefined, device === 'pen' ? 'touch' : undefined]])
+  run.drag(device)
+  const sent = run.actions().slice(1)
+  expect(sent.filter(action => action.kind === 'button').map(action => action.pressed)).toEqual([true, false])
+  expect(sent.map(action => action.pointer)).toEqual(sent.map(() => mark))
+})
+
+const interrupt: Record<string, (run: ReturnType<typeof marked>) => unknown> = {
+  settings: async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label=Settings]')!.click()
+    await nextTick()
+  },
+  blur: () => window.dispatchEvent(new Event('blur')),
+  lostpointercapture: run => run.pointer('touch', 'lostpointercapture'),
+  pointercancel: run => run.pointer('touch', 'pointercancel'),
+}
+
+it.each((['B', 'C'] as const).flatMap(layer => Object.keys(interrupt).flatMap(way =>
+  ([['touch', 'touch'], ['pen', 'touch'], ['mouse', undefined]] as const)
+    .map(([device, mark]) => [layer, way, device, mark] as const))))(
+  'balances a press the shell holds in %s, ended by %s of a %s, with its mark', async (layer, way, device, mark) => {
+    const run = marked({ layer })
+    run.pointer(device, 'pointerdown')
+    await interrupt[way]!(run)
+    expect(run.marks()).toEqual([['button', true, mark], ['button', false, mark]])
+    expect(run.actions().filter(action => 'cancelled' in action)).toEqual([])
+  })
+
+it.each([...Object.keys(interrupt), 'resize'].flatMap(way =>
+  ([['touch', 'touchGesture'], ['pen', 'touchGesture'], ['mouse', undefined]] as const)
+    .map(([device, mark]) => [way, device, mark] as const)))(
+  'passes on the release of a drag the profile owns, ended by %s of a %s, complete', async (way, device, mark) => {
+    const run = marked({ over: true })
+    run.press(device)
+    if (way === 'resize') window.dispatchEvent(new Event('resize'))
+    else await interrupt[way]!(run)
+    const buttons = run.actions().filter(action => action.kind === 'button')
+    expect(buttons.map(({ pressed, pointer, cancelled }) => [pressed, pointer, cancelled]))
+      .toEqual([[true, mark, undefined], [false, mark, mark && true]])
+  })
+
+it('marks a release as cancelled only for a host that puts the target back', () => {
+  const run = marked({ over: true, gestures: { ...touchRules, returnsCanceled: false } })
+  run.press('touch')
+  run.pointer('touch', 'pointercancel')
+  expect(run.actions().at(-1)).toMatchObject({ pressed: false, pointer: 'touchGesture' })
+  expect(run.actions().at(-1)).not.toHaveProperty('cancelled')
+})
+
+it.each([
+  ['B', false, 1], ['B', true, 1], ['C', false, 1], ['B', false, 0], ['B', true, 0], ['C', false, 0],
+] as const)('puts no mark on the wire in %s, over a target %s, without gestures from a host of minor %s',
+  (layer, over, minor) => {
+    const run = marked({ layer, over, minor, gestures: null })
+    run.tap('touch')
+    run.press('pen')
+    run.pointer('pen', 'pointercancel')
+    expect(run.actions().filter(action => action.pressed === false).length).toBeGreaterThan(0)
+    expect(JSON.stringify(run.socket.sent)).not.toMatch(/"pointer"|cancelled/)
+  })
