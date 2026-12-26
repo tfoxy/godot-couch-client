@@ -316,6 +316,72 @@ must resolve the class by name at runtime. Tests can observe the live count
 without owning an instance via
 `ClassDB.class_call_static(&"CouchCore", &"live_session_count")`.
 
+## Connection checks
+
+`CouchNet` and `CouchQr` are `RefCounted` classes of the same extension. Neither
+belongs to the shared core: they use sockets and threads and have no Web binding.
+Resolve them by name at runtime, as for `CouchCore`.
+
+### CouchNet
+
+Gathers evidence about one host off the main thread and turns it into a verdict.
+Nothing but that host is contacted.
+
+- `start(request: String) -> bool`: JSON
+  `{"host": "<IPv4 literal>", "port": n, "timeoutMs": 4500}`. The caller resolves
+  names. False for anything but a canonical unicast IPv4 literal, a port outside
+  1 to 65535 or a timeout outside 100 to 30000 ms (default 4500), and on a second
+  call: one run per object.
+- `poll() -> Variant`: null while running and once cancelled, then a Dictionary
+  `{verdict, certain, facts}`, with `port` for `other_port` and `machineSeen` for
+  `blocked`.
+- `cancel()`: returns at once. Releasing the object also cancels.
+
+A successful or denied connect ends the run. After any other connect result the
+run waits until 1.5 s have passed for other answers, unless the host has already
+answered discovery on another port. The timeout bounds the run.
+
+| Verdict | Meaning | `certain` |
+| --- | --- | --- |
+| `reachable` | The TCP connect succeeded. TLS and HTTP are not tried. | true |
+| `os_denied` | The operating system denied the connect. | true |
+| `other_port` | The port failed and the host answers discovery for another one. | true |
+| `no_network` | No interface with an IPv4 address other than loopback, or only mobile ones. | true |
+| `not_listening` | The connect was refused and discovery names no other port. | true |
+| `nothing_there` | A local address is unreachable and nothing else answers. | false |
+| `blocked` | A local address is silent, but a machine answered or very likely exists. | false |
+| `vpn` | The address is not local, nothing answers and a VPN interface is up. | false |
+| `other_network` | The same without a VPN interface. | false |
+| `unknown` | The evidence fits none of these. | false |
+
+`facts` holds `host`, `port`, `interfaces` (each `name`, `address`, `prefix` and
+`kind`: `wifi`, `ethernet`, `mobile`, `vpn` or `other`), `source` (the address
+the route sends from), `onLink`, `tcp` (`result`, `ms`), `discovery` (valid
+replies to the [discovery request](../docs/discovery.md), sent to UDP ports 13337
+to 13340 of the host) and `ping` (`result`, `ms`). `interfaces`, `source`,
+`onLink` and `ping.ms` can be null. Ping is not measured on Windows or where the
+system refuses the socket. The cases in
+[docs/vectors/net](../docs/vectors/net) are the contract for the verdict.
+
+### CouchQr
+
+Decodes QR codes from 8-bit luma frames on a worker thread.
+
+- `submit(luma: PackedByteArray, width: int, height: int) -> bool`: copies one
+  frame of `width * height` bytes, row by row, and returns at once. False while a
+  frame is still being decoded, when the size does not match the bytes, or when a
+  side is outside 64 to 1920.
+- `take() -> PackedStringArray`: the texts decoded since the last call, all of
+  them. A frame adds at most one text, also when it shows several codes. A frame
+  without a readable code adds nothing.
+
+Only QR codes are read, not Micro QR. A text is reported when the code's payload is
+UTF-8 of at most 2048 bytes without a zero byte. A frame wider than 1024 is scaled
+down to 1024 by area averaging before it is read, so a code needs more pixels per
+module in a wider frame. It is then tried darkened, sharpened and unchanged, until
+one of these gives such a text. A code with a refused payload can still hide
+another code in the same frame.
+
 ## Vectors
 
 The shared JSON cases in [docs/vectors/core](../docs/vectors/core) are the

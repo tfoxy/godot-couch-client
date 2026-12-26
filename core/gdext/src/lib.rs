@@ -1,7 +1,9 @@
 //! Godot binding for the shared client core.
 #![deny(unsafe_code)]
 
+mod net;
 mod predictor;
+mod qr;
 
 use couch_client_core::{call, Session};
 use godot::classes::{IRefCounted, RefCounted};
@@ -104,7 +106,9 @@ mod registration {
     unsafe impl ExtensionLibrary for CouchCoreExtension {
         fn on_stage_deinit(stage: InitStage) {
             if stage == InitStage::Scene {
+                super::net::shutdown();
                 super::predictor::shutdown();
+                super::qr::shutdown();
             }
         }
     }

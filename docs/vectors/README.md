@@ -64,3 +64,19 @@ duplicate, expired and stale-run replies, and drawn frame observations. The runn
 also checks the timer, subscription and core buffer lifecycle through surface
 visibility changes, and health hint registration, refusal and eligibility through
 the settings and metrics session. Run `scripts/test-core-api.sh` to replay these cases.
+
+## Connection verdicts
+
+`net/verdicts.json` exercises the verdict function of `CouchNet`, the core extension's
+check of one host. Each named case has a `platform` (the client's operating system), the
+`facts` the probes gathered, and the `expected` result without its `facts`. The result
+always has `verdict` and `certain`; `other_port` adds the advertised `port`, and `blocked`
+adds `machineSeen`, which is `answer` when the host answered a ping or a discovery
+request and `likely` when only the length of a silent connect on Linux or Android shows
+that the address was resolved.
+
+In the facts, `interfaces` is null when they could not be listed, and `onLink` is then
+null too. `onLink` counts neither tunnel nor mobile subnets. When `source` is a listed
+interface's address, only that interface's subnets count, so it is false when the route
+leaves through a tunnel or mobile data. A ping that could not be sent is `not_measured`, which is not an
+unanswered ping. Run `cargo test --manifest-path core/gdext/Cargo.toml` to replay the cases.

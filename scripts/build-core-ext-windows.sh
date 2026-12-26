@@ -36,7 +36,7 @@ imports = re.findall(r'Import \{\n  Name: (\S+)', text)
 assert imports, 'no PE imports inspected'
 for name in imports:
     assert name.lower() in {'kernel32.dll', 'advapi32.dll', 'bcrypt.dll', 'bcryptprimitives.dll',
-                            'ntdll.dll', 'userenv.dll', 'ws2_32.dll', 'ucrtbase.dll',
+                            'ntdll.dll', 'userenv.dll', 'ws2_32.dll', 'ucrtbase.dll', 'iphlpapi.dll',
                             'api-ms-win-core-synch-l1-2-0.dll'} or re.fullmatch(
                                 r'api-ms-win-crt-[\w-]+\.dll', name.lower()), name
 print('Windows x64: exports: ' + ', '.join(exports) + '; imports: ' + ', '.join(imports))
