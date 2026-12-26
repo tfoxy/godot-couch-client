@@ -356,6 +356,22 @@ it('expires a held drag at 500 ms and keeps a late release from becoming a C cli
   expect(inputs()).toHaveLength(released)
 })
 
+it('keeps a held drag while each record comes after its picture has been replaced', () => {
+  const { socket, touch, inputs, movement } = start()
+  socket.receive(grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  const released = () => inputs().filter(action => (action as { pressed?: boolean }).pressed === false)
+  for (let late = 1; late <= 4; late++) {
+    vi.advanceTimersByTime(300)
+    vi.mocked(movement.movementPicture).mockReturnValue({ frame: frame + late, sequence: sequence + late })
+    socket.receive({ ...grant, frame: frame + late - 1, sequence: sequence + late })
+    expect(released()).toEqual([])
+  }
+  vi.advanceTimersByTime(500)
+  expect(released()).toHaveLength(1)
+})
+
 it('drops access-revoked snapshots and sends no duplicate release after host cancellation', () => {
   const { socket, touch, inputs, apply } = start()
   socket.receive(grant)

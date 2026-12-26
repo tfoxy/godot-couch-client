@@ -1412,3 +1412,106 @@ fn another_advancing_writable_root_disqualifies_the_entire_transfer() {
         assert_eq!(f.event(raw(kind))["effects"], json!([]));
     }
 }
+
+/// Pictures `(frame, sequence)` with the one the client saw last, then late records
+/// `(frame, bits)`: what the predictor is told of them.
+fn told(last: (u32, u32), records: &[(u32, u32)]) -> Vec<(u32, u32, u32)> {
+    let mut f = Fixture::new(false);
+    f.input("down", 10, 10);
+    words(&f.take()["snapshot"]);
+    f.input("move", 20, 20);
+    f.take();
+    let show = |f: &mut Fixture, frame: u32, sequence: u32| {
+        let mut pose = root("1");
+        pose["pose"] = json!([1, 0, 0, 1, 0, 0]);
+        let roots = json!([root("1")]);
+        let r = f.invoke(
+            "gesture_sync",
+            json!({"picture":{"frame":frame,"sequence":sequence},"priorRoots":roots,"priorPoses":[pose],
+            "nextRoots":roots,"recentRoots":roots,"recentPoses":[pose]}),
+        );
+        assert_eq!(r["capture"]["pointer"], 1, "{r}");
+    };
+    let report = |f: &mut Fixture, seq: u32, frame: u32, bits: u32| {
+        let mut card = object("1", 15);
+        card["bits"] = bits.into();
+        let text = json!({"type":"objects","frame":frame,"viewGeneration":1,"sequence":seq,"objects":[card]});
+        f.invoke("profile_route", json!({"text":text.to_string()}));
+        show(f, last.0, last.1);
+    };
+    show(&mut f, 20, 2);
+    show(&mut f, last.0, last.1);
+    for (seq, (frame, bits)) in (2..).zip(records) {
+        report(&mut f, seq, *frame, *bits);
+    }
+    f.input("move", 20, 10);
+    let data = words(&f.take()["snapshot"]);
+    let at = 16 + 28 * data[10] as usize + 12 * data[11] as usize + 6 * data[12] as usize;
+    data[at..]
+        .chunks_exact(6)
+        .map(|row| (row[0], row[1], row[5]))
+        .collect()
+}
+
+#[test]
+fn late_records_keep_their_own_frame_and_bits() {
+    // Pictures 30 and 40 were replaced before the client looked.
+    assert_eq!(
+        told((50, 5), &[(30, 1), (40, 2), (40, 2), (50, 3)]),
+        [(2, 30, 1), (3, 40, 2), (5, 50, 3)]
+    );
+    // The number of picture 20 is free, as nothing was told of it. All three find room.
+    assert_eq!(
+        told((50, 4), &[(30, 1), (40, 2), (50, 3)]),
+        [(2, 30, 1), (3, 40, 2), (4, 50, 3)]
+    );
+    // One free number for two pictures.
+    assert_eq!(
+        told((50, 3), &[(30, 1), (40, 2), (50, 3)]),
+        [(2, 30, 1), (3, 50, 3)]
+    );
+}
+
+#[test]
+fn a_grant_without_a_gesture_uses_no_number() {
+    let mut f = Fixture::new(false);
+    let show = |f: &mut Fixture, frame: u32, sequence: u32| {
+        let mut pose = root("1");
+        pose["pose"] = json!([1, 0, 0, 1, 0, 0]);
+        let roots = json!([root("1")]);
+        f.invoke(
+            "gesture_sync",
+            json!({"picture":{"frame":frame,"sequence":sequence},"priorRoots":roots,"priorPoses":[pose],
+            "nextRoots":roots,"recentRoots":roots,"recentPoses":[pose]}),
+        );
+    };
+    let report = |f: &mut Fixture, seq: u32, frame: u32, bits: u32, shown: (u32, u32)| {
+        let mut card = object("1", 15);
+        card["bits"] = bits.into();
+        let text = json!({"type":"objects","frame":frame,"viewGeneration":1,"sequence":seq,"objects":[card]});
+        f.invoke("profile_route", json!({"text":text.to_string()}));
+        show(f, shown.0, shown.1);
+    };
+    // A gesture that is over, then a grant that nothing is told of.
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    f.input("up", 20, 20);
+    job(&mut f);
+    f.apply(&[]);
+    show(&mut f, 20, 2);
+    report(&mut f, 2, 20, 1, (20, 2));
+    f.input("down", 10, 10);
+    f.input("move", 20, 20);
+    job(&mut f);
+    show(&mut f, 40, 3);
+    report(&mut f, 3, 30, 99, (40, 3));
+    report(&mut f, 4, 40, 100, (40, 3));
+    f.input("move", 20, 10);
+    let data = words(&f.take()["snapshot"]);
+    let at = 16 + 28 * data[10] as usize + 12 * data[11] as usize + 6 * data[12] as usize;
+    let rows: Vec<_> = data[at..]
+        .chunks_exact(6)
+        .map(|row| (row[0], row[1], row[5]))
+        .collect();
+    assert_eq!(rows, [(2, 30, 99), (3, 40, 100)]);
+}

@@ -121,7 +121,7 @@ pub(super) struct Prediction {
     released: bool,
     history: VecDeque<[u32; 6]>,
     unsent: usize,
-    last_picture: Option<u32>,
+    pub last_picture: Option<(u32, u32)>,
     current: Option<Value>,
     redraw: bool,
     pub overrides: BTreeMap<String, Value>,
@@ -335,10 +335,9 @@ impl Prediction {
     // Called only when a full grant matched the actual displayed transaction.
     // Do not stamp the previous grant's bits with a newer picture number.
     pub fn picture(&mut self, frame: u32, sequence: u32, objects: &[Value]) {
-        if !self.anchored || self.last_picture == Some(sequence) {
+        if !self.anchored || self.last_picture == Some((frame, sequence)) {
             return;
         }
-        self.last_picture = Some(sequence);
         let Some((handle, generation)) = self.tracked else {
             return;
         };
@@ -369,6 +368,7 @@ impl Prediction {
             number(&o["bits"]).unwrap(),
         ]);
         self.unsent += 1;
+        self.last_picture = Some((frame, sequence));
     }
 
     pub fn clear_grants(&mut self) {

@@ -304,7 +304,12 @@ impl Profile {
                 self.gestures.reset();
                 self.movement.clear()
             }
-            "movement_update" => self.movement.update(self.view, now, raw()?, args)?,
+            "movement_update" => {
+                // A direct update is for the applied picture alone.
+                let frame = number(required(args, "appliedFrame")?).ok_or("invalid_input")?;
+                let full = wire::parse_bounded(raw()?, 32768).ok_or("invalid_snapshot")?;
+                self.movement.update(self.view, now, full, frame, args)?
+            }
             "movement_check" => self.movement.check(now, args)?,
             _ => return Err("unknown_method"),
         };

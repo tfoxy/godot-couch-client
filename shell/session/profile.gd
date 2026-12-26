@@ -20,6 +20,8 @@ var state := {}
 var choices := {}
 var active_ids := []
 var pending_ids := []
+# The objects of the last record: their roots in each picture let the core take a late one.
+var _record_ids: Array = []
 var capture := {}
 var rows := []
 var prediction_reason := ""
@@ -269,6 +271,7 @@ func route(text: String) -> bool:
 		"objects":
 			if _allowed:
 				pending_ids = reply.ids
+				_record_ids = reply.ids
 				sync_picture()
 	if not _allowed:
 		cancel("accessLost")
@@ -395,6 +398,8 @@ func sync_picture() -> void:
 		"priorRoots": _view.call("movement_roots", active_ids) if current and not active_ids.is_empty() else [],
 		"priorPoses": _view.call("movement_poses", active_ids) if current and not active_ids.is_empty() else [],
 		"nextRoots": _view.call("movement_roots", pending_ids) if current and not pending_ids.is_empty() else [],
+		"recentRoots": _view.call("movement_roots", _record_ids) if current and not _record_ids.is_empty() else [],
+		"recentPoses": _view.call("movement_poses", _record_ids) if current and not _record_ids.is_empty() else [],
 	}
 	_apply(_timed("gesture_sync", args))
 

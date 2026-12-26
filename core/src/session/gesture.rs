@@ -8,7 +8,7 @@ use super::{
     exact, id,
     movement::{generations_advanced, geometry, object, Movement},
     number,
-    wire::LIMIT,
+    wire::{self, LIMIT},
     Object,
 };
 use crate::{required, CoreResult};
@@ -53,6 +53,8 @@ pub(super) struct Gestures {
     highest: u32,
     arrivals: VecDeque<u32>,
     picture: Option<(u32, u32)>,
+    // The last few pictures, each with the roots the records' objects had in it.
+    seen: VecDeque<Seen>,
     expires: Option<u32>,
     objects: Vec<Value>,
     bindings: Vec<Value>,
@@ -68,6 +70,29 @@ struct Waiting {
     frame: u32,
     received: u32,
     ids: Vec<Value>,
+}
+
+struct Seen {
+    frame: u32,
+    sequence: u32,
+    roots: Vec<Value>,
+}
+
+// A record can still count eight pictures late; the present one is kept too.
+const SEEN: usize = 9;
+
+fn rows(args: &Object, key: &str) -> Vec<Value> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+// The one row of this object. Two of them prove nothing.
+fn row<'a>(rows: &'a [Value], instance: &Value) -> Option<&'a Value> {
+    let mut found = rows.iter().filter(|row| row["instanceId"] == *instance);
+    let row = found.next()?;
+    found.next().is_none().then_some(row)
 }
 
 fn ids(objects: &[Value]) -> Vec<Value> {
@@ -156,6 +181,56 @@ impl Gestures {
         }
     }
 
+    // A record whose picture has been replaced still counts if each of its
+    // objects had the same root in the last picture up to the record's as it has
+    // now. Item generations only grow, so it had it in between as well.
+    // Gives the record, its writable rows with the poses of the present
+    // picture, and its roots.
+    // Nothing is taken from the record before all of this holds.
+    fn late(&self, movement: &Movement, record: &Waiting, args: &Object) -> Option<(Value, Value)> {
+        let now = args.get("recentRoots")?.as_array()?;
+        let poses = args.get("recentPoses")?.as_array()?;
+        let then = self.seen.iter().rev().find(|s| s.frame <= record.frame)?;
+        let mut full = wire::parse_bounded(&record.text, 32768)?;
+        let mut roots = Vec::with_capacity(record.ids.len());
+        for item in full["objects"].as_array_mut()? {
+            let id = &item["instanceId"];
+            let new = row(now, id)?;
+            let same = |other: &Value| {
+                (other["root"] == new["root"]
+                    && number(&other["itemGeneration"])? == number(&new["itemGeneration"])?)
+                .then_some(())
+            };
+            same(row(&then.roots, id)?)?;
+            roots.push(new.clone());
+            // A row that only reports is never drawn, so it needs no place.
+            if !movement.observes(item) {
+                let drawn = row(poses, id)?;
+                same(drawn)?;
+                item["pose"] = drawn["pose"].clone();
+            }
+        }
+        Some((full, Value::Array(roots)))
+    }
+
+    // The sequence of the transaction that drew a record's picture. For one the
+    // client skipped, a free number below that of the next, as the predictor
+    // reads only rising sequences.
+    fn sequence(&self, frame: u32, last: Option<(u32, u32)>) -> Option<u32> {
+        let at = self.seen.iter().rposition(|s| s.frame <= frame)?;
+        let then = &self.seen[at];
+        if then.frame == frame {
+            return Some(then.sequence);
+        }
+        // The lowest one, so that later records find room as well.
+        let free = match last {
+            Some((shown, _)) if shown >= frame => return None,
+            Some((_, sequence)) => then.sequence.max(sequence.checked_add(1)?),
+            None => then.sequence,
+        };
+        (free < self.seen.get(at + 1)?.sequence).then_some(free)
+    }
+
     // The receiver reflows the retained hierarchy between grants. Use its
     // displayed poses for subsequent commands while retaining the grant's age.
     fn reflow(&mut self, poses: &Value) -> Option<()> {
@@ -222,6 +297,7 @@ impl Gestures {
             if self.picture.take().is_some() {
                 self.clear(movement, effects);
             }
+            self.seen.clear();
             self.expire(now, movement, effects);
             return Ok(());
         }
@@ -238,6 +314,28 @@ impl Gestures {
         }
         let changed = self.picture != Some((frame, seq));
         self.picture = Some((frame, seq));
+        let mut recent = rows(args, "recentRoots");
+        // The granted objects too: a record that was discarded since may not have named them.
+        let mut granted = rows(args, "priorRoots");
+        granted.retain(|p| !recent.iter().any(|r| r["instanceId"] == p["instanceId"]));
+        recent.extend(granted);
+        // A cancel forgets the pictures, but the present one goes on.
+        if changed || self.seen.is_empty() {
+            if self.seen.len() == SEEN {
+                self.seen.pop_front();
+            }
+            self.seen.push_back(Seen {
+                frame,
+                sequence: seq,
+                roots: recent.clone(),
+            });
+        } else if let Some(last) = self.seen.back_mut() {
+            // A record has come since, and may name other objects. What the picture
+            // showed of the earlier ones still holds.
+            last.roots
+                .retain(|old| !recent.iter().any(|r| r["instanceId"] == old["instanceId"]));
+            last.roots.extend(recent.iter().cloned());
+        }
         if let Some(p) = &mut self.outcomes.prediction {
             p.displayed = self.picture;
         }
@@ -289,12 +387,19 @@ impl Gestures {
         self.expire(now, movement, effects);
         if self.pending.as_ref().is_some_and(|w| w.frame <= frame) {
             let pending = self.pending.take().unwrap();
-            if pending.frame == frame {
-                let next = json!({"appliedFrame":frame, "receivedMs":pending.received,
-                    "roots":required(args,"nextRoots")?});
+            let evidence = if pending.frame < frame {
+                self.late(movement, &pending, args)
+            } else {
+                wire::parse_bounded(&pending.text, 32768)
+                    .zip(Some(required(args, "nextRoots")?.clone()))
+            };
+            if let Some((full, roots)) = evidence {
+                let next =
+                    json!({"appliedFrame":frame, "receivedMs":pending.received, "roots":roots});
                 // Validate the complete picture once. A rejected candidate
                 // cannot overwrite or prolong an unaffected B drag.
-                let accepted = movement.update(view, now, &pending.text, next.as_object().unwrap());
+                let accepted =
+                    movement.update(view, now, full, pending.frame, next.as_object().unwrap());
                 if let Ok(mut accepted) = accepted {
                     let mut objects = std::mem::take(accepted["objects"].as_array_mut().unwrap());
                     let mut bindings = std::mem::take(accepted["bindings"].as_array_mut().unwrap());
@@ -308,6 +413,12 @@ impl Gestures {
                     }
                     self.expires = (!objects.is_empty() || !observed.is_empty())
                         .then_some(pending.received.saturating_add(500));
+                    let shown = self
+                        .outcomes
+                        .prediction
+                        .as_ref()
+                        .and_then(|p| p.last_picture);
+                    let sequence = self.sequence(pending.frame, shown);
                     if let Some(p) = &mut self.outcomes.prediction {
                         if !prediction::same_objects(&self.objects, &objects)
                             || self.bindings != bindings
@@ -315,7 +426,10 @@ impl Gestures {
                             p.invalidate();
                         }
                         p.observe(observed, observed_bindings);
-                        p.picture(frame, seq, &objects);
+                        // What the host reported belongs to the record's picture.
+                        if let Some(sequence) = sequence {
+                            p.picture(pending.frame, sequence, &objects);
+                        }
                     }
                     self.objects = objects;
                     self.bindings = bindings;
@@ -444,6 +558,8 @@ impl Gestures {
                     }
                 }
                 "cancel" => {
+                    // The receiver may start again and count its items anew.
+                    self.seen.clear();
                     self.clear(movement, &mut effects);
                     if let Some(p) = &mut self.outcomes.prediction {
                         if matches!(
@@ -513,6 +629,7 @@ impl Gestures {
                 _ => {
                     self.expire(now, movement, &mut effects);
                     let before = self.pointers.motion(&self.objects);
+                    let held = !self.pointers.capture().is_null();
                     consumed = self.pointers.event(
                         event,
                         now,
@@ -522,6 +639,10 @@ impl Gestures {
                         &mut self.outcomes,
                         &mut effects,
                     )?;
+                    // A captured contact that ends without a place is a cancel too.
+                    if held && event["at"].is_null() && self.pointers.capture().is_null() {
+                        self.seen.clear();
+                    }
                     if let Some(p) = &mut self.outcomes.prediction {
                         if let Err(reason) = p.capture_geometry(
                             &self.objects,

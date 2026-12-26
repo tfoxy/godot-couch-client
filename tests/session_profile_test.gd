@@ -284,6 +284,7 @@ func _run() -> void:
 		"choices routed")
 	check(profile.selection("seat", "02", 1).get("id") == "02", "seat ID is opaque")
 	check(profile.selection("action", "go", 2).is_empty(), "stale revision")
+	late_record()
 	var fields := Fields.new()
 	root.add_child(fields)
 	fields.theme = load("res://shell/ui/theme.tres")
@@ -399,6 +400,38 @@ func _run() -> void:
 	else:
 		printerr("Profile checks: %d passed, %d failed" % [checks - failures, failures])
 	quit(1 if failures else 0)
+
+
+# A record whose picture has been replaced renews the grant, unless its target is another item now.
+func late_record() -> void:
+	var late := Profile.new()
+	var picture := Receiver.new()
+	root.add_child(late)
+	root.add_child(picture)
+	late.start(1, JSON.stringify(DEFINITION).to_utf8_buffer())
+	late.attach(picture)
+	late.access(true)
+	picture.applied = true
+	picture.movement_applied.emit(7, 1)
+	for number: int in [1, 2, 3]:
+		late.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": 6 + number,
+			"sequence": number, "objects": [TARGET]}))
+		check(late.active_ids == [TARGET.instanceId], "record %d is taken one picture late" % number)
+		late._start_ms -= 300
+		picture.frame += 1
+		picture.sequence += 1
+		picture.movement_applied.emit(picture.frame, picture.sequence)
+	picture.target_generation = 2
+	picture.frame += 1
+	picture.sequence += 1
+	picture.movement_applied.emit(picture.frame, picture.sequence)
+	var next: Dictionary = TARGET.duplicate()
+	next.generation = int(TARGET.generation) + 1
+	late.route(JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": picture.frame - 1,
+		"sequence": 4, "objects": [next]}))
+	check(late.active_ids.is_empty(), "a late record of the item before is refused")
+	late.free()
+	picture.free()
 
 
 func interrupted_seat() -> void:

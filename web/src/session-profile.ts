@@ -80,6 +80,9 @@ export class SessionProfile {
   private started = performance.now()
   private activeIds: string[] = []
   private pendingIds: string[] = []
+  // The objects of the host's last record. Their roots in each picture let the
+  // core take a record that comes after its picture has been replaced.
+  private recordIds: string[] = []
   private capture: Gesture['capture'] = null
   private pointers = new Map<number, number>()
   private captured = new Set<number>()
@@ -272,7 +275,7 @@ export class SessionProfile {
       this.choiceTimer = window.setTimeout(() => { this.choices.value = undefined },
         Math.max(0, result.expiresMs! - this.now()))
     } else if (result.route === 'objects') {
-      this.pendingIds = result.ids!
+      this.pendingIds = this.recordIds = result.ids!
       if (this.view) this.sync()
     }
     return true
@@ -296,7 +299,10 @@ export class SessionProfile {
     const priorPoses = this.receiver.movementPoses(this.activeIds)
     const priorRoots = priorPoses.map(({ instanceId, root, itemGeneration }) => ({ instanceId, root, itemGeneration }))
     const nextRoots = this.receiver.movementRoots(this.pendingIds)
-    const state = this.session.require<Gesture>('gesture_sync', { ...this.args(), picture, priorPoses, priorRoots, nextRoots })
+    const recentRoots = this.receiver.movementRoots(this.recordIds)
+    const recentPoses = this.receiver.movementPoses(this.recordIds)
+    const state = this.session.require<Gesture>('gesture_sync', { ...this.args(), picture, priorPoses, priorRoots, nextRoots,
+      recentRoots, recentPoses })
     this.process(state)
   }
 

@@ -12,6 +12,8 @@ const MAX_HANDLES: usize = 4096;
 pub(super) struct Movement {
     sequence: u32,
     frame: u32,
+    // The frame of the last snapshot taken, which can be older than `frame`.
+    recorded: u32,
     accepted: VecDeque<u32>,
     refreshed: u32,
     generations: BTreeMap<String, u32>,
@@ -214,6 +216,11 @@ pub(super) fn evidence(o: &Value) -> bool {
 }
 
 impl Movement {
+    /// Whether this row only reports, and gives no right to move anything.
+    pub(super) fn observes(&self, row: &Value) -> bool {
+        self.evidence_enabled && evidence(row)
+    }
+
     pub(super) fn enable_drag_continuity(&mut self) {
         self.drag_continuity = true;
     }
@@ -239,7 +246,7 @@ impl Movement {
     // Root and item-generation evidence is deliberately deferred until apply.
     pub(super) fn candidate(&self, view: u32, v: &Value) -> Option<(u32, u32)> {
         let (frame, sequence) = snapshot(view, v, self.drag_continuity)?;
-        if frame < self.frame || sequence <= self.sequence {
+        if frame < self.recorded || sequence <= self.sequence {
             return None;
         }
         let mut count = self.generations.len();
@@ -308,7 +315,16 @@ impl Movement {
         Ok(json!({"ok":true,"active":true,"cancel":false}))
     }
 
-    pub(super) fn update(&mut self, view: u32, now: u32, raw: &str, args: &Object) -> CoreResult {
+    /// `record` is the frame the snapshot names: that of the applied picture, or
+    /// an earlier one for which the caller has shown that `roots` held then too.
+    pub(super) fn update(
+        &mut self,
+        view: u32,
+        now: u32,
+        mut v: Value,
+        record: u32,
+        args: &Object,
+    ) -> CoreResult {
         let (frame, roots) = picture(args)?;
         // Waiting for the associated picture must not extend a grant.
         let received = number(required(args, "receivedMs")?)
@@ -317,7 +333,6 @@ impl Movement {
         if now - received >= 500 || received < self.refreshed {
             return Err("stale_snapshot");
         }
-        let mut v = wire::parse_bounded(raw, 32768).ok_or("invalid_snapshot")?;
         if self.tolerant {
             drop_extras(&mut v, false);
         }
@@ -330,7 +345,12 @@ impl Movement {
         if v["type"] != "objects" || number(&v["viewGeneration"]) != Some(view) {
             return Err("invalid_snapshot");
         }
-        if frame < self.frame || number(&v["frame"]) != Some(frame) || sequence <= self.sequence {
+        if frame < self.frame
+            || record > frame
+            || record < self.recorded
+            || number(&v["frame"]) != Some(record)
+            || sequence <= self.sequence
+        {
             return Err("stale_frame");
         }
         let objects = v["objects"].as_array_mut().ok_or("invalid_snapshot")?;
@@ -381,6 +401,7 @@ impl Movement {
         self.refreshed = received;
         self.sequence = sequence;
         self.frame = frame;
+        self.recorded = record;
         self.generations.extend(updates);
         self.active = writable != 0;
         self.writable = writable;
@@ -422,18 +443,19 @@ mod tests {
                 "objects":[{"handle":handle,"generation":generation,"instanceId":"s",
                 "parent":null,"group":null,"order":0,"flags":1,"bits":0,
                 "bounds":[0,0,1,1],"pose":[1,0,0,1,0,0],"focus":[0,0],"lift":[0,0]}]})
-            .to_string()
         };
-        movement.update(1, 0, &update("last", 1, 1), args).unwrap();
+        movement
+            .update(1, 0, update("last", 1, 1), 7, args)
+            .unwrap();
         assert_eq!(
-            movement.update(1, 0, &update("extra", 2, 1), args),
+            movement.update(1, 0, update("extra", 2, 1), 7, args),
             Err("handle_limit")
         );
         assert_eq!(
-            movement.update(1, 0, &update("1", 2, 1), args),
+            movement.update(1, 0, update("1", 2, 1), 7, args),
             Err("stale_generation")
         );
-        movement.update(1, 0, &update("1", 2, 2), args).unwrap();
+        movement.update(1, 0, update("1", 2, 2), 7, args).unwrap();
         assert_eq!(movement.generations.len(), MAX_HANDLES);
     }
 }

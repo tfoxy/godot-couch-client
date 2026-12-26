@@ -674,7 +674,15 @@ Refresh active state at least every 250 ms even with no picture changes.
 * Sequence is positive and strictly increasing per view. Gaps are legal.
   Frame is the exact host capture frame of the applied picture, 0…4294967294.
   Never substitute presentation revision, local render count or transaction
-  sequence. Keep only the latest waiting snapshot. Discard a missed frame.
+  sequence. Keep only the latest waiting snapshot. A snapshot whose picture
+  has already been replaced still counts, up to eight pictures later, if
+  every object it names had the same root and item generation in the last
+  picture up to its frame as in the present one. Its poses are then those of
+  the present picture. Only pictures since the last cancel, lost picture or
+  new view count for this, and no frame older than that of the last accepted
+  snapshot does. Discard any other missed frame, and leave the grant
+  before it as it was. A late snapshot is no newer for that: its deadline
+  runs from its receipt.
   Hold a future snapshot until that frame applies, for less than 500 ms
   from receipt. Preserve its original expiry deadline while waiting.
 * The array has 0…64 entries. Each handle and each instance occurs once.
@@ -841,6 +849,10 @@ monotonic clock. Dispatch in order on the shell thread.
 * `gesture_sync` takes the applied `picture` (`{frame,sequence}`, or
   null before apply), `priorRoots`, `priorPoses` and `nextRoots`. Resolve
   the first two lists for `activeIds` and the last for `pendingIds`.
+  `recentRoots` and `recentPoses` do the same for the `ids` of the last
+  `objects` record, for as long as no newer one comes. Without either of
+  them, or with a pose of another root or item generation, a late record
+  is discarded.
   Root rows contain `instanceId`, `root` and `itemGeneration`. Pose rows
   add the current global host affine `pose`, without local motion. Omit
   missing or ambiguous instances individually. Synchronize on arrival,
@@ -1045,6 +1057,9 @@ gesture and request even if the reply arrived first. Request IDs are
 unique within each section except the absent event ID 0. Keep the last
 64 applied pictures in the shell and send only relevant records. Use
 the applied picture at the reply frame plus one for reconciliation.
+A picture the shell skipped has the frame of its record and a free
+sequence below the next one's, so sequences always rise. If none is free,
+its row is left out, and the next picture's row stands for it.
 Historical events and pictures can reference retired handles and grant
 no authority to draw them. Evidence overflow retires the layout without
 losing normal gesture delivery.
