@@ -51,8 +51,16 @@ var _peer := WebSocketPeer.new()
 var _joined := false
 var _name: String
 var _reason := ""
+var _started: int
 var _deadline: int
 var _done := false
+## How long a host may take to answer at all.
+const ANSWER_MS := 30000
+## From the start until the stream is described. A host may first have to start a game for
+## this player. It gives up on that itself and says why, so this is longer than its usual limits.
+const JOIN_MS := 120000
+## From the stream's description to the first picture.
+const PICTURE_MS := 30000
 # Keep capacity for button and key edges when the host cannot drain motion at display rate.
 const MOTION_LIMIT := 8
 var _pending := 0
@@ -73,7 +81,8 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	transport.note = WebTransport.remembered(host.origin)
 	generation = offer.viewGeneration
 	_name = player
-	_deadline = Time.get_ticks_msec() + 30000
+	_started = Time.get_ticks_msec()
+	_deadline = _started + ANSWER_MS
 	_peer.inbound_buffer_size = 1024 * 1024
 	if _peer.connect_to_url(host.control_url()) != OK:
 		event({"type": "disconnect"})
@@ -158,7 +167,10 @@ func event(data: Dictionary, token: int = 0) -> void:
 						event({"type": "disconnect"})
 						return
 					settings_changed.emit()
-			"progress": progress.emit(effect.text)
+			"progress":
+				if _descriptor.is_empty():
+					_deadline = _started + JOIN_MS
+				progress.emit(effect.text)
 			"denied": _reason = effect.text
 			"access":
 				allowed = effect.allowed
@@ -236,9 +248,10 @@ func _open_view(effect: Dictionary) -> void:
 	if _descriptor.is_empty():
 		_no_relay()
 		return
+	_deadline = Time.get_ticks_msec() + PICTURE_MS
 	revision = effect.presentationRevision
 	opening.emit()
-	if transport.begin(effect.descriptor, host.origin, _deadline - Time.get_ticks_msec()):
+	if transport.begin(effect.descriptor, host.origin):
 		_poll_transport()
 	else:
 		_start_view()

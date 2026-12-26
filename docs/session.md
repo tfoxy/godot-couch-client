@@ -311,11 +311,9 @@ From the arrival of the descriptor, the client has 3 s to resolve the name and
 connect. If the connection never opens, it goes on over the relay with the same
 descriptor and control connection, without a second join, and tells the player
 why, naming the UDP port. It does not ask that origin again until the app
-restarts, and keeps saying why meanwhile. Leaving, pausing or losing the control connection meanwhile ends the
-attempt without trying the relay. Losing control access does not. An opened
-connection that is lost reconnects like any other. A descriptor that arrives
-with less than 10 s left of the attempt's 30 s for a first picture goes straight
-to the relay, without a note and without remembering the host.
+restarts, and keeps saying why meanwhile. Leaving, pausing or losing the control
+connection meanwhile ends the attempt without trying the relay. Losing control
+access does not. An opened connection that is lost reconnects like any other.
 
 A client that ends an attempt starts the WebTransport session's close before it
 sends `leave` or closes control. It does not wait for the close to finish. A host
@@ -400,6 +398,16 @@ Process returned `effects` in array order. A `send` effect contains a
 `message` object to serialize compactly as one control record. A failed
 send, socket loss or invalid text encoding requires a disconnect event.
 Never retry a send within the attempt.
+
+The shell ends an attempt with `disconnect` when one of these limits passes:
+
+* 30 s from the start without a `progress` or `stream` record from the host.
+* After `progress`: 120 s from the start without a `stream` record. A host may
+  first have to start a game for the player. Its own limits for that are normally
+  shorter, and it answers `denied` with a reason when they pass. It sends
+  `progress` before it starts that work.
+* 30 s from `stream` without a first picture. The time spent before it does not
+  count.
 
 Every wire record in either direction contains `type` and `viewGeneration`
 plus exactly the listed fields, subject to the [session minor](#session-minor)

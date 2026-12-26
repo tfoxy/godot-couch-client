@@ -742,18 +742,30 @@ func closed_port() -> int:
 	return port
 
 
-func late_descriptor() -> void:
-	for left: int in [9000, 11000]:
-		await join(HTTPS)
-		entry._attempt._deadline = Time.get_ticks_msec() + left
-		await stream()
-		if left < 10000:
-			over_relay(host.views[0], "a late descriptor")
-			check(entry._attempt.transport.note.is_empty() and WebTransport.asks(HTTPS),
-				"a late descriptor: no note, nothing remembered")
-		else:
-			over_web_transport(host.views[0], "192.168.1.5", 13337, "a descriptor in time")
-		await leave()
+func time_limits() -> void:
+	await join(HTTPS)
+	var attempt := entry._attempt
+	check(attempt._deadline == attempt._started + 30000, "a silent host has 30 s")
+	# A host that answered may take longer than that to start this player's game.
+	attempt._started -= 40000
+	attempt._deadline = Time.get_ticks_msec() + 300
+	server.send({"type": "progress", "text": "Joining"})
+	await create_timer(0.6).timeout
+	check(entry._attempt == attempt and not attempt._done, "a host that answered is waited for")
+	check(attempt._deadline == attempt._started + 120000, "for 120 s from the start")
+	# However long that took, the picture gets its own time, over WebTransport.
+	attempt._deadline = Time.get_ticks_msec() + 2000
+	await stream()
+	over_web_transport(host.views[0], "192.168.1.5", 13337, "a stream described late")
+	check(absi(attempt._deadline - Time.get_ticks_msec() - 30000) < 2000, "30 s for the first picture")
+	var limit := attempt._deadline
+	server.send({"type": "progress", "text": "Joining"})
+	await frames()
+	check(attempt._deadline == limit, "progress after the stream changes no limit")
+	var id := attempt.get_instance_id()
+	attempt._deadline = Time.get_ticks_msec() - 1
+	await until(func() -> bool: return replaced(id), "no picture in time ends the attempt")
+	await leave()
 
 
 ## Layer A, through a fallback and through an open connection.
@@ -937,7 +949,7 @@ func run() -> void:
 	await access_while_connecting()
 	await name_lookup()
 	await real_lookup()
-	await late_descriptor()
+	await time_limits()
 	await prediction()
 	await layouts()
 	await real_receiver()

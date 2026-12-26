@@ -6,8 +6,6 @@ extends RefCounted
 
 ## The name lookup and the connect together.
 const WAIT_MS := 3000
-## A descriptor that arrives with less than this left for a first picture goes to the relay.
-const LEAST_LEFT_MS := 10000
 const PREFIX_DOMAIN := "couch-webtransport/1:"
 const UNVERIFIED := "The picture and files are encrypted, but the host is not verified. Controls, names and settings are not encrypted."
 
@@ -51,11 +49,10 @@ static func prefix_of(route: String) -> String:
 	return (PREFIX_DOMAIN + route).sha256_text().left(32)
 
 
-## Takes up the endpoint of a descriptor from `origin`, with `left` milliseconds of the
-## attempt's limit for a first picture. False leaves the stream to the relay.
-func begin(descriptor: Dictionary, origin: String, left: int) -> bool:
+## Takes up the endpoint of a descriptor from `origin`. False leaves the stream to the relay.
+func begin(descriptor: Dictionary, origin: String) -> bool:
 	var endpoint: Variant = descriptor.get("webTransport")
-	if not endpoint is Dictionary or left < LEAST_LEFT_MS:
+	if not endpoint is Dictionary:
 		return false
 	_origin = origin
 	port = int(endpoint.port)
