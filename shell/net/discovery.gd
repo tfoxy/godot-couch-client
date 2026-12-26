@@ -53,7 +53,8 @@ func _exit_tree() -> void:
 	stop()
 
 
-func _process(_delta: float) -> void:
+## Reads the replies that have arrived, without waiting for more.
+func read_replies() -> void:
 	var now: int = Time.get_ticks_msec()
 	while _socket.is_bound() and _socket.get_available_packet_count() > 0:
 		var info: Dictionary = _decode_reply(_socket.get_packet())
@@ -66,6 +67,10 @@ func _process(_delta: float) -> void:
 		if not known:
 			host_found.emit(info)
 
+
+func _process(_delta: float) -> void:
+	read_replies()
+	var now: int = Time.get_ticks_msec()
 	for origin: String in _last_seen_msec.keys():
 		if now - _last_seen_msec.get(origin, now) >= host_timeout_seconds * 1000.0 \
 				and _last_seen_msec.erase(origin):

@@ -107,6 +107,12 @@ pub(super) fn on_link(
     }))
 }
 
+/// Whether `host` is outside every subnet of this device, tunnels and mobile data included.
+/// False when the interfaces could not be listed.
+pub(super) fn outside_every_subnet(host: Ipv4Addr, interfaces: Option<&[Interface]>) -> bool {
+    !host.is_loopback() && interfaces.is_some_and(|list| !list.iter().any(|i| i.contains(host)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tcp {
     Ok,
@@ -341,11 +347,7 @@ pub(super) fn judge(facts: &Facts, platform: &str) -> Verdict {
             }
         }
         (Some(false), Tcp::Timeout | Tcp::Unreachable | Tcp::NetUnreachable) if !answered => {
-            let tunnel = facts
-                .interfaces
-                .as_ref()
-                .is_some_and(|list| list.iter().any(|i| i.kind == Kind::Vpn));
-            if tunnel {
+            if taken_by_vpn(facts) {
                 Verdict::new("vpn", false)
             } else {
                 Verdict::new("other_network", false)
@@ -353,6 +355,19 @@ pub(super) fn judge(facts: &Facts, platform: &str) -> Verdict {
         }
         _ => Verdict::new("unknown", false),
     }
+}
+
+/// True when a Wi-Fi or cable subnet holds the host and the route to it leaves through a VPN
+/// all the same. A VPN that the route does not use, or one towards a host that no local
+/// subnet holds, explains nothing: the two are then on different networks.
+fn taken_by_vpn(facts: &Facts) -> bool {
+    let interfaces = facts.interfaces.as_deref().unwrap_or_default();
+    interfaces
+        .iter()
+        .any(|i| i.kind == Kind::Vpn && Some(i.address) == facts.source)
+        && interfaces
+            .iter()
+            .any(|i| matches!(i.kind, Kind::Wifi | Kind::Ethernet) && i.contains(facts.host))
 }
 
 #[cfg(test)]

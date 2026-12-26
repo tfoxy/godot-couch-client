@@ -2,7 +2,8 @@ extends Node
 ## Finds out why a host does not answer, beside the connection attempt. It only looks:
 ## the attempt and its requests are as they would be without it. See docs/discovery.md.
 
-## The cause at the deadline, while the attempt is still running.
+## The cause while the attempt is still running: at the deadline, or sooner for a
+## host that is elsewhere.
 signal interim(report: Dictionary)
 ## The cause of a failed attempt, once.
 signal finished(report: Dictionary)
@@ -14,6 +15,9 @@ const HostOrigin = preload("host_origin.gd")
 ## have a cause. Name resolution and the probes share the time between them.
 const START_MS := 1000
 const DEADLINE_MS := 6000
+## A host outside every subnet of this device is known to be elsewhere as soon as the
+## probes are done, and is said to be from this long after the selection.
+const EARLY_MS := 3000
 const PROBE_MS := 4500
 ## The probes stop this long before the deadline, so that their reply is read in time.
 const MARGIN_MS := 100
@@ -47,6 +51,10 @@ class Services:
 	func new_discovery() -> Discovery:
 		return Discovery.new()
 
+
+## Name lookups given up while the engine still ran them. Their slots stay taken until it
+## is done: a freed one could be reused and then get this lookup's answer.
+static var _abandoned: Array[int] = []
 
 var services := Services.new()
 var origin: String
@@ -131,7 +139,7 @@ func tick() -> void:
 	if _failed:
 		_over = true
 		finished.emit(report())
-	elif elapsed >= DEADLINE_MS and not _shown:
+	elif not _shown and elapsed >= (EARLY_MS if _elsewhere() else DEADLINE_MS):
 		_shown = true
 		interim.emit(report())
 
@@ -183,7 +191,30 @@ func report() -> Dictionary:
 	return result
 
 
+## True when the host is in none of this device's subnets and nothing else explains
+## its silence.
+func _elsewhere() -> bool:
+	if report().code != "other_network":
+		return false
+	var facts: Dictionary = _reply.get("facts", {})
+	var interfaces: Variant = facts.get("interfaces")
+	var host := str(facts.get("host", ""))
+	if not interfaces is Array or not host.is_valid_ip_address():
+		return false
+	return not (interfaces as Array).any(func(interface: Dictionary) -> bool:
+		var shift := 32 - int(interface.get("prefix", 0))
+		return shift < 32 and _number(str(interface.get("address"))) >> shift == _number(host) >> shift)
+
+
+static func _number(address: String) -> int:
+	var number := 0
+	for part: String in address.split("."):
+		number = number << 8 | part.to_int()
+	return number
+
+
 func _start() -> void:
+	_release_abandoned()
 	# An IPv6 address has no probe, and a guess would not be the failing address.
 	if _host.begins_with("["):
 		_settle({})
@@ -243,13 +274,28 @@ func _found(info: Dictionary) -> void:
 func _settle(reply: Dictionary) -> void:
 	_reply = reply
 	_state = State.SETTLED
+	if _discovery != null:
+		# The search's own frame comes after this one, and closing it drops what has arrived.
+		_discovery.read_replies()
 	_stop()
 
 
 func _drop_resolving() -> void:
-	if _resolving != IP.RESOLVER_INVALID_ID:
+	if _resolving == IP.RESOLVER_INVALID_ID:
+		return
+	if services.resolve_status(_resolving) == IP.RESOLVER_STATUS_WAITING:
+		_abandoned.append(_resolving)
+	else:
 		services.resolve_erase(_resolving)
-		_resolving = IP.RESOLVER_INVALID_ID
+	_resolving = IP.RESOLVER_INVALID_ID
+
+
+## Frees the slots of given-up lookups that the engine is done with; their answers are dropped.
+func _release_abandoned() -> void:
+	for item: int in _abandoned.duplicate():
+		if services.resolve_status(item) != IP.RESOLVER_STATUS_WAITING:
+			services.resolve_erase(item)
+			_abandoned.erase(item)
 
 
 func _stop() -> void:

@@ -3,7 +3,7 @@
 //! contacted.
 use super::{
     marks,
-    verdict::{on_link, Facts, Interface, Kind, Ping, Reply, Tcp},
+    verdict::{on_link, outside_every_subnet, Facts, Interface, Kind, Ping, Reply, Tcp},
 };
 use if_addrs::IfAddr;
 use serde_json::Value;
@@ -344,6 +344,22 @@ pub(super) fn parse_reply(bytes: &[u8]) -> Option<Reply> {
     })
 }
 
+/// Whether the run has learnt what it can. `remote` is a host outside every subnet of this
+/// device: when it has answered nothing at all, waiting out its connect adds nothing.
+fn finished(
+    connect: Option<Tcp>,
+    other_port: bool,
+    heard: bool,
+    remote: bool,
+    elapsed: Duration,
+) -> bool {
+    match connect {
+        Some(Tcp::Ok | Tcp::Denied) => true,
+        Some(_) => other_port || elapsed >= SETTLE,
+        None => remote && !heard && elapsed >= SETTLE,
+    }
+}
+
 fn elapsed_ms(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
@@ -365,6 +381,7 @@ pub(super) fn gather(
     let ping = ping_socket();
     let interfaces = interfaces();
     let source = route_source(host, request.port);
+    let remote = outside_every_subnet(host, interfaces.as_deref());
     let mut tcp_ms = 0;
     let mut replies: Vec<Reply> = Vec::new();
     let mut sends = 0;
@@ -424,13 +441,13 @@ pub(super) fn gather(
         if connect.poll() {
             tcp_ms = elapsed_ms(started);
         }
-        let done = match connect.result {
-            Some(Tcp::Ok | Tcp::Denied) => true,
-            Some(_) => {
-                replies.iter().any(|r| r.port != request.port) || started.elapsed() >= SETTLE
-            }
-            None => false,
-        };
+        let done = finished(
+            connect.result,
+            replies.iter().any(|r| r.port != request.port),
+            !replies.is_empty() || ping_ms.is_some(),
+            remote,
+            started.elapsed(),
+        );
         if done || started.elapsed() >= request.timeout {
             break;
         }
@@ -589,6 +606,19 @@ mod tests {
             assert!(!connect.poll(), "{:?}", connect.result);
             thread::sleep(TICK);
         }
+    }
+
+    #[test]
+    fn a_silent_remote_host_ends_the_run_early() {
+        let at = |connect, heard, remote, ms| {
+            finished(connect, false, heard, remote, Duration::from_millis(ms))
+        };
+        assert!(!at(None, false, true, 1499));
+        assert!(at(None, false, true, 1500));
+        // A neighbour's silence is read from how long it lasts, and a host that was heard may
+        // still accept the connection.
+        assert!(!at(None, false, false, 4000));
+        assert!(!at(None, true, true, 4000));
     }
 
     #[test]

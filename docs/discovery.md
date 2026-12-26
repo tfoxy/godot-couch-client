@@ -24,17 +24,30 @@ requests as they are. The check starts 1 s after the player selects a host, or a
 attempt fails first. It resolves an HTTPS host name, then opens a TCP connection to the port,
 sends the discovery request to that address on UDP ports 13337 to 13340 and, where the system
 allows, pings it. For a saved HTTP host with a name, it also runs discovery. The probes take at
-most 4.5 s, and the check has a cause 6 s after the selection. An offer cancels it.
+most 4.5 s, and the check has a cause 6 s after the selection. An offer cancels it. A host outside
+every subnet of this device that has answered nothing is not waited for longer than 1.5 s. The
+discovery replies that have arrived by the end of the probes are read, and no later ones are waited
+for. A name lookup that outlasts its check keeps its place in the engine's resolver queue until the
+engine is done with it, so that its answer cannot go to another name.
 
 While the attempt is still running at 6 s, the connecting view says **Still trying.** and the
-cause. A failed attempt opens a help view with the cause, one next step, **Try again**,
+cause. For `other_network` with a host outside every subnet of this device, it says so as soon as
+the probes are done, and no sooner than 3 s after the selection. A failed attempt opens a help view with the cause, one next step, **Try again**,
 **Back**, and the evidence under **Details** with **Copy report**. The report holds no player,
 host or network name and no file path, and goes only to the clipboard. A host chosen by name
 appears in it as the address that was checked. No button changes HTTPS to HTTP. A host that
 needs another client or a seat choice, or whose offer is refused, returns to the hosts screen
 with its own message.
 
-A certain cause is stated as a fact, and any other says "may". An IPv6 address, or a name with
+The words are for a player who knows nothing about networks. For `other_network` the view sets
+this device's address above the game's, marks the first of the leading three numbers that
+differs, and names it for screen readers. A VPN's address says nothing about the network the
+device is on, so the Wi-Fi or cable address stands in for it. The details and the report name the
+same address, and the route's address on a line of its own when it is another one. On Android the main button opens
+the system's Wi-Fi page. The app does not try again by itself on the way back: it puts the focus
+on **Try again**.
+
+A certain cause is stated as a fact, and any other says "may" or "probably". An IPv6 address, or a name with
 several addresses or an IPv6 one, is not probed. "No reply" below means no discovery reply and
 no ping reply. A link is local when the address is in the subnet of an interface other than a
 VPN or mobile data, and the route to it does not leave through a VPN.
@@ -42,8 +55,8 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | Code | Evidence | Certain |
 | --- | --- | --- |
 | `no_network` | No connection, no discovery reply for another port, and no interface but mobile data | Yes |
-| `other_network` | Not on a local link, no connection, no reply, no VPN interface | No |
-| `vpn` | As `other_network`, with a VPN interface | No |
+| `other_network` | Not on a local link, no connection, no reply, and not `vpn`. A VPN may be on | No |
+| `vpn` | As `other_network`, but a Wi-Fi or cable subnet holds the address and the route leaves through a VPN | No |
 | `nothing_there` | Local link, the address is reported unreachable, no reply | No |
 | `not_listening` | The connection is refused | Yes |
 | `other_port` | A discovery reply from the address names another port. HTTP only | Yes |

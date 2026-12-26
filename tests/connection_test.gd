@@ -32,6 +32,9 @@ class Fake extends Check.Services:
 	var nets: Array[FakeNet] = []
 	var names: Array[String] = []
 	var status := IP.RESOLVER_STATUS_WAITING
+	## The status of a single lookup, over `status`.
+	var statuses := {}
+	var erased: Array[int] = []
 	var addresses: Array = []
 	var discoveries: Array[Discovery] = []
 
@@ -44,22 +47,33 @@ class Fake extends Check.Services:
 
 	func resolve(host: String) -> int:
 		names.append(host)
-		return 7
+		return 6 + names.size()
 
-	func resolve_status(_id: int) -> IP.ResolverStatus:
-		return status
+	func resolve_status(id: int) -> IP.ResolverStatus:
+		return statuses.get(id, status)
 
 	func resolve_addresses(_id: int) -> Array:
 		return addresses
 
-	func resolve_erase(_id: int) -> void:
-		pass
+	func resolve_erase(id: int) -> void:
+		erased.append(id)
 
 	func new_discovery() -> Discovery:
 		var discovery := Discovery.new()
 		discovery.targets = []
 		discoveries.append(discovery)
 		return discovery
+
+
+## The system's Wi-Fi page, as on Android.
+class FakeWifi extends "res://shell/net/wifi_settings.gd":
+	var opened := 0
+
+	func can_open() -> bool:
+		return true
+
+	func open() -> void:
+		opened += 1
 
 
 ## The attempt ends when the test says.
@@ -91,6 +105,8 @@ func check(ok: bool, label: String) -> void:
 
 
 func setup() -> void:
+	# Lookups that an earlier fake left waiting.
+	Check._abandoned.clear()
 	entry = Scene.instantiate() as Entry
 	entry.get_node("HostsScreen")._discovery.targets = []
 	fake = Fake.new()
@@ -192,6 +208,59 @@ func check_stalled() -> void:
 		check(fake.nets[0].cancelled, "the probes end by the deadline")
 		host.answered.emit(offer())
 		check(cause().is_empty(), "the offer removes the cause")
+		finish()
+
+
+## What the probes find for a host that no subnet of this device holds.
+func elsewhere(source := "192.168.1.154", kind := "wifi", vpn := false, game := "192.168.0.2") -> Dictionary:
+	var interfaces := [{"name": "a", "address": source, "prefix": 24, "kind": kind}]
+	if vpn:
+		interfaces.append({"name": "tun0", "address": "10.8.0.2", "prefix": 24, "kind": "vpn"})
+	return verdict("other_network", false, {"facts": {"host": game, "source": source, "interfaces": interfaces,
+		"onLink": false, "tcp": {"result": "timeout", "ms": 1500}}})
+
+
+## Another network is said from 3 s; every other cause from 6 s.
+func check_early() -> void:
+	setup()
+	select()
+	at(1000)
+	fake.nets[0].reply = elsewhere()
+	at(2500)
+	at(2999)
+	check(cause().is_empty(), "nothing before 3 s, whatever the probes know")
+	at(3000)
+	check(cause() == "Still trying. You're probably on a different Wi-Fi than the game."
+		and entry._host == host and entry._connecting.visible and not entry._help.visible,
+		"another network is said at 3 s: '%s'" % cause())
+	host.answered.emit(offer())
+	check(cause().is_empty(), "the offer removes the early cause")
+	finish()
+
+	setup()
+	select()
+	at(1000)
+	at(3500)
+	check(cause().is_empty(), "no cause while the probes run")
+	fake.nets[0].reply = elsewhere()
+	at(3600)
+	check(not cause().is_empty(), "then it is said as soon as they are done")
+	finish()
+
+	# A host inside a subnet of this device, though the route misses it.
+	var inside := elsewhere("192.168.1.154", "wifi", false, "192.168.1.5")
+	var tunnel := elsewhere("192.168.1.154", "wifi", true, "10.8.0.9")
+	for reply: Dictionary in [inside, tunnel, verdict("vpn", false), verdict("blocked", false),
+			verdict("other_network", false)]:
+		setup()
+		select()
+		at(1000)
+		fake.nets[0].reply = reply
+		at(3000)
+		at(5999)
+		check(cause().is_empty(), "%s with %s waits for 6 s: '%s'" % [reply.verdict, reply.facts.get("host"), cause()])
+		at(6000)
+		check(not cause().is_empty(), "%s is said at 6 s" % reply.verdict)
 		finish()
 
 
@@ -380,9 +449,85 @@ func check_names() -> void:
 	finish()
 
 
+## The engine still writes to a lookup that is waiting, so its slot is not freed and
+## its answer is not another name's.
+func check_abandoned_lookups() -> void:
+	for ended: IP.ResolverStatus in [IP.RESOLVER_STATUS_DONE, IP.RESOLVER_STATUS_ERROR]:
+		for deadline: bool in [false, true]:
+			var label := "%s, %d" % ["deadline" if deadline else "cancel", ended]
+			setup()
+			select(NAMED)
+			at(1000)
+			if deadline:
+				at(6000)
+				check(not cause().is_empty(), "the deadline has passed (%s)" % label)
+			entry.return_to_hosts("")
+			check(fake.names.size() == 1 and fake.erased.is_empty(), "a waiting lookup is not erased (%s): %s"
+				% [label, fake.erased])
+			fake.now = 200000
+			select(NAMED)
+			at(1000, 200000)
+			check(fake.erased.is_empty(), "nor by a later check while it waits (%s): %s" % [label, fake.erased])
+			entry.return_to_hosts("")
+			fake.statuses[7] = ended
+			fake.addresses = ["192.168.1.5"]
+			fake.now = 300000
+			select(NAMED)
+			at(1000, 300000)
+			check(fake.erased == [7] and fake.nets.is_empty(), "a later check frees it and leaves its answer (%s): %s, %d"
+				% [label, fake.erased, fake.nets.size()])
+			# Its own lookup, once done, is erased at once.
+			fake.statuses[9] = IP.RESOLVER_STATUS_DONE
+			at(1100, 300000)
+			check(fake.erased == [7, 9] and fake.nets.size() == 1, "a finished lookup is erased at once (%s): %s"
+				% [label, fake.erased])
+			entry.return_to_hosts("")
+			fake.now = 400000
+			select(NAMED)
+			at(1000, 400000)
+			check(fake.erased.count(7) == 1, "and only once (%s): %s" % [label, fake.erased])
+			finish()
+
+
+## A reply that has arrived is read when the probes finish before the search reads it.
+func check_queued_reply() -> void:
+	for cancelled: bool in [false, true]:
+		setup()
+		entry._hosts.saved_hosts.remember(LOCAL, "Den")
+		select()
+		at(100)
+		var said: Array = []
+		if cancelled:
+			at(1000)
+			entry._check.interim.connect(func(of: Dictionary) -> void: said.append(of.code))
+			entry._check.finished.connect(func(of: Dictionary) -> void: said.append(of.code))
+		else:
+			host.answered.emit({"error": "invalid_offer", "isOffer": false})
+		var search := fake.discoveries[0]
+		search.host_found.connect(func(info: Dictionary) -> void: said.append(info.origin))
+		var sender := PacketPeerUDP.new()
+		sender.set_dest_address("127.0.0.1", search._socket.get_local_port())
+		sender.put_packet(JSON.stringify({"t": "couchcoop-host", "v": 1, "host": "192.168.1.9", "port": 13337,
+			"url": null, "name": "Den"}).to_utf8_buffer())
+		OS.delay_msec(50)
+		fake.nets[0].reply = verdict("reachable")
+		if cancelled:
+			var running := entry._check
+			running.cancel()
+			running.tick()
+			check(said.is_empty(), "cancel reads no reply and says nothing: %s" % [said])
+		else:
+			at(200)
+			check(code() == "moved" and said == ["http://192.168.1.9:13337"],
+				"a queued reply in the tick that ends the probes: '%s' %s" % [code(), said])
+		sender.close()
+		finish()
+
+
 func check_wording() -> void:
 	var titles := {}
 	var texts := {}
+	var jargon := RegEx.create_from_string("(?i)\\bport\\b|certificate|hosting|local network")
 	for value: String in Help.CODES:
 		var report := {"code": value, "certain": value in ["no_network", "not_listening", "other_port",
 			"os_denied", "game_refused", "not_a_host", "name_not_found", "reachable"], "origin": LOCAL, "attempt": {},
@@ -391,23 +536,71 @@ func check_wording() -> void:
 		titles[Help.title(report)] = value
 		texts[Help.advice(report)] = value
 		var said := "%s %s" % [Help.title(report), Help.advice(report)]
-		check(Help.advice(report).split(" ", false).size() < 30, "%s is under 30 words" % value)
-		check(report.certain or " may " in said, "%s says may: %s" % [value, said])
-		var compared := {"other_network": "This device: 192.168.0.23\nGame: 192.168.1.5",
-			"moved": "This device: 192.168.0.23\nGame: 192.168.1.9"}
-		check(Help.addresses(report) == compared.get(value, ""), "%s compares: '%s'" % [value, Help.addresses(report)])
-		if compared.has(value):
+		var words := Help.advice(report).split(" ", false).size()
+		check(words <= 45 if value == "other_network" else words < 30, "%s is short: %d" % [value, words])
+		check(report.certain or " may " in said or " probably " in said, "%s is not stated as fact: %s" % [value, said])
+		check(jargon.search(said) == null, "%s has no jargon: %s" % [value, said])
+		check(Help.addresses(report) == ("This device: 192.168.0.23\nGame: 192.168.1.9" if value == "moved" else ""),
+			"%s addresses: '%s'" % [value, Help.addresses(report)])
+		check(Help.compared(report) == ({"device": "192.168.0.23", "game": "192.168.1.5", "part": 2}
+			if value == "other_network" else {}), "%s compares: %s" % [value, Help.compared(report)])
+		if value in ["moved", "other_network"]:
 			check("192.168.0.23" not in Help.advice(report), "%s keeps the addresses out of the paragraph" % value)
 			report.check = {}
-			check(Help.addresses(report).is_empty(), "%s compares only two known addresses" % value)
+			check(Help.addresses(report).is_empty() and Help.compared(report).is_empty(),
+				"%s compares only two known addresses" % value)
 	check(Help.title({"code": "game_refused"}) == "The game did not let this device in"
-		and Help.advice({"code": "game_refused"}) == "The game answered with an error. Restart its hosting, then try again.",
+		and Help.advice({"code": "game_refused"}) == "Restart the game on its computer, then try again. It answered with an error.",
 		"game_refused is worded")
 	check(titles.size() == Help.CODES.size() and texts.size() == Help.CODES.size(),
 		"every code has its own title and text: %d, %d" % [titles.size(), texts.size()])
+	check_other_network()
 	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://verdicts.json"))
 	for name: String in vectors:
 		check(vectors[name].expected.verdict in Help.CODES, "%s is worded" % vectors[name].expected.verdict)
+
+
+## The words and the comparison follow what this device is connected with.
+func check_other_network() -> void:
+	var of := func(reply: Dictionary) -> Dictionary:
+		return {"code": "other_network", "certain": false, "origin": "http://192.168.0.2:13337", "attempt": {},
+			"check": reply}
+	var wifi: Dictionary = of.call(elsewhere())
+	check(Help.title(wifi) == "You're probably on a different Wi-Fi than the game" and Help.advice(wifi)
+		== "This device and the game's computer must use the same home network. Check which Wi-Fi the computer uses, "
+		+ "then join it here. Guest Wi-Fi and mobile data won't work.", "on Wi-Fi: %s" % Help.advice(wifi))
+	check(Help.compared(wifi) == {"device": "192.168.1.154", "game": "192.168.0.2", "part": 2}, "the third number")
+	var cable: Dictionary = of.call(elsewhere("192.168.1.154", "ethernet"))
+	check(Help.title(cable) == "You're probably on a different network than the game"
+		and "by cable" in Help.advice(cable) and Help.advice(cable).split(" ", false).size() <= 45,
+		"by cable: %s" % Help.advice(cable))
+	var mobile: Dictionary = of.call(elsewhere("10.40.2.9", "mobile"))
+	check(Help.advice(mobile).begins_with("This device is using mobile data.")
+		and Help.advice(mobile).split(" ", false).size() <= 45 and Help.compared(mobile).part == 0,
+		"on mobile data: %s" % Help.advice(mobile))
+	# A VPN that carries the route: the Wi-Fi address is the one to compare.
+	var tunnel: Dictionary = of.call(elsewhere("192.168.1.154", "wifi", true))
+	tunnel.check.facts.source = "10.8.0.2"
+	check(Help.compared(tunnel).get("device") == "192.168.1.154", "not the VPN's: %s" % Help.compared(tunnel))
+	# A router that offers no route leaves no source.
+	var unrouted: Dictionary = of.call(elsewhere())
+	unrouted.check.facts.source = null
+	check(Help.compared(unrouted).get("device") == "192.168.1.154", "without a route: %s" % Help.compared(unrouted))
+	for variant: Array in [["192.168.1.154", "172.16.0.2", 0], ["192.168.1.154", "192.169.1.2", 1],
+			["192.168.0.154", "192.168.0.2", -1]]:
+		var found: Dictionary = Help.compared(of.call(elsewhere(variant[0], "wifi", false, variant[1])))
+		check(found.get("part") == variant[2], "%s and %s differ at %d: %s" % [variant[0], variant[1], variant[2], found])
+	check("A VPN is also on." in Help.evidence(tunnel) and "A VPN is also on." not in Help.evidence(wifi),
+		"the details mention a VPN that is on")
+	# The details and the report name the address that is compared, not the route's.
+	var mine := "This device: 192.168.1.154 (Wi-Fi)."
+	var bare: Dictionary = of.call(elsewhere("192.168.1.154", "wifi", true))
+	bare.check.facts.source = null
+	for variant: Array in [[wifi, ""], [bare, ""], [tunnel, "The route uses 10.8.0.2 (VPN)."]]:
+		for text: String in ["\n".join(Help.evidence(variant[0])), Help.report_text(variant[0])]:
+			check(mine in text and "This device: 10.8.0.2" not in text
+				and ("The route uses" not in text if variant[1].is_empty() else variant[1] in text),
+				"this device and the route: %s" % text)
 
 
 func key(action: Key, pressed: bool) -> void:
@@ -453,7 +646,8 @@ func check_view() -> void:
 	var help := entry._help
 	var action := help.get_node("%Action") as Button
 	var details := help.get_node("%Details") as Button
-	check(action.visible and action.text == "Use port 13338" and action.has_focus(), "the action has the focus: %s" % action.text)
+	check(action.visible and action.text == "Connect to 192.168.1.5:13338" and action.has_focus(),
+		"the action has the focus: %s" % action.text)
 	action.pressed.emit()
 	help.get_node("%Retry").pressed.emit()
 	check(chosen == ["http://192.168.1.5:13338", "http://192.168.1.5:13337"], "action, then retry: %s" % [chosen])
@@ -528,23 +722,82 @@ func check_view() -> void:
 	finish()
 
 
-## The two addresses stand on their own lines under the paragraph.
+## The two addresses stand under each other, the part that differs marked.
 func check_compared() -> void:
 	setup()
 	select()
 	at(1000)
-	fake.nets[0].reply = verdict("other_network", false, {"facts": {"source": "192.168.0.23", "host": "192.168.1.5"}})
+	fake.nets[0].reply = elsewhere()
 	at(1100)
 	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
-	var label := entry._help.get_node("%Addresses") as Label
-	var advice := entry._help.get_node("%Advice") as Label
-	for i: int in 3:
-		await process_frame
-	check(label.visible and label.text == "This device: 192.168.0.23\nGame: 192.168.1.5"
-		and label.get_line_count() == 2 and label.get_global_rect().position.y >= advice.get_global_rect().end.y,
-		"two lines under the paragraph: %d '%s'" % [label.get_line_count(), label.text])
-	entry._help.present({"code": "blocked", "certain": false, "origin": LOCAL, "check": {}, "attempt": {}}, "Den")
-	check(not label.visible, "other causes compare nothing")
+	await settle()
+	var help := entry._help
+	var block := help.get_node("%Compare") as Control
+	var mine := help.get_node("%Device") as RichTextLabel
+	var theirs := help.get_node("%Game") as RichTextLabel
+	var same := help.get_node("%Same") as Label
+	var advice := help.get_node("%Advice") as Label
+	var warn := help.get_theme_color("warn", "Couch").to_html(false)
+	check(block.visible and mine.get_parsed_text() == "192.168.1.154" and theirs.get_parsed_text() == "192.168.0.2",
+		"both addresses: '%s' '%s'" % [mine.get_parsed_text(), theirs.get_parsed_text()])
+	check(mine.text == "192.168.[color=#%s][b]1[/b][/color].154" % warn
+		and theirs.text == "192.168.[color=#%s][b]0[/b][/color].2" % warn, "the third number is marked: %s" % theirs.text)
+	check(mine.accessibility_name == "This device 192.168.1.154. The third number differs."
+		and theirs.accessibility_name == "Game 192.168.0.2. The third number differs."
+		and same.visible and same.text == "These should start the same.", "said without colour: %s" % theirs.accessibility_name)
+	check(is_equal_approx(mine.global_position.x, theirs.global_position.x)
+		and theirs.global_position.y >= mine.get_global_rect().end.y
+		and block.global_position.y >= advice.get_global_rect().end.y
+		and mine.size.y < 2 * advice.get_line_height(),
+		"aligned under the paragraph, one line each: %s %s" % [mine.get_global_rect(), theirs.get_global_rect()])
+	check(not (help.get_node("%Addresses") as Control).visible, "the plain lines are not repeated")
+	# No Wi-Fi page to open here, so trying again comes first.
+	check(not (help.get_node("%Action") as Control).visible and (help.get_node("%Retry") as Button).has_focus(),
+		"no main button off Android")
+	help.present({"code": "blocked", "certain": false, "origin": LOCAL, "check": {}, "attempt": {}}, "Den")
+	check(not block.visible, "other causes compare nothing")
+	finish()
+
+
+## Where the system has a page for it, the main button leads to the Wi-Fi choice.
+func check_wifi_page() -> void:
+	setup()
+	entry._hosts.dismiss()
+	var help := entry._help
+	var page := FakeWifi.new()
+	help.wifi = page
+	var chosen: Array[String] = []
+	help.connect_requested.disconnect(entry._connect_host)
+	help.connect_requested.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
+	var report := {"code": "other_network", "certain": false, "origin": LOCAL, "check": elsewhere(), "attempt": {}}
+	help.present(report, "Den")
+	# A phone held sideways is the short case: the whole screen is in view there.
+	for window: Vector2i in [Vector2i(1280, 720), Vector2i(2400, 1080), Vector2i(1080, 2400)]:
+		root.size = window
+		await settle()
+		var bar := (help.get_node("%Scroll") as ScrollContainer).get_v_scroll_bar()
+		check(not bar.visible and in_view(help.get_node("%Title") as Control)
+			and in_view(help.get_node("%Details") as Control),
+			"nothing to scroll at %s: %d in %d" % [window, bar.max_value, bar.page])
+	root.size = Vector2i(1280, 720)
+	await settle()
+	var action := help.get_node("%Action") as Button
+	var retry := help.get_node("%Retry") as Button
+	check(action.visible and action.text == "Open Wi-Fi settings" and action.has_focus()
+		and action.get_index() < retry.get_index(), "the Wi-Fi button comes first: %s" % action.text)
+	for what: int in [Node.NOTIFICATION_APPLICATION_RESUMED, Node.NOTIFICATION_APPLICATION_FOCUS_IN]:
+		action.grab_focus()
+		help.notification(what)
+		check(action.has_focus(), "a return from elsewhere moves nothing")
+		action.pressed.emit()
+		help.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+		help.notification(what)
+		check(retry.has_focus() and chosen.is_empty() and help.visible,
+			"back from the page: Try again has the focus and waits (%d, %s)" % [what, chosen])
+	check(page.opened == 2, "each press opens the page once: %d" % page.opened)
+	report.code = "blocked"
+	help.present(report, "Den")
+	check(not action.visible, "other causes open no page")
 	finish()
 
 
@@ -562,7 +815,7 @@ func check_refused() -> void:
 	var deadline := Time.get_ticks_msec() + 10000
 	while not entry._help.visible and Time.get_ticks_msec() < deadline:
 		await process_frame
-	check(code() == "not_listening" and entry._help.get_node("%Title").text == "No game is waiting there",
+	check(code() == "not_listening" and entry._help.get_node("%Title").text == "The game is not waiting for players",
 		"a closed port: %s" % entry._help.report)
 	finish()
 
@@ -607,6 +860,8 @@ func check_unseen() -> void:
 		var chosen: Array[String] = []
 		help.connect_requested.disconnect(entry._connect_host)
 		help.connect_requested.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
+		# Large enough to push the button below the fold of a wide screen.
+		enlarge()
 		enlarge()
 		help.present(moved_report("http://192.168.1.9:13337", "Living Room Computer"), "Living Room Computer")
 		await settle()
@@ -748,12 +1003,16 @@ func run() -> void:
 	await check_large_action()
 	await check_view()
 	await check_compared()
+	await check_wifi_page()
 	await check_refused()
 	check_offers()
 	check_stalled()
+	check_early()
 	check_failures()
 	check_interruptions()
 	check_moved()
+	check_queued_reply()
 	check_names()
+	check_abandoned_lookups()
 	print("Connection check: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed else 0)

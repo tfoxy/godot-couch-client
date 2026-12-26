@@ -339,7 +339,9 @@ Nothing but that host is contacted.
 
 A successful or denied connect ends the run. After any other connect result the
 run waits until 1.5 s have passed for other answers, unless the host has already
-answered discovery on another port. The timeout bounds the run.
+answered discovery on another port. A connect that is still unanswered after 1.5 s also
+ends the run when the host is outside every listed subnet and has answered neither
+discovery nor ping. The timeout bounds the run.
 
 | Verdict | Meaning | `certain` |
 | --- | --- | --- |
@@ -350,8 +352,8 @@ answered discovery on another port. The timeout bounds the run.
 | `not_listening` | The connect was refused and discovery names no other port. | true |
 | `nothing_there` | A local address is unreachable and nothing else answers. | false |
 | `blocked` | A local address is silent, but a machine answered or very likely exists. | false |
-| `vpn` | The address is not local, nothing answers and a VPN interface is up. | false |
-| `other_network` | The same without a VPN interface. | false |
+| `vpn` | The address is not local and nothing answers, though a Wi-Fi or cable subnet holds it: the route leaves through a VPN. | false |
+| `other_network` | The address is not local and nothing answers, otherwise. A VPN may be up. | false |
 | `unknown` | The evidence fits none of these. | false |
 
 `facts` holds `host`, `port`, `interfaces` (each `name`, `address`, `prefix` and

@@ -7,6 +7,7 @@ signal back_requested
 
 const ScreenLayout = preload("screen_layout.gd")
 const ConnectingView = preload("connecting_view.gd")
+const WifiSettings = preload("../net/wifi_settings.gd")
 
 ## Every code the connection check reports. See docs/discovery.md.
 const CODES: Array[String] = ["no_network", "other_network", "vpn", "nothing_there", "not_listening",
@@ -17,6 +18,10 @@ const _TCP := {"ok": "The connection opened.", "refused": "The computer refused 
 	"unreachable": "Nothing was reached at that address.", "net_unreachable": "No route to that network.",
 	"timeout": "No reply to the connection.", "denied": "The system did not allow the connection.",
 	"error": "The connection failed."}
+const _ORDINALS: Array[String] = ["first", "second", "third"]
+## Coming back to the app from another one raises one or more of these.
+const _BACK: Array[int] = [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN,
+	NOTIFICATION_WM_WINDOW_FOCUS_IN]
 const _KINDS := {"wifi": "Wi-Fi", "ethernet": "cable", "mobile": "mobile data", "vpn": "VPN", "other": "other network"}
 
 var gamepad := ConnectingView.Gamepad.new()
@@ -25,8 +30,13 @@ var _revealing := ConnectingView.Prompt.Presses.new()
 var report := {}
 ## Tests stand in for the clipboard, which a headless display does not have.
 var copy_text := func(text: String) -> void: DisplayServer.clipboard_set(text)
+## Tests stand in for the system page.
+var wifi := WifiSettings.new()
 
 var _host_name: String
+## Set while the main button opens the Wi-Fi page, and then while the player is there.
+var _offers_wifi := false
+var _went_to_wifi := false
 
 @onready var _area: Control = $SafeArea
 @onready var _scroll: ScrollContainer = %Scroll
@@ -36,19 +46,21 @@ var _host_name: String
 ## The one-line cause.
 static func title(of: Dictionary) -> String:
 	match str(of.code):
-		"no_network": return "No local network"
-		"other_network": return "This device may be on another network"
+		"no_network": return "This device is not on Wi-Fi"
+		"other_network":
+			return "You're probably on a different %s than the game" \
+				% ("network" if _own(_facts(of)).get("kind") == "ethernet" else "Wi-Fi")
 		"vpn": return "A VPN may be in the way"
-		"nothing_there": return "Nothing may be at that address"
-		"not_listening": return "No game is waiting there"
-		"other_port": return "The game is on another port"
-		"blocked": return "Something may be blocking the connection"
+		"nothing_there": return "The game may not be at that address"
+		"not_listening": return "The game is not waiting for players"
+		"other_port": return "The game has a new address"
+		"blocked": return "The computer may be blocking this device"
 		"moved": return "The game may have moved"
-		"os_denied": return "This device blocks the local network"
-		"tls": return "A secure connection may not be possible"
+		"os_denied": return "This device is blocking the app"
+		"tls": return "A secure connection may not work here"
 		"game_refused": return "The game did not let this device in"
-		"not_a_host": return "Something else answers there"
-		"name_not_found": return "The name was not found"
+		"not_a_host": return "That address is not the game"
+		"name_not_found": return "That address could not be found"
 		"reachable": return "The game did not reply"
 	return "The game may be out of reach"
 
@@ -58,52 +70,98 @@ static func cause(of: Dictionary) -> String:
 	return ("The game has not replied yet" if of.code == "reachable" else title(of)) + "."
 
 
-## What to do, in under 30 words.
+## What to do, first thing first. Under 30 words, and 45 for another network.
 static func advice(of: Dictionary) -> String:
 	match str(of.code):
 		"no_network":
-			return "Connect this device to the same Wi-Fi as the game, then try again."
+			return "Join the same Wi-Fi as the game's computer, then try again. Mobile data won't work."
 		"other_network":
-			return "Join the same Wi-Fi as the game."
+			match _own(_facts(of)).get("kind"):
+				"mobile":
+					return "This device is using mobile data. It must use the same home Wi-Fi as the game's computer. " \
+						+ "Check which Wi-Fi the computer uses, then join it here."
+				"ethernet":
+					return "This device and the game's computer must use the same home network. Check that both connect " \
+						+ "to your home router, by cable or its Wi-Fi. Guest Wi-Fi won't work."
+			return "This device and the game's computer must use the same home network. Check which Wi-Fi the " \
+				+ "computer uses, then join it here. Guest Wi-Fi and mobile data won't work."
 		"vpn":
-			return "Turn the VPN off, or allow local network access in it, then try again."
+			return "Turn off the VPN on this device, then try again. If you need it, let it reach devices at home."
 		"nothing_there":
-			return "The game's address may have changed, or this Wi-Fi may keep devices apart. Check the address the game shows."
+			return "Check that the game is open and use the address it shows now. Guest Wi-Fi can also stop devices " \
+				+ "from seeing each other."
 		"not_listening":
-			return "The computer answers, but nothing waits on port %d. Start the game and its hosting, then try again." \
-				% _port(str(of.origin))
+			return "Open the game on the computer and let others join, then try again. If it is open, check the " \
+				+ "address it shows."
 		"other_port":
-			return "The computer answers, and the game is now on port %d." % of.get("port", 0)
+			return "Use the button below to connect to the new address."
 		"blocked":
-			return "Most often it is the firewall on the game's computer. Allow the game through it, then try again."
+			return "On the game's computer, let the game through the firewall, then try again. It may have asked " \
+				+ "about this when the game started."
 		"moved":
 			# Without the advertised name, which can be longer than the screen.
-			return "A game with the same name answered at this address. Check that it is yours before you connect."
+			return "A game with the same name is at another address. Check that it is yours, then connect."
 		"os_denied":
-			return "Allow this app to use the local network in the device settings, then try again."
+			return "Open this device's settings, let this app use your home network, then try again."
 		"tls":
-			return "The certificate may not be trusted on this device. Use the direct address the game shows."
+			return "Use the direct address the game shows. This device may not trust the address you used."
 		"game_refused":
-			return "The game answered with an error. Restart its hosting, then try again."
+			return "Restart the game on its computer, then try again. It answered with an error."
 		"not_a_host":
-			return "That address does not answer like a game. Check the address and port the game shows."
+			return "Type the address exactly as the game shows it, including any numbers after a colon."
 		"name_not_found":
-			return "Check the spelling, or use the address the game shows."
+			return "Check the spelling, or type the address the game shows."
 		"reachable":
-			return "The computer answers, but the game did not. Restart its hosting, then try again."
-	var error := _request(of.get("attempt", {}))
-	return "Check that the game runs, both devices share one Wi-Fi, and its computer's firewall allows it." \
-		+ ("" if error.is_empty() else " The request: " + error)
+			return "Restart the game on the computer, then try again. The computer is there, but the game is silent."
+	return "Check that the game is open on the computer and both use the same Wi-Fi, then try again."
 
 
-## This device's address and the game's, each on a line of its own so that they can
-## be compared. "" unless both are known and the cause is about them.
+## This device's address and the new one of a moved game, each on a line of its own.
+## "" unless both are known and the cause is about them.
 static func addresses(of: Dictionary) -> String:
 	var source: Variant = _facts(of).get("source")
-	if of.code not in ["other_network", "moved"] or not source is String:
+	if of.code != "moved" or not source is String:
 		return ""
-	var game := _short(of.moved.origin, of.origin) if of.code == "moved" else _checked(of)
-	return ScreenLayout.display_text("This device: %s" % source) + "\n" + ScreenLayout.display_text("Game: %s" % game)
+	return ScreenLayout.display_text("This device: %s" % source) + "\n" \
+		+ ScreenLayout.display_text("Game: %s" % _short(of.moved.origin, of.origin))
+
+
+## For another network, the two addresses to compare: `{device, game, part}`, where
+## `part` is the first of the leading three numbers that differs, or -1. Empty for
+## other causes and unless both are known.
+static func compared(of: Dictionary) -> Dictionary:
+	if of.code != "other_network":
+		return {}
+	var device := str(_own(_facts(of)).get("address", ""))
+	var game := _checked(of)
+	if not device.is_valid_ip_address() or not game.is_valid_ip_address() or game.contains(":"):
+		return {}
+	var mine := device.split(".")
+	var theirs := game.split(".")
+	var part := -1
+	for i: int in 3:
+		if mine[i] != theirs[i]:
+			part = i
+			break
+	return {"device": device, "game": game, "part": part}
+
+
+## The interface to compare with the game's address: the one the route uses, unless
+## that is a VPN, whose address says nothing about the network this device is on.
+static func _own(facts: Dictionary) -> Dictionary:
+	var source: Variant = facts.get("source")
+	var list := _interfaces(facts)
+	var routed := {"address": source} if source is String else {}
+	for interface: Dictionary in list:
+		if interface.get("address") == source:
+			routed = interface
+	if not routed.is_empty() and routed.get("kind") != "vpn":
+		return routed
+	for kind: String in ["wifi", "ethernet", "mobile"]:
+		for interface: Dictionary in list:
+			if interface.get("kind") == kind:
+				return interface
+	return routed
 
 
 ## The evidence in plain words. For the report, which holds no host name, a named
@@ -112,12 +170,16 @@ static func evidence(of: Dictionary, for_report := false) -> PackedStringArray:
 	var facts := _facts(of)
 	var lines := PackedStringArray()
 	var source: Variant = facts.get("source")
-	if source is String:
-		var kind := ""
-		for interface: Dictionary in _interfaces(facts):
-			if interface.get("address") == source:
-				kind = " (%s)" % _KINDS.get(interface.get("kind"), "other network")
-		lines.append("This device: %s%s." % [source, kind])
+	# For another network, the address that is compared, which need not be the route's.
+	var elsewhere: bool = of.code == "other_network"
+	var device: Variant = _own(facts).get("address") if elsewhere else source
+	if device is String:
+		lines.append("This device: %s%s." % [device, _kind(facts, device)])
+	if elsewhere:
+		if source is String and source != device:
+			lines.append("The route uses %s%s." % [source, _kind(facts, source)])
+		if _interfaces(facts).any(func(i: Dictionary) -> bool: return i.get("kind") == "vpn"):
+			lines.append("A VPN is also on.")
 	var authority := str(of.origin).get_slice("://", 1)
 	var host := authority.left(authority.rfind(":"))
 	if for_report and not host.is_valid_ip_address() and not host.begins_with("["):
@@ -165,6 +227,14 @@ static func report_text(of: Dictionary) -> String:
 	lines.append("Attempt: error=%s result=%s status=%s" % [attempt.get("error", "-"),
 		attempt.get("result", "-"), attempt.get("status", "-")])
 	return "\n".join(lines) + "\n"
+
+
+## The kind of the interface with this address, in brackets, or "" for none.
+static func _kind(facts: Dictionary, address: String) -> String:
+	for interface: Dictionary in _interfaces(facts):
+		if interface.get("address") == address:
+			return " (%s)" % _KINDS.get(interface.get("kind"), "other network")
+	return ""
 
 
 static func _facts(of: Dictionary) -> Dictionary:
@@ -215,6 +285,9 @@ func _ready() -> void:
 		%Margin.add_theme_constant_override(margin, _size("space_4"))
 	_column.add_theme_constant_override("separation", _size("space_3"))
 	%Pair.add_theme_constant_override("separation", _size("space_3"))
+	%Rows.add_theme_constant_override("h_separation", _size("space_4"))
+	for address: RichTextLabel in [%Device, %Game]:
+		address.add_theme_color_override("default_color", get_theme_color("text", "Couch"))
 	for button: Button in [%Action, %Retry, %Back, %Details, %Copy]:
 		button.custom_minimum_size.y = _size("touch")
 	%Action.pressed.connect(_act)
@@ -234,17 +307,40 @@ func present(result: Dictionary, host_name: String) -> void:
 	%Advice.text = advice(report)
 	%Addresses.text = addresses(report)
 	%Addresses.visible = not %Addresses.text.is_empty()
-	%Action.visible = _target() != ""
-	if report.code == "moved":
-		%Action.text = "Connect to " + _short(report.moved.origin, report.origin)
-	elif report.has("port"):
-		%Action.text = "Use port %d" % report.port
+	_show_comparison()
+	_offers_wifi = report.code == "other_network" and wifi.can_open()
+	_went_to_wifi = false
+	%Action.visible = _offers_wifi or _target() != ""
+	if _offers_wifi:
+		%Action.text = "Open Wi-Fi settings"
+	elif _target() != "":
+		%Action.text = "Connect to " + _short(_target(), report.origin)
 	%Evidence.text = "\n".join(evidence(report))
 	_open_details(false)
 	_scroll.scroll_vertical = 0
 	show()
 	_fit()
 	_default_focus().grab_focus()
+
+
+## The part that differs is coloured and bold; a screen reader is told which it is.
+func _show_comparison() -> void:
+	var both := compared(report)
+	%Compare.visible = not both.is_empty()
+	if both.is_empty():
+		return
+	var part: int = both.part
+	var colour := get_theme_color("warn", "Couch").to_html(false)
+	for row: Array in [[%Device, "This device", both.device], [%Game, "Game", both.game]]:
+		var numbers: PackedStringArray = row[2].split(".")
+		if part >= 0:
+			numbers[part] = "[color=#%s][b]%s[/b][/color]" % [colour, numbers[part]]
+		(row[0] as RichTextLabel).text = ".".join(numbers)
+		var said := "%s %s" % [row[1], row[2]]
+		if part >= 0:
+			said += ". The %s number differs." % _ORDINALS[part]
+		(row[0] as RichTextLabel).accessibility_name = said
+	%Same.visible = part >= 0
 
 
 ## The address the specific action connects to, or "". It never changes the scheme.
@@ -258,6 +354,10 @@ func _target() -> String:
 
 
 func _act() -> void:
+	if _offers_wifi:
+		_went_to_wifi = true
+		wifi.open()
+		return
 	# A host entered by hand is named by its address, which this one replaces.
 	connect_requested.emit(_target(), _target() if _host_name == report.origin else _host_name)
 
@@ -279,7 +379,7 @@ func _fit() -> void:
 	ScreenLayout.fit_phone(self, _area)
 	# A wide window is short: one row for both leaves more lines to the details.
 	%Pair.vertical = _area.size.x <= _area.size.y
-	_column.custom_minimum_size.x = minf(_size("panel_min"), _area.size.x - _size("space_4") * 2)
+	_column.custom_minimum_size.x = minf(_size("panel"), _area.size.x - _size("space_4") * 2)
 
 
 func _size(value: String) -> int:
@@ -290,6 +390,11 @@ func _notification(what: int) -> void:
 	if what in ConnectingView.Prompt.AWAY:
 		gamepad.presses.clear()
 		_revealing.clear()
+	elif _went_to_wifi and what in _BACK:
+		# Back from the Wi-Fi page: trying again is the player's to do.
+		_went_to_wifi = false
+		if is_visible_in_tree():
+			%Retry.grab_focus()
 	elif is_node_ready() and what in [NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE]:
 		_fit()
 
