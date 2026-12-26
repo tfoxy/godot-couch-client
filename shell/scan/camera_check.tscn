@@ -1,0 +1,27 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://shell/scan/camera_check.gd" id="1"]
+[ext_resource type="Shader" path="res://shell/scan/preview.gdshader" id="2"]
+[ext_resource type="Script" path="res://shell/scan/preview.gd" id="3"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_preview"]
+shader = ExtResource("2")
+
+[node name="CameraCheck" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1")
+
+[node name="Preview" type="Node2D" parent="."]
+material = SubResource("ShaderMaterial_preview")
+script = ExtResource("3")
+
+[node name="Status" type="Label" parent="."]
+layout_mode = 1
+offset_left = 48.0
+offset_top = 48.0
+offset_right = 600.0
+offset_bottom = 80.0
+text = "Camera check"

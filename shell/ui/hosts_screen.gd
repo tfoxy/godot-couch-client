@@ -12,6 +12,8 @@ const SwitchDrawing = preload("switch_drawing.gd")
 const ForgetIcon = preload("icons/close.svg")
 const ConnectingView = preload("connecting_view.gd")
 const Prompt = preload("confirm_dialog.gd")
+const ScanScreen = preload("scan_screen.gd")
+const Resolver = preload("res://shell/scan/resolver.gd")
 const UNENCRYPTED := "Unencrypted local connection"
 
 var layered: bool = false
@@ -20,6 +22,10 @@ var edge_settings := OS.has_feature("mobile") and not OS.has_feature("android")
 var saved_hosts: SavedHosts
 var settings: PlayerSettings
 var gamepad := ConnectingView.Gamepad.new()
+## The layered address box reads every form of join link a scanned code can hold. Not in a browser.
+var native := not OS.has_feature("web")
+## For a typed or pasted local name. Tests replace it before the screen is ready.
+var resolver := Resolver.new()
 
 ## A press that only brought the focused control back into view.
 var _revealing := Prompt.Presses.new()
@@ -36,10 +42,16 @@ var _nearby_rows: Dictionary[String, Control] = {}
 @onready var _margin: MarginContainer = $SafeArea/Margin
 @onready var _scroll: ScrollContainer = $SafeArea/Margin/Body/Scroll
 @onready var _sections: BoxContainer = %Sections
+@onready var _scanner: ScanScreen = %ScanScreen
 
 
 func _ready() -> void:
 	_style()
+	add_child(resolver)
+	resolver.finished.connect(_on_resolved)
+	%ScanCode.pressed.connect(_scan)
+	_scanner.found.connect(_on_scanned)
+	_scanner.cancelled.connect(_end_scan)
 	add_child(_discovery)
 	_discovery.host_found.connect(_add_nearby)
 	_discovery.host_lost.connect(_remove_nearby)
@@ -56,6 +68,9 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# The scanner is over this screen and reads its own input.
+	if _scanner.visible:
+		return
 	if _revealing.released(self, event, false) or _reveal(event):
 		return
 	gamepad.take(self, event, _back, _focus_default)
@@ -84,13 +99,15 @@ func _back() -> void:
 		(focused as LineEdit).unedit()
 
 
-## The first host, or else the way to enter one. A focused text field would open
-## a phone's keyboard, so a phone starts on Connect.
+## The first host, or else the way to enter one: the scanner where there is one. A
+## focused text field would open a phone's keyboard, so a phone starts on a button.
 func _default_focus() -> Control:
 	for list: VBoxContainer in [_nearby, _saved]:
 		for row: Node in list.get_children():
 			if row is HBoxContainer:
 				return row.get_child(0) as Control
+	if %ScanCode.visible:
+		return %ScanCode as Control
 	return %Connect as Control if mobile_controls else _address as Control
 
 
@@ -108,6 +125,9 @@ func _focus_new(control: Control) -> void:
 
 
 func _notification(what: int) -> void:
+	# A screen freed before it entered the tree never took this as a child.
+	if what == NOTIFICATION_PREDELETE and resolver.get_parent() == null:
+		resolver.free()
 	if what in Prompt.AWAY:
 		gamepad.presses.clear()
 		_revealing.clear()
@@ -131,6 +151,10 @@ func present(reason: String) -> void:
 			%SessionHint.text = "Swipe in from the left edge for settings." if edge_settings else "Back opens settings."
 	if layered and reason.is_empty():
 		reason = "Choose a host. Prediction needs HTTPS."
+	_leave_tasks()
+	%ScanCode.visible = _scanner.available
+	# One main button on a screen.
+	%Connect.theme_type_variation = &"" if %ScanCode.visible else &"CouchMainButton"
 	show()
 	_fit()
 	_status.text = ScreenLayout.display_text(reason)
@@ -140,15 +164,57 @@ func present(reason: String) -> void:
 	_discovery.start()
 	_scroll.scroll_vertical = 0
 	# A message is read beside Connect; a host further down would scroll it away.
-	_focus_new(%Connect as Control if returned else _default_focus())
+	var first := _default_focus()
+	_focus_new(%Connect as Control if returned and first != %ScanCode else first)
 
 
 func dismiss() -> void:
 	_discovery.stop()
+	_leave_tasks()
 	# Hidden first, so that removing the rows moves no focus.
 	hide()
 	for origin: String in _nearby_rows.keys():
 		_remove_nearby(origin)
+
+
+## Ends a scan and a name lookup, so that neither connects later.
+func _leave_tasks() -> void:
+	resolver.cancel()
+	if _scanner.visible:
+		_scanner.close()
+		_cover(false)
+
+
+func _scan() -> void:
+	resolver.cancel()
+	_save_name()
+	_status.text = ""
+	_cover(true)
+	_scanner.open()
+
+
+## While the scanner is over this screen, nothing here takes focus.
+func _cover(covered: bool) -> void:
+	_area.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if covered \
+		else Control.FOCUS_BEHAVIOR_INHERITED
+
+
+func _end_scan() -> void:
+	_cover(false)
+	_focus_new(%ScanCode as Control)
+
+
+func _on_scanned(origin: String) -> void:
+	_end_scan()
+	_select(origin, origin)
+
+
+func _on_resolved(origin: String) -> void:
+	if origin.is_empty():
+		_status.text = ScanScreen.NOT_FOUND
+		return
+	_address.text = origin
+	_select(origin, origin)
 
 
 func _fit() -> void:
@@ -165,7 +231,7 @@ func _style() -> void:
 	for box: BoxContainer in [%Manual, _nearby, _saved, %Manual.get_node("Entry"),
 			_player_name.get_parent(), _keep_screen_on.get_parent()]:
 		box.add_theme_constant_override("separation", _size("space_2"))
-	for control: Control in [_address, %Connect, _player_name, _keep_screen_on, %Packs, %ShowSettings]:
+	for control: Control in [_address, %ScanCode, %Connect, _player_name, _keep_screen_on, %Packs, %ShowSettings]:
 		control.custom_minimum_size.y = _size("touch")
 	var switch_drawing := SwitchDrawing.new()
 	for button: CheckButton in [_keep_screen_on, %ShowSettings]:
@@ -208,6 +274,9 @@ func _follow_focus() -> void:
 
 
 func _show_focus() -> void:
+	# The screen may have left the tree since this was asked for.
+	if not is_inside_tree():
+		return
 	var focused: Control = get_viewport().gui_get_focus_owner()
 	if focused != null and _scroll.is_ancestor_of(focused):
 		_scroll.ensure_control_visible(focused)
@@ -354,9 +423,21 @@ func _forget(origin: String) -> void:
 
 
 func _connect_address() -> void:
+	resolver.cancel()
 	var entered := _address.text.strip_edges()
+	# Only a link: a name typed by itself is refused, as it was.
+	var link := native and layered and entered.contains("://")
+	var target: Dictionary = HostOrigin.scanned_address(entered) if link else {}
+	if target.has("resolve"):
+		_status.text = ScanScreen.LOOKING
+		resolver.start(target.resolve, target.port)
+		return
 	var address := HostOrigin.entered_address(entered) if layered else entered
 	var origin: String = HostOrigin.session_origin(address) if layered else HostOrigin.from_address(address)
+	# A join link that the box's own reading does not know.
+	if origin.is_empty() and target.has("origin"):
+		origin = target.origin
+		address = origin
 	if origin.is_empty():
 		_status.text = "Use private IPv4 or start with https://" if layered else "Enter a host or host:port."
 		return

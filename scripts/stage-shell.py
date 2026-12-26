@@ -89,6 +89,14 @@ def stage_core_extension(source, project, target):
         (cache / "extension_list.cfg").write_text("res://core_ext/couch_core.gdextension\n", encoding="utf-8")
 
 
+def add_camera_check(project):
+    """Autoload the camera check. Without --debug-checks none of its files are staged."""
+    settings = project / "project.godot"
+    text = settings.read_text(encoding="utf-8")
+    settings.write_text(
+        text + '\n[autoload]\nCameraCheck="*res://shell/scan/camera_check_boot.gd"\n', encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receiver", type=Path)
@@ -97,6 +105,8 @@ def main():
     entry = parser.add_mutually_exclusive_group()
     entry.add_argument("--layered", dest="layered", action="store_true")
     entry.add_argument("--legacy", dest="layered", action="store_false")
+    parser.add_argument("--debug-checks", action="store_true",
+                        help="add the device checks a debug build starts from its user arguments")
     mode = os.getenv("COUCHCLIENT_LAYERED", "1")
     if mode not in ("0", "1"):
         parser.error("COUCHCLIENT_LAYERED must be 0 or 1")
@@ -123,11 +133,16 @@ def main():
             line for line in settings.read_text(encoding="utf-8").splitlines(keepends=True)
             if not line.startswith("window/handheld/orientation=")
         ), encoding="utf-8")
-    for name in ("api", "net", "packs", "render_stream", "storage", "trust", "ui", "session"):
+    for name in ("api", "net", "packs", "render_stream", "scan", "storage", "trust", "ui", "session"):
         shutil.copytree(
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),
         )
+    if args.debug_checks:
+        add_camera_check(project)
+    else:
+        for path in (project / "shell/scan").glob("camera_check*"):
+            path.unlink()
     stage_core_extension(source / "core_ext", project, args.core_target)
     hashes = {}
     for script in sorted(receiver.glob("*.gd")):

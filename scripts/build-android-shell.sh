@@ -68,19 +68,20 @@ rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
   "$OUT/shell-import.log" "$OUT/android-export.log" "$OUT/build.json" "$OUT/export-config.log" \
   "$OUT/apk-certs.txt" "$OUT/export-tools.txt"
 # Recreate only staging trees, leaving evidence and already-served content-addressed packs intact.
-PACKAGE="$(python3 - "$REPO" "$RS" "$OUT" "$VERSION_NAME" "$VERSION_CODE" <<'PY'
+PACKAGE="$(python3 - "$REPO" "$RS" "$OUT" "$VERSION_NAME" "$VERSION_CODE" "$mode" <<'PY'
 from pathlib import Path
 import os
 import re, shutil, subprocess, sys
 repo, rs, out = map(Path, sys.argv[1:4])
-version_name, version_code = sys.argv[4:6]
+version_name, version_code, mode = sys.argv[4:7]
 legacy = os.getenv('COUCHCLIENT_LAYERED') == '0'
 for tree in ['shell', 'pack'] if legacy else ['shell']:
     if (out / tree).exists():
         shutil.rmtree(out / tree)
     (out / tree).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
-                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'android'],
+                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'android',
+                *(['--debug-checks'] if mode == 'debug' else [])],
                check=True, stdout=sys.stderr)
 scene = repo / ('shell/shell.tscn' if legacy else 'shell/session/entry.tscn')
 if (out / 'shell/shell.tscn').read_bytes() != scene.read_bytes():
@@ -230,6 +231,14 @@ if [[ ! "$cert" =~ ^[0-9a-f]{64}$ ]]; then
   grep -iE 'sign|keystore|error|warn' "$OUT/android-export.log" | tail -n 30 >&2 || true
   exit 1
 fi
+# The scanner needs both: without VIBRATE a vibration does nothing, and says nothing.
+AAPT2="$(dirname "$APKSIGNER")/aapt2"
+[[ -x "$AAPT2" ]] || { echo "no aapt2 beside apksigner: '$AAPT2'" >&2; exit 1; }
+"$AAPT2" dump permissions "$OUT/shell.apk" > "$OUT/apk-permissions.txt"
+for permission in CAMERA VIBRATE; do
+  grep -Fq "uses-permission: name='android.permission.$permission'" "$OUT/apk-permissions.txt" ||
+    { echo "APK is missing the $permission permission" >&2; exit 1; }
+done
 if [[ -n "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
   expected="$(tr 'A-F' 'a-f' <<< "${COUCHCLIENT_EXPECTED_CERT_SHA256//:/}")"
   [[ "$cert" = "$expected" ]] ||
@@ -271,6 +280,9 @@ PYMETA
 unzip -Z1 "$OUT/shell.apk" > "$OUT/apk-files.txt"
 grep -Fx 'lib/arm64-v8a/librs_core_ext.so' "$OUT/apk-files.txt"
 grep -Fx 'lib/arm64-v8a/libcouch_core_ext.so' "$OUT/apk-files.txt"
+if [[ "$mode" = release ]] && grep -F 'assets/shell/scan/camera_check' "$OUT/apk-files.txt"; then
+  echo 'release APK carries the debug camera check' >&2; exit 1
+fi
 if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$OUT/apk-files.txt"; then
   echo 'APK includes an unexpected ABI' >&2; exit 1
 fi

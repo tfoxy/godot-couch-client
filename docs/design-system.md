@@ -166,6 +166,9 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
 - Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones, and on
   wide ones too small for two columns at the current text size.
+- Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
+  Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
+  message and its buttons stand together in the middle.
 
 ## Changing a value
 

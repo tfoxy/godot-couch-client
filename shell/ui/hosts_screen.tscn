@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://shell/ui/hosts_screen.gd" id="1"]
 [ext_resource type="Theme" path="res://shell/ui/theme.tres" id="couch_theme"]
+[ext_resource type="PackedScene" path="res://shell/ui/scan_screen.tscn" id="2"]
 
 [node name="HostsScreen" type="Control"]
 layout_mode = 3
@@ -52,6 +53,13 @@ vertical = true
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+
+[node name="ScanCode" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"CouchMainButton"
+text = "Scan QR code"
 
 [node name="Manual" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
 unique_name_in_owner = true
@@ -163,3 +171,8 @@ layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
 text = "No saved hosts"
 autowrap_mode = 3
+
+[node name="ScanScreen" parent="." instance=ExtResource("2")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1

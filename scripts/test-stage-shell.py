@@ -98,6 +98,21 @@ def main():
                 print(f"  exit {result.returncode}: {found} {result.stderr.strip()}")
             passed += ok
             cases.append((label, None))
+        for flags, wanted in (([], False), (["--debug-checks"], True)):
+            project = fixture / f"project-checks{len(flags)}"
+            result = subprocess.run([sys.executable, stage, receiver, project, *flags],
+                                    capture_output=True, text=True, timeout=20)
+            ok = (result.returncode == 0
+                  and (project / "shell/scan/camera.gd").is_file()
+                  and (project / "shell/scan/camera_check_boot.gd").is_file() == wanted
+                  and any((project / "shell/scan").glob("camera_check*")) == wanted
+                  and ("camera_check_boot.gd" in (project / "project.godot").read_text(encoding="utf-8")) == wanted)
+            label = f"camera check {'staged for debug' if wanted else 'left out'}"
+            print(f"{'PASS ' if ok else 'FAIL '} {label}")
+            if not ok:
+                print(f"  exit {result.returncode}: {result.stderr.strip()}")
+            passed += ok
+            cases.append((label, None))
         build = fixture / "shell/core_ext/build"
         for path in ("libcouch_core_ext.so", "THIRD_PARTY_LICENSES.txt", "android/arm64/libcouch_core_ext.so",
                      "windows/x86_64/couch_core_ext.dll", "build.json"):

@@ -158,8 +158,9 @@ address box take addresses only.
 [Link vectors](vectors/session/links.json) cover both clients.
 
 The native client also has a reader for a scanned or pasted join link,
-`HostOrigin.scanned_address`. The address boxes do not read the last two forms
-below.
+`HostOrigin.scanned_address`. Its scanner reads every form below, and so does
+its address box for text with a scheme. The web client's address box does not
+read the last two.
 
 | Text | What it names |
 | --- | --- |
