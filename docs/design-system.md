@@ -34,7 +34,7 @@ tenths (`icon_stroke_tenths` is 18). A size that a theme style is built from (`t
 | `text`, `muted` | `#edf4f3`, `#b0c2c5` | labels; help and units |
 | `accent`, `on-accent` | `#9ce1c7`, `#0b2219` | on, focus and the main button; text on an accent fill |
 | `selected` | `#264a3f` | current category, selected text |
-| `all-seats`, `all-seats-back` | `#ffd08a`, `#46381f` | the "All seats" mark only |
+| `all-seats`, `all-seats-back` | `#ffd08a`, `#46381f` | the "All seats" mark and the scan screen's warning |
 | `danger`, `danger-back` | `#ffb0a7`, `#4a2726` | leaving, errors |
 | `warn` | `#ffd394` | a metric or a health heading that is slow but not failing |
 | `dim` | `#00000099` | the background behind a dialog |
@@ -169,6 +169,10 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
   Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
   message and its buttons stand together in the middle.
+- Scan warning: a code that is not a join link, or whose name is not found, raises a panel over the middle of the
+  outline: the `warning` icon, what happened at `text-xl` and what to do at `text-l`, in `all-seats` on
+  `all-seats-back`, with one short vibration. The outline takes the same colour. It stays 3 s (5 s for a name), and
+  the same code brings it back only after 2 s out of view.
 
 ## Changing a value
 

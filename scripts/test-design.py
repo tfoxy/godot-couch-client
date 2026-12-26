@@ -14,7 +14,7 @@ GENERATOR = REPO / "scripts/generate-design.py"
 TOKENS = json.loads((REPO / "design/tokens.json").read_text(encoding="utf-8"))
 FIXED_OUTPUTS = ["web/src/tokens.css", "web/src/icons.ts", "shell/ui/theme.tres"]
 ICONS = ["session", "performance", "display", "controls", "sound", "readability", "advanced",
-         "settings", "close", "info", "left", "right", "resume"]
+         "settings", "close", "info", "left", "right", "resume", "warning"]
 # Foreground on each background it is drawn over, and the WCAG ratio it must reach.
 CONTRAST = [
     (4.5, "text", ["ground", "surface", "raised", "selected"]),

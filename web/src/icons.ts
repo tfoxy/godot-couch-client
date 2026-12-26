@@ -14,6 +14,7 @@ export const icons = {
   'left': 'M15 6l-6 6 6 6',
   'right': 'M9 6l6 6-6 6',
   'resume': 'M8 5l11 7-11 7Z',
+  'warning': 'M12 4 2.5 20h19ZM12 10v4M12 17v.5',
 } as const
 
 export type IconName = keyof typeof icons

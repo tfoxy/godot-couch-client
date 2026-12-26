@@ -20,6 +20,11 @@ const ADDRESS := "http://192.168.1.5:13337"
 const DEADLINE_MSEC := 10000
 ## Longer than the decoder takes for one frame.
 const DECODE_SECONDS := 1.0
+const NOT_A_LINK := "This isn't a game code / Scan the code shown on the game's screen."
+const NOT_FOUND := "Can't find that computer / Check that this phone is on the same Wi-\u2060Fi as the game."
+const WRONG := "Living room"
+const OTHER_WRONG := "https://example.com/menu"
+const NAMED := "http://pc.local:13337/"
 
 
 class FixtureDevice extends CameraTest.FakeDevice:
@@ -141,7 +146,10 @@ func run() -> void:
 	await check_accept()
 	await check_photo()
 	await check_reject()
+	await check_warning()
+	await check_warning_layout()
 	await check_names()
+	await check_refused_name()
 	await check_denied()
 	await check_ways_out()
 	await check_pause()
@@ -363,6 +371,27 @@ func notice(scanner: ScanScreen) -> String:
 	return (scanner.get_node("%Notice") as Label).text
 
 
+func warning(scanner: ScanScreen) -> Control:
+	return scanner.get_node("%Warning") as Control
+
+
+## The warning's two lines, or "" while none shows.
+func warned(scanner: ScanScreen) -> String:
+	if not warning(scanner).is_visible_in_tree():
+		return ""
+	return "%s / %s" % [(scanner.get_node("%WarningTitle") as Label).text,
+			(scanner.get_node("%WarningAdvice") as Label).text]
+
+
+## Time on the scanner's own clock, with a code read five times a second if one is given.
+func pass_time(scanner: ScanScreen, seconds: float, text := "") -> void:
+	for index in roundi(seconds * 10):
+		if not text.is_empty() and index % 2 == 0:
+			scanner._read(text)
+		scanner.resolver.advance(0.1)
+		scanner.advance(0.1)
+
+
 func closed(scanner: ScanScreen, device: FixtureDevice) -> bool:
 	return not scanner.visible and not device.active and scanner.camera.state == Camera.State.CLOSED \
 			and not scanner.resolver.running
@@ -441,12 +470,109 @@ func check_reject() -> void:
 	var device: FixtureDevice = made[2]
 	scan(screen)
 	device.code = "second"
-	check(await until(scanner, device, func() -> bool: return notice(scanner) == ScanScreen.NOT_A_LINK),
+	check(await until(scanner, device, func() -> bool: return warned(scanner) == NOT_A_LINK),
 			"says that the code is no link")
-	check(chosen.is_empty() and scanner.visible and device.active and device.vibrations == 0, "scans on")
+	check(chosen.is_empty() and scanner.visible and device.active and device.vibrations == 1, "scans on")
 	device.code = "address"
 	check(await until(scanner, device, func() -> bool: return not chosen.is_empty()), "then reads a link")
 	check(chosen == [ADDRESS] and closed(scanner, device), "accepted after a rejection")
+	screen.free()
+
+
+## What the scanner says about a code that is not a join link, and for how long.
+func check_warning() -> void:
+	var made: Array = await setup()
+	var screen: HostsScreen = made[0]
+	var scanner: ScanScreen = made[1]
+	var device: FixtureDevice = made[2]
+	var accent := scanner.get_theme_color("accent", "Couch")
+	var colour := scanner.get_theme_color("all_seats", "Couch")
+	opened(screen, scanner, device)
+	check(warned(scanner).is_empty() and scanner._outline_colour() == accent, "nothing to warn of yet")
+
+	scanner._read(WRONG)
+	check(warned(scanner) == NOT_A_LINK and notice(scanner).is_empty(), "warns: %s" % warned(scanner))
+	check(device.vibrations == 1 and scanner._outline_colour() == colour, "vibrates and colours the outline")
+	check((scanner.get_node("%HintPanel") as Control).visible, "the hint stays")
+	for name: String in ["%WarningTitle", "%WarningAdvice"]:
+		var label := scanner.get_node(name) as Label
+		check(label.get_theme_font_size("font_size") >= scanner.get_theme_constant("text_l", "Couch"),
+				name + " is large")
+		check(label.get_theme_color("font_color") == colour, name + " is in the warning colour")
+	var panel := warning(scanner).get_theme_stylebox("panel") as StyleBoxFlat
+	check(panel.bg_color == scanner.get_theme_color("all_seats_back", "Couch") and panel.shadow_size > 0,
+			"a raised panel on the warning ground")
+
+	pass_time(scanner, 2.8, WRONG)
+	check(warned(scanner) == NOT_A_LINK, "shows for 3 s")
+	pass_time(scanner, 0.4, WRONG)
+	check(warned(scanner).is_empty() and scanner._outline_colour() == accent, "then goes")
+	pass_time(scanner, 6.0, WRONG)
+	check(warned(scanner).is_empty() and device.vibrations == 1, "the code in view does not bring it back")
+
+	pass_time(scanner, 1.6)
+	scanner._read(WRONG)
+	check(warned(scanner).is_empty(), "not after less than 2 s out of view")
+	pass_time(scanner, 2.1)
+	scanner._read(WRONG)
+	check(warned(scanner) == NOT_A_LINK and device.vibrations == 2, "again after 2 s out of view")
+
+	pass_time(scanner, 2.0, WRONG)
+	scanner._read(OTHER_WRONG)
+	check(device.vibrations == 3, "another wrong code warns at once")
+	pass_time(scanner, 1.9, WRONG)
+	check(warned(scanner) == NOT_A_LINK, "and has its own 3 s")
+	# Two codes in view, read in turn.
+	for index in 20:
+		pass_time(scanner, 0.4, WRONG if index % 2 else OTHER_WRONG)
+	check(warned(scanner).is_empty() and device.vibrations == 3, "two codes in view do not keep it up")
+	scanner._read("A third code")
+	check(warned(scanner) == NOT_A_LINK and device.vibrations == 4, "a new one warns while others are known")
+
+	scanner.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	check(warned(scanner).is_empty(), "a pause drops it")
+	scanner.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	step(scanner, device)
+	step(scanner, device)
+	check(device.active and warned(scanner).is_empty() and scanner._outline_colour() == accent,
+			"gone on return")
+
+	scanner._read(WRONG)
+	(scanner.get_node("%Cancel") as Button).pressed.emit()
+	opened(screen, scanner, device)
+	check(warned(scanner).is_empty(), "gone when opened again")
+	scanner._read(WRONG)
+	check(warned(scanner) == NOT_A_LINK, "and said again")
+	scanner._read(ADDRESS)
+	check(chosen == [ADDRESS] and closed(scanner, device), "a join link wins while it shows")
+	screen.free()
+
+
+## In the middle of the picture, over the outline, at a phone's shapes and while it turns.
+func check_warning_layout() -> void:
+	var before := root.size
+	var made: Array = await setup()
+	var screen: HostsScreen = made[0]
+	var scanner: ScanScreen = made[1]
+	var device: FixtureDevice = made[2]
+	root.size = Vector2i(1080, 2400)
+	opened(screen, scanner, device)
+	scanner._read(WRONG)
+	for size: Vector2i in [Vector2i(1080, 2400), Vector2i(2400, 1080), Vector2i(1280, 720)]:
+		root.size = size
+		device.turn = Transform2D().rotated(PI / 2 if size.y > size.x else 0.0)
+		for index in 3:
+			await process_frame
+		var panel := warning(scanner).get_global_rect()
+		var area := (scanner.get_node("%Outline") as Control).get_global_rect()
+		check(warned(scanner) == NOT_A_LINK, "%s: still shows" % size)
+		check(area.grow(1).encloses(panel), "%s: clear of the hint and buttons: %s in %s" % [size, panel, area])
+		check(panel.get_center().distance_to(area.get_center()) <= 2.0, "%s: over the outline" % size)
+		check(panel.get_center().distance_to(Vector2(size) / 2) <= size.y * 0.1, "%s: mid picture" % size)
+		check(warning(scanner).size.y < warning(scanner).size.x, "%s: compact %s" % [size, warning(scanner).size])
+	pass_time(scanner, 3.1)
+	check(warned(scanner).is_empty(), "turning does not extend it")
+	root.size = before
 	screen.free()
 
 
@@ -460,30 +586,91 @@ func check_names() -> void:
 	scan(screen)
 	step(scanner, device)
 	step(scanner, device)
-	scanner._read("http://pc.local:13337/")
+	scanner._read(NAMED)
 	check(lookup.engine.names == ["pc.local"] and notice(scanner) == ScanScreen.LOOKING, "looks the name up")
 	scanner._read("http://192.168.1.9:13337/")
-	check(chosen.is_empty(), "the first code wins")
-	lookup.reply(IP.RESOLVER_STATUS_DONE, "8.8.8.8")
-	lookup.advance(0.1)
-	check(notice(scanner) == ScanScreen.NOT_FOUND and scanner.visible and chosen.is_empty(),
-			"a public result is refused")
-	scanner._read("http://pc.local:13337/")
-	check(notice(scanner) == ScanScreen.NOT_FOUND, "the refusal stays while it tries again")
-	lookup.advance(Resolver.SECONDS)
-	check(notice(scanner) == ScanScreen.NOT_FOUND and scanner.visible, "a timeout is refused")
-	scanner._read("http://pc.local:13337/")
+	scanner._read(WRONG)
+	check(chosen.is_empty() and warned(scanner).is_empty(), "the first code wins")
 	lookup.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
 	lookup.advance(0.1)
 	check(chosen == ["http://192.168.1.7:13337"] and closed(scanner, device), "connects: %s" % str(chosen))
 
 	chosen.clear()
 	scan(screen)
-	scanner._read("http://pc.local:13337/")
+	scanner._read(NAMED)
 	(scanner.get_node("%Cancel") as Button).pressed.emit()
 	lookup.engine.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
 	lookup.advance(0.1)
 	check(chosen.is_empty() and closed(scanner, device), "leaving drops the lookup")
+	screen.free()
+
+
+## A name that is not found: the warning, while the name is quietly tried again.
+func check_refused_name() -> void:
+	var made: Array = await setup()
+	var screen: HostsScreen = made[0]
+	var scanner: ScanScreen = made[1]
+	var device: FixtureDevice = made[2]
+	var lookup := scanner.resolver as FakeResolver
+	opened(screen, scanner, device)
+	scanner._read(NAMED)
+	lookup.reply(IP.RESOLVER_STATUS_DONE, "8.8.8.8")
+	pass_time(scanner, 0.1)
+	check(warned(scanner) == NOT_FOUND and notice(scanner).is_empty() and chosen.is_empty(),
+			"a public result is refused: %s" % warned(scanner))
+	check(device.vibrations == 1 and scanner._outline_colour() == scanner.get_theme_color("all_seats", "Couch"),
+			"vibrates and colours the outline")
+
+	# The retries time out after 3 s, twice within this.
+	pass_time(scanner, 4.8, NAMED)
+	check(warned(scanner) == NOT_FOUND and notice(scanner).is_empty(), "shows for 5 s")
+	pass_time(scanner, 0.4, NAMED)
+	check(warned(scanner).is_empty(), "then goes")
+	pass_time(scanner, 8.0, NAMED)
+	check(warned(scanner).is_empty() and notice(scanner).is_empty() and device.vibrations == 1,
+			"the code in view does not bring it back")
+	check(lookup.running, "and is still tried")
+
+	pass_time(scanner, 2.1)
+	scanner._read(NAMED)
+	check(notice(scanner) == ScanScreen.LOOKING, "back after 2 s: looked up anew")
+	pass_time(scanner, Resolver.SECONDS + 0.1, NAMED)
+	check(warned(scanner) == NOT_FOUND and device.vibrations == 2, "and said again")
+
+	pass_time(scanner, 0.2, NAMED)
+	check(lookup.running, "retrying")
+	scanner._read(WRONG)
+	check(warned(scanner) == NOT_A_LINK and device.vibrations == 3, "a wrong code takes over at once")
+
+	# Another name is looked up, and refused in its turn.
+	scanner._read("http://tv.local:13337/")
+	check(warned(scanner).is_empty() and notice(scanner) == ScanScreen.LOOKING, "a new name takes over")
+	pass_time(scanner, Resolver.SECONDS + 0.1, "http://tv.local:13337/")
+	check(warned(scanner) == NOT_FOUND, "refused too")
+
+	pass_time(scanner, 0.2, "http://tv.local:13337/")
+	check(lookup.running and warned(scanner) == NOT_FOUND, "retrying under the warning")
+	lookup.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
+	pass_time(scanner, 0.1)
+	check(chosen == ["http://192.168.1.7:13337"] and closed(scanner, device), "a retry connects: %s" % str(chosen))
+
+	# Through the decoder: a join link wins while the warning shows and a name is retried.
+	chosen.clear()
+	opened(screen, scanner, device)
+	scanner._read(NAMED)
+	pass_time(scanner, Resolver.SECONDS + 0.1)
+	scanner._read(NAMED)
+	check(lookup.running and warned(scanner) == NOT_FOUND, "warning and retry")
+	device.code = "address"
+	# The resolver gets no time here, so the retry is still under way when the code is read.
+	var deadline := Time.get_ticks_msec() + DEADLINE_MSEC
+	while chosen.is_empty() and Time.get_ticks_msec() < deadline:
+		scanner.camera.advance(0.2)
+		device.deliver()
+		scanner.advance(0.2)
+		await create_timer(0.02).timeout
+	check(not chosen.is_empty(), "read during the retry")
+	check(chosen == [ADDRESS] and closed(scanner, device), "wins: %s" % str(chosen))
 	screen.free()
 
 
@@ -734,8 +921,10 @@ func shots() -> void:
 		grey.fill(Color(0.5, 0.5, 0))
 		shader.set_shader_parameter(&"chroma", ImageTexture.create_from_image(grey))
 		picture.fit(Vector2(size), device.turn)
-		scanner._say(ScanScreen.NOT_A_LINK)
+		scanner._warn(ScanScreen.NOT_A_LINK_TITLE, ScanScreen.NOT_A_LINK_ADVICE, ScanScreen.WARNING_SECONDS)
 		await shot("scan-%dx%d" % [size.x, size.y])
+		scanner._warn(ScanScreen.NOT_FOUND_TITLE, ScanScreen.NOT_FOUND_ADVICE, ScanScreen.NOT_FOUND_SECONDS)
+		await shot("notfound-%dx%d" % [size.x, size.y])
 		scanner.close()
 		device.granted = false
 		scan(screen)

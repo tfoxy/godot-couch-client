@@ -1,9 +1,10 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://shell/ui/scan_screen.gd" id="1"]
 [ext_resource type="Theme" path="res://shell/ui/theme.tres" id="couch_theme"]
 [ext_resource type="Shader" path="res://shell/scan/preview.gdshader" id="2"]
 [ext_resource type="Script" path="res://shell/scan/preview.gd" id="3"]
+[ext_resource type="Texture2D" path="res://shell/ui/icons/warning.svg" id="4"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_preview"]
 shader = ExtResource("2")
@@ -62,6 +63,44 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 mouse_filter = 2
+
+[node name="Middle" type="CenterContainer" parent="SafeArea/Margin/Column/Outline"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="Warning" type="PanelContainer" parent="SafeArea/Margin/Column/Outline/Middle"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Rows" type="VBoxContainer" parent="SafeArea/Margin/Column/Outline/Middle/Warning"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="WarningIcon" type="TextureRect" parent="SafeArea/Margin/Column/Outline/Middle/Warning/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 4
+texture = ExtResource("4")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="WarningTitle" type="Label" parent="SafeArea/Margin/Column/Outline/Middle/Warning/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CouchTitle"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="WarningAdvice" type="Label" parent="SafeArea/Margin/Column/Outline/Middle/Warning/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_alignment = 1
+autowrap_mode = 3
 
 [node name="NoticePanel" type="PanelContainer" parent="SafeArea/Margin/Column"]
 unique_name_in_owner = true

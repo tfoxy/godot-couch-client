@@ -19,7 +19,17 @@ const ConnectingView = preload("connecting_view.gd")
 const DECODER_CLASS: StringName = &"CouchQr"
 ## Between two samples; a little under a fifth of a second, so that five a second are read.
 const SAMPLE_SECONDS := 0.18
-const NOT_A_LINK := "This code is not a game link"
+## The warnings over the picture: what happened, and what to do.
+const NOT_A_LINK_TITLE := "This isn't a game code"
+const NOT_A_LINK_ADVICE := "Scan the code shown on the game's screen."
+const NOT_FOUND_TITLE := "Can't find that computer"
+# The word joiner keeps "Wi-Fi" from being split over two lines.
+const NOT_FOUND_ADVICE := "Check that this phone is on the same Wi-\u2060Fi as the game."
+const WARNING_SECONDS := 3.0
+const NOT_FOUND_SECONDS := 5.0
+## A code that was warned about is warned about again once it was out of view this long.
+const GONE_SECONDS := 2.0
+## For a pasted name, on the screen that has the address box.
 const NOT_FOUND := "That name was not found on this network"
 const LOOKING := "Looking for the host…"
 const DENIED := "The camera is not allowed. Allow it in the phone's settings, or enter the address instead."
@@ -36,6 +46,14 @@ var available: bool:
 
 var _decoder: RefCounted
 var _wait := 0.0
+## Time that advance() has seen.
+var _clock := 0.0
+## How much longer the warning shows.
+var _warning_left := 0.0
+## The codes warned about, and when each was last read.
+var _seen: Dictionary[String, float] = {}
+## The code whose name is, or was last, looked up.
+var _looking := ""
 ## The camera was closed because the app left the front, and reopens on return.
 var _suspended := false
 var _denied := false
@@ -44,6 +62,7 @@ var _denied := false
 @onready var _column: VBoxContainer = $SafeArea/Margin/Column
 @onready var _picture: Preview = %Picture
 @onready var _outline: Control = %Outline
+@onready var _warning: PanelContainer = %Warning
 @onready var _settings: Button = %OpenSettings
 
 
@@ -58,6 +77,7 @@ func _ready() -> void:
 	%Cancel.pressed.connect(cancel)
 	_settings.pressed.connect(func() -> void: camera.device.open_settings())
 	_outline.draw.connect(_draw_outline)
+	_outline.resized.connect(_fit_warning)
 	resized.connect(_fit)
 	_fit()
 
@@ -86,6 +106,7 @@ func close() -> void:
 	resolver.cancel()
 	_decoder = null
 	_suspended = false
+	_forget()
 
 
 func cancel() -> void:
@@ -107,12 +128,18 @@ func _process(delta: float) -> void:
 func advance(delta: float) -> void:
 	if not visible or _decoder == null:
 		return
+	_clock += delta
+	if _warning.visible:
+		_warning_left -= delta
+		if _warning_left <= 0:
+			_unwarn()
 	for text: String in _decoder.call(&"take") as PackedStringArray:
 		_read(text)
 		if not visible:
 			return
 	_wait -= delta
-	if _wait > 0 or resolver.running:
+	# A refused name is tried again while other codes are still read.
+	if _wait > 0 or (resolver.running and not _seen.has(_looking)):
 		return
 	var sample := camera.sample()
 	if sample.is_empty():
@@ -123,26 +150,67 @@ func advance(delta: float) -> void:
 
 
 func _read(text: String) -> void:
-	# A name is being looked up: the first code that names a host wins.
-	if resolver.running or _suspended:
+	if _suspended:
 		return
+	# Warned about, and in view since.
+	var held: bool = _seen.has(text) and _clock - _seen[text] < GONE_SECONDS
+	if held:
+		_seen[text] = _clock
+	if resolver.running:
+		if text == _looking:
+			# Back after being away: a refusal is news again.
+			if not held and _seen.erase(text):
+				_say(LOOKING)
+			return
+		# On a first try of a name, the first code that names a host wins.
+		if not _seen.has(_looking):
+			return
 	var target := HostOrigin.scanned_address(text)
 	if target.has("origin"):
 		_accept(target.origin)
 	elif target.has("resolve"):
-		# Over a refusal the same code would only flicker.
-		if %Notice.text != NOT_FOUND:
+		if not held:
+			_seen.erase(text)
+			_unwarn()
 			_say(LOOKING)
+		elif resolver.running:
+			return
+		_looking = text
 		resolver.start(target.resolve, target.port)
-	else:
-		_say(NOT_A_LINK)
+	elif not held:
+		_seen[text] = _clock
+		_warn(NOT_A_LINK_TITLE, NOT_A_LINK_ADVICE, WARNING_SECONDS)
 
 
 func _on_resolved(origin: String) -> void:
-	if origin.is_empty():
-		_say(NOT_FOUND)
-	else:
+	if not origin.is_empty():
 		_accept(origin)
+	elif not _seen.has(_looking):
+		_seen[_looking] = _clock
+		_warn(NOT_FOUND_TITLE, NOT_FOUND_ADVICE, NOT_FOUND_SECONDS)
+
+
+## Shows the warning over the picture, in place of any line about a lookup.
+func _warn(title: String, advice: String, seconds: float) -> void:
+	_say("")
+	%WarningTitle.text = title
+	%WarningAdvice.text = advice
+	_warning_left = seconds
+	_warning.show()
+	_outline.queue_redraw()
+	camera.device.vibrate()
+
+
+func _unwarn() -> void:
+	_warning.hide()
+	_outline.queue_redraw()
+
+
+## Drops the warning and what was warned about.
+func _forget() -> void:
+	_unwarn()
+	_seen.clear()
+	_looking = ""
 
 
 func _accept(origin: String) -> void:
@@ -168,6 +236,7 @@ func _on_denied() -> void:
 func _on_failed() -> void:
 	print("[scan] camera failed: " + camera.error)
 	_picture.hide()
+	_forget()
 	_guide(false)
 	_say(FAILED)
 
@@ -200,6 +269,7 @@ func _suspend() -> void:
 	_picture.hide()
 	camera.close()
 	resolver.cancel()
+	_forget()
 	if %Notice.text == LOOKING:
 		_say("")
 
@@ -260,14 +330,48 @@ func _style() -> void:
 	var touch := _size("touch")
 	for button: Button in [_settings, %Cancel]:
 		button.custom_minimum_size = Vector2(touch + touch, touch)
+	_style_warning()
+
+
+## A raised panel in the warning colours. It is only drawn: the decoder reads the camera's
+## frames, not the screen.
+func _style_warning() -> void:
+	var colour := get_theme_color("all_seats", "Couch")
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = get_theme_color("all_seats_back", "Couch")
+	panel.border_color = colour
+	panel.set_border_width_all(_size("focus"))
+	panel.set_corner_radius_all(_size("radius_l"))
+	panel.set_content_margin_all(_size("space_4"))
+	panel.shadow_color = get_theme_color("dim", "Couch")
+	panel.shadow_size = _size("space_3")
+	panel.shadow_offset = Vector2(0, _size("space_1"))
+	_warning.add_theme_stylebox_override("panel", panel)
+	$SafeArea/Margin/Column/Outline/Middle/Warning/Rows.add_theme_constant_override(
+			"separation", _size("space_2"))
+	%WarningIcon.custom_minimum_size = Vector2.ONE * _size("touch")
+	%WarningIcon.modulate = colour
+	for label: Label in [%WarningTitle, %WarningAdvice]:
+		label.add_theme_color_override("font_color", colour)
+	%WarningAdvice.add_theme_font_size_override("font_size", _size("text_l"))
+
+
+## The labels wrap, so they need their width: a dialog's, or what the screen has.
+func _fit_warning() -> void:
+	var inside := minf(_size("dialog"), _outline.size.x - 2 * _size("space_4"))
+	for label: Label in [%WarningTitle, %WarningAdvice]:
+		label.custom_minimum_size.x = inside
 
 
 ## A square in the middle of the free space, as a guide; codes count anywhere.
 func _draw_outline() -> void:
 	var side := minf(_outline.size.x, _outline.size.y)
 	var square := Rect2((_outline.size - Vector2(side, side)) / 2, Vector2(side, side))
-	_outline.draw_rect(square.grow(-_size("focus")), get_theme_color("accent", "Couch"), false,
-		_size("focus"))
+	_outline.draw_rect(square.grow(-_size("focus")), _outline_colour(), false, _size("focus"))
+
+
+func _outline_colour() -> Color:
+	return get_theme_color("all_seats" if _warning.visible else "accent", "Couch")
 
 
 func _size(value: String) -> int:
