@@ -10,5 +10,8 @@ crate-type = ["cdylib"]
 [dependencies]
 couch-client-core = { path = ".." }
 godot = { version = "=0.5.6", features = ["api-4-5"] }
+if-addrs = "=0.16.0"
+rqrr = { version = "=0.11.0", default-features = false }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+socket2 = "=0.6.7"
 wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "deterministic", "portable-dispatch"] }
