@@ -98,6 +98,12 @@ HTTP supports live view and extra controls. The client only offers and downloads
 over HTTPS. It saves HTTP and HTTPS addresses separately in `session-hosts.json`.
 See [discovery and saved hosts](../docs/discovery.md) for the accepted addresses.
 
+When a host does not answer, the client shows the likely cause and one next step. See
+[when a host does not answer](../docs/discovery.md#when-a-host-does-not-answer). The check needs
+the core extension; without it, a cause comes from the request alone.
+`scripts/test-session-boundary.sh` runs its tests, `tests/connection_test.gd`, on a fake clock,
+probe and resolver.
+
 ### Joint session suite
 
 Set `COUCHCLIENT_SESSION_HOST_ROOT` to the standalone session host checkout and

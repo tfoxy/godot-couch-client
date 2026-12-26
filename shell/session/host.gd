@@ -92,6 +92,10 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 		return {"error": "invalid_offer"}
 	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
 	var result: Dictionary = core.call(&"call", "session_start", JSON.stringify(input))
+	if result.get("error") == "invalid_offer":
+		# A refused offer, rather than a reply that is no offer at all.
+		var document: Variant = JsonDocument.parse(bytes)
+		result["isOffer"] = document is Dictionary and document.has("sessionVersion")
 	host_shaders = result.get("hostShaders", false)
 	return result
 
@@ -135,9 +139,13 @@ func _read(kind: String, limit: int, query := "") -> Dictionary:
 	var reply: Array = await http.request_completed
 	http.queue_free()
 	if reply[0] != HTTPRequest.RESULT_SUCCESS:
-		return {"error": "unavailable"}
+		var failure := {"error": "unavailable", "result": reply[0]}
+		# An error page over the body limit still says how the host answered.
+		if reply[1] != 0:
+			failure.status = reply[1]
+		return failure
 	if kind == "offer" and reply[1] in [404, 410]:
 		return {"error": "legacy"}
 	if reply[1] != 200:
-		return {"error": "refused"}
+		return {"error": "refused", "status": reply[1]}
 	return {"bytes": reply[3]}

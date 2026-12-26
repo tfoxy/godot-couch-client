@@ -18,6 +18,8 @@ const ShaderGuard = preload("res://shell/session/shader_guard.gd")
 const WebTransport = preload("res://shell/session/web_transport.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
+const ConnectionCheck = preload("res://shell/net/connection_check.gd")
+const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
@@ -46,10 +48,16 @@ var _guard := ShaderGuard.new()
 var _settling: Timer
 var _playing: bool = false
 var _consumed: Dictionary = {}
+## What the connection check takes from the system; tests replace it.
+var check_services := ConnectionCheck.Services.new()
+var _check: ConnectionCheck
+## The cause the connecting view shows while the attempt is still running.
+var _cause := ""
 @onready var _panel: SessionPanel = $Panel
 @onready var _button: Button = $Settings
 @onready var _hosts: HostsScreen = $HostsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
+@onready var _help: ConnectionHelp = $ConnectionHelp
 var _gamepad := ConnectingView.Gamepad.new()
 var _primary: Button
 
@@ -69,6 +77,8 @@ func _ready() -> void:
 	_hosts.saved_hosts = SavedHosts.new(true)
 	_hosts.host_selected.connect(_connect_host)
 	_connecting.cancelled.connect(_leave)
+	_help.connect_requested.connect(_connect_host)
+	_help.back_requested.connect(_close_help)
 	session_ready.connect(_start)
 	settings_requested.connect(_toggle_panel)
 	back_requested.connect(_toggle_panel)
@@ -119,7 +129,14 @@ func _check_safe_area() -> void:
 
 
 func return_to_hosts(reason: String) -> void:
+	_end_connection()
+	_help.hide()
+	_hosts.present(reason)
+
+
+func _end_connection() -> void:
 	_epoch += 1
+	_drop_check()
 	_preference = ""
 	_local_join_confirmed = false
 	_selected_seat = ""
@@ -135,12 +152,55 @@ func return_to_hosts(reason: String) -> void:
 		_host.queue_free()
 		_host = null
 	_connecting.hide()
-	_hosts.present(reason)
+
+
+func _close_help() -> void:
+	_help.hide()
+	_hosts.present("")
+
+
+func _start_check(host: SessionHost) -> void:
+	_drop_check()
+	var saved_name := ""
+	for saved: Dictionary in _hosts.saved_hosts.list():
+		if saved.origin == host.origin and saved.name != host.origin:
+			saved_name = saved.name
+	_check = ConnectionCheck.new()
+	_check.services = check_services
+	_check.begin(host.origin, saved_name)
+	_check.interim.connect(_still_trying)
+	_check.finished.connect(_explain.bind(_epoch))
+	add_child(_check)
+
+
+func _drop_check() -> void:
+	if _check != null:
+		_check.cancel()
+		_check.queue_free()
+		_check = null
+	if not _cause.is_empty():
+		_cause = ""
+		if is_instance_valid(_host):
+			_warn(WebTransport.remembered(_host.origin))
+
+
+func _still_trying(report: Dictionary) -> void:
+	_cause = "Still trying. " + ConnectionHelp.cause(report)
+	_warn(WebTransport.remembered(_host.origin))
+
+
+func _explain(report: Dictionary, epoch: int) -> void:
+	if epoch != _epoch or _suspended:
+		return
+	var host_name := _host_name
+	_end_connection()
+	_help.present(report, host_name)
 
 
 func _connect_host(origin: String, host_name: String) -> void:
 	if _host != null:
 		return
+	_help.hide()
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
 	_hosts.dismiss()
@@ -156,6 +216,8 @@ func _connect_host(origin: String, host_name: String) -> void:
 ## The connecting view's lines about this host. `note` is about the stream's connection.
 func _warn(note: String) -> void:
 	var warnings := PackedStringArray()
+	if not _cause.is_empty():
+		warnings.append(_cause)
 	if not _host.is_secure():
 		warnings.append("Unencrypted local connection")
 	if _host.shaders_refused:
@@ -179,15 +241,18 @@ func _fetch(host: SessionHost) -> void:
 		installed.append("prediction")
 		if _preference.is_empty() or _preference == "A":
 			maximum = "A"
+	_start_check(host)
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
 	if not offer.get("ok", false):
-		match offer.get("error"):
-			"legacy": return_to_hosts("Use the previous client or update the host.")
-			"seat_unavailable": return_to_hosts("The host needs a seat choice before joining.")
-			_: return_to_hosts("Cannot start a session. Check the address or update the host.")
+		var message := ConnectionCheck.kept_message(offer)
+		if message.is_empty():
+			_check.fail(offer)
+		else:
+			return_to_hosts(message)
 		return
+	_drop_check()
 	_hosts.saved_hosts.remember(host.origin, _host_name)
 	_offer = offer
 	_offered_generation = offer.viewGeneration
@@ -631,9 +696,12 @@ func _notification(what: int) -> void:
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			# A gamepad can report its B as Back too, and one press does one thing.
 			if _panel.holds_back_button() or _gamepad.holds_back_button() \
-					or _connecting.gamepad.holds_back_button() or _hosts.gamepad.holds_back_button():
+					or _connecting.gamepad.holds_back_button() or _hosts.gamepad.holds_back_button() \
+					or _help.gamepad.holds_back_button():
 				return
-			if _playing:
+			if _help.visible:
+				_close_help()
+			elif _playing:
 				back_requested.emit()
 			elif _host != null:
 				_leave()
@@ -642,6 +710,7 @@ func _notification(what: int) -> void:
 				return
 			_epoch += 1
 			_suspended = true
+			_drop_check()
 			_abandon_offer()
 			if _attempt != null:
 				_attempt.cancel_input()

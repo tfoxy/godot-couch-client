@@ -17,6 +17,51 @@ marked **Unencrypted local connection**. The player must press **Join** even for
 alone. Extra controls are available over HTTP, and prediction requires HTTPS. A failed HTTPS
 connection never switches to HTTP.
 
+## When a host does not answer
+
+The layered client looks for the cause beside the connection attempt and leaves the attempt's
+requests as they are. The check starts 1 s after the player selects a host, or at once if the
+attempt fails first. It resolves an HTTPS host name, then opens a TCP connection to the port,
+sends the discovery request to that address on UDP ports 13337 to 13340 and, where the system
+allows, pings it. For a saved HTTP host with a name, it also runs discovery. The probes take at
+most 4.5 s, and the check has a cause 6 s after the selection. An offer cancels it.
+
+While the attempt is still running at 6 s, the connecting view says **Still trying.** and the
+cause. A failed attempt opens a help view with the cause, one next step, **Try again**,
+**Back**, and the evidence under **Details** with **Copy report**. The report holds no player,
+host or network name and no file path, and goes only to the clipboard. A host chosen by name
+appears in it as the address that was checked. No button changes HTTPS to HTTP. A host that
+needs another client or a seat choice, or whose offer is refused, returns to the hosts screen
+with its own message.
+
+A certain cause is stated as a fact, and any other says "may". An IPv6 address, or a name with
+several addresses or an IPv6 one, is not probed. "No reply" below means no discovery reply and
+no ping reply. A link is local when the address is in the subnet of an interface other than a
+VPN or mobile data, and the route to it does not leave through a VPN.
+
+| Code | Evidence | Certain |
+| --- | --- | --- |
+| `no_network` | No connection, no discovery reply for another port, and no interface but mobile data | Yes |
+| `other_network` | Not on a local link, no connection, no reply, no VPN interface | No |
+| `vpn` | As `other_network`, with a VPN interface | No |
+| `nothing_there` | Local link, the address is reported unreachable, no reply | No |
+| `not_listening` | The connection is refused | Yes |
+| `other_port` | A discovery reply from the address names another port. HTTP only | Yes |
+| `blocked` | Local link, the connection times out, and there is a reply or, on Linux and Android, 4 s of silence | No |
+| `moved` | Discovery finds the saved host's name at another address. Names do not prove identity | No |
+| `os_denied` | The system does not allow the connection | Yes |
+| `tls` | The request's TLS handshake fails | No |
+| `game_refused` | The offer request is answered with HTTP 403, 429 or 5xx | Yes |
+| `not_a_host` | Any other reply that is not an offer, including a redirect or an oversized body with another status | Yes |
+| `name_not_found` | The host name does not resolve | Yes |
+| `reachable` | The connection opens, but the request gets no offer | Yes |
+| `unknown` | None of the above, or no probe or no finished check. The request's error is shown | No |
+
+The request's own evidence (`tls`, `game_refused`, `not_a_host`, a name that does not resolve)
+replaces what the probes found. `moved` then replaces any cause except `reachable`, `other_port`,
+`os_denied`, `no_network`, `tls` and `game_refused`. The probe facts behind the other codes are
+replayed from [the verdict vectors](vectors/net/verdicts.json).
+
 ## Discovery protocol v1
 
 The client sends one UDP datagram per target every second from an ephemeral port with broadcast enabled.

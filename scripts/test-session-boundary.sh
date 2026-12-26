@@ -6,8 +6,8 @@ bash "$REPO/scripts/lib/ensure-core.sh" ext
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
-cp "$REPO/tests/"{session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,session_transport_test,theme_test}.gd \
-  "$REPO/design/"{tokens,icons}.json "$dir/project/"
+cp "$REPO/tests/"{connection_test,session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,session_transport_test,theme_test}.gd \
+  "$REPO/design/"{tokens,icons}.json "$REPO/docs/vectors/net/verdicts.json" "$dir/project/"
 editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
 export XDG_DATA_HOME="$dir/data"
 unset DISPLAY WAYLAND_DISPLAY
@@ -31,10 +31,14 @@ if [[ ${1:-} != --picker-only ]]; then
   grep -Eq '^Session boundary: [1-9][0-9]* passed, 0 failed' "$dir/result.log"
   if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/result.log"; then exit 1; fi
 fi
-for script in shell/session/entry.gd session_movement_native.gd session_picker_test.gd session_panel_test.gd session_transport_test.gd theme_test.gd; do
+for script in shell/session/entry.gd shell/net/connection_check.gd shell/ui/connection_help.gd connection_test.gd session_movement_native.gd session_picker_test.gd session_panel_test.gd session_transport_test.gd theme_test.gd; do
   timeout 40 "$editor" --headless --path "$dir/project" --check-only --script "res://$script" \
     >>"$dir/check-only.log" 2>&1 || { cat "$dir/check-only.log"; exit 1; }
 done
+timeout 40 "$editor" --headless --path "$dir/project" --script res://connection_test.gd \
+  2>&1 | tee "$dir/connection.log"
+grep -Eq '^Connection check: [1-9][0-9]* passed, 0 failed' "$dir/connection.log"
+if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/connection.log"; then exit 1; fi
 timeout 40 "$editor" --headless --path "$dir/project" --script res://session_picker_test.gd \
   2>&1 | tee "$dir/picker.log"
 grep -Eq '^Native session picker: [1-9][0-9]* passed, 0 failed' "$dir/picker.log"
