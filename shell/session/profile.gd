@@ -251,6 +251,7 @@ func access(allowed: bool) -> void:
 	_allowed = allowed
 	_update_accumulation()
 	if not allowed:
+		_held.lost()
 		cancel("accessLost")
 		choices = {}
 		_choices_until = -1
@@ -337,6 +338,11 @@ func available(values: Dictionary) -> Dictionary:
 func _chosen(patch: Dictionary) -> void:
 	var values := available(patch)
 	_held.change(values)
+	_remember(values)
+
+
+## The player's choices among these values, for the next join.
+func _remember(values: Dictionary) -> void:
 	if _game.is_empty():
 		return
 	var own := {}
@@ -348,14 +354,20 @@ func _chosen(patch: Dictionary) -> void:
 
 
 ## The host's settings record, for a host with a minor, with its list of
-## unavailable settings or null, and its gestures or null. The core keeps the
-## player's own values until the host has them.
-func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Variant = null) -> void:
+## unavailable settings or null, its gestures or null, and the keys the player
+## chose in the host's picture or null. The core keeps the player's own values
+## until the host has them. A choice in the picture is stored like a change here,
+## and nothing is sent for it.
+func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Variant = null,
+		chosen: Variant = null) -> void:
 	var args := {"values": values}
 	if unavailable != null:
 		args.unavailable = unavailable
 	if gestures != null:
 		args.gestures = gestures
+	var counted: Variant = _held.record(values, chosen, unavailable != null)
+	if counted != null:
+		args.chosen = counted
 	var reply := _invoke("host_settings", args)
 	if not reply.get("ok", false):
 		return
@@ -363,6 +375,9 @@ func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Va
 		_unavailable = unavailable
 	state = reply.state
 	_held.hold(reply.send)
+	if reply.has("chosen"):
+		_held.drop(reply.chosen.keys())
+		_remember(reply.chosen)
 	# The reply draws nothing, and a still picture brings no next drawing.
 	if gestures != null and _allowed:
 		sync_picture()
@@ -371,6 +386,13 @@ func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Va
 ## What the host is to receive, once the player has control of it.
 func take_settings() -> Dictionary:
 	return _held.take() if _allowed and not _closed else {}
+
+
+## A settings event left for the host.
+func sent_settings(values: Dictionary) -> void:
+	# A host without a minor names no choices, so its answers do not matter.
+	if minor > 0:
+		_held.sent(values)
 
 
 ## Values received from a host without a minor. It can set only the settings that are sent to

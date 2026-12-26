@@ -151,7 +151,13 @@ fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
         "seat" => &["seatId"],
         "access" => &["allowed"],
         "stream" => &["descriptor", "presentationRevision"],
-        "settings" => &["values", "unavailable", "sharedScreen", "gestures"],
+        "settings" => &[
+            "values",
+            "unavailable",
+            "sharedScreen",
+            "gestures",
+            "chosen",
+        ],
         "result" => &["requestId", "outcome", "hostFrame"],
         "choices" => &["revision", "actions", "seats"],
         "objects" => &["sequence", "frame", "objects"],
@@ -573,6 +579,14 @@ impl Attempt {
                 if let Some(gestures) = m.get("gestures") {
                     host_gestures(gestures).ok_or(bad)?;
                     self.returns_canceled = gestures["returnsCanceled"].as_bool();
+                }
+                // What the player chose in the picture, out of these values.
+                if let Some(list) = m.get("chosen") {
+                    distinct_ids(list, wire::LIMIT).ok_or(bad)?;
+                    let mut keys = list.as_array().into_iter().flatten();
+                    keys.all(|key| key.as_str().is_some_and(|key| m["values"].get(key).is_some()))
+                        .then_some(())
+                        .ok_or(bad)?;
                 }
                 effects.push(m.clone());
             }

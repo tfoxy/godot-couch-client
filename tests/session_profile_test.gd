@@ -6,6 +6,7 @@ const Profile = preload("res://shell/session/profile.gd")
 const Fields = preload("res://shell/session/profile_fields.gd")
 const Host = preload("res://shell/session/host.gd")
 const Held = preload("res://shell/session/held_settings.gd")
+const Kinds = preload("res://shell/session/setting_kinds.gd")
 const Choices = preload("res://shell/storage/player_choices.gd")
 const FIT := Rect2(20, 10, 200, 200)
 const CONTENT := Rect2(0, 0, 100, 100)
@@ -390,6 +391,7 @@ func _run() -> void:
 	held_values()
 	host_records()
 	stored_choices()
+	picture_choices()
 	full_and_broken_storage()
 	without_a_minor()
 	touch_marks()
@@ -789,6 +791,15 @@ func end(attempt: WireAttempt) -> void:
 	attempt.free()
 
 
+## A change in the panel as the shell makes it: the profile takes it, and what the
+## panel would send leaves in a settings event.
+func picked(attempt: WireAttempt, key: String, value: Variant) -> void:
+	var reply := change(attempt, key, value)
+	var out := Kinds.to_send(attempt.profile.definitions.settings, reply.live)
+	if not out.is_empty():
+		attempt.event({"type": "settings", "values": out})
+
+
 func forget_choices() -> void:
 	DirAccess.remove_absolute(Choices.PATH)
 
@@ -808,6 +819,26 @@ func held_values() -> void:
 	check(held.take().is_empty(), "held values are given once")
 	held.change({"text": "large"})
 	check(held.take().is_empty(), "a change alone holds nothing")
+	check(held.record({"text": "normal"}) == null, "a record without a list has none")
+	check(held.record({"text": "normal"}, ["text"]) == ["text"], "a change with nothing to send is done")
+	held.hold({"controls": true})
+	held.change({"controls": false})
+	check(held.record({"controls": true, "speed": 2}, ["controls", "speed"]) == ["speed"],
+			"a change that waits to be sent is newer than the record")
+	held.drop(["controls"])
+	check(held.take().is_empty(), "a held value gives way")
+	held.change({"text": "large", "speed": 3})
+	held.sent({"text": "large"})
+	held.sent({"speed": 3})
+	held.record({"text": "large", "speed": 2, "retired": true})
+	check(held.record({"speed": 4}, ["speed"]) == [], "a full record answers only the oldest event")
+	held.record({"speed": 3})
+	check(held.record({"speed": 4}, ["speed"]) == ["speed"], "and the host's word on the later one ends it")
+	held.lost()
+	held.change({"speed": 3})
+	held.sent({"speed": 3})
+	held.record({"text": "large", "speed": 2}, null, true)
+	check(held.record({"speed": 4}, ["speed"]) == [], "a record that tells everything unasked answers nothing")
 
 
 func host_records() -> void:
@@ -926,6 +957,180 @@ func stored_choices() -> void:
 	var numbers := {"small": 2e-21, "long": 10000000000000.25, "whole": 60.0}
 	Choices.remember("numbers", numbers, [])
 	check(Choices.load_game("numbers") == numbers, "a number is kept in full: %s" % [Choices.load_game("numbers")])
+
+
+## What the player chose with a control in the host's picture, as the host's
+## record tells it.
+func picture_choices() -> void:
+	forget_choices()
+	var attempt := join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	report(attempt, PLAIN.merged({"text": "large", "controls": true}, true), {"chosen": ["text", "controls"]})
+	check(attempt.profile.state.saved.text == "large" and attempt.profile.state.saved.controls,
+			"the choice in the picture is shown")
+	check(attempt.wishes().is_empty(), "nothing is sent for it: %s" % [attempt.wishes()])
+	check(Choices.load_game("example") == {"text": "large", "controls": true},
+			"and it is stored: %s" % [Choices.load_game("example")])
+	end(attempt)
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	check(attempt.wishes() == [{"text": "large", "controls": true}],
+			"the next join asks for it: %s" % [attempt.wishes()])
+	end(attempt)
+
+	# A wish that waits for access gives way, and the others stay.
+	store('[{"game":"example","values":{"text":"large","controls":true}}]')
+	attempt = join_session()
+	report(attempt, PLAIN)
+	report(attempt, {"controls": false}, {"chosen": ["controls"]})
+	allow(attempt)
+	check(attempt.wishes() == [{"text": "large"}], "the held wish of the key goes: %s" % [attempt.wishes()])
+	check(Choices.load_game("example") == {"text": "large", "controls": false},
+			"and the choice replaces the stored one: %s" % [Choices.load_game("example")])
+	end(attempt)
+
+	store('[{"game":"example","values":{"text":"large","controls":true}}]')
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN, {"chosen": ["text"]})
+	check(attempt.wishes() == [{"controls": true}],
+			"a choice on the first record beats the stored wish: %s" % [attempt.wishes()])
+	check(Choices.load_game("example") == {"text": "normal", "controls": true},
+			"and is stored: %s" % [Choices.load_game("example")])
+	end(attempt)
+
+	# A stored wish that left and was not answered is no change in the panel.
+	store('[{"game":"example","values":{"controls":true}}]')
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	check(attempt.wishes() == [{"controls": true}], "the stored wish leaves")
+	report(attempt, {"controls": false}, {"chosen": ["controls"]})
+	check(Choices.load_game("example") == {"controls": false}, "a choice takes the place of a sent wish")
+	end(attempt)
+
+	# Out of the options, and then unavailable.
+	store('[{"game":"example","values":{"text":"large"}}]')
+	attempt = join_session()
+	report(attempt, {"text": "huge"}, {"chosen": ["text"]})
+	check(Choices.load_game("example") == {"text": "large"}, "a value the core refuses is not stored")
+	report(attempt, PLAIN, {"unavailable": ["text"], "chosen": ["text"]})
+	check(Choices.load_game("example") == {"text": "large"}, "nor one of an unavailable setting")
+	report(attempt, PLAIN, {"unavailable": []})
+	allow(attempt)
+	check(attempt.wishes() == [{"text": "large"}], "and the held wish stands: %s" % [attempt.wishes()])
+	end(attempt)
+
+	forget_choices()
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	report(attempt, PLAIN.merged({"stats": true, "speed": 4, "web_only": true, "retired": true}, true),
+			{"chosen": ["stats", "speed", "web_only", "retired"]})
+	check(not attempt._done and Choices.load_game("example") == null and attempt.wishes().is_empty(),
+			"a chosen key of another scope or platform, or an unknown one, is ignored: %s"
+			% [Choices.load_game("example")])
+	end(attempt)
+
+	# The record was written before the host took either change of the panel.
+	forget_choices()
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	picked(attempt, "text", "large")
+	picked(attempt, "text", "normal")
+	check(attempt.wishes() == [{"text": "large"}, {"text": "normal"}],
+			"both changes leave: %s" % [attempt.wishes()])
+	var late := {"text": "large", "controls": true}
+	report(attempt, late, {"chosen": ["text", "controls"]})
+	check(Choices.load_game("example") == {"text": "normal", "controls": true},
+			"the newer change in the panel wins: %s" % [Choices.load_game("example")])
+	report(attempt, {"text": "large"})
+	report(attempt, {"text": "large"}, {"chosen": ["text"]})
+	check(Choices.load_game("example").text == "normal", "while an answer is still due")
+	report(attempt, {"text": "normal"})
+	check(attempt.profile.state.saved.text == "normal"
+			and Choices.load_game("example") == {"text": "normal", "controls": true}, "after both answers")
+	end(attempt)
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN.merged({"text": "large"}, true))
+	check(attempt.wishes() == [{"text": "normal", "controls": true}],
+			"the next join has the last value of the panel: %s" % [attempt.wishes()])
+	end(attempt)
+
+	forget_choices()
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	picked(attempt, "controls", true)
+	report(attempt, {"controls": true})
+	report(attempt, {"controls": false}, {"chosen": ["controls"]})
+	check(Choices.load_game("example") == {"controls": false},
+			"a choice in the picture counts again after the answer: %s" % [Choices.load_game("example")])
+	picked(attempt, "controls", true)
+	allow(attempt, false)
+	allow(attempt)
+	report(attempt, {"controls": false}, {"chosen": ["controls"]})
+	check(Choices.load_game("example") == {"controls": false}, "no answer is due after a loss of access")
+	end(attempt)
+
+	# The change left before the first record.
+	store('[{"game":"example","values":{"controls":true}}]')
+	attempt = join_session()
+	allow(attempt)
+	change(attempt, "controls", true)
+	report(attempt, PLAIN, {"chosen": ["controls"]})
+	check(attempt.wishes() == [{"controls": true}] and Choices.load_game("example") == {"controls": true},
+			"a change that is still to be sent beats the first record: %s" % [attempt.wishes()])
+	end(attempt)
+	# This change was sent, and the host refused it before it first reported the key.
+	forget_choices()
+	attempt = join_session()
+	allow(attempt)
+	picked(attempt, "controls", true)
+	report(attempt, {"controls": false}, {"unavailable": ["controls"]})
+	# That told everything unasked; the answer comes after the next record.
+	report(attempt, {"controls": false}, {"chosen": ["controls"]})
+	check(Choices.load_game("example") == {"controls": true}, "a full record is no answer")
+	report(attempt, {"controls": false})
+	report(attempt, {"controls": false}, {"unavailable": [], "chosen": ["controls"]})
+	check(Choices.load_game("example") == {"controls": false},
+			"a choice after the refusal counts: %s" % [Choices.load_game("example")])
+	end(attempt)
+	# A refused value is no report: the change still waits in the core.
+	store('[{"game":"example","values":{"controls":true}}]')
+	attempt = join_session()
+	allow(attempt)
+	change(attempt, "controls", true)
+	report(attempt, {"controls": 42}, {"chosen": ["controls"]})
+	report(attempt, PLAIN, {"chosen": ["controls"]})
+	check(attempt.wishes() == [{"controls": true}] and Choices.load_game("example") == {"controls": true},
+			"nor does a refused value end that: %s" % [attempt.wishes()])
+	end(attempt)
+
+	forget_choices()
+	DirAccess.make_dir_absolute(Choices.PATH)
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	report(attempt, PLAIN.merged({"controls": true}, true), {"chosen": ["controls"]})
+	check(not attempt._done and attempt.profile.state.saved.controls and attempt.wishes().is_empty(),
+			"a choice is shown when it cannot be stored")
+	check(Choices.load_game("example") == null, "nothing was stored")
+	end(attempt)
+	DirAccess.remove_absolute(Choices.PATH)
+
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	attempt.fallback()
+	report(attempt, PLAIN.merged({"controls": true}, true), {"chosen": ["controls"]})
+	check(not attempt._done and Choices.load_game("example") == null and attempt.wishes().is_empty(),
+			"after a fallback to C nothing is stored")
+	end(attempt)
 
 
 func full_and_broken_storage() -> void:

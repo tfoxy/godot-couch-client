@@ -119,17 +119,29 @@ export class SessionProfile {
   private get kept() { return this.minor === undefined ? undefined : this.game }
 
   // The host's settings record, for a host with a minor. The core keeps the
-  // player's own values until the host has them.
-  hostSettings(values: Settings, unavailable?: readonly string[], gestures?: object) {
+  // player's own values until the host has them. What the player chose in the
+  // host's picture is stored like a change here, and nothing is sent for it.
+  hostSettings(values: Settings, unavailable?: readonly string[], gestures?: object, chosen?: readonly string[]) {
     if (unavailable) this.unavailable = new Set(unavailable)
-    this.held.hold(this.session.require<{ send: Settings }>('host_settings',
-      { values, unavailable, gestures }).send)
+    const reply = this.session.require<{ send: Settings; chosen?: Settings }>('host_settings',
+      { values, unavailable, gestures, chosen: this.held.record(values, chosen, unavailable !== undefined) })
+    this.held.hold(reply.send)
+    if (reply.chosen) {
+      this.held.drop(Object.keys(reply.chosen))
+      this.remember(reply.chosen)
+    }
     // The reply draws nothing, and a still picture brings no next drawing.
     if (gestures && this.view && this.allowed) this.sync()
   }
 
   /** What the host is to receive, once the player has control of it. */
   takeSettings() { return this.allowed ? this.held.take() : undefined }
+
+  /** A settings event left for the host. */
+  sentSettings(values: Settings) {
+    // A host without a minor names no choices, so its answers do not matter.
+    if (this.minor !== undefined) this.held.sent(values)
+  }
 
   /** The values of a patch or preset that do something in this game now. */
   available(values: Settings): Settings {
@@ -140,9 +152,14 @@ export class SessionProfile {
   chosen(values: Settings) {
     const set = this.available(values)
     this.held.change(set)
+    this.remember(set)
+  }
+
+  // The player's choices among these values, for the next join.
+  private remember(values: Settings) {
     const game = this.kept
     if (game === undefined) return
-    const own = namedSettings(this.definition.settings, set).filter(playersOwn)
+    const own = namedSettings(this.definition.settings, values).filter(playersOwn)
     if (!own.length) return
     rememberChoices(game, Object.fromEntries(own.map(({ key }) => [key, values[key]!])),
       new Set(this.definition.settings.map(setting => setting.key)))
@@ -224,6 +241,7 @@ export class SessionProfile {
   access(allowed: boolean) {
     this.allowed = allowed
     if (!allowed) {
+      this.held.lost()
       this.choices.value = undefined
       this.selection = undefined
       this.pending.value = false

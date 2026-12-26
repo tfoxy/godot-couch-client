@@ -3,6 +3,7 @@ use crate::schema::{
 };
 use crate::{required, CoreResult};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 
 pub(crate) struct SettingsSession {
     items: Vec<Item>,
@@ -17,6 +18,9 @@ pub(crate) struct SettingsSession {
     /// The player's own values that the host has yet to report while they are
     /// available. Each is sent at most once, and a change drops it.
     wishes: Values,
+    /// The wishes the player picked again. Nothing was sent for that, so the
+    /// first report, also with a `chosen`, was written without knowing of it.
+    early: BTreeSet<String>,
 }
 
 impl SettingsSession {
@@ -74,6 +78,7 @@ impl SettingsSession {
             session: Values::new(),
             unavailable: Vec::new(),
             wishes,
+            early: BTreeSet::new(),
         })
     }
 
@@ -134,31 +139,46 @@ impl SettingsSession {
     }
 
     /// Take the host's record. Its values win, except that the first report of
-    /// an available setting the player has a wish for is answered with it.
+    /// an available setting the player has a wish for is answered with it. A
+    /// value that the record calls `chosen` is the player's own, and wins.
     fn host_settings(&mut self, input: &Map<String, Value>) -> CoreResult {
         let values = required(input, "values")?
             .as_object()
             .ok_or("invalid_input")?;
-        if let Some(list) = input.get("unavailable") {
-            self.unavailable = list
+        let strings = |name: &str| match input.get(name) {
+            None => Ok(None),
+            Some(list) => list
                 .as_array()
                 .filter(|list| list.iter().all(Value::is_string))
-                .ok_or("invalid_input")?
-                .clone();
+                .map(Some)
+                .ok_or("invalid_input"),
+        };
+        let chosen = strings("chosen")?;
+        if let Some(list) = strings("unavailable")? {
+            self.unavailable = list.clone();
         }
         let mut send = Values::new();
+        let mut accepted = Values::new();
         for item in &self.items {
             let Some(mut value) = values.get(&item.key).filter(|value| {
                 (item.host || item.seat) && item.supports(self.platform) && item.accepts(value)
             }) else {
                 continue;
             };
-            let wish = if self.available(&item.key) {
-                self.wishes.remove(&item.key)
+            let available = self.available(&item.key);
+            let (wish, early) = if available {
+                (self.wishes.remove(&item.key), self.early.remove(&item.key))
             } else {
-                None
+                (None, false)
             };
-            if let Some(wish) = &wish {
+            if item.seat
+                && matches!(item.activation, Activation::Live)
+                && available
+                && !early
+                && chosen.is_some_and(|list| list.iter().any(|k| *k == item.key))
+            {
+                accepted.insert(item.key.clone(), value.clone());
+            } else if let Some(wish) = &wish {
                 if !item.matches(wish, value) {
                     send.insert(item.key.clone(), wish.clone());
                     value = wish;
@@ -169,7 +189,11 @@ impl SettingsSession {
             self.reconnect.remove(&item.key);
             self.session.remove(&item.key);
         }
-        Ok(json!({"ok": true, "send": send, "state": self.state()}))
+        let mut reply = json!({"ok": true, "send": send, "state": self.state()});
+        if chosen.is_some() {
+            reply["chosen"] = json!(accepted);
+        }
+        Ok(reply)
     }
 
     /// Visibility follows manifest order; each declared dependency has
@@ -299,6 +323,11 @@ impl SettingsSession {
             let is = |held: &Values| held.get(&item.key).is_some_and(|v| item.matches(value, v));
             if !(is(&self.saved) && is(&self.wishes)) {
                 self.wishes.remove(&item.key);
+            }
+            if self.wishes.contains_key(&item.key) {
+                self.early.insert(item.key.clone());
+            } else {
+                self.early.remove(&item.key);
             }
             self.saved.insert(item.key.clone(), value.clone());
             let matches_effective = self

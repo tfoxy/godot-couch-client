@@ -15848,5 +15848,1476 @@
         "error": "profile_not_started"
       }
     }
+  ],
+  "host settings take a chosen value over a stored wish": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"hints\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"later\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"reconnect\"},{\"key\":\"turbo\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"host\",\"applies\":\"live\"},{\"key\":\"sound\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"device\",\"applies\":\"live\"},{\"key\":\"remote\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"platforms\":[\"native\"]}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true,
+          "rate": 45,
+          "hints": true,
+          "turbo": true,
+          "sound": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "hints",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "later",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "reconnect"
+            },
+            {
+              "key": "turbo",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "host",
+              "applies": "live"
+            },
+            {
+              "key": "sound",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "device",
+              "applies": "live"
+            },
+            {
+              "key": "remote",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "platforms": [
+                "native"
+              ]
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "rate": 45,
+            "hints": true,
+            "later": false,
+            "turbo": true,
+            "sound": true
+          },
+          "effective": {
+            "labels": true,
+            "rate": 45,
+            "hints": true,
+            "later": false,
+            "turbo": true,
+            "sound": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false,
+          "rate": 20,
+          "hints": false,
+          "later": true,
+          "turbo": false,
+          "sound": false,
+          "remote": true,
+          "nope": 1
+        },
+        "chosen": [
+          "labels",
+          "later",
+          "turbo",
+          "sound",
+          "remote",
+          "nope"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "rate": 45,
+          "hints": true
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": true,
+            "later": true,
+            "turbo": false,
+            "sound": true
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": true,
+            "later": true,
+            "turbo": false,
+            "sound": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {
+          "labels": false
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false,
+          "rate": 20,
+          "hints": false
+        },
+        "chosen": []
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 20,
+            "hints": false,
+            "later": true,
+            "turbo": false,
+            "sound": true
+          },
+          "effective": {
+            "labels": false,
+            "rate": 20,
+            "hints": false,
+            "later": true,
+            "turbo": false,
+            "sound": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {}
+      }
+    }
+  ],
+  "host settings refuse a chosen value that does not fit": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"hints\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"later\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"reconnect\"},{\"key\":\"turbo\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"host\",\"applies\":\"live\"},{\"key\":\"sound\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"device\",\"applies\":\"live\"},{\"key\":\"remote\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"platforms\":[\"native\"]}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "rate": 45
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "hints",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "later",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "reconnect"
+            },
+            {
+              "key": "turbo",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "host",
+              "applies": "live"
+            },
+            {
+              "key": "sound",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "device",
+              "applies": "live"
+            },
+            {
+              "key": "remote",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "platforms": [
+                "native"
+              ]
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 99
+        },
+        "chosen": [
+          "rate"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": true
+        },
+        "chosen": [
+          "rate"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {},
+        "chosen": [
+          "rate"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 30
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "rate": 45
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings refuse a chosen value while unavailable": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"hints\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"later\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"reconnect\"},{\"key\":\"turbo\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"host\",\"applies\":\"live\"},{\"key\":\"sound\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"device\",\"applies\":\"live\"},{\"key\":\"remote\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"platforms\":[\"native\"]}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "rate": 45
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "hints",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "later",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "reconnect"
+            },
+            {
+              "key": "turbo",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "host",
+              "applies": "live"
+            },
+            {
+              "key": "sound",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "device",
+              "applies": "live"
+            },
+            {
+              "key": "remote",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "platforms": [
+                "native"
+              ]
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 50
+        },
+        "unavailable": [
+          "rate"
+        ],
+        "chosen": [
+          "rate"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 50,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 50,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 30
+        },
+        "unavailable": []
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "rate": 45
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings take a chosen value after the wish went out": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"hints\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"later\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"reconnect\"},{\"key\":\"turbo\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"host\",\"applies\":\"live\"},{\"key\":\"sound\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"device\",\"applies\":\"live\"},{\"key\":\"remote\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"platforms\":[\"native\"]}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "rate": 45
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "hints",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "later",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "reconnect"
+            },
+            {
+              "key": "turbo",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "host",
+              "applies": "live"
+            },
+            {
+              "key": "sound",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "device",
+              "applies": "live"
+            },
+            {
+              "key": "remote",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "platforms": [
+                "native"
+              ]
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 30
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "rate": 45
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 12,
+          "labels": true
+        },
+        "chosen": [
+          "rate"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "rate": 12,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": true,
+            "rate": 12,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {
+          "rate": 12
+        }
+      }
+    }
+  ],
+  "host settings put a change before the first report over a chosen value": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"other\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[{\"id\":\"both\",\"label\":\"Both\",\"values\":{\"labels\":true,\"other\":true}}],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "other",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [
+            {
+              "id": "both",
+              "label": "Both",
+              "values": {
+                "labels": true,
+                "other": true
+              }
+            }
+          ],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "other": false
+          },
+          "effective": {
+            "labels": true,
+            "other": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "other"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "apply_preset",
+      "input": {
+        "id": "both",
+        "confirm_host": false
+      },
+      "expected": {
+        "ok": true,
+        "live": {
+          "other": true
+        },
+        "reconnect": {},
+        "session": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": 42
+        },
+        "chosen": [
+          "labels"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "other": true
+          },
+          "effective": {
+            "labels": true,
+            "other": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "other"
+          ],
+          "preset_ids": [
+            "both"
+          ]
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "chosen": [
+          "labels"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "labels": true
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "other": true
+          },
+          "effective": {
+            "labels": true,
+            "other": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "other"
+          ],
+          "preset_ids": [
+            "both"
+          ]
+        },
+        "chosen": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false,
+          "other": false
+        },
+        "chosen": [
+          "labels"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "other": false
+          },
+          "effective": {
+            "labels": false,
+            "other": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "other"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {
+          "labels": false
+        }
+      }
+    }
+  ],
+  "host settings chosen arguments": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"hints\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"later\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"reconnect\"},{\"key\":\"turbo\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"host\",\"applies\":\"live\"},{\"key\":\"sound\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"device\",\"applies\":\"live\"},{\"key\":\"remote\",\"label\":\"Flag\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"platforms\":[\"native\"]}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "rate": 45
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "hints",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "later",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "reconnect"
+            },
+            {
+              "key": "turbo",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "host",
+              "applies": "live"
+            },
+            {
+              "key": "sound",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "device",
+              "applies": "live"
+            },
+            {
+              "key": "remote",
+              "label": "Flag",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "platforms": [
+                "native"
+              ]
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 20
+        },
+        "unavailable": [
+          "rate"
+        ],
+        "chosen": "rate"
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 20
+        },
+        "unavailable": [
+          "rate"
+        ],
+        "chosen": null
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 20
+        },
+        "unavailable": [
+          "rate"
+        ],
+        "chosen": [
+          1
+        ]
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 20
+        },
+        "unavailable": [
+          "rate"
+        ],
+        "chosen": {
+          "rate": true
+        }
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "settings_state",
+      "input": {},
+      "expected": {
+        "ok": true,
+        "saved": {
+          "labels": false,
+          "rate": 45,
+          "hints": false,
+          "later": false,
+          "turbo": false,
+          "sound": false
+        },
+        "effective": {
+          "labels": false,
+          "rate": 45,
+          "hints": false,
+          "later": false,
+          "turbo": false,
+          "sound": false
+        },
+        "reconnect": {},
+        "session": {},
+        "visible_keys": [
+          "labels",
+          "rate",
+          "hints",
+          "later",
+          "turbo",
+          "sound"
+        ],
+        "preset_ids": []
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 30
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "rate": 45
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45,
+            "hints": false,
+            "later": false,
+            "turbo": false,
+            "sound": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate",
+            "hints",
+            "later",
+            "turbo",
+            "sound"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
   ]
 }

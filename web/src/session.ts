@@ -8,11 +8,12 @@ import { streamView } from './stream-view'
 export interface JoinTarget { name: string; seatId?: string }
 
 type Effect =
-  | { type: 'send'; message: { type: string; requestId: number } }
+  | { type: 'send'; message: { type: string; requestId: number; values?: Settings } }
   | { type: 'access'; allowed: boolean }
   | { type: 'progress' | 'denied'; text: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
-  | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean; gestures?: object }
+  | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean; gestures?: object
+    chosen?: string[] }
   | { type: 'result' } & InputResult
   | { type: 'discardAbove'; layer: 'B' | 'C' }
   | { type: 'release' | 'seat' }
@@ -71,6 +72,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
               inFlight++
             }
             socket.send(JSON.stringify(effect.message))
+            if (effect.message.type === 'settings') profile?.sentSettings(effect.message.values!)
           } catch {
             // A terminal leave has already closed the core handle.
             if (!effects.some((item: Effect) => item.type === 'close')) return dispatch({ type: 'disconnect' })
@@ -103,7 +105,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             break
           }
           // With a minor the core settles the record, also before there is a view.
-          profile.hostSettings(effect.values, effect.unavailable, effect.gestures)
+          profile.hostSettings(effect.values, effect.unavailable, effect.gestures, effect.chosen)
           view?.reload()
           sendWishes()
           break

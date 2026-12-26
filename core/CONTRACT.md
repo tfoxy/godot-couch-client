@@ -107,8 +107,9 @@ the latest persisted values afresh. The shell persists saved values itself.
 to the settings of an attached [profile](#data-profiles-and-movement), and is
 `profile_not_started` without one. It takes no `viewGeneration` or `nowMs`.
 `state` in the reply has the shape of `settings_state`. A `values` that is not
-an object, an `unavailable` that is not a list of strings, or a `gestures` that
-is not the record's object is `invalid_input` and changes nothing.
+an object, an `unavailable` or `chosen` that is not a list of strings, or a
+`gestures` that is not the record's object is `invalid_input` and changes
+nothing.
 
 `gestures` is that object as it is, with its five members. The profile handle
 keeps the last one, also over `profile_clear`: a call without it leaves it in
@@ -134,6 +135,15 @@ call, and the next `gesture_sync` or pointer `gesture_event` draws a change.
 * A wish for an unavailable key is not sent and not lost. Reports of the key
   do not count while it is unavailable: its first is in a record that no longer
   lists it.
+* `chosen` names the keys whose values the player set with a control in the
+  host's picture. A key counts if its setting has the scope `seat`,
+  applies `live` and is available, the value in `values` fits it, and the player did not pick the
+  key's wish again before its first report, which is this one; any other is
+  ignored. A change that returned a value to send is the shell's to judge. For a key
+  that counts, the host's value wins also over a wish: the wish is dropped and
+  not returned in `send`. Other wishes go on as above. A call with `chosen`
+  has `chosen` in its reply: the keys that count, with their values. Only
+  those are the player's choices.
 * `unavailable` replaces the earlier list, and a call without it leaves that
   list in place. An unavailable setting, and every setting whose `visibleWhen`
   leads to it, leaves `visible_keys`. A setting hidden only through its parent
@@ -143,8 +153,9 @@ call, and the next `gesture_sync` or pointer `gesture_event` draws a change.
 
 After a record, `saved` also holds the host's values. A shell therefore stores
 only what the player chooses, merged into what it had stored: the patch of a
-successful `change`, and the values that a successful preset sets, none of
-them for another platform or an unavailable key. It never stores the `saved`
+successful `change`, the values that a successful preset sets, none of
+them for another platform or an unavailable key, and the `chosen` of a
+`host_settings` reply. It never stores the `saved`
 map once it has called `host_settings`: the next start would take the host's
 values for the player's wishes.
 

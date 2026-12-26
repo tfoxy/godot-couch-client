@@ -242,6 +242,201 @@ it('lets a value the player changes meanwhile replace the held one', () => {
   expect(held.take()).toBeUndefined()
 })
 
+const picture = (...chosen: string[]) => ({ chosen })
+
+it('keeps what the player chose in the picture for the next join, and sends nothing for it', async () => {
+  const run = join()
+  await run.host(hostValues)
+  await run.open()
+  await run.host({ refresh_rate: 25, freeze: true }, picture('refresh_rate', 'freeze'))
+  expect([rate(), on('freeze')]).toEqual(['25', 'true'])
+  expect(run.records()).toEqual([])
+  expect(stored()).toEqual({ refresh_rate: 25, freeze: true })
+
+  const next = join()
+  await next.host(hostValues)
+  expect(next.records()).toEqual([{ refresh_rate: 25, freeze: true }])
+})
+
+it('lets a choice in the picture take the place of a held wish, and keeps the others', async () => {
+  store({ refresh_rate: 45, freeze: true })
+  const run = join({ allowed: false })
+  await run.host(hostValues)
+  await run.host({ freeze: false }, picture('freeze'))
+  await run.access(true)
+  expect(run.records()).toEqual([{ refresh_rate: 45 }])
+  expect(stored()).toEqual({ refresh_rate: 45, freeze: false })
+})
+
+it('takes a choice on the first record over the stored wish', async () => {
+  store({ refresh_rate: 45, freeze: true })
+  const run = join()
+  await run.host({ ...hostValues, refresh_rate: 20 }, picture('refresh_rate'))
+  expect(run.records()).toEqual([{ freeze: true }])
+  expect(stored()).toEqual({ refresh_rate: 20, freeze: true })
+})
+
+it('lets a choice take the place of a wish that was sent and not answered', async () => {
+  store({ refresh_rate: 45 })
+  const run = join()
+  await run.host(hostValues)
+  await run.host({ refresh_rate: 20 }, picture('refresh_rate'))
+  expect(stored()).toEqual({ refresh_rate: 20 })
+})
+
+it('changes nothing held or stored for a value the core refuses', async () => {
+  store({ refresh_rate: 45 })
+  const run = join({ allowed: false })
+  // Out of the range, and then unavailable.
+  await run.host({ refresh_rate: 999 }, picture('refresh_rate'))
+  expect(stored()).toEqual({ refresh_rate: 45 })
+  await run.host({ ...hostValues, refresh_rate: 20 }, { unavailable: ['refresh_rate'], ...picture('refresh_rate') })
+  expect(stored()).toEqual({ refresh_rate: 45 })
+  await run.host(hostValues, { unavailable: [] })
+  await run.access(true)
+  expect(run.records()).toEqual([{ refresh_rate: 45 }])
+})
+
+it('ignores a chosen key of another scope or platform, and an unknown one', async () => {
+  const run = join()
+  await run.host(hostValues)
+  await run.host({ outlines: true, shared: true, native_flag: true, retired: true },
+    picture('outlines', 'shared', 'native_flag', 'retired'))
+  expect(stored()).toBeNull()
+  expect(run.records()).toEqual([])
+})
+
+it('lets a newer change in the panel win over a record on its way, until the host has answered it', async () => {
+  const run = join()
+  await run.host(hostValues)
+  await run.open()
+  await slide(20)
+  await slide(30)
+  expect(run.records()).toEqual([{ refresh_rate: 20 }, { refresh_rate: 30 }])
+  // The record was written before the host took either change.
+  await run.host({ refresh_rate: 45, freeze: true }, picture('refresh_rate', 'freeze'))
+  expect(stored()).toEqual({ refresh_rate: 30, freeze: true })
+  await run.host({ refresh_rate: 20 })
+  // One answer is still due.
+  await run.host({ refresh_rate: 45 }, picture('refresh_rate'))
+  expect(stored()).toEqual({ refresh_rate: 30, freeze: true })
+  await run.host({ refresh_rate: 30 })
+  expect([rate(), stored()]).toEqual(['30', { refresh_rate: 30, freeze: true }])
+
+  const next = join()
+  await next.host(hostValues)
+  expect(next.records()).toEqual([{ refresh_rate: 30, freeze: true }])
+})
+
+it('takes a record that answers one change for that one only', () => {
+  const held = new HeldSettings()
+  held.change({ freeze: true, refresh_rate: 30 })
+  held.sent({ freeze: true })
+  held.sent({ refresh_rate: 30 })
+  // The host may tell everything it has, and settings unknown here.
+  held.record({ freeze: true, refresh_rate: 60, retired: true })
+  expect(held.record({ refresh_rate: 45 }, ['refresh_rate'])).toEqual([])
+  held.record({ refresh_rate: 30 })
+  expect(held.record({ refresh_rate: 45 }, ['refresh_rate'])).toEqual(['refresh_rate'])
+})
+
+it('takes no record that tells everything unasked for an answer', () => {
+  const held = new HeldSettings()
+  held.lost()
+  held.change({ refresh_rate: 30 })
+  held.sent({ refresh_rate: 30 })
+  // Written as access came back, before the host read of the change.
+  held.record({ freeze: true, refresh_rate: 60 }, undefined, true)
+  expect(held.record({ refresh_rate: 45 }, ['refresh_rate'])).toEqual([])
+})
+
+it('counts a choice in the picture again once the host has answered', async () => {
+  const run = join()
+  await run.host(hostValues)
+  await run.open()
+  await slide(20)
+  await run.host({ refresh_rate: 20 })
+  await run.host({ refresh_rate: 45 }, picture('refresh_rate'))
+  expect(stored()).toEqual({ refresh_rate: 45 })
+})
+
+it('ignores a choice for a change in the panel that is still to be sent', async () => {
+  store({ refresh_rate: 45, freeze: true })
+  // Picked again before the first record: the core still holds the value.
+  const early = join()
+  early.profile.session.require('change', { patch: { refresh_rate: 45 }, confirm_host: true })
+  early.profile.chosen({ refresh_rate: 45 })
+  // A refused value is no report.
+  await early.host({ refresh_rate: 999 }, picture('refresh_rate'))
+  await early.host({ ...hostValues, refresh_rate: 20 }, picture('refresh_rate'))
+  expect(early.records()).toEqual([{ refresh_rate: 45, freeze: true }])
+  expect(stored()).toEqual({ refresh_rate: 45, freeze: true })
+
+  // Picked again while it waits for access.
+  const held = join({ allowed: false })
+  await held.host(hostValues)
+  held.profile.chosen({ freeze: true })
+  await held.host({ freeze: false }, picture('freeze'))
+  await held.access(true)
+  expect(held.records()).toEqual([{ refresh_rate: 45, freeze: true }])
+  expect(stored()).toEqual({ refresh_rate: 45, freeze: true })
+})
+
+it('counts a choice again after a change that left before the first report was refused or lost', async () => {
+  const change = async (run: ReturnType<typeof join>) => {
+    run.profile.session.require('change', { patch: { freeze: true }, confirm_host: true })
+    run.profile.chosen({ freeze: true })
+    run.profile.sentSettings({ freeze: true })
+  }
+  const refused = join()
+  await change(refused)
+  await refused.host({ freeze: false }, { unavailable: ['freeze'] })
+  // That told everything unasked. This is the answer.
+  await refused.host({ freeze: false }, picture('freeze'))
+  expect(stored()).toEqual({ freeze: true })
+  await refused.host({ freeze: false })
+  await refused.host({ freeze: false }, { unavailable: [], ...picture('freeze') })
+  expect(stored()).toEqual({ freeze: false })
+
+  store({})
+  const lost = join()
+  await change(lost)
+  await lost.access(false)
+  await lost.access(true)
+  await lost.host({ freeze: false }, picture('freeze'))
+  expect(stored()).toEqual({ freeze: false })
+})
+
+it('waits for no answer after a loss of access', async () => {
+  const run = join()
+  await run.host(hostValues)
+  await run.open()
+  await slide(20)
+  await run.access(false)
+  await run.access(true)
+  await run.host({ refresh_rate: 45 }, picture('refresh_rate'))
+  expect(stored()).toEqual({ refresh_rate: 45 })
+})
+
+it('shows a choice in the picture when it cannot be stored', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new DOMException('full') } })
+  const run = join()
+  await run.host(hostValues)
+  await run.open()
+  await run.host({ freeze: true }, picture('freeze'))
+  expect(on('freeze')).toBe('true')
+  expect(run.records()).toEqual([])
+})
+
+it('stores nothing of a choice after a fallback to the live view', async () => {
+  const run = join()
+  await run.host(hostValues)
+  run.attempt.fallback()
+  await run.host({ freeze: true }, picture('freeze'))
+  expect(stored()).toBeNull()
+  expect(run.records()).toEqual([])
+})
+
 it('forgets what is held with a fallback to the live view, and stores nothing there', async () => {
   store({ refresh_rate: 45 })
   const run = join({ allowed: false })
@@ -537,6 +732,7 @@ it('reads and writes nothing for a host without a minor', async () => {
   const read = vi.spyOn(localStorage, 'getItem')
   const write = vi.spyOn(localStorage, 'setItem')
   const calls = vi.spyOn(WasmSession.prototype, 'call')
+  const sent = vi.spyOn(HeldSettings.prototype, 'sent')
   const run = join({ minor: 0, data: JSON.stringify({
     ...JSON.parse(definition), presets: [], settings: [
       { key: 'freeze', label: 'Freeze animations', type: 'bool', default: false, scope: 'host', applies: 'live' },
@@ -549,6 +745,9 @@ it('reads and writes nothing for a host without a minor', async () => {
   expect(on('freeze')).toBe('true')
   await toggled('outlines')
   expect(run.records()).toEqual([])
+  // Nothing would ever answer it there.
+  run.profile.sentSettings({ freeze: false })
+  expect(sent).not.toHaveBeenCalled()
   expect(calls.mock.calls.map(([method]) => method)).not.toContain('host_settings')
   expect([read.mock.calls, write.mock.calls]).toEqual([[], []])
   expect(localStorage.getItem(storageKey)).toBe(before)

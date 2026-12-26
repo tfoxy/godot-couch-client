@@ -469,6 +469,7 @@ A malformed field is `invalid_control`.
 | `unavailable` | 0…64 distinct setting IDs | These settings do nothing in this game now. The list replaces the earlier one. A record without it leaves that list in place. |
 | `sharedScreen` | boolean | This player's settings also change a screen that others look at. A record without it leaves the earlier value. |
 | `gestures` | `{oneTapActs, releaseClearsFocus, peekLift, dragLift, returnsCanceled}`, all required. The lifts are numbers from 0 to 4096 in presentation pixels, the rest booleans | How touch behaves on the host, and that the host reads [pointer marks](#input-and-recovery). It replaces the earlier one, and a record without it leaves that one in place. |
+| `chosen` | 0…64 distinct setting IDs, each a key of this record's `values` | The player chose the values of these settings that apply `live`, given in `values`, with a control in the picture. A record without it says nothing. |
 
 The members of `gestures` mean:
 
@@ -482,8 +483,8 @@ The members of `gestures` mean:
 
 A shell with a profile (B or A) passes every such record the control handle
 hands it to [`host_settings`](../core/CONTRACT.md#the-hosts-record) on the
-profile handle, with its `values`, and its `unavailable` and `gestures` if it
-has them. The [gesture service](#the-hosts-gestures) obeys the latter. The
+profile handle, with its `values`, and its `unavailable`, `gestures` and
+`chosen` if it has them. The [gesture service](#the-hosts-gestures) obeys the latter. The
 reply draws nothing, so after a record with `gestures` a shell that has a view
 and access runs `gesture_sync`, which shows a change on a still picture. The
 reply says what to show and which of the player's own values the host is
@@ -492,6 +493,29 @@ still to receive. Send a `send` that is not empty as the `values` of a
 the attempt goes on. The core returns such a value once and does not offer it
 again. A shell keeps a `send` that it may not send yet and sends it when access
 is allowed; a value that the player changes meanwhile replaces it.
+
+A shell with a profile stores the reply's `chosen` as the player's choices for
+the game, under the limits of a change in its own panel. It sends nothing for
+them: the player's last act wins. A record that was on its way while the player
+changed the same setting in the panel is older than that change. So from a
+change of a key in its panel until the host has answered the `settings` event
+that carried the latest value, also while that value is still to be sent, a
+shell leaves the key out of the `chosen` it passes to `host_settings`: it stores
+nothing and keeps what it holds. A stored wish that only waits to be sent is no
+such change and gives way. In C there is no profile and nothing is stored.
+
+A host answers each `settings` event with a `settings` record whose `values`
+hold every key of the event, and does not call those keys `chosen` in that
+record. A shell takes a record as the answer of the oldest event of which it
+carries every key and calls none `chosen`, but never one with `unavailable`: such
+a record tells everything unasked, as after access is given. An answer has no
+`unavailable`. Any other record that answers nothing has only the keys whose
+value changed or that are `chosen`. If one with a changed value of the same key
+crosses the event, a shell takes it for the answer, and a `chosen` right behind it
+is stored although the panel is newer; the live value still ends as the panel
+asked. After a loss of access no answer is due. A stored wish that the player
+picks again before the host has first reported the key is the core's to judge, as
+nothing is sent for it.
 
 A panel draws the reply's `state`, from which the core has already
 [taken the unavailable settings](../core/CONTRACT.md#the-hosts-record). While
