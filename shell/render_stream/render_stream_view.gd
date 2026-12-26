@@ -92,11 +92,12 @@ func _debug_replay_record_count() -> int:
 	return _records.size() if core != null and core.is_class("RsCore") else -1
 
 
-func _send(message: Dictionary) -> void:
-	super._send(message)
+func _send(message: Dictionary) -> Error:
+	var sent := super._send(message)
 	if not _first_submitted and message.get("type") == "ack" and message.get("stage") == "submitted":
 		_first_submitted = true
 		first_frame.emit()
+	return sent
 
 
 func _log(text: String) -> void:
