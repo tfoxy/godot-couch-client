@@ -8,9 +8,10 @@ project="$scratch/project"
 mkdir -p "$project/net" "$project/tests"
 cp "$repo/shell/project.godot" "$project/"
 cp "$repo"/shell/net/*.gd "$project/net/"
-for module in discovery saved_hosts; do
+for module in discovery saved_hosts host_links; do
   cp "$repo/tests/${module}_test.gd" "$project/tests/"
 done
+cp "$repo/docs/vectors/session/links.json" "$project/tests/"
 echo "Host network logs: $scratch"
 cd "$repo"
 install="$(mise where godot@4.5.1-stable)"
@@ -34,7 +35,7 @@ for script in "$project"/net/*.gd; do
     failures=$((failures + 1))
   fi
 done
-for module in discovery saved_hosts; do
+for module in discovery saved_hosts host_links; do
   if ! run "$module-test-parse" "${godot[@]}" --check-only -s "res://tests/${module}_test.gd"; then
     failures=$((failures + 1))
   elif ! run "$module-test" "${godot[@]}" -s "res://tests/${module}_test.gd"; then

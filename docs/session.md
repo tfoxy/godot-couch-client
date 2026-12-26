@@ -157,6 +157,34 @@ discovery, the fragment the web page opens with and the native pack client's
 address box take addresses only.
 [Link vectors](vectors/session/links.json) cover both clients.
 
+The native client also has a reader for a scanned or pasted join link,
+`HostOrigin.scanned_address`. The address boxes do not read the last two forms
+below.
+
+| Text | What it names |
+| --- | --- |
+| `http://192.168.1.5:13337/` | The host's own page, or any other accepted address |
+| `https://name.example:13337/` | An HTTPS host |
+| `https://client.example/#host=http://192.168.1.5:13337` | The address after `#host=`, as above |
+| `https://site.example/?h=192.168.1.5:13337&f=abc` | The address or origin in `h` |
+| `http://some-pc.local:13337/` | A local name to resolve |
+
+An `#host=` value wins over `h`. A link without `#host=` must have exactly one
+`h`, and its other query keys are ignored. The `h` value is percent-decoded once
+and read as UTF-8. It is refused if an escape is not two hexadecimal digits, if
+the bytes are not well-formed UTF-8, or if the result has a space, a control or
+direction character or U+FFFD. The link's site is never contacted or checked.
+
+The address from any form passes the same check as a typed address. An HTTP
+address whose host is a name ending in `.local` is the one exception: the reader
+returns the name and port, and the caller resolves the name and passes the
+resulting address and port through the same check. The reader contacts nothing
+and resolves nothing.
+
+Text longer than 2048 characters is refused, and so is text with a control or
+direction character or U+FFFD inside it. A scanner that builds text from bytes
+must refuse a NUL byte itself, because a string ends there.
+
 ## Encoding and limits
 
 Each offer and each control text message is one UTF-8 JSON object, at most

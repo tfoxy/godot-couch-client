@@ -2,10 +2,15 @@ extends RefCounted
 ## Shared validation for advertised and saved HTTP origins.
 
 const ORIGIN_PATTERN: String = r"\Ahttp://(\[[0-9a-fA-F:.]+\]|[\p{L}\p{N}\p{M}_.-]+):0*([0-9]{1,5})/?\z"
+# More than a join link needs, in characters. Longer text is something else.
+const SCAN_LIMIT: int = 2048
 
 static var _origin: RegEx = RegEx.create_from_string(ORIGIN_PATTERN)
 # strip_edges() leaves Unicode spaces, which text copied from a page or chat can carry.
 static var _outer_space: RegEx = RegEx.create_from_string(r"\A[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+\z")
+# Control and direction characters, and U+FFFD, which is what a String holds for a NUL.
+static var _unprintable: RegEx = RegEx.create_from_string(r"[\p{Cc}\p{Cf}\x{FFFD}]")
+static var _space: RegEx = RegEx.create_from_string(r"[\s\p{Z}]")
 
 
 static func normalize(origin: String) -> String:
@@ -26,17 +31,48 @@ static func normalize(origin: String) -> String:
 static func entered_address(text: String) -> String:
 	var value := _outer_space.sub(text, "", true)
 	var marker := value.find("#host=")
-	var scheme := value.left(8).to_lower()
-	if marker < 0 or not (scheme.begins_with("http://") or scheme == "https://"):
+	if marker < 0 or not _is_web_link(value):
 		return text.strip_edges()
 	return value.substr(marker + "#host=".length())
 
 
+## What the text of a scanned or pasted join link says to connect to: `{"origin": String}`,
+## or `{"resolve": String, "port": int}` for a `.local` name, which the caller resolves and
+## passes to `session_origin` as an address, or `{}` when it is neither. The link's own
+## site is neither contacted nor checked.
+static func scanned_address(text: String) -> Dictionary:
+	if text.length() > SCAN_LIMIT:
+		return {}
+	var value := _outer_space.sub(text, "", true)
+	if _unprintable.search(value) != null:
+		return {}
+	if _is_web_link(value):
+		if value.contains("#host="):
+			return _target(entered_address(value))
+		var named := _query_values(value, "h")
+		# With none or several, the link is read as an address, which takes no query.
+		if named.size() == 1:
+			return _target(_percent_decoded(named[0]))
+	return _target(value)
+
+
 static func session_origin(address: String) -> String:
-	var secure := address.begins_with("https://")
+	var authority := _authority(address)
+	if authority.is_empty():
+		return ""
+	if address.begins_with("https://"):
+		return "https://" + authority
+	var host := authority.get_slice(":", 0)
+	if not _local_ipv4(host):
+		return ""
+	return "http://%s:%d" % [host, authority.get_slice(":", 1).to_int()]
+
+
+## The `host:port` of an address with or without its scheme, or "" when it has none.
+static func _authority(address: String) -> String:
 	var authority := address.trim_suffix("/")
 	var default_port := 13337
-	if secure:
+	if address.begins_with("https://"):
 		authority = authority.trim_prefix("https://")
 		default_port = 443
 	elif address.begins_with("http://"):
@@ -46,14 +82,88 @@ static func session_origin(address: String) -> String:
 		return ""
 	if not authority.contains(":") or authority.ends_with("]"):
 		authority += ":%d" % default_port
-	if normalize("http://" + authority).is_empty():
-		return ""
-	if secure:
-		return "https://" + authority
+	return "" if normalize("http://" + authority).is_empty() else authority
+
+
+static func _target(address: String) -> Dictionary:
+	var origin := session_origin(address)
+	if not origin.is_empty():
+		return {"origin": origin}
+	# HTTP takes addresses only, so a local name has to become one first.
+	var authority := "" if address.begins_with("https://") else _authority(address)
 	var host := authority.get_slice(":", 0)
-	if not _local_ipv4(host):
+	var labels := host.split(".")
+	if host.length() > 253 or labels.size() < 2 or labels.has("") or labels[-1].to_lower() != "local":
+		return {}
+	return {"resolve": host, "port": authority.get_slice(":", 1).to_int()}
+
+
+static func _is_web_link(value: String) -> bool:
+	var scheme := value.left(8).to_lower()
+	return scheme.begins_with("http://") or scheme == "https://"
+
+
+static func _query_values(link: String, key: String) -> PackedStringArray:
+	var head := link.get_slice("#", 0)
+	var start := head.find("?")
+	var values := PackedStringArray()
+	if start < 0:
+		return values
+	for pair: String in head.substr(start + 1).split("&"):
+		if pair.get_slice("=", 0) == key:
+			values.append(pair.substr(key.length() + 1))
+	return values
+
+
+# `String.uri_decode` drops some lowercase escapes and reads "+" as a space. The value is
+# decoded here into bytes, which have to be UTF-8 for a name a link could hold. "" refuses it.
+static func _percent_decoded(value: String) -> String:
+	var parts := value.split("%")
+	var bytes := parts[0].to_utf8_buffer()
+	for part: String in parts.slice(1):
+		var digits := part.left(2)
+		# The engine's hex check also takes a sign.
+		if digits.length() != 2 or digits[0] in "+-" or not digits.is_valid_hex_number():
+			return ""
+		bytes.append(digits.hex_to_int())
+		bytes.append_array(part.substr(2).to_utf8_buffer())
+	if not _well_formed_utf8(bytes):
 		return ""
-	return "http://%s:%d" % [host, authority.get_slice(":", 1).to_int()]
+	var decoded := bytes.get_string_from_utf8()
+	# The decoder drops a leading byte order mark, which the checks below would not see.
+	if decoded.to_utf8_buffer() != bytes or _unprintable.search(decoded) != null \
+			or _space.search(decoded) != null:
+		return ""
+	return decoded
+
+
+## Strict UTF-8 without NUL. The engine's decoder logs an error for bytes that are not.
+static func _well_formed_utf8(bytes: PackedByteArray) -> bool:
+	var pending := 0
+	# The range of the next continuation byte, narrowed after some lead bytes to rule out
+	# overlong forms, surrogates and code points above U+10FFFF.
+	var low := 0x80
+	var high := 0xbf
+	for byte: int in bytes:
+		if pending > 0:
+			if byte < low or byte > high:
+				return false
+			pending -= 1
+			low = 0x80
+			high = 0xbf
+		elif byte >= 0xc2 and byte <= 0xdf:
+			pending = 1
+		elif byte >= 0xe0 and byte <= 0xef:
+			pending = 2
+			low = 0xa0 if byte == 0xe0 else 0x80
+			high = 0x9f if byte == 0xed else 0xbf
+		elif byte >= 0xf0 and byte <= 0xf4:
+			pending = 3
+			low = 0x90 if byte == 0xf0 else 0x80
+			high = 0x8f if byte == 0xf4 else 0xbf
+		elif byte == 0 or byte >= 0x80:
+			return false
+	return pending == 0
 
 
 static func _local_ipv4(host: String) -> bool:
