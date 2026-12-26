@@ -3,14 +3,21 @@ extends SceneTree
 const Entry = preload("res://shell/session/entry.gd")
 const Saved = preload("res://shell/net/saved_hosts.gd")
 const Controls = preload("res://shell/session/controls.gd")
+const WebTransport = preload("res://shell/session/web_transport.gd")
 
 var entry: Entry
 var passed := 0
 var folder: String
+var size_label: String
 var address: String
 var results := []
 var receipts := []
 var denying := false
+## "wt" or "wt-closed" for a run against a host that offers WebTransport, else "".
+var carrier := ""
+var udp_port := 0
+var opened_at := 0
+var settled_after := -1
 signal playing
 
 
@@ -31,8 +38,8 @@ func shot(label: String) -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
-	check(str(image.get_width()) + "x" + str(image.get_height()) == folder.get_file(), label + " size")
-	if label == "play" and folder.get_file() != "1280x720":
+	check(str(image.get_width()) + "x" + str(image.get_height()) == size_label, label + " size")
+	if label == "play" and size_label != "1280x720":
 		check(image.get_pixel(1, 1) == Color.BLACK and image.get_pixel(image.get_width() / 2, image.get_height() / 2) != Color.BLACK, "black bars outside stream")
 	check(image.save_png(folder.path_join(label + ".png")) == OK, label + " screenshot")
 
@@ -91,12 +98,67 @@ func on_offer(_host: Node, _offer: Dictionary) -> void:
 		check(entry._host.origin == address and _offer.selected == "C", "local live view offer")
 		check(entry._attempt._peer.get_requested_url() == address.replace("http://", "ws://") + "/client/session/control",
 			"local control socket")
-		entry._attempt.submitted.connect(check_transport)
+		if carrier.is_empty():
+			check(not _offer.get("webTransport", false), "no WebTransport offered")
+			entry._attempt.submitted.connect(check_transport)
+		else:
+			check(_offer.get("webTransport", false) == true, "WebTransport offered and asked for")
+			entry._attempt.opening.connect(func() -> void: opened_at = Time.get_ticks_msec())
+			# After the entry's own handler, which writes the connecting view's lines.
+			entry._attempt.noted.connect(check_noted)
 	print("offer ", entry._attempt.generation)
 	entry._attempt.closed.connect(func(reason: String, message: String) -> void: print("closed ", reason, " ", message))
 	entry._attempt.receipt_sent.connect(func() -> void: receipts.append(_offer.viewGeneration))
 	entry._attempt.submitted.connect(func() -> void: playing.emit())
 	entry._attempt.action_result.connect(func(result: Dictionary) -> void: results.append(result))
+
+
+func expected_note() -> String:
+	if carrier == "wt-closed":
+		return "UDP port %d did not answer. Using the unencrypted connection." % udp_port
+	return "%s This game also uses UDP port %d." % [WebTransport.UNVERIFIED, udp_port]
+
+
+func check_noted() -> void:
+	settled_after = Time.get_ticks_msec() - opened_at
+	print("Stream settled after %d ms" % settled_after)
+	var warning := entry.get_node("%ConnectingWarning") as Label
+	print("Connecting view: ", warning.text)
+	check(warning.is_visible_in_tree() and warning.text.split("\n").has(expected_note())
+		and warning.text.contains("Unencrypted local connection"), "note in the connecting view")
+
+
+## One view of a host that offers WebTransport: the first picture, what carried it
+## and what the player reads about it.
+func run_transport() -> void:
+	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
+	await confirm_local()
+	await playing
+	var attempt := entry._attempt
+	var live := attempt.view.live_client()
+	check(settled_after >= 0 and attempt.generation == 1, "one connection settled before the first picture")
+	check(live.connect_outcome == "open", "the stream's connection opened")
+	check(live.resource_base.begins_with(address + "/render-stream/"), "resource base stays the relay's")
+	if carrier == "wt":
+		check(live.use_web_transport and live.web_transport() != null, "picture over WebTransport")
+	else:
+		check(not live.use_web_transport and live.web_transport() == null, "picture over the relay")
+		check(live.peer.get_requested_url() == live.resource_base.replace("http://", "ws://") + "/ws",
+			"relay stream socket")
+		check(settled_after >= WebTransport.WAIT_MS - 100 and settled_after < 4500,
+			"the relay after the wait for UDP: %d ms" % settled_after)
+	await shot("play")
+	check(root.get_texture().get_image().get_pixel(640, 360) != Color.BLACK, "picture drawn")
+	shortcut(KEY_S)
+	var panel := entry._panel
+	open_page(panel, "Settings", "%Transport")
+	check(panel.get_node("%Transport").text == expected_note(), "note in the settings panel")
+	await shot("settings")
+	panel.get_node("%Resume").pressed.emit()
+	entry._leave()
+	# Time for the network thread to send the close before this process ends.
+	await create_timer(0.5).timeout
+	check(receipts == [1], "one receipt for the view")
 
 
 func pointer_checks() -> void:
@@ -131,13 +193,25 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	address = args[0]
 	folder = args[1]
+	if args.size() > 2:
+		carrier = args[2]
+		udp_port = args[3].to_int()
+		# The window's size, which the screenshot checks read from the folder otherwise.
+		size_label = "1280x720"
+	else:
+		size_label = folder.get_file()
 	pointer_checks()
 	Saved.new(true).remember(args[0], "Stream fixture")
 	entry = load("res://shell.tscn").instantiate()
 	root.add_child(entry)
 	entry.session_ready.connect(on_offer)
 	var hosts := entry._hosts
-	if folder.get_file() != "1280x720":
+	if not carrier.is_empty():
+		await run_transport()
+		print("Native session passed ", passed)
+		quit()
+		return
+	if size_label != "1280x720":
 		hosts.mobile_controls = true
 		hosts.present("")
 	var original_mode := root.mode

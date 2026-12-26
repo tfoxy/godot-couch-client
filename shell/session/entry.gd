@@ -15,6 +15,7 @@ const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const Profile = preload("res://shell/session/profile.gd")
 const Attempt = preload("res://shell/session/attempt.gd")
 const ShaderGuard = preload("res://shell/session/shader_guard.gd")
+const WebTransport = preload("res://shell/session/web_transport.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 
@@ -79,6 +80,9 @@ func _ready() -> void:
 	_panel.change_moving_effects.connect(_set_moving_effects)
 	_panel.resized.connect(_place_button)
 	_connecting.back_requested.connect(_leave)
+	%ConnectingWarning.minimum_size_changed.connect(_fit_notes)
+	%ConnectingWarning.visibility_changed.connect(_fit_notes)
+	_connecting.get_node("SafeArea").resized.connect(_fit_notes)
 	%Layers.visibility_changed.connect(func() -> void: _connecting.cover(%Layers.visible))
 	%Features.resized.connect(_fit_features)
 	%List.resized.connect(_fit_features)
@@ -89,6 +93,20 @@ func _ready() -> void:
 		add_child(timer)
 		timer.start(CUTOUT_CHECK)
 	_hosts.present("")
+
+
+## The connecting view's warnings take the height of their text, up to the room that
+## the message and Cancel leave, and scroll beyond it.
+func _fit_notes() -> void:
+	var notes: ScrollContainer = %ConnectingNotes
+	var column := notes.get_parent() as BoxContainer
+	var room: float = (_connecting.get_node("SafeArea") as Control).size.y
+	for child: Control in column.get_children():
+		if child != notes:
+			room -= child.get_combined_minimum_size().y + column.get_theme_constant("separation")
+	var warning: Label = %ConnectingWarning
+	notes.visible = warning.visible
+	notes.custom_minimum_size.y = clampf(warning.get_combined_minimum_size().y, 0, maxf(room, 0))
 
 
 ## A phone that turns from one landscape to the other keeps the window's size, and
@@ -130,15 +148,22 @@ func _connect_host(origin: String, host_name: String) -> void:
 	_host = host
 	add_child(host)
 	host.shaders_refused = _guard.refuses(host.origin)
-	var warnings := PackedStringArray()
-	if not host.is_secure():
-		warnings.append("Unencrypted local connection")
-	if host.shaders_refused:
-		warnings.append(SHADERS_REFUSED)
-	%ConnectingWarning.visible = not warnings.is_empty()
-	%ConnectingWarning.text = "\n".join(warnings)
+	_warn(WebTransport.remembered(host.origin))
 	_connecting.present(host_name)
 	_fetch(host)
+
+
+## The connecting view's lines about this host. `note` is about the stream's connection.
+func _warn(note: String) -> void:
+	var warnings := PackedStringArray()
+	if not _host.is_secure():
+		warnings.append("Unencrypted local connection")
+	if _host.shaders_refused:
+		warnings.append(SHADERS_REFUSED)
+	if not note.is_empty():
+		warnings.append(note)
+	%ConnectingWarning.visible = not warnings.is_empty()
+	%ConnectingWarning.text = "\n".join(warnings)
 
 
 func _fetch(host: SessionHost) -> void:
@@ -147,6 +172,8 @@ func _fetch(host: SessionHost) -> void:
 	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
 	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0" and not host.shaders_refused:
 		installed.append("hostShaders")
+	if WebTransport.asks(host.origin):
+		installed.append("webTransport")
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
@@ -388,6 +415,7 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 		_attempt.opening.connect(_guard.starting.bind(host.origin))
 	_attempt.access_changed.connect(_panel.refresh)
 	_attempt.settings_changed.connect(_panel.refresh)
+	_attempt.noted.connect(_noted)
 	_attempt.seat_selected.connect(_switch_seat)
 	host.static_shaders = not _hosts.settings.moving_effects
 	_attempt.downgraded.connect(_downgraded)
@@ -395,6 +423,11 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	var active := _profile
 	_profile = null
 	_attempt.start(host, offer, _hosts.settings.player_name, active, _selected_seat)
+
+
+func _noted() -> void:
+	_warn(_attempt.transport.note)
+	_panel.refresh()
 
 
 func _downgraded() -> void:
@@ -491,6 +524,8 @@ func _drop_attempt() -> void:
 	if _attempt != null:
 		_attempt.queue_free()
 		_attempt = null
+		if is_instance_valid(_host):
+			_warn(WebTransport.remembered(_host.origin))
 	_settling.stop()
 	_guard.settled()
 	DisplayServer.screen_set_keep_on(_keep_on)

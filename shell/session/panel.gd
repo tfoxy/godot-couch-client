@@ -87,6 +87,7 @@ func _style() -> void:
 	padding.content_margin_top = _size("space_2")
 	padding.content_margin_bottom = _size("space_2")
 	%SharedScreen.add_theme_stylebox_override("normal", padding)
+	%Transport.add_theme_stylebox_override("normal", padding)
 	%Help/Row.add_theme_constant_override("separation", _size("space_2"))
 	%HelpIcon.custom_minimum_size = Vector2(_size("icon_small"), _size("icon_small"))
 	%HelpIcon.self_modulate = get_theme_color("muted", "Couch")
@@ -277,7 +278,7 @@ func _decide() -> void:
 		return
 	var height: float = %Main.size.y - %Header.get_combined_minimum_size().y \
 			- %Help.get_theme_stylebox("panel").get_minimum_size().y - _opening_help_height(%Main.size.x)
-	for line: Label in [%SharedScreen, %Banner]:
+	for line: Label in [%SharedScreen, %Transport, %Banner]:
 		if line.visible:
 			height -= _line_height(line, %Main.size.x)
 	if _portrait:
@@ -732,6 +733,8 @@ func refresh() -> void:
 	%Access.text = "Playing" if _attempt.allowed else "View only"
 	%Banner.visible = not _attempt.allowed
 	%SharedScreen.visible = _attempt.shared_screen
+	%Transport.text = _attempt.transport.note
+	%Transport.visible = not %Transport.text.is_empty()
 	if _attempt.profile == null:
 		%ProfileFields.refresh_rate(_attempt.values.get("refreshRate", 0), allowed)
 	else:

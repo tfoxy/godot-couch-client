@@ -29,7 +29,7 @@ def _relay(client, host):
 
 
 @contextmanager
-def native_http(port, *, profile):
+def native_http(port, *, profile, relay=True):
     """Observe only the native client. The fixture accepts TLS on the same port."""
     tls = []
     records = []
@@ -91,8 +91,11 @@ def native_http(port, *, profile):
         required.add("/client/session/profile.json")
     if required - paths:
         raise ValueError(f"Missing native HTTP requests: {required - paths}")
-    if not any(path.startswith("/render-stream/") and path.endswith("/ws") for path in paths):
+    streamed = {path for path in paths if path.startswith("/render-stream/")}
+    if relay and not any(path.endswith("/ws") for path in streamed):
         raise ValueError("Missing native HTTP relay socket")
+    if not relay and streamed:
+        raise ValueError(f"Unexpected native HTTP relay requests: {streamed}")
 
 
 def check_key_edges(transcript, key, expected):

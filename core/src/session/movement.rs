@@ -319,7 +319,7 @@ impl Movement {
         }
         let mut v = wire::parse_bounded(raw, 32768).ok_or("invalid_snapshot")?;
         if self.tolerant {
-            drop_extras(&mut v);
+            drop_extras(&mut v, false);
         }
         exact(
             &v,

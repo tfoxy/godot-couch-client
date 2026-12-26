@@ -1,4 +1,4 @@
-use super::{exact, id, number, plain, wire, Object};
+use super::{exact, id, lower_hex, number, plain, wire, Object};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -47,10 +47,7 @@ fn layer(
         let digest = v["sha256"].as_str()?;
         if number(&v[version])? != 1
             || !(1..=max).contains(&number(&v["bytes"])?)
-            || digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || !lower_hex(digest, 64)
         {
             return None;
         }
@@ -77,6 +74,23 @@ fn layer(
         keep(feature, &["id", "label"])?;
     }
     Some(known)
+}
+
+// An optional minor 1 switch of the offer. Without a minor it is unknown, so
+// `record` refuses it.
+fn switch<'a>(
+    offer: &Value,
+    name: &'a str,
+    tolerant: bool,
+    fields: &mut Vec<&'a str>,
+) -> Result<bool, &'static str> {
+    match offer.get(name) {
+        Some(v) if tolerant => {
+            fields.push(name);
+            v.as_bool().ok_or("invalid_offer")
+        }
+        _ => Ok(false),
+    }
 }
 
 pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
@@ -112,14 +126,8 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     if offer.get("settingsAnchor").is_some() {
         fields.push("settingsAnchor");
     }
-    // A minor 1 field. Without a minor it is unknown, so `record` refuses it.
-    let host_shaders = match offer.get("hostShaders") {
-        Some(v) if tolerant => {
-            fields.push("hostShaders");
-            v.as_bool().ok_or("invalid_offer")?
-        }
-        _ => false,
-    };
+    let host_shaders = switch(&offer, "hostShaders", tolerant, &mut fields)?;
+    let web_transport = switch(&offer, "webTransport", tolerant, &mut fields)?;
     record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
@@ -165,8 +173,14 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     if let Some(minor) = minor {
         result["minor"] = minor.into();
     }
-    if host_shaders && installed.contains("hostShaders") {
-        result["hostShaders"] = true.into();
+    // Each is used when the host offers it and the shell has it.
+    for (name, offered) in [
+        ("hostShaders", host_shaders),
+        ("webTransport", web_transport),
+    ] {
+        if offered && installed.contains(name) {
+            result[name] = true.into();
+        }
     }
     if selected > 0
         && installed.contains("dragContinuity")

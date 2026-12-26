@@ -56,6 +56,8 @@ class Control {
 let requests: string[]
 let offered: number
 let offeredLayers: typeof layers
+// Top-level offer members beside the layers.
+let offerExtra: object
 let missing: string
 const button = () => document.querySelector<HTMLButtonElement>('#hosts button')!
 const extra = () => document.querySelector<HTMLInputElement>('.extra-controls input')!
@@ -70,6 +72,7 @@ beforeEach(() => {
   requests = []
   offered = layers.length
   offeredLayers = layers
+  offerExtra = {}
   missing = ''
   Control.sockets = []
   // Use the real Wasm and artifact checks with a local response fixture.
@@ -84,7 +87,7 @@ beforeEach(() => {
     expect(path).toBe(offerPath)
     return new Response(JSON.stringify({
       sessionVersion: 1, gameId: 'fixture', streamVersions: [24], autoSeat: true, hostLobby: false,
-      layers: offeredLayers.slice(0, offered),
+      layers: offeredLayers.slice(0, offered), ...offerExtra,
     }))
   })
   vi.mocked(streamView).mockImplementation((...args) => {
@@ -120,7 +123,7 @@ async function choose(input: HTMLInputElement) {
   })
 }
 
-async function socketAt(index: number, layer: string, generation = index + 1) {
+async function socketAt(index: number, layer: string, generation = index + 1, described: object = {}) {
   await vi.waitFor(() => expect(Control.sockets).toHaveLength(index + 1))
   const socket = Control.sockets[index]
   socket.onopen()
@@ -128,7 +131,7 @@ async function socketAt(index: number, layer: string, generation = index + 1) {
   const resourceBase = '/render-stream/' + 'a'.repeat(32)
   socket.receive({ type: 'seat', seatId: 'one' })
   socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
-    protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360],
+    protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360], ...described,
   } })
   return socket
 }
@@ -154,6 +157,19 @@ it('preselects A and reconnects at each runtime downgrade', async () => {
   second.onclose()
   await socketAt(2, 'C')
   expect(requests.slice(5)).toEqual([offerPath])
+})
+
+it('never asks a host for WebTransport and drops the endpoint it sends', async () => {
+  offerExtra = { minor: 1, webTransport: true }
+  await checkHost()
+  button().click()
+  const socket = await socketAt(0, 'A', 1, { webTransport: { port: 4433, certificateHashes: ['a'.repeat(64)] } })
+  expect(socket.sent[0]).toMatchObject({ minor: 1 })
+  expect(socket.sent[0]).not.toHaveProperty('webTransport')
+  await vi.waitFor(() => expect(streamView).toHaveBeenCalledOnce())
+  const descriptor = vi.mocked(streamView).mock.lastCall![3]
+  expect(descriptor).toMatchObject({ protocol: 24, token: 'test' })
+  expect(descriptor).not.toHaveProperty('webTransport')
 })
 
 it.each(['B', 'C'])('respects explicit %s against A during the join and reconnect', async layer => {

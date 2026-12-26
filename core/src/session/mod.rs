@@ -44,6 +44,13 @@ fn id(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| identifier(s))
 }
 
+// A digest or a stream id of `len` hex digits, as the wire writes them.
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
 fn settings(v: &Value) -> Option<()> {
     let map = v.as_object()?;
     (map.len() <= wire::LIMIT
@@ -153,8 +160,10 @@ fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Drop what a later minor added to a known host record. A record of an unknown
-/// type is left as it is. Only a view with a negotiated minor calls this.
-fn drop_extras(record: &mut Value) {
+/// type is left as it is. Only a view with a negotiated minor calls this. A
+/// descriptor's `webTransport` is such an addition unless the view negotiated it.
+/// The profile handle never reads a descriptor, and passes `false`.
+fn drop_extras(record: &mut Value, web_transport: bool) {
     let Some(fields) = record["type"].as_str().and_then(host_fields) else {
         return;
     };
@@ -163,17 +172,21 @@ fn drop_extras(record: &mut Value) {
     };
     map.retain(|k, _| k == "type" || k == "viewGeneration" || fields.contains(&k.as_str()));
     if let Some(stream) = map.get_mut("descriptor") {
-        retain_fields(
-            stream,
-            &[
-                "url",
-                "resourceBase",
-                "token",
-                "protocol",
-                "presentation",
-                "inputEcho",
-            ],
-        );
+        let mut kept = vec![
+            "url",
+            "resourceBase",
+            "token",
+            "protocol",
+            "presentation",
+            "inputEcho",
+        ];
+        if web_transport {
+            kept.push("webTransport");
+            if let Some(endpoint) = stream.get_mut("webTransport") {
+                retain_fields(endpoint, &WEB_TRANSPORT);
+            }
+        }
+        retain_fields(stream, &kept);
     }
     if let Some(gestures) = map.get_mut("gestures") {
         retain_fields(gestures, &GESTURES);
@@ -183,11 +196,29 @@ fn drop_extras(record: &mut Value) {
     }
 }
 
-fn descriptor(v: &Value) -> Option<()> {
+// Where the host serves WebTransport. The shell supplies the address.
+const WEB_TRANSPORT: [&str; 2] = ["port", "certificateHashes"];
+
+fn web_transport_endpoint(v: &Value) -> Option<()> {
+    exact(v, &WEB_TRANSPORT)?;
+    matches!(number(&v["port"]), Some(1..=65535)).then_some(())?;
+    let hashes = v["certificateHashes"].as_array()?;
+    ((1..=4).contains(&hashes.len())
+        && hashes
+            .iter()
+            .all(|hash| hash.as_str().is_some_and(|h| lower_hex(h, 64))))
+    .then_some(())
+}
+
+fn descriptor(v: &Value, web_transport: bool) -> Option<()> {
     let mut fields = vec!["url", "resourceBase", "token", "protocol", "presentation"];
     if let Some(echo) = v.get("inputEcho") {
         echo.as_bool()?;
         fields.push("inputEcho");
+    }
+    if let Some(endpoint) = v.get("webTransport").filter(|_| web_transport) {
+        web_transport_endpoint(endpoint)?;
+        fields.push("webTransport");
     }
     exact(v, &fields)?;
     plain(&v["url"], 2048)?;
@@ -209,11 +240,7 @@ fn tap_echo(event: &Value) -> Option<Value> {
     }
     exact(tag, &["stream_id", "run", "seq"])?;
     let stream = tag["stream_id"].as_str()?;
-    if stream.len() != 32
-        || !stream
-            .bytes()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-    {
+    if !lower_hex(stream, 32) {
         return None;
     }
     let positive = |value: &Value| {
@@ -238,6 +265,7 @@ struct Attempt {
     draining_profile: bool,
     drag_continuity: bool,
     host_shaders: bool,
+    web_transport: bool,
     minor: Option<u32>,
     seated: bool,
     allowed: bool,
@@ -275,6 +303,7 @@ impl Control {
                 selected,
                 drag_continuity: result["dragContinuity"] == true,
                 host_shaders: result["hostShaders"] == true,
+                web_transport: result["webTransport"] == true,
                 minor: number(&result["minor"]),
                 ..Attempt::default()
             });
@@ -363,6 +392,9 @@ impl Attempt {
                 if self.drag_continuity && TIERS[self.selected] != "C" {
                     message["dragContinuity"] = true.into();
                 }
+                if self.web_transport {
+                    message["webTransport"] = true.into();
+                }
                 if let Some(value) = seat {
                     message["seatId"] = value.clone();
                 }
@@ -379,7 +411,7 @@ impl Attempt {
                 };
                 let mut message = wire::parse_bounded(text, limit).ok_or("invalid_control")?;
                 if self.minor.is_some() {
-                    drop_extras(&mut message);
+                    drop_extras(&mut message, self.web_transport);
                 }
                 // A seat relay may already have sent a final full update when
                 // the client downgrades. This exception never applies to C joins.
@@ -521,7 +553,7 @@ impl Attempt {
                     ],
                 )
                 .ok_or(bad)?;
-                descriptor(&m["descriptor"]).ok_or(bad)?;
+                descriptor(&m["descriptor"], self.web_transport).ok_or(bad)?;
                 self.stream_revision = Some(number(&m["presentationRevision"]).ok_or(bad)?);
                 self.echo_supported = m["descriptor"]["inputEcho"] == true;
                 effects.push(m.clone());

@@ -324,6 +324,9 @@ is defined by the [session minor](../docs/session.md#session-minor).
 It returns `hostShaders: true` only when the offer has it and `installed`
 includes it. The shell then starts its receiver with
 [host shaders](../docs/session.md#host-shaders).
+It returns `webTransport: true` on the same terms. Only then does it accept a
+stream descriptor's [`webTransport`](../docs/session.md#webtransport) and pass it
+to the shell.
 
 ## Data profiles and movement
 

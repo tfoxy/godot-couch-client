@@ -46,10 +46,13 @@ func relay(descriptor: Dictionary) -> Dictionary:
 	var result: Dictionary = descriptor.duplicate(true)
 	result["resourceBase"] = origin + base
 	result["url"] = _socket_origin() + base + "/ws"
+	# The relay's receiver takes no other endpoint.
+	result.erase("webTransport")
 	return result
 
 
-func create_view() -> View:
+## `connect_timeout_ms` shortens the receiver's wait for its first connection.
+func create_view(connect_timeout_ms := 0) -> View:
 	if origin.is_empty():
 		return null
 	var directory := ProjectSettings.globalize_path("user://sessions/" + origin.sha256_text())
@@ -64,6 +67,8 @@ func create_view() -> View:
 		"RS_RECEIVER_RECEIVED_MAX_BYTES": "0",
 		"RS_RECEIVER_MEMORY_BUDGET_BYTES": "134217728",
 	}
+	if connect_timeout_ms > 0:
+		options["RS_RECEIVER_CONNECT_TIMEOUT"] = str(connect_timeout_ms)
 	var view := View.new(options)
 	view.parameters_only = not host_shaders
 	view.reject_resource_redirects = true

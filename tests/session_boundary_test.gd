@@ -7,6 +7,7 @@ const Entry = preload("res://shell/session/entry.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const HostsScene = preload("res://shell/ui/hosts_screen.tscn")
 const PanelRow = preload("res://shell/session/setting_row.gd")
+const WebTransport = preload("res://shell/session/web_transport.gd")
 
 var failed := 0
 var passed := 0
@@ -624,6 +625,12 @@ func run() -> void:
 	for other: String in ["//10.1.2.3", "http://192.168.1.5:9000", "https://192.168.1.5:13337"]:
 		check(host.relay({"resourceBase": other + base, "url": other + base + "/ws"}).is_empty(), other)
 		check(host.relay({"resourceBase": base, "url": other + base + "/ws"}).is_empty(), "foreign " + other)
+	check(not host.relay({"url": base + "/ws", "resourceBase": base, "webTransport": {}}).has("webTransport"),
+		"the relay takes no other endpoint")
+	# This project has no adapter library.
+	WebTransport.adapter_class = &"RefCounted"
+	check(not WebTransport.asks(local), "an adapter that cannot be loaded is not listed")
+	WebTransport.adapter_class = &"RsWebTransport"
 	host.free()
 	var actual := Host.new(OS.get_cmdline_user_args()[0])
 	root.add_child(actual)

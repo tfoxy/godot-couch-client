@@ -2,10 +2,11 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 bash "$REPO/scripts/lib/ensure-core.sh" ext
+[[ ${1:-} == --picker-only ]] || require_adapter librs_core_ext.so build-rs-core-ext.sh
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
-cp "$REPO/tests/"{session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,theme_test}.gd \
+cp "$REPO/tests/"{session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,session_transport_test,theme_test}.gd \
   "$REPO/design/"{tokens,icons}.json "$dir/project/"
 editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
 export XDG_DATA_HOME="$dir/data"
@@ -30,11 +31,21 @@ if [[ ${1:-} != --picker-only ]]; then
   grep -Eq '^Session boundary: [1-9][0-9]* passed, 0 failed' "$dir/result.log"
   if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/result.log"; then exit 1; fi
 fi
-for script in shell/session/entry.gd session_movement_native.gd session_picker_test.gd session_panel_test.gd theme_test.gd; do
+for script in shell/session/entry.gd session_movement_native.gd session_picker_test.gd session_panel_test.gd session_transport_test.gd theme_test.gd; do
   timeout 40 "$editor" --headless --path "$dir/project" --check-only --script "res://$script" \
     >>"$dir/check-only.log" 2>&1 || { cat "$dir/check-only.log"; exit 1; }
 done
 timeout 40 "$editor" --headless --path "$dir/project" --script res://session_picker_test.gd \
   2>&1 | tee "$dir/picker.log"
 grep -Eq '^Native session picker: [1-9][0-9]* passed, 0 failed' "$dir/picker.log"
-! grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/check-only.log" "$dir/picker.log"
+if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/check-only.log" "$dir/picker.log"; then exit 1; fi
+if [[ ${1:-} != --picker-only ]]; then
+  # Installed last, as in a build: the suites above run without the adapter library.
+  mkdir -p "$dir/project/ext/build"
+  cp "$RS/receiver/ext/"{.gdignore,rs_core.gdextension} "$dir/project/ext/"
+  cp "$RS/receiver/ext/build/librs_core_ext.so" "$dir/project/ext/build/"
+  timeout 90 "$editor" --headless --path "$dir/project" --script res://session_transport_test.gd \
+    2>&1 | tee "$dir/transport.log"
+  grep -Eq '^Session transport: [1-9][0-9]* passed, 0 failed' "$dir/transport.log"
+  if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/transport.log"; then exit 1; fi
+fi

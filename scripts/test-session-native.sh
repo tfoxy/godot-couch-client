@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Render a staged layered client against the standalone HTTP and HTTPS host and capture fixture.
+# Render a staged layered client against the standalone HTTP and HTTPS host and capture fixture,
+# over the relay, over WebTransport and with WebTransport's UDP port closed.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 cd "$REPO"
 if [[ ${SESSION_NATIVE_ADMITTED:-} != 1 ]]; then
-  SESSION_NATIVE_ADMITTED=1 exec scripts/heavy.sh session-native -- "$REPO/scripts/test-session-native.sh" "$@"
+  SESSION_NATIVE_ADMITTED=1 exec scripts/heavy.sh session-native --cpu 3-6 -- "$REPO/scripts/test-session-native.sh" "$@"
 fi
 unset DISPLAY WAYLAND_DISPLAY
 # Exercise default clients against a host that offers only live view.
@@ -14,6 +15,8 @@ export CouchCoopBuildToLocalMods=false
 host="${SESSION_HOST_PROJECT:-$SCENEWIRE/../sts2-couch-coop/tests/CouchCoop.Mod.Tests}"
 editor="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
+net="$RS/capture/build/librender_stream_net.so"
+[[ -f "$net" ]] || { echo "Missing $net. Build Scenewire's capture with its net module." >&2; exit 1; }
 bash scripts/lib/ensure-core.sh ext
 mkdir -p .local
 out=$(mktemp -d "$REPO/.local/session-native.XXXXXX")

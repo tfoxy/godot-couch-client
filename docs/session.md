@@ -89,7 +89,9 @@ The default runner adds a session against the standalone fixture.
 ## Transport and host identity
 
 A host address selects one transport for the whole attempt. Offer, artifacts,
-control, stream and resources use that scheme and authority. Reject redirects.
+control, stream and resources use that scheme and authority, except the stream
+and resources of an attempt that connects over [WebTransport](#webtransport).
+Reject redirects.
 Automatic reconnect and seat changes reuse the exact origin. A failed HTTPS
 connection is never retried over HTTP.
 
@@ -270,6 +272,62 @@ or the player's input. A faulty shader can still stall or crash the graphics
 driver. HTTP does not protect the code from others on the network, so join a
 host over HTTP only on a network you trust.
 
+### WebTransport
+
+A host can send the picture and its files over WebTransport, on a UDP port.
+Control stays on its WebSocket. The host adds top-level `webTransport: true` to
+an offer with a [minor](#session-minor). Any value that is not a boolean is
+`invalid_offer`. A shell that can connect this way includes `webTransport` in
+`installed`. If both sides support it, `session_start` returns
+`webTransport:true` and the core joins with `webTransport:true` in every layer.
+Set `COUCHCLIENT_WEBTRANSPORT=0` on the native client to leave it out. The web
+client does not include it.
+
+The `stream` descriptor of such an attempt may then also have
+
+```json
+"webTransport": {"port": 13338, "certificateHashes": ["<64 hex digits>"]}
+```
+
+`port` is 1…65535. `certificateHashes` holds 1 to 4 SHA-256 digests of the
+server's certificate, each 64 lowercase hexadecimal characters. Both members
+are required. Members besides them are ignored, and any other form is
+`invalid_control`. Without the negotiation, `webTransport` is a field the
+attempt does not know: with a minor it is ignored, otherwise it is refused.
+
+The host supplies the port and the hashes only. The client builds the rest:
+
+* The address is `https://<IPv4>:<port>/render-stream`, from the host the
+  player joined. A joined name is resolved to an IPv4 address.
+* The connection ID prefix is the first 16 bytes of SHA-256 over the ASCII text
+  `couch-webtransport/1:` followed by the 32-digit route, exactly as the
+  descriptor's `resourceBase` writes it. Route
+  `00112233445566778899aabbccddeeff` gives the prefix
+  `027b45f13d8f0271ca76ac8d98eca554`. It is always set.
+
+Resource requests go over the same session. `resourceBase` stays the relay's.
+
+From the arrival of the descriptor, the client has 3 s to resolve the name and
+connect. If the connection never opens, it goes on over the relay with the same
+descriptor and control connection, without a second join, and tells the player
+why, naming the UDP port. It does not ask that origin again until the app
+restarts, and keeps saying why meanwhile. Leaving, pausing or losing the control connection meanwhile ends the
+attempt without trying the relay. Losing control access does not. An opened
+connection that is lost reconnects like any other. A descriptor that arrives
+with less than 10 s left of the attempt's 30 s for a first picture goes straight
+to the relay, without a note and without remembering the host.
+
+A client that ends an attempt starts the WebTransport session's close before it
+sends `leave` or closes control. It does not wait for the close to finish. A host
+that forwards the UDP port and stops as soon as the session ends can therefore
+cut the close off, and the host's end of the connection then stays open until it
+times out.
+
+The connection is encrypted and accepts only a certificate with one of the
+hashes. Over `http://` the hashes arrive in the clear, so the host is not
+verified, and controls, names and settings stay unencrypted. The client says so,
+and names the UDP port when it differs from the joined one.
+
 ### Session minor
 
 A minor lets a later host add to session 1 without ending the attempt of a
@@ -351,7 +409,7 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
@@ -386,8 +444,10 @@ not change the host revision.
 
 Descriptor fields are `url` and `resourceBase` (relay paths), `token` (ID),
 `protocol:24` and `presentation:[width,height]` (each 1…99999). An optional boolean
-`inputEcho` advertises receiver support and defaults to false. Only use the
-seat relay. The core checks field shape. The shell handles endpoint policy.
+`inputEcho` advertises receiver support and defaults to false. With negotiated
+[WebTransport](#webtransport) it may also have `webTransport`. Only use the
+seat relay, or the WebTransport address the client builds. The core checks field
+shape. The shell handles endpoint policy.
 Settings values are an object from setting IDs to booleans, finite numbers
 or display strings. The host validates supported keys and values. Send only
 effective changes after any required host-wide confirmation. Apply reconnect

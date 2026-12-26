@@ -8,6 +8,8 @@ signal opening
 signal submitted
 signal receipt_sent
 signal access_changed
+## What the player is told about the stream's connection has changed.
+signal noted
 signal settings_changed
 signal seat_selected(id: String)
 signal downgraded
@@ -18,6 +20,7 @@ signal closed(reason: String, message: String)
 const Host = preload("host.gd")
 const Profile = preload("profile.gd")
 const Controls = preload("controls.gd")
+const WebTransport = preload("web_transport.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 
 var profile: Profile
@@ -40,6 +43,9 @@ var values := {}
 ## that others look at.
 var shared_screen := false
 var image: TextureRect
+var transport := WebTransport.new()
+## The stream's descriptor, with the relay's addresses.
+var _descriptor := {}
 var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
 var _joined := false
@@ -64,6 +70,7 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 		profile.unavailable.connect(fallback)
 		profile.prediction_unavailable.connect(_disable_prediction)
 	host = source
+	transport.note = WebTransport.remembered(host.origin)
 	generation = offer.viewGeneration
 	_name = player
 	_deadline = Time.get_ticks_msec() + 30000
@@ -95,6 +102,7 @@ func _process(_delta: float) -> void:
 		var text := bytes.get_string_from_utf8()
 		if profile == null or not profile.route(text):
 			event({"type": "receive", "text": text})
+	_poll_transport()
 	_flush_motion()
 	if profile != null:
 		profile.prediction_tick()
@@ -126,6 +134,8 @@ func event(data: Dictionary, token: int = 0) -> void:
 					if effect.message.action.kind == "seat":
 						_seat_request = effect.message.requestId
 						_requested_seat = effect.message.action.id
+				elif effect.message.type == "leave":
+					_close_stream()
 				if _send(effect.message) != OK:
 					if reply.ok:
 						event({"type": "disconnect"})
@@ -187,8 +197,8 @@ func event(data: Dictionary, token: int = 0) -> void:
 			"close":
 				_done = true
 				_drop_profile()
-				if is_instance_valid(view):
-					view.set_process(false)
+				transport.cancel()
+				_close_stream()
 				set_process(false)
 				_peer.poll()
 				_peer.close()
@@ -196,6 +206,15 @@ func event(data: Dictionary, token: int = 0) -> void:
 					closed.emit(effect.reason, _reason)
 				else:
 					seat_selected.emit(_next_seat)
+
+
+## Starts the stream's close before `leave` is sent and before control closes, since a
+## host that forwards WebTransport may stop as soon as the session ends. The close is not
+## waited for, so the hub may still keep the connection until it times out.
+func _close_stream() -> void:
+	if is_instance_valid(view):
+		view.set_process(false)
+		view.live_client().close(1000, "session ended")
 
 
 func _send(message: Dictionary) -> Error:
@@ -210,28 +229,68 @@ func _send_wishes() -> void:
 
 
 func _open_view(effect: Dictionary) -> void:
-	var descriptor := host.relay(effect.descriptor)
-	if not descriptor.is_empty():
-		opening.emit()
-		view = host.create_view()
-	if view != null and profile != null:
-		if not profile.attach(view, descriptor.presentation):
-			fallback()
-		if _done:
-			view.free()
-			return
+	_descriptor = host.relay(effect.descriptor)
+	if _descriptor.is_empty():
+		_no_relay()
+		return
+	revision = effect.presentationRevision
+	opening.emit()
+	if transport.begin(effect.descriptor, host.origin, _deadline - Time.get_ticks_msec()):
+		_poll_transport()
+	else:
+		_start_view()
+
+
+## Starts a receiver for the stream, over WebTransport when `direct`, else over the
+## relay. A profile is attached only to a receiver that plays: freeing an attached one
+## stops prediction, so a WebTransport receiver gets it once its connection opens.
+func _start_view(direct := false) -> void:
+	var descriptor := _descriptor
+	var left := transport.time_left() if direct else 0
+	view = host.create_view(left)
+	if view != null:
+		if direct:
+			descriptor = transport.prepare(view.live_client(), _descriptor, left)
+			# The receiver takes this up as it starts, before there is a profile on it.
+			if profile != null:
+				view.enable_movement()
+		elif profile != null:
+			_attach_profile()
+			if _done:
+				view.free()
+				return
 	if view == null or view.live_client().connect_descriptor(descriptor) != OK:
 		if view != null:
 			view.free()
-		_reason = "The host stream relay is unavailable."
-		event({"type": "disconnect"})
+			view = null
+		if direct:
+			_use_relay("failed")
+		else:
+			_no_relay()
 		return
-	revision = effect.presentationRevision
+	if _viewport == null:
+		_add_picture()
+	view.first_frame.connect(_submitted.bind(revision), CONNECT_DEFERRED)
+	view.finished.connect(_finished, CONNECT_DEFERRED)
+	_viewport.add_child(view)
+
+
+func _no_relay() -> void:
+	_reason = "The host stream relay is unavailable."
+	event({"type": "disconnect"})
+
+
+func _attach_profile() -> void:
+	if not profile.attach(view, _descriptor.presentation):
+		fallback()
+
+
+func _add_picture() -> void:
 	_viewport = SubViewport.new()
 	image = TextureRect.new()
 	_viewport.disable_3d = true
 	_viewport.gui_disable_input = true
-	_viewport.size = Vector2i(descriptor.presentation[0], descriptor.presentation[1])
+	_viewport.size = Vector2i(_descriptor.presentation[0], _descriptor.presentation[1])
 	add_child(_viewport)
 	# A stream may change the default clear colour. Keep local bars independent.
 	var bars := ColorRect.new()
@@ -246,9 +305,38 @@ func _open_view(effect: Dictionary) -> void:
 	image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	image.texture = _viewport.get_texture()
 	image.resized.connect(cancel_input.bind("resize"))
-	view.first_frame.connect(_submitted.bind(revision), CONNECT_DEFERRED)
-	view.finished.connect(_finished, CONNECT_DEFERRED)
-	_viewport.add_child(view)
+
+
+## Runs before the receiver does in each frame, so a profile is on it before it
+## applies its first picture.
+func _poll_transport() -> void:
+	if _done or not transport.waiting:
+		return
+	if view == null:
+		match transport.lookup():
+			"found": _start_view(true)
+			"none": _use_relay("failed")
+	elif view.live_client().connect_outcome == "open":
+		transport.opened()
+		noted.emit()
+		if profile != null:
+			_attach_profile()
+
+
+## The first connection did not open: the same stream and control connection go on
+## over the relay.
+func _use_relay(outcome: String) -> void:
+	# A lost control connection ends the attempt, whatever the stream's did.
+	if _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		event({"type": "disconnect"})
+		return
+	transport.missed(outcome)
+	noted.emit()
+	if view != null:
+		_viewport.remove_child(view)
+		view.queue_free()
+		view = null
+	_start_view()
 
 
 func _submitted(bound_revision: int) -> void:
@@ -261,6 +349,10 @@ func _submitted(bound_revision: int) -> void:
 
 
 func _finished(_code: int) -> void:
+	# A connection that opened and was lost reconnects like any other.
+	if transport.waiting and not _done and view.live_client().connect_outcome != "open":
+		_use_relay(view.live_client().connect_outcome)
+		return
 	event({"type": "disconnect"})
 
 
@@ -359,6 +451,7 @@ func _drop_profile() -> void:
 
 
 func _exit_tree() -> void:
+	transport.cancel()
 	_drop_profile()
 	if is_instance_valid(view):
 		view.live_client().close(1000, "session ended")

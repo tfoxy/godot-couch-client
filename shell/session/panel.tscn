@@ -100,6 +100,12 @@ size_flags_horizontal = 3
 [node name="List" type="VBoxContainer" parent="SafeArea/Card/Main/ProfileScroll/ListMargin"]
 unique_name_in_owner = true
 
+[node name="Transport" type="Label" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
+unique_name_in_owner = true
+visible = false
+theme_type_variation = &"CouchMutedLabel"
+autowrap_mode = 3
+
 [node name="ProfileFields" type="VBoxContainer" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
 unique_name_in_owner = true
 script = ExtResource("2")
