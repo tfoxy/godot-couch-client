@@ -91,6 +91,9 @@ The web client cannot probe. [Its failed check](session.md#a-failed-check) says 
 
 ## Discovery protocol v1
 
+Every message is one UDP datagram holding a JSON object in UTF-8, with `t` for its type and
+`v` 1. A host answers a client's probe, announces itself, and hears of a failed connection.
+
 The client sends one UDP datagram per target every second from an ephemeral port with broadcast enabled.
 The datagram contains exactly these UTF-8 bytes, with no newline or terminating NUL.
 
@@ -118,11 +121,15 @@ The client accepts a JSON object with these fields.
 | `port` | A JSON integer from 1 through 65535 |
 | `url`, `name` | JSON null or a string of up to 512 characters each |
 
+A reply may also carry `id`, the [host's identifier](#host-identifier). A reply without `id`, or
+with one of another form, is accepted without it.
+
 Integers use digits without a decimal point or exponent and may have at most 32 digits.
 The client accepts replies up to 16,384 bytes with at most 16 levels of JSON objects or arrays.
 A JSON escape for NUL (backslash followed by `u0000`) makes a reply invalid.
 A literal backslash followed by the text `u0000` is allowed. The client ignores and counts invalid replies.
 The client connects using the advertised host and port. The URL and name are advisory.
+A reader ignores fields it does not know.
 
 Discovery reports hosts by their HTTP origin, including an explicit port and brackets around an
 IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid legacy
@@ -130,6 +137,48 @@ HTTP origin. The layered hosts screen applies the additional IPv4 rule above.
 Discovery emits `host_found` once per origin, and each valid
 repeat refreshes that origin's last-seen time. After 10 seconds without a reply for an origin,
 discovery emits `host_lost`.
+
+### Host identifier
+
+`id` is 32 lowercase hexadecimal digits. A host picks it at random once per installation, keeps it
+with its settings and never derives it from hardware or accounts. It is a hint for finding a game
+again, not proof of identity.
+
+### Announcements
+
+A firewall can stop a client's probe from reaching a host that can still send. While discovery
+runs on the host, it announces itself every 2 s from one bound socket per LAN adapter, to UDP port
+13336 at `255.255.255.255` and at each adapter's directed broadcast address.
+
+```json
+{"t":"couchcoop-announce","v":1,"id":"0123456789abcdef0123456789abcdef","host":"192.168.1.5","port":13337,"name":"Living room"}
+```
+
+An announcement is shorter than 512 bytes and has every field above. `t` is
+`couchcoop-announce`, `id` is the host's identifier, and `v`, `host`, `port` and `name` follow the
+reply's rules. The native client listens on Android and Linux only, because a listening socket on
+Windows could raise a firewall prompt. It counts an announcement only when `host` is the address
+the datagram came from.
+
+### Trouble messages
+
+A client tells a host that announces itself when a connection to it failed. It sends this to the
+source address and port of the last announcement, from the socket that heard it, so the source
+port is 13336. A firewall on the host may let that through as the
+answer to its own announcement, and drop a message sent from another port.
+
+```json
+{"t":"couchcoop-trouble","v":1,"id":"0123456789abcdef0123456789abcdef","port":13337,"code":"timeout"}
+```
+
+The message is shorter than 512 bytes. `id` and `port` are those of the announcement, and `code`
+is `timeout` or `refused`. It holds no free text and no names. The client sends it only after a
+TCP connection to that address and port, made for an attempt that the player started, has failed
+in that way. It sends it three times, 1 s apart, once per attempt. A host answers nothing to a
+trouble message, so the message cannot be used to amplify traffic.
+
+The web client receives no announcements and sends no trouble messages, as a page has no UDP.
+[The message vectors](vectors/net/announce.json) hold accepted and refused examples.
 
 ## Saved hosts
 

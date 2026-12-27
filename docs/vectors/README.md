@@ -65,6 +65,16 @@ also checks the timer, subscription and core buffer lifecycle through surface
 visibility changes, and health hint registration, refusal and eligibility through
 the settings and metrics session. Run `scripts/test-core-api.sh` to replay these cases.
 
+## Discovery messages
+
+`net/announce.json` holds announcements, trouble messages and discovery replies, as
+[discovery protocol v1](../discovery.md#discovery-protocol-v1) defines them. Each named case has
+the datagram's `text`, sent as UTF-8, and what its reader makes of it in `expected`, which is
+null for a refused message. An announcement case also has `from`, the sender's address. A reply's
+`expected` has `id` only when the reply carries a valid one. A valid trouble message without
+unknown fields is byte for byte what the native client sends for its `expected` values. Run
+`scripts/test-session-boundary.sh` to replay these vectors.
+
 ## Scanned join links
 
 `session/scan-links.json` gives the text of join links and what a reader of a

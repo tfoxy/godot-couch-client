@@ -4,12 +4,9 @@ extends Node
 signal host_found(info: Dictionary)
 signal host_lost(origin: String)
 
-const JsonDocument = preload("json_document.gd")
-const HostOrigin = preload("host_origin.gd")
+const HostMessages = preload("host_messages.gd")
 const PROBE: String = '{"t":"couchcoop-discover","v":1}'
 const PROBE_INTERVAL_MSEC: int = 1000
-# Each code point can use up to 12 bytes as an escaped surrogate pair.
-const MAX_REPLY_BYTES: int = 16 * 1024
 
 var targets: Array = [
 	["255.255.255.255", 13337],
@@ -99,39 +96,4 @@ func _record_socket_error(operation: String, error: Error) -> void:
 
 
 func _decode_reply(bytes: PackedByteArray) -> Dictionary:
-	if bytes.size() > MAX_REPLY_BYTES:
-		return {}
-	var data: Variant = JsonDocument.parse(bytes, true)
-	if not data is Dictionary:
-		return {}
-	var reply: Dictionary = data
-	var reply_type: Variant = reply.get("t")
-	var version: Variant = reply.get("v")
-	var port: Variant = reply.get("port")
-	var host: Variant = reply.get("host")
-	if not reply_type is String or reply_type != "couchcoop-host" or not version is float or version != 1.0:
-		return {}
-	if not port is float or port < 1 or port > 65535:
-		return {}
-	if not host is String or host.is_empty() or host.length() > 253:
-		return {}
-	if not reply.has("url") or not reply.has("name"):
-		return {}
-	var url: Variant = reply["url"]
-	var advisory_name: Variant = reply["name"]
-	if not _valid_advisory(url) or not _valid_advisory(advisory_name):
-		return {}
-	var authority: String = host
-	if authority.contains(":") and not (authority.begins_with("[") and authority.ends_with("]")):
-		authority = "[%s]" % authority
-	var origin: String = HostOrigin.normalize("http://%s:%d" % [authority, int(port)])
-	if origin.is_empty():
-		return {}
-	return {
-		"host": host, "port": int(port), "url": url, "name": advisory_name,
-		"origin": origin,
-	}
-
-
-func _valid_advisory(value: Variant) -> bool:
-	return value == null or (value is String and value.length() <= 512)
+	return HostMessages.decode_reply(bytes)
