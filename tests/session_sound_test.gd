@@ -32,7 +32,7 @@ var syncs := 0
 
 class FakeTrack extends "res://shell/render_stream/rs_audio_track.gd":
 	static var made: Array = []
-	## Opens that came while the player's choice was off.
+	## Opens that came while the player's choice was off or the volume 0.
 	static var unwished := 0
 	static var refusal := ""
 	var opens: Array = []
@@ -53,7 +53,7 @@ class FakeTrack extends "res://shell/render_stream/rs_audio_track.gd":
 		return _take([url, resource_base, connect_timeout_ms, authorities_pem, credential, view_token])
 
 	func _take(arguments: Array) -> String:
-		if not get_parent().wanted:
+		if not get_parent().wanted or get_parent().volume == 0:
 			unwished += 1
 		if not refusal.is_empty():
 			return refusal
@@ -672,6 +672,137 @@ func volume() -> void:
 	await leave()
 
 
+## Whether the panel shows Sound as on and usable at `percent`, with nothing but the
+## connection's note above the list.
+func quietly_on(percent: int) -> bool:
+	return switch().button_pressed and not switch().disabled and slider().editable and row("Sound").help == HELP \
+			and roundi(slider().value) * Fields.VOLUME_STEP == percent and saved().sound \
+			and saved().sound_volume == percent and line() == entry._attempt.transport.note
+
+
+## A volume of 0 is Sound off for the host: the track closes and off is sent, and a
+## volume raised from 0 is a new wish. The switch and the volume are the player's.
+func silent_volume(way: String) -> void:
+	var volume_to := func(percent: int) -> void: entry._set_sound_volume(percent)
+	fresh(true)
+	await join()
+	await stream(way)
+	await sent([true], way + ", 0: on")
+	await answer("on")
+	await open_panel()
+	var order := []
+	track().on_close = func() -> void: order.append("close")
+	sound().asked.connect(func(on: bool) -> void: order.append("ask %s" % on))
+	slider().value = 0
+	await sent([true, false], way + ": 0 sends off")
+	check(order == ["close", "ask false"] and not playing(), "%s: the track closes, then off: %s" % [way, order])
+	check(quietly_on(0), "%s: on and usable at 0, with no reason: %s" % [way, line()])
+	await answer("off")
+	await sent([true, false], way + ": once")
+	slider().value = 10
+	await sent([true, false, true], way + ": raised sends on")
+	await answer("on")
+	check(playing() and track().gain == 0.5 and FakeTrack.made.size() == 1 and track().opens.size() == 2,
+			"%s: plays at the new volume: %s" % [way, track().gain])
+	volume_to.call(20)
+	await sent([true, false, true], way + ": a change above 0 sends nothing")
+	check(playing() and track().gain == 0.2 and track().opens.size() == 2, "%s: it only sets the volume" % way)
+	for percent: int in [0, 80, 0]:
+		volume_to.call(percent)
+	await sent([true, false, true, false], way + ": one record for 0, up and 0")
+	await answer("off")
+	await sent([true, false, true, false], way + ": the newest wish is 0")
+	check(not playing(), "%s: and nothing plays" % way)
+	volume_to.call(60)
+	for percent: int in [0, 70, 0]:
+		volume_to.call(percent)
+	await sent([true, false, true, false, true], way + ": 0 waits for on's answer")
+	await answer("on")
+	await sent([true, false, true, false, true, false], way + ": then off")
+	check(not playing() and track().opens.size() == 2, "%s: no track was opened at 0" % way)
+	for percent: int in [40, 0, 30]:
+		volume_to.call(percent)
+	await answer("off")
+	await sent([true, false, true, false, true, false, true], way + ": the newest wish is up")
+	await answer("on")
+	check(playing() and track().gain == 0.3, "%s: ends playing at it: %s" % [way, track().gain])
+	# Switched off and on at 0 there is nothing to hear.
+	volume_to.call(0)
+	await answer("off")
+	var before := records()
+	switch().button_pressed = false
+	switch().button_pressed = true
+	await sent(before, way + ": off and on at 0 sends nothing")
+	check(not playing() and line() == entry._attempt.transport.note, "%s: and says nothing" % way)
+	entry._panel.close()
+	await leave()
+
+	# A session that starts at 0.
+	await join()
+	await stream(way)
+	await open_panel()
+	await sent([], way + ": a start at 0 asks nothing")
+	check(FakeTrack.made.is_empty() and quietly_on(0), "%s: no track and no reason: %s" % [way, line()])
+	volume_to.call(35)
+	await sent([true], way + ": raised from the start")
+	await answer("on")
+	check(playing() and track().gain == 0.35, "%s: plays: %s" % [way, track().gain])
+	# The host's own screen has no track, and at 0 nothing is said of it.
+	entry._panel.close()
+	await leave()
+	saved().save_sound_volume(0)
+	await join()
+	await stream(way, false)
+	await open_panel()
+	check(line() == entry._attempt.transport.note and row("Sound").help == HELP,
+			"%s: no reason at 0 on the host's own screen: %s" % [way, line()])
+	volume_to.call(100)
+	check(line().ends_with(Sound.OWN_SCREEN), "%s: said above 0: %s" % [way, line()])
+	entry._panel.close()
+	await leave()
+
+	# 0 after `unavailable`, and after a lost track.
+	await join()
+	await stream(way)
+	await sent([true], way + ": on")
+	await answer("unavailable")
+	await open_panel()
+	check(line().ends_with(Sound.UNAVAILABLE), "%s: the reason: %s" % [way, line()])
+	volume_to.call(0)
+	check(line() == entry._attempt.transport.note and row("Sound").help == HELP,
+			"%s: no reason at 0: %s" % [way, line()])
+	await sent([true], way + ": the host is not sending, so 0 needs no record")
+	volume_to.call(50)
+	await sent([true, true], way + ": raised from 0 tries again")
+	check(line() == entry._attempt.transport.note, "%s: the old reason is gone" % way)
+	await answer("on")
+	check(playing() and track().gain == 0.5, "%s: and plays" % way)
+	track().now = track().GIVEN_UP
+	await sent([true, true, false], way + ": the track is lost")
+	await answer("off")
+	check(line().ends_with(Sound.LOST), "%s: said: %s" % [way, line()])
+	volume_to.call(0)
+	check(line() == entry._attempt.transport.note, "%s: not said at 0: %s" % [way, line()])
+	volume_to.call(50)
+	await sent([true, true, false, true], way + ": tries again after the lost track")
+	await answer("on")
+	check(playing() and line() == entry._attempt.transport.note, "%s: and plays with no reason" % way)
+	entry._panel.close()
+	await leave()
+
+	# Unasked at 0: the wish that follows is a new one.
+	saved().save_sound_volume(0)
+	await join()
+	await stream(way)
+	await answer("unavailable")
+	await open_panel()
+	check(line() == entry._attempt.transport.note, "%s: unasked at 0, nothing said: %s" % [way, line()])
+	volume_to.call(100)
+	await sent([true], way + ": raised asks")
+	entry._panel.close()
+	await leave()
+
+
 func key(code: Key) -> void:
 	for pressed: bool in [true, false]:
 		var event := InputEventKey.new()
@@ -822,6 +953,8 @@ func run() -> void:
 	await endings()
 	await kept()
 	await volume()
+	await silent_volume("wt")
+	await silent_volume("relay")
 	await inputs()
 	await without()
 	check(FakeTrack.unwished == 0, "no track was ever opened while the choice was off")

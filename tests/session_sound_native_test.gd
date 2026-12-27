@@ -161,6 +161,17 @@ func run() -> void:
 	switch.button_pressed = true
 	await wait(1.5)
 	await heard(1.0, "on again")
+	# One case is enough: the records and the track are the same over both carriers.
+	if mode == "relay":
+		slider.value = 0
+		row("SoundVolume").commit()
+		await wait(0.5)
+		await silent("volume 0")
+		check(switch.button_pressed and slider.editable and line() == note, "on at 0, with no reason: %s" % line())
+		slider.value = 20
+		row("SoundVolume").commit()
+		await wait(1.5)
+		await heard(1.0, "up from 0")
 	check(entry._playing and not entry._attempt._done, "the picture plays on")
 	print("fixture unavailable")
 	await until(func() -> bool: return line().ends_with(Sound.UNAVAILABLE), "the host's reason is shown")

@@ -25,7 +25,7 @@ static var track_script: GDScript = Track
 
 ## The host offered sound and this shell asked for it.
 var offered := false
-## The player's choice.
+## The player's choice. At a volume of 0 the host is asked as if it were off.
 var wanted := false
 ## The player's volume, 0 to 100.
 var volume := 100
@@ -112,18 +112,18 @@ func wish(on: bool) -> void:
 	if on == wanted:
 		return
 	wanted = on
-	_fresh = on
-	_failure = ""
-	if not on:
-		_close()
-	_advance()
-	changed.emit()
+	_wish_changed()
 
 
+## A volume of 0 is Sound off for the host, so that it sends no sound, and one raised
+## from 0 is a new wish. The choice and the volume stay as the player set them.
 func set_volume(percent: int) -> void:
+	var silent := volume == 0
 	volume = percent
 	if _track != null:
 		_track.set_volume(volume / 100.0)
+	if wanted and silent != (volume == 0):
+		_wish_changed()
 
 
 ## The host's `audio` record.
@@ -159,9 +159,9 @@ func stop() -> void:
 	_close()
 
 
-## What the player is told. Nothing while their choice is off.
+## What the player is told. Nothing while their choice is off or the volume is 0.
 func reason() -> String:
-	if not wanted:
+	if not _hears():
 		return ""
 	if not offered:
 		return NOT_OFFERED
@@ -174,13 +174,27 @@ func reason() -> String:
 	return _failure
 
 
+## Whether the player wishes to hear: the switch is on and the volume above 0.
+func _hears() -> bool:
+	return wanted and volume > 0
+
+
+func _wish_changed() -> void:
+	_fresh = _hears()
+	_failure = ""
+	if not _hears():
+		_close()
+	_advance()
+	changed.emit()
+
+
 ## Plays when the player wishes it and the host says `on`, and otherwise sends what
 ## brings the host to the wish. At most one record is unanswered at a time, and `on`
 ## is sent only while the host's last state is another.
 func _advance() -> void:
 	if _ended or _credential.is_empty() or _address.is_empty() or not _unanswered.is_empty():
 		return
-	if not wanted:
+	if not _hears():
 		if _host == "on":
 			_ask(false)
 	elif _host == "on":

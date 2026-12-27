@@ -313,8 +313,9 @@ def play(size, mode):
         stub.server_close()
     if stub.failures:
         raise stub.failures[0]
-    # Off and on again, then an unasked `unavailable`, which needs no record.
-    expected = [True, False, True]
+    # Off and on again, in one case a volume of 0 and back, then an unasked `unavailable`,
+    # which needs no record.
+    expected = [True, False, True] + ([False, True] if mode == "relay" else [])
     if stub.asked != expected:
         raise RuntimeError(f"Expected the records {expected}, got {stub.asked} in {logdir}")
     # Over the relay the track fetches its files from the host's origin.

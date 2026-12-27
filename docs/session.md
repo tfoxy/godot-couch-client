@@ -530,6 +530,17 @@ Over both:
 Sound is off until the player turns it on. The player's choice and volume are
 saved on the device for every game and host.
 
+At a volume of 0 the client asks the host as it does with Sound off, so that the
+host sends no sound: the track closes and `off` is sent. A volume raised from 0
+while Sound is on is a new wish, as turning Sound on is. A change between two
+volumes above 0 changes only how loud the track plays. Sound stays on in the
+client at 0: the choice and the volume are kept, the volume stays usable and no
+reason is shown. A session that starts so sends nothing until the volume is
+raised.
+
+The records below follow the player's wish: on while Sound is on and the volume
+is above 0.
+
 * The client sends a record only when the descriptor has `audio` and the
   picture's connection has opened, over WebTransport or the relay. A shell whose
   receiver adapter cannot play over a WebSocket sends none over the relay and
@@ -539,17 +550,18 @@ saved on the device for every game and host.
   state is not `on`, so `off` is answered by `off` alone: an `unavailable` that
   arrives while `off` is unanswered came unasked and is not its answer.
 * The track opens when the player's wish is on and the host's state is `on`.
-  Turning sound off closes the track, then sends `off`.
+  A wish that turns off closes the track, then sends `off`.
 * The track reconnects by itself. If it gives up, the client sends `off` and
   keeps the player's choice.
 * After the track gave up, or the host answered or sent `unavailable`, the client
-  asks again only once the player turns sound off and on, or in a later session.
+  asks again only once the player turns sound off and on or raises the volume
+  from 0, or in a later session.
 * The track is closed before the control connection when the player leaves,
   disconnects or changes seat, when the app is paused and when the attempt ends
   for another reason. Losing control access, a downgrade and the open panel do
   not close it.
 
-While the player's choice is on and sound cannot play, the panel says why. No
+While the player's wish is on and sound cannot play, the panel says why. No
 sound failure ends the attempt.
 
 ### Session minor
