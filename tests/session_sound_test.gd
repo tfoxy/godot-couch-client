@@ -784,6 +784,19 @@ func settings_files() -> void:
 	var again := saved()
 	check(again.player_name == "Ana" and not again.moving_effects and again.sound and again.sound_volume == 35,
 			"and reads back with the rest")
+	# A directory in the file's place refuses every write.
+	DirAccess.remove_absolute(PlayerSettings.PATH)
+	DirAccess.make_dir_absolute(PlayerSettings.PATH)
+	check(old.save_sound(false) != OK and old.save_sound_volume(70) != OK and old.save_moving_effects(true) != OK,
+			"the writes fail")
+	check(not old.sound and old.sound_volume == 70 and old.moving_effects, "and the choices hold until the app ends")
+	check(old.save_name("Bea") != OK and old.player_name == "Ana", "a refused name is not taken up")
+	check(old.save_name("Ana") == OK, "an unchanged name is not refused")
+	DirAccess.remove_absolute(PlayerSettings.PATH)
+	check(old.save_sound(false) == OK, "the same choice again is written")
+	again = saved()
+	check(not again.sound and again.sound_volume == 70 and again.moving_effects and again.player_name == "Ana",
+			"with the others that were not")
 
 
 func run() -> void:
