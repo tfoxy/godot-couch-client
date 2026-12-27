@@ -168,6 +168,7 @@ func _run() -> void:
 	await shared_screen_line()
 	await updates_keep_focus()
 	await help_strip()
+	await note_keeps_row()
 	await session_page()
 	await slider_keys()
 	await slider_drag()
@@ -1110,6 +1111,31 @@ func help_strip() -> void:
 	var attempt := attempt_for(null)
 	await open(attempt)
 	check(panel.get_node("%HelpText").get_parsed_text() == "This seat. Takes effect now.", "live view help")
+	done(attempt)
+
+
+## A connection note that appears above the rows must not push the selected row out of
+## the list.
+func note_keeps_row() -> void:
+	await resize(SIZES[0])
+	var data := long_definitions()
+	for index: int in 6:
+		data.settings.append(setting("more_%d" % index, "bool", "display"))
+	var attempt := attempt_for(data)
+	var fields := await open(attempt)
+	panel.show_page("display")
+	await process_frame
+	var row: Fields.Row = fields.page_rows()[-1]
+	row.focus_target().grab_focus()
+	await wait(0.2)
+	var scroll: ScrollContainer = panel.get_node("%ProfileScroll")
+	var inside := func() -> bool: return scroll.get_global_rect().grow(1).encloses(row.get_global_rect())
+	check(fields.selected == row and scroll.scroll_vertical > 0 and inside.call(), "the last row is in view")
+	attempt.transport.note = "The connection note.\nIts second line."
+	panel.refresh()
+	await wait(0.2)
+	check(panel.get_node("%Transport").is_visible_in_tree() and inside.call(),
+			"and stays when a note appears: %s in %s" % [row.get_global_rect(), scroll.get_global_rect()])
 	done(attempt)
 
 

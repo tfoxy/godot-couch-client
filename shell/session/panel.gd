@@ -6,11 +6,14 @@ signal leave
 signal resume
 signal change_rate(rate: int)
 signal change_moving_effects(on: bool)
+signal change_sound(on: bool)
+signal change_sound_volume(percent: int)
 
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Attempt = preload("attempt.gd")
 const Kinds = preload("setting_kinds.gd")
 const Fields = preload("profile_fields.gd")
+const Sound = preload("sound.gd")
 const Dialog = preload("res://shell/ui/confirm_dialog.tscn")
 const Prompt = preload("res://shell/ui/confirm_dialog.gd")
 const DIRECTIONS := {
@@ -56,10 +59,15 @@ func _ready() -> void:
 	%ProfileFields.choose.connect(_choose)
 	%ProfileFields.rate_chosen.connect(_set_rate)
 	%ProfileFields.moving_effects_chosen.connect(change_moving_effects.emit)
+	%ProfileFields.sound_chosen.connect(change_sound.emit)
+	%ProfileFields.sound_volume_chosen.connect(change_sound_volume.emit)
 	%ProfileFields.row_selected.connect(_show_help)
 	%ProfileFields.page_changed.connect(_page_changed)
 	%HelpText.minimum_size_changed.connect(_fit_help)
 	%ProfileScroll.resized.connect(_list_resized)
+	# A note above the rows moves them down as a shorter list would.
+	%Transport.resized.connect(_list_resized)
+	%Transport.visibility_changed.connect(_list_resized)
 	%Resume.pressed.connect(func() -> void: resume.emit())
 	%Close.pressed.connect(func() -> void: resume.emit())
 	%Leave.pressed.connect(ask_leave)
@@ -134,8 +142,8 @@ func _opening_help_height(width: float) -> float:
 	return _strip_height(ceilf(height + maxi(lines - 1, 0) * %HelpText.get_theme_constant("line_separation")))
 
 
-## A taller strip must not leave the selected row below the list's edge. The
-## list scrolls only once its scroll bar knows the new size, in the next frame.
+## A taller strip or a note above the rows must not leave the selected row below
+## the list's edge. The list scrolls only once its scroll bar knows the new size, in the next frame.
 func _list_resized() -> void:
 	if visible and not get_tree().process_frame.is_connected(_keep_selected_in_view):
 		get_tree().process_frame.connect(_keep_selected_in_view, CONNECT_ONE_SHOT)
@@ -305,7 +313,7 @@ func open(attempt: Attempt) -> void:
 	_attempt = attempt
 	%HelpText.text = ""
 	%ProfileFields.build(attempt.profile, attempt.host != null
-			and (attempt.host.host_shaders or attempt.host.shaders_refused))
+			and (attempt.host.host_shaders or attempt.host.shaders_refused), Sound.can_play())
 	%ProfileScroll.scroll_vertical = 0
 	show()
 	refresh()
@@ -733,7 +741,8 @@ func refresh() -> void:
 	%Access.text = "Playing" if _attempt.allowed else "View only"
 	%Banner.visible = not _attempt.allowed
 	%SharedScreen.visible = _attempt.shared_screen
-	%Transport.text = _attempt.transport.note
+	var no_sound := _attempt.sound.reason()
+	%Transport.text = "\n".join(PackedStringArray([_attempt.transport.note, no_sound])).strip_edges()
 	%Transport.visible = not %Transport.text.is_empty()
 	if _attempt.profile == null:
 		%ProfileFields.refresh_rate(_attempt.values.get("refreshRate", 0), allowed)
@@ -741,6 +750,7 @@ func refresh() -> void:
 		%ProfileFields.refresh(_attempt.profile, allowed)
 	if _attempt.host != null:
 		%ProfileFields.refresh_moving_effects(not _attempt.host.static_shaders, _attempt.host.shaders_refused)
+	%ProfileFields.refresh_sound(_attempt.sound.wanted, _attempt.sound.volume, no_sound)
 	_sync_nav()
 	if not allowed and not _pending_edit.is_empty():
 		confirmation.dismiss()

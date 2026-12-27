@@ -71,7 +71,7 @@ def play(size, logdir, args, fixture_line):
     width, height = size.split("x")
     command = ["gamescope", "--backend", "headless", "-W", width, "-H", height, "-w", width, "-h", height,
                "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", logdir / "exit",
-               editor, "--display-driver", "x11", "--path", project, "--max-fps", "30", "--resolution", size,
+               editor, "--display-driver", "x11", "--audio-driver", "Dummy", "--path", project, "--max-fps", "30", "--resolution", size,
                "--script", "res://session_native_test.gd", "--", *args]
     with process(command, XDG_SESSION_TYPE="x11", XDG_DATA_HOME=str(logdir / "data")) as client, \
             (logdir / "client.log").open("w") as rendered:

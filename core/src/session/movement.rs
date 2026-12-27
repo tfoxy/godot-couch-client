@@ -1,6 +1,6 @@
 //! Whole snapshots only. A receiver supplies current, unique visual roots for the
 //! requested instances and invalidates their generation on hierarchy changes.
-use super::{drop_extras, exact, id, number, wire, Object};
+use super::{drop_extras, exact, id, number, wire, Extensions, Object};
 use crate::{required, schema::retain_fields, CoreResult};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -334,7 +334,7 @@ impl Movement {
             return Err("stale_snapshot");
         }
         if self.tolerant {
-            drop_extras(&mut v, false);
+            drop_extras(&mut v, Extensions::default());
         }
         exact(
             &v,

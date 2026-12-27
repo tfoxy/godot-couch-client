@@ -412,6 +412,86 @@ hashes. Over `http://` the hashes arrive in the clear, so the host is not
 verified, and controls, names and settings stay unencrypted. The client says so,
 and names the UDP port when it differs from the joined one.
 
+### Sound
+
+A host can send the game's sound of a player's seat. It adds top-level
+`audio: true` to an offer with a [minor](#session-minor). Any value that is not
+a boolean is `invalid_offer`. A shell that can play it includes `audio` in
+`installed`. If both sides support it, `session_start` returns `audio:true` and
+the core joins with `audio:true` in every layer. This negotiation does not
+depend on [WebTransport](#webtransport). A downgrade keeps it. The web client
+does not include `audio`. Set `COUCHCLIENT_AUDIO=0` on the native client to
+leave it out and hide its sound settings. A shell whose receiver adapter cannot
+play sound does the same.
+
+The `stream` descriptor of such an attempt may then also have
+
+```json
+"audio": {"token": "<64 lowercase hex digits>"}
+```
+
+`token` is the credential of the seat's sound track, 64 lowercase hexadecimal
+characters. Members besides it are ignored, and any other form is
+`invalid_control`. The member is absent on the host's own view. Without the
+negotiation, `audio` is a field the attempt does not know: with a minor it is
+ignored, otherwise it is refused.
+
+After a descriptor with `audio`, the client may turn the sound on and off:
+
+```json
+{"type": "audio", "viewGeneration": 1, "on": true}
+```
+
+The shell's event for it is `{"type":"audio","on":true}`. Before that
+descriptor, or when it had no `audio`, the core refuses the event as
+`wrong_phase`. The event does not need control access.
+
+The host answers each of these records, in order, with
+
+```json
+{"type": "audio", "viewGeneration": 1, "state": "on"}
+```
+
+`state` is `on`, `off` or `unavailable`. The host may also send `unavailable`
+unasked. The core passes the record to the shell. Another state, or the record
+before a descriptor with `audio`, is `invalid_control`. Without the negotiation
+it is a record of an unknown type: with a minor it is ignored, otherwise it is
+refused.
+
+The native client plays the sound from a WebTransport session of its own, beside
+the picture's:
+
+* The address is `https://<IPv4>:<port>/render-stream?protocol=render-stream-audio.1`,
+  with the IPv4 address, port, certificate hashes and connection ID prefix of the
+  picture's [WebTransport](#webtransport) session.
+* The credential is `audio.token`, and the view token is the descriptor's
+  `token`. The relay's receiver is not given `audio.token`.
+* The connect timeout is 5 s.
+
+Sound is off until the player turns it on. The player's choice and volume are
+saved on the device for every game and host.
+
+* The client sends a record only when the descriptor has `audio` and the
+  picture's connection has opened over WebTransport. Over the relay it sends
+  none.
+* At most one record is unanswered. A change made meanwhile waits, and only the
+  newest wish is sent after the answer. `on` is sent only while the host's last
+  state is not `on`, so `off` is answered by `off` alone: an `unavailable` that
+  arrives while `off` is unanswered came unasked and is not its answer.
+* The track opens when the player's wish is on and the host's state is `on`.
+  Turning sound off closes the track, then sends `off`.
+* The track reconnects by itself. If it gives up, the client sends `off` and
+  keeps the player's choice.
+* After the track gave up, or the host answered or sent `unavailable`, the client
+  asks again only once the player turns sound off and on, or in a later session.
+* The track is closed before the control connection when the player leaves,
+  disconnects or changes seat, when the app is paused and when the attempt ends
+  for another reason. Losing control access, a downgrade and the open panel do
+  not close it.
+
+While the player's choice is on and sound cannot play, the panel says why. No
+sound failure ends the attempt.
+
 ### Session minor
 
 A minor lets a later host add to session 1 without ending the attempt of a
@@ -446,7 +526,8 @@ out of what the shell receives:
   [drag continuity](#optional-drag-continuity).
 
 A host control record whose type is neither in the [host table](#control) nor
-`choices` or `objects` is also ignored, without an effect or a change of state,
+`choices` or `objects`, or is `audio` in an attempt without negotiated
+[sound](#sound), is also ignored, without an effect or a change of state,
 if it follows the encoding rules, is at most 16,384 bytes and carries the
 current `viewGeneration`. An older generation is `stale_generation` as for any
 record. A missing, later or non-numeric generation, or a missing or non-string
@@ -503,11 +584,12 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
 | `settings` | `values` | With seat and access, send `settings` with the same values. |
+| `audio` | `on` (boolean) | After a stream descriptor with [`audio`](#sound), send `audio` with `on`. Needs no access. |
 | `fallback` | `layer` | Strict downgrade. Emit `{type:"discardAbove",layer}` to remove all higher state and stop its work. After join also send `fallback` with layer. |
 | `leave` | none | Send `leave` with no additional fields if joined, then finish with reason `left`. |
 | `disconnect` | none | Finish with reason `disconnected`. |
@@ -525,6 +607,7 @@ A replacement seat or stream requires a new attempt.
 | `access` | `allowed` (boolean) | Initially false. Revocation emits release before access, cancels pending requests and allows continued viewing. |
 | `stream` | `descriptor`, `presentationRevision` | Once after seat. Hand off to the shell's relay checks before receiver startup. |
 | `settings` | `values`; see the [host settings record](#host-settings-record) | After seat, report host-effective values. |
+| `audio` | `state` (`on`, `off` or `unavailable`) | After a stream descriptor with [`audio`](#sound). The answer to an `audio` record, or `unavailable` unasked. |
 | `result` | `requestId`, `outcome`, `hostFrame` | Resolve one issued input. Outcome is `ok`, `refused` or `accessDenied`. Host frame is a counter, 4294967295 if unknown. Ignore duplicates and canceled results. |
 
 The host binds one presentation revision (a counter) to the stream for the
@@ -539,9 +622,10 @@ not change the host revision.
 Descriptor fields are `url` and `resourceBase` (relay paths), `token` (ID),
 `protocol:24` and `presentation:[width,height]` (each 1…99999). An optional boolean
 `inputEcho` advertises receiver support and defaults to false. With negotiated
-[WebTransport](#webtransport) it may also have `webTransport`. Only use the
-seat relay, or the WebTransport address the client builds. The core checks field
-shape. The shell handles endpoint policy.
+[WebTransport](#webtransport) it may also have `webTransport`, and with
+negotiated [sound](#sound) `audio`. Only use the seat relay, or the
+WebTransport address the client builds. The core checks field shape. The shell
+handles endpoint policy.
 Settings values are an object from setting IDs to booleans, finite numbers
 or display strings. The host validates supported keys and values. Send only
 effective changes after any required host-wide confirmation. Apply reconnect

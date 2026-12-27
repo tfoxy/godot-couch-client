@@ -48,6 +48,8 @@ func relay(descriptor: Dictionary) -> Dictionary:
 	result["url"] = _socket_origin() + base + "/ws"
 	# The relay's receiver takes no other endpoint.
 	result.erase("webTransport")
+	# The sound track's credential is not the receiver's.
+	result.erase("audio")
 	return result
 
 

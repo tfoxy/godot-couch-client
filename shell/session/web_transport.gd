@@ -100,6 +100,12 @@ func prepare(client: RsLiveClient, relay: Dictionary, limit: int) -> Dictionary:
 		"certificateHashes": _hashes}})
 
 
+## Where the sound track of the stream set up by `prepare` connects.
+func audio_track() -> Dictionary:
+	return {"url": "https://%s:%d/render-stream?protocol=render-stream-audio.1" % [_address, port],
+		"hashes": ",".join(PackedStringArray(_hashes)), "prefix": _prefix}
+
+
 func opened() -> void:
 	waiting = false
 	var words := PackedStringArray()

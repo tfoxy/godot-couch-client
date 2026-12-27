@@ -142,10 +142,19 @@ fn action(v: &Value, selected: usize) -> Option<()> {
     exact(v, &fields)
 }
 
+// What a later minor added to known records and a view uses only when it
+// negotiated it. The default is none of it.
+#[derive(Clone, Copy, Default)]
+struct Extensions {
+    web_transport: bool,
+    audio: bool,
+}
+
 // The host records this client knows, with the fields of each besides `type`
 // and `viewGeneration`.
-fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
+fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static str]> {
     Some(match kind {
+        "audio" if extensions.audio => &["state"],
         "denied" | "progress" => &["text"],
         "attempt" => &["attemptId"],
         "seat" => &["seatId"],
@@ -167,10 +176,12 @@ fn host_fields(kind: &str) -> Option<&'static [&'static str]> {
 
 /// Drop what a later minor added to a known host record. A record of an unknown
 /// type is left as it is. Only a view with a negotiated minor calls this. A
-/// descriptor's `webTransport` is such an addition unless the view negotiated it.
-/// The profile handle never reads a descriptor, and passes `false`.
-fn drop_extras(record: &mut Value, web_transport: bool) {
-    let Some(fields) = record["type"].as_str().and_then(host_fields) else {
+/// descriptor's `webTransport` and `audio` are such additions unless the view
+/// negotiated them, and so is the `audio` record. The profile handle reads
+/// neither, and passes the default.
+fn drop_extras(record: &mut Value, extensions: Extensions) {
+    let kind = record["type"].as_str();
+    let Some(fields) = kind.and_then(|kind| host_fields(kind, extensions)) else {
         return;
     };
     let Some(map) = record.as_object_mut() else {
@@ -186,10 +197,16 @@ fn drop_extras(record: &mut Value, web_transport: bool) {
             "presentation",
             "inputEcho",
         ];
-        if web_transport {
+        if extensions.web_transport {
             kept.push("webTransport");
             if let Some(endpoint) = stream.get_mut("webTransport") {
                 retain_fields(endpoint, &WEB_TRANSPORT);
+            }
+        }
+        if extensions.audio {
+            kept.push("audio");
+            if let Some(audio) = stream.get_mut("audio") {
+                retain_fields(audio, &AUDIO);
             }
         }
         retain_fields(stream, &kept);
@@ -205,6 +222,14 @@ fn drop_extras(record: &mut Value, web_transport: bool) {
 // Where the host serves WebTransport. The shell supplies the address.
 const WEB_TRANSPORT: [&str; 2] = ["port", "certificateHashes"];
 
+// The credential of the host's sound track, on a stream that has one.
+const AUDIO: [&str; 1] = ["token"];
+
+fn audio_member(v: &Value) -> Option<()> {
+    exact(v, &AUDIO)?;
+    lower_hex(v["token"].as_str()?, 64).then_some(())
+}
+
 fn web_transport_endpoint(v: &Value) -> Option<()> {
     exact(v, &WEB_TRANSPORT)?;
     matches!(number(&v["port"]), Some(1..=65535)).then_some(())?;
@@ -216,15 +241,19 @@ fn web_transport_endpoint(v: &Value) -> Option<()> {
     .then_some(())
 }
 
-fn descriptor(v: &Value, web_transport: bool) -> Option<()> {
+fn descriptor(v: &Value, extensions: Extensions) -> Option<()> {
     let mut fields = vec!["url", "resourceBase", "token", "protocol", "presentation"];
     if let Some(echo) = v.get("inputEcho") {
         echo.as_bool()?;
         fields.push("inputEcho");
     }
-    if let Some(endpoint) = v.get("webTransport").filter(|_| web_transport) {
+    if let Some(endpoint) = v.get("webTransport").filter(|_| extensions.web_transport) {
         web_transport_endpoint(endpoint)?;
         fields.push("webTransport");
+    }
+    if let Some(audio) = v.get("audio").filter(|_| extensions.audio) {
+        audio_member(audio)?;
+        fields.push("audio");
     }
     exact(v, &fields)?;
     plain(&v["url"], 2048)?;
@@ -271,7 +300,9 @@ struct Attempt {
     draining_profile: bool,
     drag_continuity: bool,
     host_shaders: bool,
-    web_transport: bool,
+    extensions: Extensions,
+    // The stream descriptor had `audio`: there is a track to ask the host for.
+    audio_stream: bool,
     minor: Option<u32>,
     seated: bool,
     allowed: bool,
@@ -309,7 +340,10 @@ impl Control {
                 selected,
                 drag_continuity: result["dragContinuity"] == true,
                 host_shaders: result["hostShaders"] == true,
-                web_transport: result["webTransport"] == true,
+                extensions: Extensions {
+                    web_transport: result["webTransport"] == true,
+                    audio: result["audio"] == true,
+                },
                 minor: number(&result["minor"]),
                 ..Attempt::default()
             });
@@ -398,8 +432,11 @@ impl Attempt {
                 if self.drag_continuity && TIERS[self.selected] != "C" {
                     message["dragContinuity"] = true.into();
                 }
-                if self.web_transport {
+                if self.extensions.web_transport {
                     message["webTransport"] = true.into();
+                }
+                if self.extensions.audio {
+                    message["audio"] = true.into();
                 }
                 if let Some(value) = seat {
                     message["seatId"] = value.clone();
@@ -417,7 +454,7 @@ impl Attempt {
                 };
                 let mut message = wire::parse_bounded(text, limit).ok_or("invalid_control")?;
                 if self.minor.is_some() {
-                    drop_extras(&mut message, self.web_transport);
+                    drop_extras(&mut message, self.extensions);
                 }
                 // A seat relay may already have sent a final full update when
                 // the client downgrades. This exception never applies to C joins.
@@ -492,6 +529,17 @@ impl Attempt {
                 }
                 effects.push(send(message));
             }
+            // Sound is the player's own, so it needs no access to the host.
+            "audio" => {
+                check(&["type", "on"])?;
+                let on = event["on"].as_bool().ok_or("invalid_input")?;
+                if !self.audio_stream {
+                    return Err("wrong_phase");
+                }
+                effects.push(send(
+                    json!({"type":"audio","viewGeneration":generation,"on":on}),
+                ));
+            }
             _ => return Err("invalid_input"),
         }
         if !self.receipted && self.displayed.is_some() {
@@ -559,9 +607,11 @@ impl Attempt {
                     ],
                 )
                 .ok_or(bad)?;
-                descriptor(&m["descriptor"], self.web_transport).ok_or(bad)?;
+                descriptor(&m["descriptor"], self.extensions).ok_or(bad)?;
                 self.stream_revision = Some(number(&m["presentationRevision"]).ok_or(bad)?);
                 self.echo_supported = m["descriptor"]["inputEcho"] == true;
+                // Without the negotiation the member never got this far.
+                self.audio_stream = m["descriptor"].get("audio").is_some();
                 effects.push(m.clone());
             }
             "settings" if self.seated => {
@@ -617,9 +667,16 @@ impl Attempt {
                     effects.push(m.clone());
                 }
             }
+            "audio" if self.audio_stream => {
+                check("state")?;
+                matches!(m["state"].as_str(), Some("on" | "off" | "unavailable"))
+                    .then_some(())
+                    .ok_or(bad)?;
+                effects.push(m.clone());
+            }
             // A later minor's record type changes nothing. A known type gets
             // here only in a wrong phase, and still fails.
-            kind if self.minor.is_some() && host_fields(kind).is_none() => {}
+            kind if self.minor.is_some() && host_fields(kind, self.extensions).is_none() => {}
             _ => return Err(bad),
         }
         Ok(())

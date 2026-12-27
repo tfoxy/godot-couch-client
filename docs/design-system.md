@@ -84,6 +84,7 @@ every control at least the `touch` height.
 | Segment, for two or three short choices | `CouchSegment` | current: accent fill |
 | Text field | `LineEdit` | surface, with an edge |
 | Slider, with its number beside it | `HSlider` | accent filled part and thumb |
+| Slider that cannot be used, and its number | `CouchDisabledSlider`, `CouchDisabledValue` | muted filled part, thumb and number |
 | Scroll bar | `HScrollBar`, `VScrollBar` | edge-coloured handle |
 | Scrolling area that takes focus | `ScrollContainer` | the accent line around it |
 | Panel | `Panel`, `PanelContainer` | surface |

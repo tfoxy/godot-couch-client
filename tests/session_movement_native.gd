@@ -336,7 +336,7 @@ func run() -> void:
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(entry._panel.visible and attempt.view._report_frame.is_valid(), "settings open")
 	var panel := entry._panel
-	# The host's presets and two settings are one group, which fits one page.
+	# The host's presets and two settings and this device's two sound rows fit one page.
 	var fields := panel.get_node("%ProfileFields")
 	check(Array(fields.pages()) == ["session", "settings"] and fields.page == "settings"
 		and panel.get_node("%Nav").get_node("Settings").button_pressed, "one settings page")
@@ -344,8 +344,9 @@ func run() -> void:
 	check(panel.get_node("%Rail").visible == wide
 		and panel.get_node("%NavScroll").get_parent() == panel.get_node("%Rail" if wide else "%Main"),
 		"rail on a wide screen, tabs on a tall one")
-	check(fields.page_rows().size() == 3 and not panel.get_node("%Leave").is_visible_in_tree(),
-		"preset and two settings, without Leave")
+	var rows: Array = fields.page_rows()
+	check(rows.size() == 5 and rows[3].title.text == "Sound" and rows[4].title.text == "Sound volume"
+		and not panel.get_node("%Leave").is_visible_in_tree(), "preset, two settings and sound, without Leave")
 	await shot("settings")
 	var scroll := panel.get_node("%ProfileScroll") as ScrollContainer
 	var last: Control = fields.page_rows()[-1]

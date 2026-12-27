@@ -129,6 +129,24 @@ As a negative check, `scripts/test-session-web.sh --http-unbound` starts the hos
 on loopback only and targets the private address with permission granted. Expect a
 nonzero exit with `Check host failed before Join` and zero host requests.
 
+### Sound check
+
+`scripts/test-session-native.sh`, which the joint suite runs, ends with
+`tests/session_sound.py`. The session host above offers no sound, so a stub in
+that script serves the offer and the control records and points the stream at
+Scenewire's live host and its test tone. The staged app must play the tone while
+Sound is on and nothing after it is turned off. With the WebTransport UDP port
+closed, the picture must play on over the relay and the panel must say why there
+is no sound.
+
+Besides `gamescope`, it needs in `COUCHCLIENT_SCENEWIRE_ROOT`:
+
+* a receiver adapter that has `RsAudioTrack`;
+* `capture/build/rs_live_host` and `capture/build/librender_stream_net.so`.
+
+The app runs with Godot's dummy audio driver, so nothing is heard. The evidence
+directory gets pictures of the panel with Sound off, on, and on with a reason.
+
 ## Dedicated web site
 
 Run `scripts/prepare-web.sh` from the repository root. It builds the shared core and receiver and

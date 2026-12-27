@@ -128,6 +128,7 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     }
     let host_shaders = switch(&offer, "hostShaders", tolerant, &mut fields)?;
     let web_transport = switch(&offer, "webTransport", tolerant, &mut fields)?;
+    let audio = switch(&offer, "audio", tolerant, &mut fields)?;
     record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
@@ -177,6 +178,7 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     for (name, offered) in [
         ("hostShaders", host_shaders),
         ("webTransport", web_transport),
+        ("audio", audio),
     ] {
         if offered && installed.contains(name) {
             result[name] = true.into();

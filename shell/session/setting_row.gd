@@ -321,6 +321,8 @@ func show_value(value: Variant, enabled: bool, usable: Array = []) -> void:
 			_saved = value
 			_slider.editable = enabled
 			_slider.focus_mode = Control.FOCUS_ALL if enabled else Control.FOCUS_NONE
+			_slider.theme_type_variation = &"" if enabled else &"CouchDisabledSlider"
+			_value_label.theme_type_variation = &"" if enabled else &"CouchDisabledValue"
 			if not enabled:
 				_dragging = false
 				pending = false

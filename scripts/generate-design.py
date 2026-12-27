@@ -290,6 +290,13 @@ class Theme:
                  grabber_highlight=self.circle("thumb_focus", [
                      (half, "accent"), (half - focus, "on-accent"), (half - 2 * focus, "accent")]),
                  grabber_disabled=self.circle("thumb_disabled", [(half, "muted")]))
+        # A slider has no disabled style for its filled part, and a label none for its text: a slider
+        # that cannot be used and its number take these variations.
+        off = self.box("slider_filled_disabled", "muted", **groove)
+        self.variation("CouchDisabledSlider", "HSlider")
+        self.set("CouchDisabledSlider", "styles", grabber_area=off, grabber_area_highlight=off)
+        self.variation("CouchDisabledValue", "Label")
+        self.label("CouchDisabledValue", "muted", "text-m")
 
         self.set("ScrollContainer", "styles", focus=self.box(
             "scroll_area_focus", border="accent", width=focus, radius=small))

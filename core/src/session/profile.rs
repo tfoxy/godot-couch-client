@@ -4,7 +4,7 @@ use super::{
     gesture::{Gestures, HostGestures},
     id, is_plain,
     movement::Movement,
-    number, plain, wire, Object,
+    number, plain, wire, Extensions, Object,
 };
 use crate::{
     required,
@@ -220,7 +220,7 @@ impl Profile {
             return json!({"ok":true, "route":"control"});
         };
         if self.tolerant {
-            drop_record_extras(&mut record, false);
+            drop_record_extras(&mut record, Extensions::default());
         }
         match record["type"].as_str() {
             Some("choices") => {
@@ -275,7 +275,7 @@ impl Profile {
             "profile_choices" => {
                 let mut record = wire::parse(raw()?).ok_or("invalid_choices")?;
                 if self.tolerant {
-                    drop_record_extras(&mut record, false);
+                    drop_record_extras(&mut record, Extensions::default());
                 }
                 self.choices(now, record).ok_or("invalid_choices")?;
                 json!({"ok":true,"choices":self.choices})

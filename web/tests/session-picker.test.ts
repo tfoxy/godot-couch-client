@@ -172,6 +172,25 @@ it('never asks a host for WebTransport and drops the endpoint it sends', async (
   expect(descriptor).not.toHaveProperty('webTransport')
 })
 
+it('never asks a host for sound and drops what it sends of it', async () => {
+  offerExtra = { minor: 1, audio: true }
+  await checkHost()
+  button().click()
+  const socket = await socketAt(0, 'A', 1, { audio: { token: 'a'.repeat(64) } })
+  expect(socket.sent[0]).toMatchObject({ minor: 1 })
+  expect(socket.sent[0]).not.toHaveProperty('audio')
+  await vi.waitFor(() => expect(streamView).toHaveBeenCalledOnce())
+  const descriptor = vi.mocked(streamView).mock.lastCall![3]
+  expect(descriptor).toMatchObject({ protocol: 24, token: 'test' })
+  expect(descriptor).not.toHaveProperty('audio')
+  // Unasked, the host's record is one the attempt does not know.
+  socket.receive({ type: 'audio', state: 'unavailable' })
+  socket.receive({ type: 'access', allowed: true })
+  expect(vi.mocked(streamView).mock.results[0].value.access).toHaveBeenLastCalledWith(true)
+  expect(socket.sent.map(record => record.type)).not.toContain('audio')
+  expect(Control.sockets).toHaveLength(1)
+})
+
 it.each(['B', 'C'])('respects explicit %s against A during the join and reconnect', async layer => {
   await checkHost()
   await choose(layer === 'B' ? prediction()! : extra())

@@ -21,6 +21,7 @@ const Host = preload("host.gd")
 const Profile = preload("profile.gd")
 const Controls = preload("controls.gd")
 const WebTransport = preload("web_transport.gd")
+const Sound = preload("sound.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 
 var profile: Profile
@@ -44,6 +45,7 @@ var values := {}
 var shared_screen := false
 var image: TextureRect
 var transport := WebTransport.new()
+var sound := Sound.new()
 ## The stream's descriptor, with the relay's addresses.
 var _descriptor := {}
 var _viewport: SubViewport
@@ -67,6 +69,11 @@ var _pending := 0
 var _motion := {}
 
 
+func _init() -> void:
+	# Freed with the attempt, also one that never starts.
+	add_child(sound)
+
+
 func start(source: Host, offer: Dictionary, player: String, active: Profile = null, seat := "") -> void:
 	_seat = seat
 	profile = active
@@ -81,6 +88,8 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	transport.note = WebTransport.remembered(host.origin)
 	generation = offer.viewGeneration
 	_name = player
+	sound.offered = offer.get("audio", false)
+	sound.asked.connect(func(on: bool) -> void: event({"type": "audio", "on": on}))
 	_started = Time.get_ticks_msec()
 	_deadline = _started + ANSWER_MS
 	_peer.inbound_buffer_size = 1024 * 1024
@@ -112,6 +121,7 @@ func _process(_delta: float) -> void:
 		if profile == null or not profile.route(text):
 			event({"type": "receive", "text": text})
 	_poll_transport()
+	sound.poll()
 	_flush_motion()
 	if profile != null:
 		profile.prediction_tick()
@@ -128,8 +138,8 @@ func event(data: Dictionary, token: int = 0) -> void:
 	var request := {"viewGeneration": generation, "event": data}
 	var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify(request))
 	if reply.has("error"):
-		# A refused settings event ends nothing.
-		if reply.error != "stale_generation" and data.type != "settings":
+		# A refused settings or sound event ends nothing.
+		if reply.error != "stale_generation" and data.type not in ["settings", "audio"]:
 			_reason = "Cannot process session request."
 			event({"type": "disconnect"})
 		return
@@ -198,6 +208,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 					values.clear()
 					downgraded.emit()
 			"stream": _open_view(effect)
+			"audio": sound.answer(effect.state)
 			"release":
 				# The host owns cleanup once access is revoked or control closes.
 				allowed = false
@@ -227,6 +238,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 ## host that forwards WebTransport may stop as soon as the session ends. The close is not
 ## waited for, so the hub may still keep the connection until it times out.
 func _close_stream() -> void:
+	sound.stop()
 	if is_instance_valid(view):
 		view.set_process(false)
 		view.live_client().close(1000, "session ended")
@@ -251,9 +263,11 @@ func _open_view(effect: Dictionary) -> void:
 	_deadline = Time.get_ticks_msec() + PICTURE_MS
 	revision = effect.presentationRevision
 	opening.emit()
+	sound.describe(effect.descriptor)
 	if transport.begin(effect.descriptor, host.origin):
 		_poll_transport()
 	else:
+		sound.use_relay()
 		_start_view()
 
 
@@ -335,6 +349,7 @@ func _poll_transport() -> void:
 	elif view.live_client().connect_outcome == "open":
 		transport.opened()
 		noted.emit()
+		sound.use_web_transport(transport.audio_track())
 		if profile != null:
 			_attach_profile()
 
@@ -348,6 +363,7 @@ func _use_relay(outcome: String) -> void:
 		return
 	transport.missed(outcome)
 	noted.emit()
+	sound.use_relay()
 	if view != null:
 		_viewport.remove_child(view)
 		view.queue_free()
@@ -467,6 +483,7 @@ func _drop_profile() -> void:
 
 
 func _exit_tree() -> void:
+	sound.stop()
 	transport.cancel()
 	_drop_profile()
 	if is_instance_valid(view):

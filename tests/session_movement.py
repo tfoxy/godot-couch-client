@@ -81,8 +81,9 @@ def player(stack, folder, size, address=None, *, redact=None):
         return stack.enter_context(launch(folder / "client.log", args, redact=redact))
     args = ["gamescope", "--backend", "headless", "-W", width, "-H", height, "-w", width, "-h", height,
             "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", folder / "exit",
-            editor, "--display-driver", "x11", "--path", project, "--max-fps", "30", "--resolution", size,
-            "--script", "res://session_movement_native.gd", "--", address, folder]
+            editor, "--display-driver", "x11", "--audio-driver", "Dummy", "--path", project,
+            "--max-fps", "30", "--resolution", size, "--script", "res://session_movement_native.gd",
+            "--", address, folder]
     return stack.enter_context(launch(folder / "client.log", args,
                                       XDG_SESSION_TYPE="x11", XDG_DATA_HOME=str(folder / "data")))
 

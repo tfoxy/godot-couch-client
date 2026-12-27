@@ -16,6 +16,7 @@ const Profile = preload("res://shell/session/profile.gd")
 const Attempt = preload("res://shell/session/attempt.gd")
 const ShaderGuard = preload("res://shell/session/shader_guard.gd")
 const WebTransport = preload("res://shell/session/web_transport.gd")
+const Sound = preload("res://shell/session/sound.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const ConnectionCheck = preload("res://shell/net/connection_check.gd")
@@ -88,6 +89,8 @@ func _ready() -> void:
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
 	_panel.change_moving_effects.connect(_set_moving_effects)
+	_panel.change_sound.connect(_set_sound)
+	_panel.change_sound_volume.connect(_set_sound_volume)
 	_panel.resized.connect(_place_button)
 	_connecting.back_requested.connect(_leave)
 	%ConnectingWarning.minimum_size_changed.connect(_fit_notes)
@@ -259,6 +262,8 @@ func _fetch(host: SessionHost) -> void:
 		installed.append("hostShaders")
 	if WebTransport.asks(host.origin):
 		installed.append("webTransport")
+	if Sound.can_play():
+		installed.append("audio")
 	var maximum := "B" if enabled and _preference != "C" else "C"
 	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
@@ -508,6 +513,9 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.access_changed.connect(_panel.refresh)
 	_attempt.settings_changed.connect(_panel.refresh)
 	_attempt.noted.connect(_noted)
+	_attempt.sound.changed.connect(_panel.refresh)
+	_attempt.sound.set_volume(_hosts.settings.sound_volume)
+	_attempt.sound.wish(_hosts.settings.sound and Sound.can_play())
 	_attempt.seat_selected.connect(_switch_seat)
 	host.static_shaders = not _hosts.settings.moving_effects
 	_attempt.downgraded.connect(_downgraded)
@@ -534,6 +542,20 @@ func _set_moving_effects(on: bool) -> void:
 		_attempt.host.static_shaders = not on
 		if is_instance_valid(_attempt.view):
 			_attempt.view.static_shaders = not on
+	_panel.refresh()
+
+
+func _set_sound(on: bool) -> void:
+	_hosts.settings.save_sound(on)
+	if _attempt != null:
+		_attempt.sound.wish(on)
+	_panel.refresh()
+
+
+func _set_sound_volume(percent: int) -> void:
+	_hosts.settings.save_sound_volume(percent)
+	if _attempt != null:
+		_attempt.sound.set_volume(percent)
 	_panel.refresh()
 
 

@@ -422,6 +422,10 @@ includes it. The shell then starts its receiver with
 It returns `webTransport: true` on the same terms. Only then does it accept a
 stream descriptor's [`webTransport`](../docs/session.md#webtransport) and pass it
 to the shell.
+It returns `audio: true` on the same terms. Only then does it accept a stream
+descriptor's [`audio`](../docs/session.md#sound). After such a descriptor it also
+takes the shell's `audio` event and passes the host's `audio` record to the
+shell.
 
 ## Data profiles and movement
 

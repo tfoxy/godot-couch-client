@@ -9,6 +9,9 @@ signal choose(kind: String, id: String, revision: int)
 signal rate_chosen(rate: int)
 ## The player chose whether the host's shaders move.
 signal moving_effects_chosen(on: bool)
+## The player chose whether to hear the game, and how loud.
+signal sound_chosen(on: bool)
+signal sound_volume_chosen(percent: int)
 signal row_selected(row: Row)
 signal page_changed
 
@@ -22,6 +25,8 @@ const SESSION := "session"
 ## The single page that holds every setting when they all fit.
 const SETTINGS := "settings"
 const RATES: Array[int] = [30, 60]
+const SOUND_HELP := "Play the game's sound on this device."
+const VOLUME_STEP := 5
 ## Enum options this short, and at most this many, are shown side by side.
 const SEGMENT_LABEL := 12
 const SEGMENTS := 3
@@ -45,6 +50,8 @@ var _preset_values: Array[Dictionary] = []
 var _definitions: Array = []
 var _frame_row: Row
 var _effects_row: Row
+var _sound_row: Row
+var _volume_row: Row
 var _headings := {}
 var _session: Array[Control] = []
 var _actions := {}
@@ -74,6 +81,8 @@ func clear() -> void:
 	_seats.clear()
 	_frame_row = null
 	_effects_row = null
+	_sound_row = null
+	_volume_row = null
 	_no_seats = null
 	_seat_heading = null
 	_seat_grid = null
@@ -87,8 +96,9 @@ func clear() -> void:
 
 
 ## Without a profile the only host setting is the frame limit of a live view.
-## `effects` adds this device's own switch for the motion of the host's shaders.
-func build(profile: Profile, effects := false) -> void:
+## `effects` adds this device's own switch for the motion of the host's shaders,
+## `sound` its switch and volume for the game's sound.
+func build(profile: Profile, effects := false, sound := false) -> void:
 	clear()
 	if profile == null:
 		_build_frame_limit()
@@ -97,6 +107,8 @@ func build(profile: Profile, effects := false) -> void:
 		_build_settings(profile)
 	if effects:
 		_build_moving_effects()
+	if sound:
+		_build_sound()
 	# Leave is below this, so that it is not one more game button.
 	_session.append(_heading("Session", false))
 	_arrange()
@@ -269,12 +281,38 @@ func _build_frame_limit() -> void:
 
 
 func _build_moving_effects() -> void:
-	_effects_row = _row("Moving effects", Kinds.DEVICE, "MovingEffects")
-	_effects_row.group = "display" if _frame_row == null else _frame_row.group
+	_effects_row = _device_row("Moving effects", "MovingEffects",
+			"display" if _frame_row == null else _frame_row.group)
 	_effects_row.help = "Show motion in the game's visual effects. Turn off to hold them still."
-	_effects_row.applies = "live"
 	_effects_row.add_switch()
 	_effects_row.changed.connect(func(on: bool) -> void: moving_effects_chosen.emit(on))
+
+
+func _build_sound() -> void:
+	_sound_row = _device_row("Sound", "Sound", "sound")
+	_sound_row.help = SOUND_HELP
+	_sound_row.add_switch()
+	_sound_row.changed.connect(func(on: bool) -> void: sound_chosen.emit(on))
+	_volume_row = _device_row("Sound volume", "SoundVolume", "sound")
+	_volume_row.add_slider(100.0 / VOLUME_STEP, func(tick: float) -> String: return str(roundi(tick) * VOLUME_STEP))
+	_volume_row.changed.connect(func(tick: float) -> void: sound_volume_chosen.emit(roundi(tick) * VOLUME_STEP))
+
+
+## A live row of this device.
+func _device_row(text: String, node_name: String, group: String) -> Row:
+	var row := _row(text, Kinds.DEVICE, node_name)
+	row.group = group
+	row.applies = "live"
+	return row
+
+
+## The rows the shell adds for this device, in the order shown.
+func _device_rows() -> Array[Row]:
+	var rows: Array[Row] = []
+	for row: Row in [_effects_row, _sound_row, _volume_row]:
+		if row != null:
+			rows.append(row)
+	return rows
 
 
 func _setting(item: Dictionary) -> void:
@@ -374,7 +412,7 @@ func select(row: Row) -> void:
 
 ## Which rows are shown: the one place that decides it.
 func _is_shown(row: Row) -> bool:
-	if row == _preset_row or row == _frame_row or row == _effects_row:
+	if row == _preset_row or row == _frame_row or row in _device_rows():
 		return true
 	for key: String in _settings:
 		if _settings[key].row == row:
@@ -383,23 +421,24 @@ func _is_shown(row: Row) -> bool:
 
 
 ## The shown rows of each group that has any, in the order the panel lists them.
-## The preset row leads the first one.
+## The preset row leads the first one, and the app's own sound the game's.
 func _groups() -> Dictionary:
-	var groups := {}
+	var rows: Array[Row] = []
 	if _frame_row != null:
-		groups[_frame_row.group] = [_frame_row] if _effects_row == null else [_frame_row, _effects_row]
-		return groups
+		rows.append(_frame_row)
+	for row: Row in [_sound_row, _volume_row]:
+		if row != null:
+			rows.append(row)
+	for key: String in _settings:
+		if _is_shown(_settings[key].row):
+			rows.append(_settings[key].row)
+	if _effects_row != null:
+		rows.append(_effects_row)
+	var groups := {}
 	for group: String in Kinds.GROUPS:
-		for key: String in _settings:
-			var row: Row = _settings[key].row
-			if row.group == group and _is_shown(row):
-				if not groups.has(group):
-					groups[group] = []
-				groups[group].append(row)
-		if _effects_row != null and _effects_row.group == group:
-			if not groups.has(group):
-				groups[group] = []
-			groups[group].append(_effects_row)
+		var shown := rows.filter(func(row: Row) -> bool: return row.group == group)
+		if not shown.is_empty():
+			groups[group] = shown
 	if _preset_row != null and _is_shown(_preset_row):
 		_preset_row.group = Kinds.GROUPS.keys()[0] if groups.is_empty() else groups.keys()[0]
 		if groups.is_empty():
@@ -534,6 +573,8 @@ func _set_value(value: Variant, item: Dictionary) -> void:
 func commit() -> void:
 	for key: String in _settings:
 		_settings[key].row.commit()
+	if _volume_row != null:
+		_volume_row.commit()
 
 
 ## The frame limit of a live view, with 0 for unknown.
@@ -550,6 +591,21 @@ func refresh_moving_effects(on: bool, refused := false) -> void:
 		_effects_row.help = "Off this time, because the app closed while the game's effects were starting. Leave and join again to retry."
 		_effects_row.applies = ""
 	_effects_row.show_value(on and not refused, not refused)
+
+
+## `why` is what keeps a chosen sound from playing, or "". The switch stays usable,
+## and the volume is usable while it is on.
+func refresh_sound(on: bool, percent: int, why: String) -> void:
+	if _sound_row == null:
+		return
+	var help := SOUND_HELP if why.is_empty() else why
+	if _sound_row.help != help:
+		_sound_row.help = help
+		_sound_row.applies = "live" if why.is_empty() else ""
+		if selected == _sound_row:
+			row_selected.emit(selected)
+	_sound_row.show_value(on, true)
+	_volume_row.show_value(float(percent) / VOLUME_STEP, on)
 
 
 ## `allowed` is control of the host. Without it only settings of this device, and

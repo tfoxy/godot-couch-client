@@ -9,6 +9,9 @@ var player_name: String
 var keep_screen_on: bool = true
 ## Whether a host's shaders move.
 var moving_effects: bool = true
+## The choice to hear the game, and its volume from 0 to 100.
+var sound: bool = false
+var sound_volume: int = 100
 var _default_name: String
 
 
@@ -27,6 +30,10 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 			keep_screen_on = data["keep_screen_on"]
 		if data.get("moving_effects") is bool:
 			moving_effects = data["moving_effects"]
+		if data.get("sound") is bool:
+			sound = data["sound"]
+		if data.get("sound_volume") is float or data.get("sound_volume") is int:
+			sound_volume = clampi(roundi(data["sound_volume"]), 0, 100)
 
 
 func normalize(value: String) -> String:
@@ -35,32 +42,36 @@ func normalize(value: String) -> String:
 
 
 func save_name(value: String) -> Error:
-	var name: String = normalize(value)
-	if name == player_name:
-		return OK
-	return _save(name, keep_screen_on, moving_effects)
+	return _save({"player_name": normalize(value)})
 
 
 func save_keep_screen_on(on: bool) -> Error:
-	if on == keep_screen_on:
-		return OK
-	return _save(player_name, on, moving_effects)
+	return _save({"keep_screen_on": on})
 
 
 func save_moving_effects(on: bool) -> Error:
-	if on == moving_effects:
+	return _save({"moving_effects": on})
+
+
+func save_sound(on: bool) -> Error:
+	return _save({"sound": on})
+
+
+func save_sound_volume(percent: int) -> Error:
+	return _save({"sound_volume": percent})
+
+
+## Writes the file with `changes`, and takes them up once it is written.
+func _save(changes: Dictionary) -> Error:
+	var values := {"player_name": player_name, "keep_screen_on": keep_screen_on,
+		"moving_effects": moving_effects, "sound": sound, "sound_volume": sound_volume}
+	if values.merged(changes, true) == values:
 		return OK
-	return _save(player_name, keep_screen_on, on)
-
-
-func _save(name: String, on: bool, moving: bool) -> Error:
-	var contents: String = JsonDocument.stringify(
-			{"player_name": name, "keep_screen_on": on, "moving_effects": moving}) + "\n"
+	var contents: String = JsonDocument.stringify(values.merged(changes, true)) + "\n"
 	var result: Error = AtomicFile.write(PATH, contents.to_utf8_buffer())
 	if result == OK:
-		player_name = name
-		keep_screen_on = on
-		moving_effects = moving
+		for key: String in changes:
+			set(key, changes[key])
 	return result
 
 
