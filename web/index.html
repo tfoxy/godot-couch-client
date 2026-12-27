@@ -15,6 +15,7 @@
       <form id="hosts">
         <h1 tabindex="-1">Hosts</h1>
         <div class="hosts-form">
+          <button id="scan" type="button" hidden>Scan QR code</button>
           <label for="address">Host address</label>
           <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
           <label for="player">Player name</label>
@@ -24,6 +25,7 @@
             <button type="submit">Check host</button>
           </div>
           <output aria-live="polite"></output>
+          <button id="open-game" type="button" hidden>Open the game&rsquo;s page</button>
           <button id="update" type="button" hidden>Update</button>
           <p id="update-message" aria-live="polite" hidden></p>
         </div>
@@ -35,6 +37,23 @@
         </div>
       </form>
     </main>
+    <dialog id="scanner" class="scanner" aria-label="Scan QR code">
+      <video autoplay muted playsinline></video>
+      <div class="scan-column">
+        <p class="scan-hint">Point the camera at the code on the game&rsquo;s screen</p>
+        <div class="scan-outline">
+          <!-- A square in the middle of the free space, as a guide; codes count anywhere. -->
+          <svg class="scan-guide" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" vector-effect="non-scaling-stroke"/></svg>
+          <div class="scan-warning" role="alert" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4 2.5 20h19ZM12 10v4M12 17v.5"/></svg>
+            <strong></strong>
+            <p></p>
+          </div>
+        </div>
+        <p class="scan-notice" aria-live="polite"></p>
+        <button type="button" class="scan-cancel">Cancel</button>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

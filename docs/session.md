@@ -25,6 +25,22 @@ require HTTPS. A QR link such as `https://client.example/#host=192.168.1.5`
 accepts the same addresses, fills the editable field and clears the fragment.
 Such a link can also be [pasted into the address box](#pasted-join-links).
 
+On a device with a camera, **Scan QR code** is the main action of the hosts
+screen. The browser asks for the camera only after it is pressed. The camera
+and the decoder run only while the scanner is open, and Cancel, Back, Escape,
+a hidden page and leaving the page all close it. The first [join
+link](#pasted-join-links) that names a host closes the camera, fills the
+address and checks the host, as **Check host** would. **Join** stays the
+player's step, so an unencrypted host's warning is seen first. Any other code
+raises a warning for 3 seconds and scanning goes on. A `.local` name over HTTP
+works only in the native client or on the host's own page.
+
+WebKit and Firefox block an HTTP host from this HTTPS page. When a scanned link
+names one, those browsers show **Open the game's page**, which goes to that
+host's own origin. No other scanned site is opened. The site's
+`Permissions-Policy` allows the camera to itself only, and the service worker
+caches the decoder with the other files, so scanning works offline.
+
 **Check host** fetches the offer. For HTTP, allow local network access in
 the browser when prompted. The host must allow the exact HTTPS origin of
 the client. Check for **Unencrypted local connection** before pressing
@@ -157,10 +173,11 @@ discovery, the fragment the web page opens with and the native pack client's
 address box take addresses only.
 [Link vectors](vectors/session/links.json) cover both clients.
 
-The native client also has a reader for a scanned or pasted join link,
-`HostOrigin.scanned_address`. Its scanner reads every form below, and so does
-its address box for text with a scheme. The web client's address box does not
-read the last two.
+Both clients also have a reader for a scanned join link:
+`HostOrigin.scanned_address` in the native client and `scannedAddress` in the web
+client. The native scanner reads every form below, and so does the native address
+box for text with a scheme. The web client's address box does not read the last
+two. [Scan link vectors](vectors/session/scan-links.json) cover both readers.
 
 | Text | What it names |
 | --- | --- |
@@ -177,10 +194,11 @@ the bytes are not well-formed UTF-8, or if the result has a space, a control or
 direction character or U+FFFD. The link's site is never contacted or checked.
 
 The address from any form passes the same check as a typed address. An HTTP
-address whose host is a name ending in `.local` is the one exception: the reader
-returns the name and port, and the caller resolves the name and passes the
-resulting address and port through the same check. The reader contacts nothing
-and resolves nothing.
+address whose host is a name ending in `.local` is the one exception. The native
+reader returns the name and port, and the caller resolves the name and passes the
+resulting address and port through the same check. A page cannot resolve a local
+name, so the web reader reports such a link as one it cannot use. Neither reader
+contacts or resolves anything.
 
 Text longer than 2048 characters is refused, and so is text with a control or
 direction character or U+FFFD inside it. A scanner that builds text from bytes

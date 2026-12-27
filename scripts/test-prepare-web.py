@@ -44,7 +44,7 @@ class WebSite(unittest.TestCase):
         shutil.copytree(repo / "web/public/icons", self.dist / "icons")
         for name in ("index-abc.js", "index-abc.css", "couch_client_core_wasm_bg-abc.wasm",
                      "guest_validator-abc.js", "guest_validator_bg-abc.wasm", "predictor-worker-abc.js",
-                     "client--abc.js", "webtransport-abc.js"):
+                     "client--abc.js", "webtransport-abc.js", "scan-worker-abc.js", "qr_decoder_bg-abc.wasm"):
             (self.dist / "assets" / name).write_bytes(b"asset")
         receiver = self.dist / "receiver" / "input"
         receiver.mkdir(parents=True)
@@ -84,7 +84,7 @@ class WebSite(unittest.TestCase):
         headers = (self.site / "_headers").read_text()
         for value in ("script-src 'self' 'wasm-unsafe-eval';", "worker-src 'self' blob:;",
                       "connect-src 'self' https: wss: http: ws:;", "frame-ancestors 'none';",
-                      "Referrer-Policy: no-referrer", "Cache-Control: no-cache", "X-Content-Type-Options: nosniff"):
+                      "Referrer-Policy: no-referrer", "Permissions-Policy: camera=(self)", "Cache-Control: no-cache", "X-Content-Type-Options: nosniff"):
             self.assertIn(value, headers)
 
     def test_invalid_input_preserves_previous_site(self):
@@ -94,6 +94,17 @@ class WebSite(unittest.TestCase):
                 (self.dist / name).write_text("unexpected")
                 self.stage(False)
                 (self.dist / name).unlink()
+
+    def test_scanner_files_are_part_of_the_installed_site(self):
+        self.stage()
+        worker = (self.site / "sw.js").read_text()
+        for name in ("scan-worker-abc.js", "qr_decoder_bg-abc.wasm"):
+            with self.subTest(name=name):
+                self.assertIn(f'"/assets/{name}"', worker)
+                contents = (self.dist / "assets" / name).read_bytes()
+                (self.dist / "assets" / name).unlink()
+                self.stage(False)
+                (self.dist / "assets" / name).write_bytes(contents)
 
     def test_wrong_digest_preserves_previous_site(self):
         self.stage()

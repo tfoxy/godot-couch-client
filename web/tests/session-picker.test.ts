@@ -59,7 +59,7 @@ let offeredLayers: typeof layers
 // Top-level offer members beside the layers.
 let offerExtra: object
 let missing: string
-const button = () => document.querySelector<HTMLButtonElement>('#hosts button')!
+const button = () => document.querySelector<HTMLButtonElement>('#action button')!
 const extra = () => document.querySelector<HTMLInputElement>('.extra-controls input')!
 const prediction = () => [...document.querySelectorAll<HTMLInputElement>('.extra-controls input')].at(1)
 
@@ -96,7 +96,7 @@ beforeEach(() => {
     return { access: vi.fn(), settings: vi.fn(), reload: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
   })
   const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
-  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('main, dialog'))
   document.querySelector<HTMLInputElement>('#address')!.value = origin
   document.querySelector<HTMLInputElement>('#player')!.value = 'Alex'
 })
@@ -567,4 +567,69 @@ it('keeps the selected host when scanning another code during join and play', as
   expect(socket.sent.some(record => record.type === 'leave')).toBe(false)
   expect(requests).toEqual([offerPath, profilePath, predictorPath])
   expect(Control.sockets).toHaveLength(1)
+})
+
+const scanButton = () => document.querySelector<HTMLButtonElement>('#scan')!
+const scanner = () => document.querySelector<HTMLDialogElement>('#scanner')!
+
+// A camera that is never given, so only the request for it is seen.
+function stubCamera() {
+  const getUserMedia = vi.fn(() => new Promise<MediaStream>(() => {}))
+  vi.stubGlobal('navigator', { mediaDevices: Object.assign(new EventTarget(), {
+    getUserMedia, enumerateDevices: async () => [{ kind: 'videoinput' }],
+  }) })
+  return getUserMedia
+}
+
+// Joins, then drops the connection with the reconnect's offer held until released.
+async function holdReconnect() {
+  await checkHost()
+  button().click()
+  const first = await socketAt(0, 'A')
+  const served = globalThis.fetch
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+    await held
+    return served(...args)
+  })
+  first.onclose()
+  expect(document.querySelector('output')!.textContent).toBe('Reconnecting…')
+  return release
+}
+
+it('cannot open the scanner over a session that is reconnecting', async () => {
+  const getUserMedia = stubCamera()
+  vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
+  const release = await holdReconnect()
+  await vi.waitFor(() => expect(scanButton().hidden).toBe(false))
+  expect(scanButton().disabled).toBe(true)
+  scanButton().click()
+  release()
+  await socketAt(1, 'A')
+  expect(document.querySelector<HTMLElement>('#hosts')!.parentElement!.hidden).toBe(true)
+  expect(scanButton().disabled).toBe(true)
+  expect(scanner().open).toBe(false)
+  expect(getUserMedia).not.toHaveBeenCalled()
+})
+
+it('offers scanning again when a reconnect fails', async () => {
+  stubCamera()
+  const release = await holdReconnect()
+  missing = offerPath
+  release()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).not.toBe('Reconnecting…'))
+  expect(button().textContent).toBe('Check host')
+  expect(scanButton().disabled).toBe(false)
+})
+
+it('asks for no camera when the scanner\u2019s worker cannot be created', async () => {
+  const getUserMedia = stubCamera()
+  vi.stubGlobal('Worker', class { constructor() { throw new DOMException('Blocked', 'SecurityError') } })
+  await import('../src/main')
+  await vi.waitFor(() => expect(scanButton().hidden).toBe(false))
+  scanButton().click()
+  expect(scanner().open).toBe(true)
+  expect(scanner().querySelector('.scan-notice')!.textContent).toBe('The scanner did not load. Enter the address instead.')
+  expect(getUserMedia).not.toHaveBeenCalled()
 })

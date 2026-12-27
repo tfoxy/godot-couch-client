@@ -168,7 +168,8 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
   wide ones too small for two columns at the current text size.
 - Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
   Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
-  message and its buttons stand together in the middle.
+  message and its buttons stand together in the middle. The web client's scanner is laid out the same way. There,
+  **Scan QR code** is the main button until an offer makes **Join** the main one.
 - Scan warning: a code that is not a join link, or whose name is not found, raises a panel over the middle of the
   outline: the `warning` icon, what happened at `text-xl` and what to do at `text-l`, in `all-seats` on
   `all-seats-back`, with one short vibration. The outline takes the same colour. It stays 3 s (5 s for a name), and

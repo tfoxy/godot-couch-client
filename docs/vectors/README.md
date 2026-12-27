@@ -65,6 +65,17 @@ also checks the timer, subscription and core buffer lifecycle through surface
 visibility changes, and health hint registration, refusal and eligibility through
 the settings and metrics session. Run `scripts/test-core-api.sh` to replay these cases.
 
+## Scanned join links
+
+`session/scan-links.json` gives the text of join links and what a reader of a
+scanned code makes of each, as [session v1](../session.md#pasted-join-links)
+describes. A case holds its text in `input`, or in `parts` to be joined, where a
+`[text, count]` part is repeated. `result` has `origin`, or `resolve` and `port`
+for a `.local` name that the caller resolves, and is null for refused text. The
+web client cannot resolve a name, so it expects `unsupported` for those. Run
+`tests/run_host_network.sh` for the native reader and `scripts/test-web.sh` for
+the web one.
+
 ## Connection verdicts
 
 `net/verdicts.json` exercises the verdict function of `CouchNet`, the core extension's

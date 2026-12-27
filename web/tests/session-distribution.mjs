@@ -7,6 +7,7 @@ import { createServer } from 'node:https'
 import { networkInterfaces } from 'node:os'
 import { extname, join, relative } from 'node:path'
 import { chromium, expect } from '@playwright/test'
+import { photoFrame, writeCamera } from './fake-camera.ts'
 import { siteHeaders } from './site-headers.mjs'
 
 const [out, site] = process.argv.slice(2)
@@ -63,6 +64,7 @@ function checkPolicy(headers, path) {
   assert.equal(headers['referrer-policy'], 'no-referrer', path)
   assert.equal(headers['x-content-type-options'], 'nosniff', path)
   assert.equal(headers['cache-control'], 'no-cache', path)
+  assert.equal(headers['permissions-policy'], 'camera=(self)', path)
   const csp = headers['content-security-policy']?.split(';').map(directive => directive.trim())
   for (const directive of ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'",
     "worker-src 'self' blob:", "connect-src 'self' https: wss: http: ws:", "media-src 'self' blob:",
@@ -562,7 +564,13 @@ async function verifyServerError(browser, origin, hostOrigin) {
   }
 }
 
-async function verifyOffline(options, server, origin, hostOrigin, hostTraffic) {
+async function verifyOffline(launch, server, origin, hostOrigin, hostTraffic) {
+  // The scan needs a camera, which the headless shell does not have.
+  const video = join(out, 'camera.y4m')
+  writeCamera(video, photoFrame())
+  // The full build also puts a socket under TMPDIR, whose path the caller's deep scratch directory makes too long.
+  const options = { ...launch, channel: 'chromium', env: { ...process.env, TMPDIR: '/tmp' }, args: [...launch.args,
+    '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] }
   const profile = join(out, 'profile')
   const install = await chromium.launchPersistentContext(profile, options)
   try {
@@ -600,12 +608,34 @@ async function verifyOffline(options, server, origin, hostOrigin, hostTraffic) {
     assert.equal(response.fromServiceWorker(), false)
     await expect(page.getByRole('status')).toHaveText('Live view')
     assert.deepEqual(hostTraffic, ['GET ' + offerPath])
+    await verifyOfflineScan(offline, page, origin)
     await verifyCache(page, site)
     console.log('Offline host: saved link, explicit HTTPS offer and exact app-only cache')
     console.log('Offline restart: / and /?anything loaded in a new browser process with the site stopped')
   } finally {
     await offline.close()
   }
+}
+
+// The scanner and its decoder were never opened while the site was up.
+async function verifyOfflineScan(context, page, origin) {
+  const scanned = 'http://192.168.0.1'
+  const requests = [], blocked = []
+  await context.grantPermissions(['camera', 'local-network-access'], { origin })
+  await context.route(scanned + '/**', route => {
+    requests.push(route.request().url())
+    return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': origin }, body: offer })
+  })
+  page.on('console', message => { if (/Content.Security.Policy|Permissions.Policy/i.test(message.text())) blocked.push(message.text()) })
+  await page.getByLabel('Host address').fill('')
+  await page.getByRole('button', { name: 'Scan QR code', exact: true }).click()
+  await expect(page.getByLabel('Host address')).toHaveValue(scanned)
+  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+  assert.deepEqual(requests, [scanned + offerPath])
+  assert.deepEqual(blocked, [])
+  console.log('Offline scan: read the photographed code with the cached decoder under the site policy')
 }
 
 let browser

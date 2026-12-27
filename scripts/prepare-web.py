@@ -14,6 +14,7 @@ import tempfile
 ASSETS = (
     "index.js", "index.css", "couch_client_core_wasm_bg.wasm",
     "guest_validator.js", "guest_validator_bg.wasm", "predictor-worker.js",
+    "scan-worker.js", "qr_decoder_bg.wasm",
     "client.js", "webtransport.js",
 )
 RECEIVER = {

@@ -43,9 +43,14 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 #hosts input:focus-visible, #hosts button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 #hosts h1:focus-visible, #saved-hosts legend:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 #action { display: grid; gap: var(--size-space-2); }
-#hosts #action button { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); font-weight: 650; }
-#hosts #action button:disabled { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-muted); }
-#hosts #action button:focus-visible { outline-color: var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
+/* One main button at a time: Scan where there is a camera, then Join, or the game's own page. */
+#hosts #action button, #hosts #scan, #hosts #open-game { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); font-weight: 650; }
+#hosts #action button:disabled, #hosts #scan:disabled { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-muted); }
+#hosts #action button:focus-visible, #hosts #scan:focus-visible, #hosts #open-game:focus-visible { outline-color: var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
+#hosts.can-scan:not(.offered) #action button:not(:disabled), #hosts.blocked #action button:not(:disabled),
+#hosts.offered #scan:not(:disabled), #hosts.blocked #scan:not(:disabled) { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-text); font-weight: normal; }
+#hosts.can-scan:not(.offered) #action button:focus-visible, #hosts.blocked #action button:focus-visible,
+#hosts.offered #scan:focus-visible, #hosts.blocked #scan:focus-visible { outline-color: var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 #unencrypted { color: var(--color-warn); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 /* Scrolling must never leave Join in view without its warning. */
 #action:has(#unencrypted:not([hidden])) { position: sticky; top: 0; bottom: 0; z-index: 1; padding-block: var(--size-space-2); background: var(--color-ground); }
@@ -113,3 +118,29 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 .leave { width: 100%; min-height: var(--size-touch); padding: 0 var(--size-space-4); border: var(--size-hairline) solid var(--color-danger); border-radius: var(--size-radius-s); background: transparent; color: var(--color-danger); font-size: var(--size-text-m); }
 .leave:focus-visible { outline: var(--size-focus) solid var(--color-danger); outline-offset: calc(-1 * var(--size-space-1)); }
 .entry[hidden] { display: none; }
+
+/* The scanner: the camera picture covers the screen, with its guide and Cancel over it. */
+.scanner { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; overflow: hidden; background: var(--color-ground); color: var(--color-text); }
+.scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scanner video.mirrored { transform: scaleX(-1); }
+.scan-column { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; gap: var(--size-space-3);
+  padding: max(var(--size-space-3), env(safe-area-inset-top)) max(var(--size-space-3), env(safe-area-inset-right))
+    max(var(--size-space-3), env(safe-area-inset-bottom)) max(var(--size-space-3), env(safe-area-inset-left)); }
+.scan-hint, .scan-notice { margin: 0; max-width: var(--size-hosts-width); padding: var(--size-space-2) var(--size-space-3); border-radius: var(--size-radius-m); background: var(--color-surface); text-align: center; overflow-wrap: anywhere; }
+.scan-notice:empty { display: none; }
+.scan-outline { position: relative; flex: 1; align-self: stretch; min-height: 0; }
+.scan-guide { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-accent); stroke-width: var(--size-focus); }
+.scanner.warned .scan-guide { stroke: var(--color-all-seats); }
+.scan-warning { position: absolute; inset: 0; margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--size-space-2);
+  width: min(var(--size-dialog), 100% - 2 * var(--size-space-4)); height: fit-content; max-height: 100%; overflow: auto; padding: var(--size-space-4);
+  border: var(--size-focus) solid var(--color-all-seats); border-radius: var(--size-radius-l); background: var(--color-all-seats-back);
+  box-shadow: 0 var(--size-space-1) var(--size-space-3) var(--color-dim); color: var(--color-all-seats); text-align: center; overflow-wrap: anywhere; }
+.scan-warning[hidden] { display: none; }
+.scan-warning > * { flex: none; }
+.scan-warning svg { width: var(--size-touch); height: var(--size-touch); fill: none; stroke: currentColor; stroke-width: var(--size-icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.scan-warning strong { font-size: var(--size-text-xl); }
+.scan-warning p { margin: 0; font-size: var(--size-text-l); }
+.scan-cancel { flex: none; min-width: var(--size-game-button); min-height: var(--size-touch); padding: var(--size-space-2) var(--size-space-4); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); background: var(--color-raised); }
+/* With no picture to show, the message and Cancel stand together in the middle. */
+.scanner.no-picture :is(video, .scan-hint, .scan-outline) { display: none; }
+.scanner.no-picture .scan-column { justify-content: center; }

@@ -5,6 +5,8 @@ import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
 import { appUpdates } from './app-update'
+import { cannotConnect } from './scan-rules'
+import { cameraAvailable, scanView } from './scan-view'
 import { icons } from './icons'
 import './style.css'
 
@@ -17,7 +19,9 @@ const entry = form.parentElement!
 const title = form.querySelector('h1')!
 const address = form.querySelector<HTMLInputElement>('input')!
 const player = form.querySelector<HTMLInputElement>('#player')!
-const button = form.querySelector('button')!
+const button = form.querySelector<HTMLButtonElement>('#action button')!
+const scanButton = form.querySelector<HTMLButtonElement>('#scan')!
+const openGame = form.querySelector<HTMLButtonElement>('#open-game')!
 const warning = form.querySelector<HTMLElement>('#unencrypted')!
 const action = warning.parentElement!
 const status = form.querySelector<HTMLOutputElement>('output')!
@@ -121,6 +125,10 @@ function reset() {
   extras.disabled = false
   player.readOnly = false
   savedHosts.disabled = updating
+  scanButton.disabled = updating
+  // Which button is the main one follows from these.
+  form.classList.remove('offered', 'blocked')
+  openGame.hidden = true
   joining = false
   reconnecting = false
   button.textContent = 'Check host'
@@ -134,6 +142,8 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
   const seatId = reconnect?.seatId
   reset()
   reconnecting = Boolean(reconnect)
+  // The session is coming back, and a scanner left open would cover it and could end it.
+  if (reconnecting) scanButton.disabled = true
   refreshUpdate()
   const attempt = new AbortController()
   pending = attempt
@@ -244,6 +254,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     }
     warning.hidden = host.secure
     button.textContent = 'Join'
+    form.classList.add('offered')
     // The offer's controls move the focused one, with no event to say so.
     revealFocus()
     if (reconnect) join(reconnect.name)
@@ -255,6 +266,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
   } finally {
     if (reconnect && !attempt.signal.aborted) {
       reconnecting = false
+      scanButton.disabled = updating || joining
       refreshUpdate()
     }
   }
@@ -270,6 +282,7 @@ function join(name = player.value.trim()) {
   player.value = name
   player.readOnly = true
   savedHosts.disabled = true
+  scanButton.disabled = true
   joining = true
   refreshUpdate()
   button.textContent = 'Cancel'
@@ -323,16 +336,44 @@ function prefillHost() {
   }
 }
 
+// A scanned code is checked at once. Joining stays the player's step.
+const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!, origin => {
+  if (updating) return
+  address.value = origin
+  if (!cannotConnect(origin)) {
+    void check()
+    return
+  }
+  reset()
+  status.textContent = 'This browser can\u2019t connect from here'
+  form.classList.add('blocked')
+  openGame.hidden = false
+  // The only other site ever opened: the unencrypted host's own page.
+  openGame.onclick = () => location.assign(origin)
+  openGame.scrollIntoView({ block: 'nearest' })
+})
+scanButton.onclick = () => scanner.open(scanButton)
+async function offerScanning() {
+  scanButton.hidden = !await cameraAvailable()
+  form.classList.toggle('can-scan', !scanButton.hidden)
+}
+void offerScanning()
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { void offerScanning() })
+
 address.addEventListener('input', reset)
 if (import.meta.env.PROD) {
   refreshUpdate = appUpdates(form.querySelector<HTMLButtonElement>('#update')!,
     form.querySelector<HTMLElement>('#update-message')!, () => !joining && !reconnecting && !entry.hidden, value => {
       updating = value
-      if (value) reset()
+      if (value) {
+        scanner.close()
+        reset()
+      }
       address.disabled = value
       player.disabled = value
       button.disabled = value
       savedHosts.disabled = value
+      scanButton.disabled = value
     })
 }
 const refreshSavedHosts = () => renderSavedHosts(loadSavedHosts())
@@ -349,6 +390,7 @@ window.addEventListener('pageshow', () => {
 window.addEventListener('pagehide', () => {
   window.removeEventListener('hashchange', prefillHost)
   window.removeEventListener('storage', refreshSavedHosts)
+  scanner.close()
   reset()
   session?.free()
   session = undefined
