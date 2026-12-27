@@ -30,6 +30,9 @@ const _KINDS := {"wifi": "Wi-Fi", "ethernet": "cable", "mobile": "mobile data", 
 const _TILTED := 0.5
 const _CENTRED := 0.35
 
+## The system this runs on. Tests stand in for another one.
+static var system := OS.get_name()
+
 var gamepad := ConnectingView.Gamepad.new()
 # Sticks and triggers tilted, and keys pressed, on this view. See _begun_here.
 var _tilted := {}
@@ -79,7 +82,8 @@ static func cause(of: Dictionary) -> String:
 	return ("The game has not replied yet" if of.code == "reachable" else title(of)) + "."
 
 
-## What to do, first thing first. Under 30 words, and 45 for another network.
+## What to do, first thing first. Under 30 words, and 45 for another network or a
+## silent address on Windows.
 static func advice(of: Dictionary) -> String:
 	match str(of.code):
 		"no_network":
@@ -121,8 +125,13 @@ static func advice(of: Dictionary) -> String:
 		"name_not_found":
 			return "Check the spelling, or type the address the game shows."
 		"reachable":
-			return "Restart the game on the computer, then try again. The computer is there, but the game is silent."
-	return "Check that the game is open on the computer and both use the same Wi-Fi, then try again."
+			return "Restart the game on the computer, then try again. The computer is there, but the game does not answer."
+	var general := "Check that the game is open on the computer and both use the same Wi-Fi, then try again."
+	# On Windows a firewall that drops the connection and an address without a computer
+	# look the same.
+	if system == "Windows" and _facts(of).get("tcp", {}).get("result") == "timeout":
+		general += " If they do, the firewall on the game's computer may be blocking this device."
+	return general
 
 
 ## This device's address and the new one of a moved game, each on a line of its own.

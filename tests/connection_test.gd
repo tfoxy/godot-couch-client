@@ -1119,6 +1119,14 @@ func check_wording() -> void:
 		"game_refused is worded")
 	check(titles.size() == Help.CODES.size() and texts.size() == Help.CODES.size(),
 		"every code has its own title and text: %d, %d" % [titles.size(), texts.size()])
+	var general := Help.advice({"code": "unknown"})
+	var silent := {"code": "unknown", "check": {"facts": {"tcp": {"result": "timeout"}}}}
+	check(Help.advice(silent) == general, "elsewhere the general advice names no firewall")
+	Help.system = "Windows"
+	check(Help.advice(silent) == general + " If they do, the firewall on the game's computer may be blocking this device.",
+		"on Windows a silent address may be a firewall: %s" % Help.advice(silent))
+	check(Help.advice({"code": "unknown"}) == general, "on Windows other failures name no firewall")
+	Help.system = OS.get_name()
 	check_other_network()
 	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://verdicts.json"))
 	for name: String in vectors:
