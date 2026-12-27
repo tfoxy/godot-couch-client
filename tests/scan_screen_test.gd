@@ -144,6 +144,7 @@ func run() -> void:
 	check_late_replies()
 	await check_offered()
 	await check_accept()
+	await check_listed()
 	await check_photo()
 	await check_reject()
 	await check_warning()
@@ -445,6 +446,53 @@ func check_accept() -> void:
 	for index in 5:
 		step(scanner, device)
 	check(chosen.size() == 1, "once")
+	screen.free()
+
+
+## A link's other addresses reach whoever takes the choice, from a code and from the box.
+func check_listed() -> void:
+	var made: Array = await setup()
+	var screen: HostsScreen = made[0]
+	var scanner: ScanScreen = made[1]
+	var lookup := scanner.resolver as FakeResolver
+	var offered: Array = []
+	screen.host_selected.connect(func(_origin: String, _name: String) -> void:
+		offered.append(screen.selected_others.duplicate()))
+	var first := "http://10.0.0.3:13337"
+	var second := "http://172.16.0.4:13337"
+
+	scan(screen)
+	scanner._read("http://192.168.1.5:13337/#a=10.0.0.3,172.16.0.4")
+	check(chosen == [ADDRESS] and offered == [[first, second]], "scanned: %s %s" % [chosen, offered])
+	check(screen.selected_others.is_empty(), "the list goes with that choice only")
+
+	chosen.clear()
+	offered.clear()
+	scan(screen)
+	scanner._read("http://pc.local:13337/#a=10.0.0.3")
+	lookup.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
+	lookup.advance(0.1)
+	check(chosen == ["http://192.168.1.7:13337"] and offered == [[first]],
+			"a scanned name keeps it: %s %s" % [chosen, offered])
+
+	chosen.clear()
+	offered.clear()
+	submit(screen, "http://100.64.0.1:13337/#a=10.0.0.3,172.16.0.4")
+	check(chosen == [first] and offered == [[second]], "pasted: %s %s" % [chosen, offered])
+	check((screen.get_node("%Address") as LineEdit).text == first, "the refused address is not shown")
+
+	chosen.clear()
+	offered.clear()
+	submit(screen, "http://pc.local:13337/#a=10.0.0.3")
+	var box := screen.resolver as FakeResolver
+	box.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
+	box.advance(0.1)
+	check(chosen == ["http://192.168.1.7:13337"] and offered == [[first]],
+			"a pasted name keeps it: %s %s" % [chosen, offered])
+
+	offered.clear()
+	submit(screen, "192.168.1.5")
+	check(offered == [[]], "a typed address has none: %s" % [offered])
 	screen.free()
 
 

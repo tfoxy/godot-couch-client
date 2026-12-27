@@ -8,6 +8,9 @@ const Discovery = preload("res://shell/net/discovery.gd")
 const Help = preload("res://shell/ui/connection_help.gd")
 
 const LOCAL := "http://192.168.1.5:13337"
+## Further addresses that a link lists for the same game.
+const OTHER := "http://10.0.0.3:13337"
+const THIRD := "http://10.0.0.4:13337"
 const NAMED := "https://game.example:8443"
 
 
@@ -27,6 +30,22 @@ class FakeNet extends RefCounted:
 		cancelled = true
 
 
+## One connection of the address race, which the test opens or refuses.
+class FakeProbe extends Check.Probe:
+	var address := ""
+	var state := StreamPeerTCP.STATUS_CONNECTING
+	var closed := false
+
+	func open(host: String, port: int) -> void:
+		address = "%s:%d" % [host, port]
+
+	func status() -> StreamPeerTCP.Status:
+		return state
+
+	func close() -> void:
+		closed = true
+
+
 class Fake extends Check.Services:
 	var now := 100000
 	var nets: Array[FakeNet] = []
@@ -37,6 +56,11 @@ class Fake extends Check.Services:
 	var erased: Array[int] = []
 	var addresses: Array = []
 	var discoveries: Array[Discovery] = []
+	var probes: Array[FakeProbe] = []
+
+	func new_probe() -> Check.Probe:
+		probes.append(FakeProbe.new())
+		return probes.back()
 
 	func now_ms() -> int:
 		return now
@@ -80,11 +104,13 @@ class FakeWifi extends "res://shell/net/wifi_settings.gd":
 class Held extends "res://shell/session/host.gd":
 	class Request:
 		signal answered(reply: Dictionary)
+		var origin: String
 
 	var requests: Array[Request] = []
 
 	func start(_installed: Array = ["stream"], _preference: String = "C", _current := Callable()) -> Dictionary:
 		var request := Request.new()
+		request.origin = origin
 		requests.append(request)
 		return await request.answered
 
@@ -148,6 +174,8 @@ func select(origin := LOCAL, host_name := "Den") -> void:
 ## Moves the clock to `ms` after `from`, and lets the check see it.
 func at(ms: int, from := 100000) -> void:
 	fake.now = from + ms
+	if entry._race != null:
+		entry._race.tick()
 	if entry._check != null:
 		entry._check.tick()
 
@@ -1565,6 +1593,267 @@ func check_moved_evidence() -> void:
 			and "Ping to the old address: no answer." in text and "Secret" not in text, "moved evidence: %s" % text)
 
 
+## What a chosen link with a list does, with an attempt the test holds.
+func select_listed(origins: Array[String] = [LOCAL, OTHER, THIRD]) -> void:
+	entry._candidates = origins
+	entry._settled = false
+	select(origins[0], origins[0])
+
+
+func connects(index: int) -> void:
+	fake.probes[index].state = StreamPeerTCP.STATUS_CONNECTED
+
+
+func refuses(index: int) -> void:
+	fake.probes[index].state = StreamPeerTCP.STATUS_ERROR
+
+
+func dialled() -> Array:
+	return fake.probes.map(func(probe: FakeProbe) -> String: return probe.address)
+
+
+func all_closed() -> bool:
+	return fake.probes.all(func(probe: FakeProbe) -> bool: return probe.closed)
+
+
+## The addresses that the held attempt has asked for an offer.
+func asked() -> Array:
+	return host.requests.map(func(request: Held.Request) -> String: return request.origin)
+
+
+func saved() -> Array:
+	return entry._hosts.saved_hosts.list().map(func(entry_of: Dictionary) -> String: return entry_of.origin)
+
+
+func forget_all() -> void:
+	for origin: String in saved():
+		entry._hosts.saved_hosts.forget(origin)
+
+
+func check_race() -> void:
+	setup()
+	select()
+	check(fake.probes.is_empty() and asked() == [LOCAL], "a host without a list is asked at once")
+	finish()
+
+	setup()
+	select_listed()
+	check(dialled() == ["192.168.1.5:13337", "10.0.0.3:13337", "10.0.0.4:13337"] and asked().is_empty()
+		and entry._connecting.visible and entry._check == null,
+		"all are tried at once, before any request: %s %s" % [dialled(), asked()])
+	connects(1)
+	at(100)
+	at(299)
+	check(asked().is_empty(), "the first address has 300 ms")
+	connects(0)
+	at(300)
+	check(asked() == [LOCAL] and all_closed() and entry._race == null,
+		"and wins when it opens in them: %s" % [asked()])
+	finish()
+
+	setup()
+	forget_all()
+	select_listed()
+	connects(2)
+	at(100)
+	connects(1)
+	at(200)
+	at(300)
+	check(asked().is_empty(), "nothing yet")
+	at(301)
+	check(asked() == [THIRD] and host.origin == THIRD and all_closed(),
+		"after 300 ms the first to open wins: %s" % [asked()])
+	check((entry._connecting.get_node("%Message") as Label).text == "Connecting to %s…" % THIRD,
+		"the attempt is named by it: %s" % (entry._connecting.get_node("%Message") as Label).text)
+	host.answer(offer())
+	check(saved() == [THIRD], "and only it is saved: %s" % [saved()])
+	entry._fetch(host)
+	check(asked() == [THIRD, THIRD] and fake.probes.size() == 3,
+		"a reconnect goes to it alone: %s" % [asked()])
+	forget_all()
+	finish()
+
+	setup()
+	select_listed()
+	refuses(0)
+	at(10)
+	check(asked().is_empty(), "with the first refused, the race goes on")
+	connects(1)
+	at(50)
+	check(asked() == [OTHER], "and the next to open wins at once: %s" % [asked()])
+	finish()
+
+	setup()
+	select_listed()
+	for index in 3:
+		refuses(index)
+	at(10)
+	check(asked() == [LOCAL] and fake.nets.is_empty(), "all refused: the first is asked: %s" % [asked()])
+	at(999)
+	check(fake.nets.is_empty(), "with its check")
+	at(1000)
+	check(fake.nets.size() == 1 and fake.nets[0].request.host == "192.168.1.5", "as for any host")
+	finish()
+
+	setup()
+	select_listed()
+	at(1999)
+	check(asked().is_empty() and fake.nets.is_empty(), "the race may take 2 s")
+	at(2000)
+	check(asked() == [LOCAL] and all_closed(), "none open: the first is asked: %s" % [asked()])
+	check(fake.nets.size() == 1 and fake.nets[0].request.timeoutMs == 3900.0,
+		"the check counts from the selection: %s" % [fake.nets.map(func(n: FakeNet) -> Dictionary: return n.request)])
+	fake.nets[0].reply = verdict("blocked", false)
+	at(5999)
+	check(cause().is_empty(), "no cause before 6 s")
+	at(6000)
+	check(not cause().is_empty(), "a cause at 6 s from the selection")
+	finish()
+
+
+func check_race_left() -> void:
+	for way: String in ["Cancel", "Back"]:
+		setup()
+		select_listed()
+		# The host is freed with the attempt; what it was asked stays readable.
+		var requests := host.requests
+		at(100)
+		if way == "Cancel":
+			(entry._connecting.get_node("%Cancel") as Button).pressed.emit()
+		else:
+			entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		check(entry._hosts.visible and entry._host == null and entry._race == null and all_closed(),
+			"%s ends the race" % way)
+		for index in 3:
+			connects(index)
+		at(3000)
+		await process_frame
+		check(requests.is_empty() and fake.nets.is_empty(), "and nothing is requested (%s)" % way)
+		finish()
+
+	setup()
+	select_listed()
+	at(100)
+	background()
+	check(entry._race == null and all_closed() and asked().is_empty(), "going to the background ends the race")
+	connects(0)
+	at(3000)
+	await process_frame
+	check(asked().is_empty(), "with no request while away")
+	foreground()
+	check(fake.probes.size() == 6 and entry._race != null and asked().is_empty()
+		and entry._connecting.visible, "the return races the list again: %s" % [dialled()])
+	connects(4)
+	at(301, 200000)
+	check(asked() == [OTHER], "for one request: %s" % [asked()])
+	finish()
+
+	setup()
+	select_listed()
+	connects(1)
+	at(301)
+	background()
+	foreground()
+	# The first address can connect now, to any race that would start again.
+	for probe: FakeProbe in fake.probes.slice(3):
+		probe.state = StreamPeerTCP.STATUS_CONNECTED
+	at(301, 200000)
+	check(fake.probes.size() == 3 and entry._race == null and asked() == [OTHER, OTHER],
+		"a return during the request asks the same address: %s %s" % [dialled(), asked()])
+	finish()
+
+
+func check_race_again() -> void:
+	setup()
+	select_listed()
+	connects(1)
+	at(301)
+	at(1000)
+	fake.nets[0].reply = verdict("reachable")
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	await settle()
+	check(entry._help.visible and entry._help.report.origin == OTHER and entry._host == null,
+		"a failed attempt is explained for the address asked")
+	(entry._help.get_node("%Retry") as Button).pressed.emit()
+	check(entry._host != null and entry._host.origin == LOCAL and entry._race != null and fake.probes.size() == 6
+		and dialled().slice(3) == dialled().slice(0, 3), "Try again races the same list: %s" % [dialled()])
+	entry.return_to_hosts("")
+	# The view's other action names one address.
+	entry._help.report = {"origin": OTHER}
+	entry._help.connect_requested.emit("http://127.0.0.1:1", "Den")
+	check(entry._candidates.is_empty() and entry._race == null and fake.probes.size() == 6,
+		"another address is asked alone")
+	await request_end()
+	finish()
+
+	# Loopback ports with no listener: the request after Try again is real, and refused.
+	setup()
+	forget_all()
+	var origins: Array[String] = ["http://127.0.0.2:1", "http://127.0.0.1:1"]
+	select_listed(origins)
+	connects(1)
+	at(301)
+	host.answer(offer())
+	entry._fetch(host)
+	at(1301)
+	fake.nets[0].reply = verdict("reachable")
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	await settle()
+	check(entry._help.visible and entry._help.report.origin == origins[1] and entry._host == null,
+		"a failed reconnect is explained for the address that gave the offer")
+	(entry._help.get_node("%Retry") as Button).pressed.emit()
+	check(entry._race == null and fake.probes.size() == 2 and entry._host != null
+		and entry._host.origin == origins[1], "and Try again asks it alone: %s" % [dialled()])
+	await request_end()
+	forget_all()
+	finish()
+
+
+## A real request has to end before the screen goes, or its coroutine is left waiting.
+func request_end() -> void:
+	var deadline := Time.get_ticks_msec() + 5000
+	var ms := 1100
+	while entry._host != null and Time.get_ticks_msec() < deadline:
+		await process_frame
+		ms += 100
+		if not fake.nets.is_empty():
+			fake.nets.back().reply = verdict("reachable")
+		at(ms, fake.now - ms + 100)
+
+
+## A pasted link whose address in front HTTP does not allow, with a listener on it.
+func check_race_refused_front() -> void:
+	var front := TCPServer.new()
+	front.listen(0, "127.0.0.2")
+	var port := front.get_local_port()
+	var listed := TCPServer.new()
+	listed.listen(port, "127.0.0.1")
+	setup()
+	(entry._hosts.get_node("%Address") as LineEdit).text = "http://127.0.0.2:%d/#a=10.0.0.3,127.0.0.1" % port
+	(entry._hosts.get_node("%Connect") as Button).pressed.emit()
+	check(dialled() == ["10.0.0.3:%d" % port, "127.0.0.1:%d" % port] and entry._host != null
+		and entry._host.origin == "http://10.0.0.3:%d" % port, "the list takes its place: %s" % [dialled()])
+	connects(1)
+	refuses(0)
+	at(10)
+	var taken: Array[StreamPeerTCP] = []
+	var deadline := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		if listed.is_connection_available():
+			taken.append(listed.take_connection())
+			# A moment for any second request.
+			deadline = mini(deadline, Time.get_ticks_msec() + 300)
+	check(taken.size() == 1 and not front.is_connection_available(),
+		"one request, to the winner, and none to the address in front: %d" % taken.size())
+	for peer: StreamPeerTCP in taken:
+		peer.disconnect_from_host()
+	listed.stop()
+	front.stop()
+	await request_end()
+	finish()
+
+
 func run() -> void:
 	check_wording()
 	check_report_names()
@@ -1597,5 +1886,9 @@ func run() -> void:
 	check_queued_reply()
 	check_names()
 	check_abandoned_lookups()
+	check_race()
+	await check_race_left()
+	await check_race_again()
+	await check_race_refused_front()
 	print("Connection check: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed else 0)

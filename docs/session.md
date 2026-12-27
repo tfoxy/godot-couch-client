@@ -215,8 +215,9 @@ address box take addresses only.
 Both clients also have a reader for a scanned join link:
 `HostOrigin.scanned_address` in the native client and `scannedAddress` in the web
 client. The native scanner reads every form below, and so does the native address
-box for text with a scheme. The web client's address box does not read the last
-two. [Scan link vectors](vectors/session/scan-links.json) cover both readers.
+box for text with a scheme. The web client's address box reads neither a site
+link, a local name nor a link with a list of addresses.
+[Scan link vectors](vectors/session/scan-links.json) cover both readers.
 
 | Text | What it names |
 | --- | --- |
@@ -225,6 +226,7 @@ two. [Scan link vectors](vectors/session/scan-links.json) cover both readers.
 | `https://client.example/#host=http://192.168.1.5:13337` | The address after `#host=`, as above |
 | `https://site.example/?h=192.168.1.5:13337&f=abc` | The address or origin in `h` |
 | `http://some-pc.local:13337/` | A local name to resolve |
+| `http://192.168.1.5:13337/#a=10.0.0.3` | The address in front, and [other addresses](#other-addresses-in-a-link) of the same game |
 
 An `#host=` value wins over `h`. A link without `#host=` must have exactly one
 `h`, and its other query keys are ignored. The `h` value is percent-decoded once
@@ -242,6 +244,46 @@ contacts or resolves anything.
 Text longer than 2048 characters is refused, and so is text with a control or
 direction character or U+FFFD inside it. A scanner that builds text from bytes
 must refuse a NUL byte itself, because a string ends there.
+
+#### Other addresses in a link
+
+A PC can have several network adapters, and a code can name the wrong one. A
+plain `http://` link, one that is the game's own address rather than a `#host=`
+or `h` link to it, may therefore end in `#a=` and one to three more IPv4
+addresses of the same game, separated by commas, as in
+`http://192.168.1.5:13337/#a=10.0.0.3,172.16.0.4`. Each passes the rules for a
+typed HTTP address and takes the link's port. Repeated addresses and the one in
+front count once. A list with anything else in it, or with more than three other
+addresses, is ignored as a whole, and the link reads as it does without it.
+
+The address in front may be one that HTTP does not allow, such as a VPN's in
+100.64.0.0/10. With a valid list, such a well-formed IPv4 address is dropped:
+the list's first address takes its place, and the dropped one is never
+contacted, shown or saved. Without a valid list the link is refused. Anything
+else in front that is refused, such as a name, a port out of range or an IPv6
+address, is refused with a list too.
+
+Both readers give the other addresses as origins, in `others`, beside the origin
+or the local name.
+
+The native client picks one address before its first request. It opens a plain
+TCP connection to all of them at once, sends nothing, and closes them, for at
+most 2 s from the player's choice. The first address wins when it opens within
+300 ms, else the first to open. A resolved local name is the first address. With
+none open it goes on with the first one and its
+[connection check](discovery.md), whose deadlines still count from the choice.
+The offer is asked of that one address, and only that one is saved; a reconnect
+and a return to the app go to it. A return that ends the race itself races the
+list again, and so does Try again after an attempt that got no offer. A build
+without the layered session client asks only the address in front.
+
+The web client tries none by itself, because a page cannot open a plain
+connection and each request may make the browser ask the player for a
+permission. It checks the address in front of a scanned code. After a failed
+check of one of the code's addresses it offers all the others as buttons, such
+as "Try 10.0.0.3", the address in front first and then the list's order, except
+where the browser blocks the unencrypted host. A button checks that address.
+Editing the address box or choosing a saved host drops the list.
 
 ## Encoding and limits
 

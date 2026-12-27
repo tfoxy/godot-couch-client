@@ -38,7 +38,7 @@ const stop = (stream: MediaStream) => stream.getTracks().forEach(track => track.
  * The scanner over the hosts page. The camera and the decoder run only while it is open,
  * and neither a scanned text nor an address is logged.
  */
-export function scanView(dialog: HTMLDialogElement, found: (origin: string) => void) {
+export function scanView(dialog: HTMLDialogElement, found: (origin: string, others: string[]) => void) {
   const video = dialog.querySelector('video')!
   const warning = dialog.querySelector<HTMLElement>('.scan-warning')!
   const notice = dialog.querySelector<HTMLElement>('.scan-notice')!
@@ -101,7 +101,7 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string) => v
     else {
       navigator.vibrate?.(vibrationMs)
       close()
-      found(reading.origin)
+      found(reading.origin, reading.others ?? [])
     }
   }
 

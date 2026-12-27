@@ -386,3 +386,106 @@ test('reads a code without waiting for its own address', async () => {
   await expect(page.getByRole('status')).toHaveText('Live view', { timeout: 10_000 })
   await expectClosed(page, ['ended'])
 })
+
+// A code that names 192.168.1.5 and lists three more addresses of the same game.
+const listedCode = () => codeFrame(new URL('listed-code.txt', import.meta.url).href)
+const listedOthers = ['10.0.0.3', '172.16.0.4', '10.0.0.5']
+const gameAt = (address: string) => `http://${address}:13337`
+
+/**
+ * Opens the page with none of a code's addresses answering, except those in `up`. Every request
+ * to one of them is recorded, by its address. `held` keeps an address's request waiting.
+ */
+async function openUnreachable({ frame = listedCode(), userAgent, up = [], held }:
+  Setup & { up?: string[], held?: [address: string, until: Promise<void>] } = {}) {
+  const requests: string[] = []
+  const page = await open({ frame, userAgent, prepare: async context => {
+    await context.grantPermissions(['camera', 'local-network-access'], { origin })
+    await context.route(/^http:\/\/(192\.168|10|172\.16)\./, async route => {
+      const { hostname } = new URL(route.request().url())
+      requests.push(hostname)
+      if (held?.[0] === hostname) await held[1]
+      if (up.includes(hostname))
+        await route.fulfill({ headers: { 'Access-Control-Allow-Origin': origin }, json: offer })
+      else await route.abort('connectionrefused')
+    })
+  } })
+  return { page, requests }
+}
+
+const tryButtons = (page: Page) => page.getByRole('button', { name: /^Try \d/ })
+const named = (addresses: string[]) => addresses.map(address => 'Try ' + address)
+const retry = (page: Page) => page.getByRole('button', { name: 'Try again', exact: true })
+
+test('offers a code\u2019s other addresses after a failed check, and tries none by itself', async () => {
+  let release = () => {}
+  const until = new Promise<void>(done => { release = done })
+  const { page, requests } = await openUnreachable({ held: ['172.16.0.4', until] })
+  await scanButton(page).click()
+  await expect(tryButtons(page)).toHaveText(named(listedOthers))
+  await page.waitForTimeout(1000)
+  expect(requests).toEqual(['192.168.1.5'])
+  await capture(page, 'others')
+  for (const address of listedOthers) {
+    const choose = page.getByRole('button', { name: 'Try ' + address, exact: true })
+    await choose.scrollIntoViewIfNeeded()
+    await expect(choose).toBeInViewport({ ratio: 1 })
+  }
+
+  await page.getByRole('button', { name: 'Try 10.0.0.3', exact: true }).click()
+  await expect(page.getByLabel('Host address')).toHaveValue(gameAt('10.0.0.3'))
+  await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '172.16.0.4', '10.0.0.5']))
+  await expect(page.getByRole('heading', { name: 'Hosts' })).toBeFocused()
+  expect(requests).toEqual(['192.168.1.5', '10.0.0.3'])
+
+  // The buttons go when a check starts, and come back when it has failed.
+  await page.getByRole('button', { name: 'Try 172.16.0.4', exact: true }).click()
+  await expect.poll(() => requests).toEqual(['192.168.1.5', '10.0.0.3', '172.16.0.4'])
+  await expect(tryButtons(page)).toHaveCount(0)
+  release()
+  await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '10.0.0.3', '10.0.0.5']))
+  await retry(page).click()
+  await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '10.0.0.3', '10.0.0.5']))
+  expect(requests.slice(3)).toEqual(['172.16.0.4'])
+
+  // The address in front is offered again, and a press asks it once.
+  await page.getByRole('button', { name: 'Try 192.168.1.5', exact: true }).click()
+  await expect(tryButtons(page)).toHaveText(named(listedOthers))
+  expect(requests.slice(4)).toEqual(['192.168.1.5'])
+
+  // A typed address is not the code\u2019s, even when it names the same host.
+  await page.getByLabel('Host address').fill('192.168.1.5')
+  await expect(tryButtons(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await expect(retry(page)).toBeVisible()
+  await expect(tryButtons(page)).toHaveCount(0)
+})
+
+test('stops offering once an address answers', async () => {
+  const { page, requests } = await openUnreachable({ up: ['10.0.0.5'] })
+  await scanButton(page).click()
+  await page.getByRole('button', { name: 'Try 10.0.0.5', exact: true }).click()
+  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
+  await expect(tryButtons(page)).toHaveCount(0)
+  expect(requests).toEqual(['192.168.1.5', '10.0.0.5'])
+})
+
+test('offers no other address for a code without a list', async () => {
+  const { page, requests } = await openUnreachable({ frame: codeFrame('address.txt') })
+  await scanButton(page).click()
+  await expect(retry(page)).toBeVisible()
+  await expect(tryButtons(page)).toHaveCount(0)
+  expect(requests).toEqual(['192.168.1.5'])
+})
+
+test('offers no other address where the browser blocks unencrypted hosts', async () => {
+  const { page, requests } = await openUnreachable({ userAgent: safari })
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toHaveText('This browser can\u2019t connect from here')
+  await expect(tryButtons(page)).toHaveCount(0)
+  expect(requests).toEqual([])
+  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await expect(retry(page)).toBeVisible()
+  await expect(tryButtons(page)).toHaveCount(0)
+})

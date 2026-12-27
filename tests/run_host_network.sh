@@ -8,7 +8,7 @@ project="$scratch/project"
 mkdir -p "$project/net" "$project/tests"
 cp "$repo/shell/project.godot" "$project/"
 cp "$repo"/shell/net/*.gd "$project/net/"
-for module in discovery saved_hosts host_links; do
+for module in discovery saved_hosts host_links address_race; do
   cp "$repo/tests/${module}_test.gd" "$project/tests/"
 done
 cp "$repo/docs/vectors/session/"{links,scan-links}.json "$project/tests/"
@@ -35,7 +35,7 @@ for script in "$project"/net/*.gd; do
     failures=$((failures + 1))
   fi
 done
-for module in discovery saved_hosts host_links; do
+for module in discovery saved_hosts host_links address_race; do
   if ! run "$module-test-parse" "${godot[@]}" --check-only -s "res://tests/${module}_test.gd"; then
     failures=$((failures + 1))
   elif ! run "$module-test" "${godot[@]}" -s "res://tests/${module}_test.gd"; then

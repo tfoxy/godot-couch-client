@@ -24,6 +24,7 @@ const address = form.querySelector<HTMLInputElement>('input')!
 const player = form.querySelector<HTMLInputElement>('#player')!
 const button = form.querySelector<HTMLButtonElement>('#action button')!
 const scanButton = form.querySelector<HTMLButtonElement>('#scan')!
+const otherAddresses = form.querySelector<HTMLElement>('#other-addresses')!
 const openGame = form.querySelector<HTMLButtonElement>('#open-game')!
 const copyReport = form.querySelector<HTMLButtonElement>('#copy-report')!
 const warning = form.querySelector<HTMLElement>('#unencrypted')!
@@ -40,6 +41,8 @@ let reconnecting = false
 let updating = false
 let refreshUpdate = () => {}
 let begin: ((name: string) => Promise<void>) | undefined
+/** The addresses of a scanned code that listed several: the one in front, and the others. */
+let listed: { front: string; others: string[] } | undefined
 const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
 const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A !== '0'
 const predictionChoice = document.createElement('label')
@@ -78,6 +81,7 @@ function renderSavedHosts(hosts: SavedHost[]) {
     }
     choose.onclick = () => {
       if (joining || entry.hidden) return
+      listed = undefined
       reset()
       address.value = host.origin
       // The offer above the list is gone, which moves the focused row with no new focus.
@@ -134,6 +138,8 @@ function reset() {
   form.classList.remove('offered', 'blocked')
   openGame.hidden = true
   copyReport.hidden = true
+  otherAddresses.hidden = true
+  otherAddresses.replaceChildren()
   joining = false
   reconnecting = false
   button.textContent = 'Check host'
@@ -149,6 +155,29 @@ function offerGamePage(origin: string) {
   openGame.onclick = () => location.assign(origin)
 }
 
+/**
+ * After a failed check of one of a scanned code's addresses, offers all the others, the one in front
+ * first. None is tried by itself, since each may make the browser ask the player for a permission.
+ */
+function offerOthers(origin: string) {
+  const addresses = listed ? [listed.front, ...listed.others] : []
+  if (!addresses.includes(origin)) return
+  otherAddresses.replaceChildren(...addresses.filter(other => other !== origin).map(other => {
+    const choose = document.createElement('button')
+    choose.type = 'button'
+    choose.textContent = 'Try ' + new URL(other).hostname
+    choose.onclick = () => {
+      if (updating) return
+      address.value = other
+      // The button goes with the check. A heading takes focus, where a repeated key acts on nothing.
+      title.focus({ preventScroll: true })
+      void check()
+    }
+    return choose
+  }))
+  otherAddresses.hidden = !otherAddresses.childElementCount
+}
+
 /** Says why the host of this attempt was not reached. */
 async function explain(origin: string, attempt: AbortSignal) {
   const [own, denied, undecided] = await Promise.all(
@@ -158,6 +187,7 @@ async function explain(origin: string, attempt: AbortSignal) {
   const note = appNote()
   showFailure(status, failure, note)
   if (failure.cause === 'blocked') offerGamePage(origin)
+  else offerOthers(origin)
   button.textContent = 'Try again'
   const report = reportText(failure, origin, note)
   copyReport.textContent = 'Copy report'
@@ -185,6 +215,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
   status.textContent = reconnect ? 'Reconnecting…' : 'Checking host…'
   let local = false
   let asked: SessionHost | undefined
+  let offered = false
   try {
     const host = new SessionHost(origin)
     // A reconnect shows the origin it kept. An accepted link gives way to its host.
@@ -202,6 +233,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     asked = host
     const offer = await host.start(session, attempt.signal, installed, tier)
     attempt.signal.throwIfAborted()
+    offered = true
     renderSavedHosts(rememberHost(host.origin))
     let selected: Layer = offer.selected
     const available = supportsMovement && offer.available[1]?.layer === 'B'
@@ -302,9 +334,11 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
       status.textContent = error.message
     else if (!asked) status.textContent = 'Couch Client did not load completely. Reload the page and try again.'
     // Only a host that never answered was not reached.
-    else if (!asked.answered) await explain(asked.origin, attempt.signal)
+    // The explanation places the other addresses itself, above what it scrolls to.
+    else if (!asked.answered) return await explain(asked.origin, attempt.signal)
     else status.textContent = error instanceof TypeError
       ? 'The host\u2019s reply was incomplete.' : 'The host took too long.'
+    if (asked && !offered) offerOthers(asked.origin)
   } finally {
     if (reconnect && !attempt.signal.aborted) {
       reconnecting = false
@@ -369,6 +403,7 @@ function prefillHost() {
   const host = location.hash.slice('#host='.length)
   history.replaceState(history.state, '', location.pathname + location.search)
   if (joining || updating || entry.hidden) return
+  listed = undefined
   reset()
   try {
     address.value = sessionOrigin(host)
@@ -379,9 +414,10 @@ function prefillHost() {
 }
 
 // A scanned code is checked at once. Joining stays the player's step.
-const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!, origin => {
+const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!, (origin, others) => {
   if (updating) return
   address.value = origin
+  listed = others.length ? { front: origin, others } : undefined
   if (!cannotConnect(origin)) {
     void check()
     return
@@ -399,7 +435,11 @@ async function offerScanning() {
 void offerScanning()
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { void offerScanning() })
 
-address.addEventListener('input', reset)
+// A typed address is no longer one of a scanned code's.
+address.addEventListener('input', () => {
+  listed = undefined
+  reset()
+})
 if (import.meta.env.PROD) {
   refreshUpdate = appUpdates(form.querySelector<HTMLButtonElement>('#update')!,
     form.querySelector<HTMLElement>('#update-message')!, () => !joining && !reconnecting && !entry.hidden, value => {

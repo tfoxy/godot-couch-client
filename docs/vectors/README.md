@@ -72,7 +72,8 @@ scanned code makes of each, as [session v1](../session.md#pasted-join-links)
 describes. A case holds its text in `input`, or in `parts` to be joined, where a
 `[text, count]` part is repeated. `result` has `origin`, or `resolve` and `port`
 for a `.local` name that the caller resolves, and is null for refused text. The
-web client cannot resolve a name, so it expects `unsupported` for those. Run
+web client cannot resolve a name, so it expects `unsupported` for those.
+`others` holds the origins of the further addresses that a link lists. Run
 `tests/run_host_network.sh` for the native reader and `scripts/test-web.sh` for
 the web one.
 

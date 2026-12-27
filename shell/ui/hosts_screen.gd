@@ -26,7 +26,11 @@ var gamepad := ConnectingView.Gamepad.new()
 var native := not OS.has_feature("web")
 ## For a typed or pasted local name. Tests replace it before the screen is ready.
 var resolver := Resolver.new()
+## The other addresses that the chosen link lists. Set only while `host_selected` is emitted.
+var selected_others: Array[String] = []
 
+## The other addresses of the pasted link whose name is being looked up.
+var _looking_others: Array[String] = []
 ## A press that only brought the focused control back into view.
 var _revealing := Prompt.Presses.new()
 var _discovery: Discovery = Discovery.new()
@@ -204,9 +208,9 @@ func _end_scan() -> void:
 	_focus_new(%ScanCode as Control)
 
 
-func _on_scanned(origin: String) -> void:
+func _on_scanned(origin: String, others: Array[String]) -> void:
 	_end_scan()
-	_select(origin, origin)
+	_select(origin, origin, others)
 
 
 func _on_resolved(origin: String) -> void:
@@ -214,7 +218,7 @@ func _on_resolved(origin: String) -> void:
 		_status.text = ScanScreen.NOT_FOUND
 		return
 	_address.text = origin
-	_select(origin, origin)
+	_select(origin, origin, _looking_others)
 
 
 func _fit() -> void:
@@ -430,6 +434,7 @@ func _connect_address() -> void:
 	var target: Dictionary = HostOrigin.scanned_address(entered) if link else {}
 	if target.has("resolve"):
 		_status.text = ScanScreen.LOOKING
+		_looking_others = HostOrigin.listed_others(target)
 		resolver.start(target.resolve, target.port)
 		return
 	var address := HostOrigin.entered_address(entered) if layered else entered
@@ -444,13 +449,18 @@ func _connect_address() -> void:
 	# An accepted join link gives way to the host it named.
 	if address != entered:
 		_address.text = origin
-	_select(origin, origin)
+	var listed: Array[String] = []
+	if target.get("origin") == origin:
+		listed = HostOrigin.listed_others(target)
+	_select(origin, origin, listed)
 
 
-func _select(origin: String, host_name: String) -> void:
+func _select(origin: String, host_name: String, others: Array[String] = []) -> void:
 	_save_name()
 	var name: String = host_name if not ScreenLayout.display_text(host_name).strip_edges().is_empty() else origin
+	selected_others = others
 	host_selected.emit(origin, name)
+	selected_others = []
 
 
 func _save_name() -> void:

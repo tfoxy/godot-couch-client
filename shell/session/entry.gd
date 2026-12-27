@@ -20,6 +20,7 @@ const Sound = preload("res://shell/session/sound.gd")
 const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const ConnectionCheck = preload("res://shell/net/connection_check.gd")
+const AddressRace = preload("res://shell/net/address_race.gd")
 const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
@@ -54,6 +55,12 @@ var check_services := ConnectionCheck.Services.new()
 var _check: ConnectionCheck
 ## The cause the connecting view shows while the attempt is still running.
 var _cause := ""
+## The addresses that the chosen link lists for its game, the one in front first. They live
+## with the attempt and Try again until an offer comes, and are empty for any other choice.
+var _candidates: Array[String] = []
+## True once the race has ended and its address was asked: the attempt stays with that one.
+var _settled := false
+var _race: AddressRace
 @onready var _panel: SessionPanel = $Panel
 @onready var _button: Button = $Settings
 @onready var _hosts: HostsScreen = $HostsScreen
@@ -144,6 +151,7 @@ func return_to_hosts(reason: String) -> void:
 
 func _end_connection() -> void:
 	_epoch += 1
+	_drop_race()
 	_drop_check()
 	_preference = ""
 	_local_join_confirmed = false
@@ -162,7 +170,41 @@ func _end_connection() -> void:
 	_connecting.hide()
 
 
-func _start_check(host: SessionHost) -> void:
+## Asks which of the link's addresses takes a connection, before anything is requested.
+func _start_race(host: SessionHost, since_ms: int) -> void:
+	_drop_race()
+	_race = AddressRace.new()
+	_race.services = check_services
+	_race.finished.connect(_raced.bind(since_ms, _epoch))
+	# The host's child, as the check is.
+	host.add_child(_race)
+	_race.begin(_candidates, since_ms)
+
+
+func _drop_race() -> void:
+	if _race != null:
+		_race.cancel()
+		_race.queue_free()
+		_race = null
+
+
+func _raced(origin: String, since_ms: int, epoch: int) -> void:
+	if epoch != _epoch or _suspended:
+		return
+	_drop_race()
+	var host := _host
+	host.origin = origin
+	host.shaders_refused = _guard.refuses(origin)
+	# A link's host is named by its address, which is now the winner's.
+	if _host_name in _candidates and _host_name != origin:
+		_host_name = origin
+		_connecting.present(_host_name)
+	_warn(WebTransport.remembered(origin))
+	_settled = true
+	_request(host, since_ms)
+
+
+func _start_check(host: SessionHost, since_ms: int) -> void:
 	_drop_check()
 	var saved_name := ""
 	for saved: Dictionary in _hosts.saved_hosts.list():
@@ -170,7 +212,7 @@ func _start_check(host: SessionHost) -> void:
 			saved_name = saved.name
 	_check = ConnectionCheck.new()
 	_check.services = check_services
-	_check.begin(host.origin, saved_name)
+	_check.begin(host.origin, saved_name, since_ms)
 	_check.interim.connect(_still_trying)
 	_check.finished.connect(_explain.bind(_epoch))
 	# The host's child: this also runs as the app comes back, while the tree is telling
@@ -218,19 +260,31 @@ func _explain(report: Dictionary, epoch: int) -> void:
 
 ## The help view can ask while an attempt still runs behind it, which ends first.
 func _connect_again(origin: String, host_name: String) -> void:
+	# Try again asks for the address the view explains, and keeps the list. The view's
+	# other action names one address of its own.
+	var listed: Array[String] = []
+	if origin == _help.report.get("origin"):
+		listed = _candidates
 	if _host != null:
 		_end_connection()
-	_connect_host(origin, host_name)
+	_connect_host(origin, host_name, listed)
 
 
-func _connect_host(origin: String, host_name: String) -> void:
+func _connect_host(origin: String, host_name: String, listed: Array[String] = []) -> void:
 	if _host != null:
 		return
+	if listed.is_empty() and not _hosts.selected_others.is_empty():
+		listed = [origin]
+		for other: String in _hosts.selected_others:
+			if other not in listed:
+				listed.append(other)
+	_candidates = listed
+	_settled = false
 	_help.dismiss()
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
 	_hosts.dismiss()
-	var host := SessionHost.new(origin)
+	var host := SessionHost.new(origin if listed.is_empty() else listed[0])
 	_host = host
 	add_child(host)
 	host.shaders_refused = _guard.refuses(host.origin)
@@ -254,7 +308,16 @@ func _warn(note: String) -> void:
 	%ConnectingWarning.text = "\n".join(warnings)
 
 
+## One attempt at the host. Of a link's several addresses, one is picked first.
 func _fetch(host: SessionHost) -> void:
+	var since_ms := check_services.now_ms()
+	if _candidates.size() > 1 and not _settled:
+		_start_race(host, since_ms)
+	else:
+		_request(host, since_ms)
+
+
+func _request(host: SessionHost, since_ms: int) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
@@ -269,7 +332,7 @@ func _fetch(host: SessionHost) -> void:
 		installed.append("prediction")
 		if _preference.is_empty() or _preference == "A":
 			maximum = "A"
-	_start_check(host)
+	_start_check(host, since_ms)
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
@@ -283,6 +346,8 @@ func _fetch(host: SessionHost) -> void:
 		else:
 			return_to_hosts(message)
 		return
+	# The address gave an offer: a later Try again asks it alone, as a reconnect does.
+	_candidates = []
 	_drop_check()
 	_help.dismiss()
 	_hosts.saved_hosts.remember(host.origin, _host_name)
@@ -763,6 +828,7 @@ func _notification(what: int) -> void:
 				return
 			_epoch += 1
 			_suspended = true
+			_drop_race()
 			_drop_check()
 			_abandon_offer()
 			if _attempt != null:

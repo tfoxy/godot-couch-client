@@ -27,7 +27,22 @@ const GENERIC := "Cannot start a session. Check the address or update the host."
 enum State { WAITING, RESOLVING, PROBING, SETTLED }
 
 
-## What the check takes from the system, which tests replace.
+## One plain TCP connection, to see whether an address takes one.
+class Probe:
+	var _peer := StreamPeerTCP.new()
+
+	func open(host: String, port: int) -> void:
+		_peer.connect_to_host(host, port)
+
+	func status() -> StreamPeerTCP.Status:
+		_peer.poll()
+		return _peer.get_status()
+
+	func close() -> void:
+		_peer.disconnect_from_host()
+
+
+## What the check, and the address race before it, take from the system, which tests replace.
 class Services:
 	func now_ms() -> int:
 		return Time.get_ticks_msec()
@@ -50,6 +65,9 @@ class Services:
 
 	func new_discovery() -> Discovery:
 		return Discovery.new()
+
+	func new_probe() -> Probe:
+		return Probe.new()
 
 
 ## Name lookups given up while the engine still ran them. Their slots stay taken until it
@@ -105,11 +123,12 @@ static func answered_otherwise(attempt: Dictionary) -> bool:
 		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED]
 
 
-## Call once, when the player selects the host.
-func begin(address: String, name_of_saved := "") -> void:
+## Call once, when the player selects the host. `selected_ms` is that moment on the
+## services' clock, when something else ran between it and this call.
+func begin(address: String, name_of_saved := "", selected_ms := -1) -> void:
 	origin = address
 	saved_name = name_of_saved
-	_selected_ms = services.now_ms()
+	_selected_ms = services.now_ms() if selected_ms < 0 else selected_ms
 	var authority := origin.get_slice("://", 1)
 	var colon := authority.rfind(":")
 	_host = authority.left(colon)

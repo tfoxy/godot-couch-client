@@ -5,7 +5,8 @@ extends Control
 ##
 ## Neither a scanned text nor an address is ever logged.
 
-signal found(origin: String)
+## `others` are the further origins that the link lists for the same game.
+signal found(origin: String, others: Array[String])
 signal cancelled
 
 const Camera = preload("res://shell/scan/camera.gd")
@@ -167,7 +168,7 @@ func _read(text: String) -> void:
 			return
 	var target := HostOrigin.scanned_address(text)
 	if target.has("origin"):
-		_accept(target.origin)
+		_accept(target.origin, HostOrigin.listed_others(target))
 	elif target.has("resolve"):
 		if not held:
 			_seen.erase(text)
@@ -184,7 +185,7 @@ func _read(text: String) -> void:
 
 func _on_resolved(origin: String) -> void:
 	if not origin.is_empty():
-		_accept(origin)
+		_accept(origin, HostOrigin.listed_others(HostOrigin.scanned_address(_looking)))
 	elif not _seen.has(_looking):
 		_seen[_looking] = _clock
 		_warn(NOT_FOUND_TITLE, NOT_FOUND_ADVICE, NOT_FOUND_SECONDS)
@@ -213,10 +214,10 @@ func _forget() -> void:
 	_looking = ""
 
 
-func _accept(origin: String) -> void:
+func _accept(origin: String, others: Array[String]) -> void:
 	camera.device.vibrate()
 	close()
-	found.emit(origin)
+	found.emit(origin, others)
 
 
 func _on_opened() -> void:

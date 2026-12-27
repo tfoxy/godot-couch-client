@@ -2,11 +2,17 @@
 // `docs/vectors/session/scan-links.json`; change the two together.
 import { enteredAddress } from './session-host'
 
-/** What a join link says to connect to. `local-name` is a `.local` name over HTTP, which a page cannot resolve. */
-export type ScannedAddress = { origin: string } | { unsupported: 'local-name' }
+/**
+ * What a join link says to connect to. `others` are the origins of the same game's other addresses that a plain
+ * HTTP link lists. `local-name` is a `.local` name over HTTP, which a page cannot resolve.
+ */
+export type ScannedAddress = { origin: string; others?: string[] } | { unsupported: 'local-name' }
 
 // In characters, more than a join link needs. Longer text is something else.
 const scanLimit = 2048
+// What a link's list of other addresses follows, and how many it may add to the one in front.
+const listMarker = '#a='
+const listLimit = 3
 // Control and direction characters, U+FFFD, which stands for undecodable bytes, and lone surrogates.
 const unprintable = /[\p{Cc}\p{Cf}\p{Cs}\uFFFD]/u
 const outerSpace = /^[\s\p{Z}]+|[\s\p{Z}]+$/gu
@@ -24,8 +30,35 @@ export function scannedAddress(text: string): ScannedAddress | null {
     const named = queryValues(value, 'h')
     // With none or several, the link is read as an address, which takes no query.
     if (named.length === 1) return target(percentDecoded(named[0]))
+    const marker = value.indexOf(listMarker)
+    if (marker >= 0 && value.startsWith('http://'))
+      return listed(value.slice(0, marker), value.slice(marker + listMarker.length))
   }
   return target(value)
+}
+
+/**
+ * A link with a list. A list with anything wrong in it is ignored as a whole, and the link reads without it.
+ * An IPv4 address in front that HTTP does not allow, such as a VPN's, gives way to the list's first and is
+ * never used.
+ */
+function listed(front: string, list: string): ScannedAddress | null {
+  const named = target(front)
+  const parts = authority(front)
+  if (!parts || (!named && !ipv4(parts.host))) return null
+  const others = listOrigins(list, parts.host, parts.port)
+  if (named) return 'origin' in named && others.length ? { ...named, others } : named
+  const [origin, ...rest] = others
+  if (!origin) return null
+  return rest.length ? { origin, others: rest } : { origin }
+}
+
+/** The origins that a list adds to the host in front; none when it is malformed. */
+function listOrigins(list: string, front: string, port: number) {
+  const hosts = list.split(',')
+  if (!hosts.every(localIPv4)) return []
+  const others = [...new Set(hosts)].filter(host => host !== front)
+  return others.length > listLimit ? [] : others.map(host => `http://${host}:${port}`)
 }
 
 function target(address: string): ScannedAddress | null {
@@ -63,10 +96,15 @@ function authority(address: string) {
   return { text, host: text.split(':')[0], port }
 }
 
-function localIPv4(host: string) {
+/** A dotted quad as it is written one way only. */
+function ipv4(host: string) {
   const octets = host.split('.')
-  if (octets.length !== 4 || !octets.every(o => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)) return false
-  const [a, b] = octets.map(Number)
+  return octets.length === 4 && octets.every(o => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
+}
+
+function localIPv4(host: string) {
+  if (!ipv4(host)) return false
+  const [a, b] = host.split('.').map(Number)
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
     (a === 169 && b === 254) || host === '127.0.0.1'
 }

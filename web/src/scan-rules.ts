@@ -4,7 +4,8 @@ import { scannedAddress } from './scanned-address'
 import { sessionOrigin } from './session-host'
 
 export interface Warning { title: string; advice: string }
-export type Reading = { origin: string } | { warning: Warning }
+/** `others` are the other addresses that the code lists for the same game. */
+export type Reading = { origin: string; others?: string[] } | { warning: Warning }
 
 export const notACode: Warning = {
   title: 'This isn\u2019t a game code',
@@ -33,7 +34,8 @@ export class ScanRules {
     if (target && 'origin' in target) {
       // Only an address that the check accepts closes the scanner.
       try {
-        return { origin: sessionOrigin(target.origin) }
+        const origin = sessionOrigin(target.origin)
+        return target.others ? { origin, others: target.others.map(sessionOrigin) } : { origin }
       } catch {
         // Warned about below.
       }

@@ -4,6 +4,9 @@ extends RefCounted
 const ORIGIN_PATTERN: String = r"\Ahttp://(\[[0-9a-fA-F:.]+\]|[\p{L}\p{N}\p{M}_.-]+):0*([0-9]{1,5})/?\z"
 # More than a join link needs, in characters. Longer text is something else.
 const SCAN_LIMIT: int = 2048
+# What a link's list of other addresses follows, and how many it may add to the one in front.
+const LIST_MARKER := "#a="
+const LIST_LIMIT := 3
 
 static var _origin: RegEx = RegEx.create_from_string(ORIGIN_PATTERN)
 # strip_edges() leaves Unicode spaces, which text copied from a page or chat can carry.
@@ -38,8 +41,9 @@ static func entered_address(text: String) -> String:
 
 ## What the text of a scanned or pasted join link says to connect to: `{"origin": String}`,
 ## or `{"resolve": String, "port": int}` for a `.local` name, which the caller resolves and
-## passes to `session_origin` as an address, or `{}` when it is neither. The link's own
-## site is neither contacted nor checked.
+## passes to `session_origin` as an address, or `{}` when it is neither. A plain HTTP link
+## that lists more addresses of the same game adds `"others": Array[String]`, their origins.
+## The link's own site is neither contacted nor checked.
 static func scanned_address(text: String) -> Dictionary:
 	if text.length() > SCAN_LIMIT:
 		return {}
@@ -53,7 +57,17 @@ static func scanned_address(text: String) -> Dictionary:
 		# With none or several, the link is read as an address, which takes no query.
 		if named.size() == 1:
 			return _target(_percent_decoded(named[0]))
+		var marker := value.find(LIST_MARKER)
+		if marker >= 0 and value.begins_with("http://"):
+			return _listed(value.left(marker), value.substr(marker + LIST_MARKER.length()))
 	return _target(value)
+
+
+## The other addresses that a `scanned_address` result lists, as a list that may be empty.
+static func listed_others(target: Dictionary) -> Array[String]:
+	var others: Array[String] = []
+	others.assign(target.get("others", []))
+	return others
 
 
 static func session_origin(address: String) -> String:
@@ -96,6 +110,39 @@ static func _target(address: String) -> Dictionary:
 	if host.length() > 253 or labels.size() < 2 or labels.has("") or labels[-1].to_lower() != "local":
 		return {}
 	return {"resolve": host, "port": authority.get_slice(":", 1).to_int()}
+
+
+## A link with a list. A list with anything wrong in it is ignored as a whole, and the link
+## reads without it. An IPv4 address in front that HTTP does not allow, such as a VPN's,
+## gives way to the list's first and is never used.
+static func _listed(front: String, list: String) -> Dictionary:
+	var target := _target(front)
+	var authority := _authority(front)
+	var host := authority.get_slice(":", 0)
+	if target.is_empty() and not _ipv4(host):
+		return {}
+	var others := _list_origins(list, host, authority.get_slice(":", 1).to_int())
+	if others.is_empty():
+		return target
+	if target.is_empty():
+		target = {"origin": others.pop_front()}
+	if not others.is_empty():
+		target.others = others
+	return target
+
+
+## The origins that a list adds to the host in front; none when it is malformed.
+static func _list_origins(list: String, front: String, port: int) -> Array[String]:
+	var origins: Array[String] = []
+	for host: String in list.split(","):
+		if not _local_ipv4(host):
+			return []
+		var origin := "http://%s:%d" % [host, port]
+		if host != front and origin not in origins:
+			origins.append(origin)
+	if origins.size() > LIST_LIMIT:
+		return []
+	return origins
 
 
 static func _is_web_link(value: String) -> bool:
@@ -166,7 +213,8 @@ static func _well_formed_utf8(bytes: PackedByteArray) -> bool:
 	return pending == 0
 
 
-static func _local_ipv4(host: String) -> bool:
+## A dotted quad as it is written one way only.
+static func _ipv4(host: String) -> bool:
 	var octets := host.split(".")
 	if octets.size() != 4:
 		return false
@@ -176,6 +224,13 @@ static func _local_ipv4(host: String) -> bool:
 		var value := octet.to_int()
 		if value < 0 or value > 255 or str(value) != octet:
 			return false
+	return true
+
+
+static func _local_ipv4(host: String) -> bool:
+	if not _ipv4(host):
+		return false
+	var octets := host.split(".")
 	return octets[0] == "10" or (octets[0] == "172" and octets[1].to_int() in range(16, 32)) \
 		or host.begins_with("192.168.") or host.begins_with("169.254.") or host == "127.0.0.1"
 

@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 
 const width = 1280
 const height = 720
-const fixture = (name: string) => readFileSync(fileURLToPath(new URL('../../core/gdext/fixtures/qr/' + name, import.meta.url)))
+// A name is a QR fixture of the decoder's; a full `file:` URL is another file.
+const fixture = (name: string) => readFileSync(fileURLToPath(
+  new URL(name, new URL('../../core/gdext/fixtures/qr/', import.meta.url))))
 
 /** The cut of a camera's photo of a screen, which names `http://192.168.0.1/`. */
 export function photoFrame() {

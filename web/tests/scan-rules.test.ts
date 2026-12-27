@@ -10,6 +10,13 @@ describe('reading a scanned code', () => {
     expect(rules.read('https://host.example:443', 0)).toEqual({ origin: 'https://host.example' })
   })
 
+  it('names a link\u2019s other addresses as the check writes them', () => {
+    expect(new ScanRules().read('http://192.168.1.5/#a=10.0.0.3', 0))
+      .toStrictEqual({ origin: 'http://192.168.1.5', others: ['http://10.0.0.3'] })
+    expect(new ScanRules().read('http://192.168.1.5:13337/#a=10.0.0.3,nonsense', 0))
+      .toStrictEqual({ origin: 'http://192.168.1.5:13337' })
+  })
+
   it('warns about other codes, and about a link that the check would refuse', () => {
     const rules = new ScanRules()
     for (const text of ['Living room: café', 'http://example.com:13337', 'https://under_score.example'])

@@ -64,6 +64,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 .compare-same { grid-column: 1 / -1; color: var(--color-muted); }
 .failure-checks > span { display: list-item; margin-left: var(--size-space-4); }
 .unseen { position: absolute; width: var(--size-hairline); height: var(--size-hairline); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Its buttons are spaced as the form's other controls are. */
+#other-addresses:not([hidden]) { display: contents; }
 #update-message { margin: 0; color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 .extra-controls { display: flex; align-items: center; gap: var(--size-space-2); min-height: var(--size-touch); padding-inline: var(--size-space-2); border-radius: var(--size-radius-s); font-size: var(--size-text-m); cursor: pointer; }
 .extra-controls input { flex: none; width: var(--size-icon); height: var(--size-icon); margin: 0; accent-color: var(--color-accent); }
