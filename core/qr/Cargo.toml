@@ -1,0 +1,12 @@
+[package]
+name = "couch-qr"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+rxing = { version = "=0.9.4", default-features = false, features = ["qrcode", "decoders", "encoding_rs"] }
+
+# A successful decode reads the clock, which traps on wasm32 without a browser clock.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rxing = { version = "=0.9.4", default-features = false, features = ["wasm_support"] }

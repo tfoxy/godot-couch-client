@@ -319,8 +319,9 @@ without owning an instance via
 ## Connection checks
 
 `CouchNet` and `CouchQr` are `RefCounted` classes of the same extension. Neither
-belongs to the shared core: they use sockets and threads and have no Web binding.
-Resolve them by name at runtime, as for `CouchCore`.
+belongs to the shared core: they use sockets and threads. `CouchNet` has no Web
+binding, and `CouchQr`'s decoder has a [Web module](#web-qr-decoder) of its own.
+Resolve the classes by name at runtime, as for `CouchCore`.
 
 ### CouchNet
 
@@ -383,6 +384,21 @@ down to 1024 by area averaging before it is read, so a code needs more pixels pe
 module in a wider frame. It is then tried darkened, sharpened and unchanged, until
 one of these gives such a text. A code with a refused payload can still hide
 another code in the same frame.
+
+### Web QR decoder
+
+`scripts/build-qr-wasm.sh` builds the same decoder, `core/qr`, as the
+`qr_decoder` Wasm module. It is not part of the core module, whose size budget
+covers the first load. Its one export reads one frame on the calling thread, so a
+page calls it from a worker:
+
+- `decode(luma: Uint8Array, width: number, height: number) -> string | undefined`:
+  the text of a code, under the limits and preparations above. `undefined` when
+  the frame has no readable text, or its size does not match the bytes or is
+  outside 64 to 1920 on a side.
+
+A panic in the decoder traps the module instead of reading as nothing. The caller
+then discards the instance and starts a new one.
 
 ## Vectors
 

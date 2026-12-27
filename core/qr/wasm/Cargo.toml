@@ -1,0 +1,19 @@
+[package]
+name = "couch-qr-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+couch-qr = { path = ".." }
+wasm-bindgen = "=0.2.129"
+
+# Speed over size, as in the native build: a phone decodes a live picture.
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

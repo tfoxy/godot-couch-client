@@ -173,9 +173,10 @@ def wasm_packages(manifest, features):
 def web_crates(scenewire):
     """Every registry crate linked into the site's Wasm modules, each version once."""
     core = REPO / "core/wasm/Cargo.toml"
+    qr = REPO / "core/qr/wasm/Cargo.toml"
     receiver = scenewire / "render-stream/web/gsw-rs/Cargo.toml"
     crates = {}
-    for manifest, features in ((core, ()), (core, ("validator",)), (receiver, ())):
+    for manifest, features in ((core, ()), (core, ("validator",)), (qr, ()), (receiver, ())):
         for pkg in wasm_packages(manifest, features):
             if pkg["source"] is not None:
                 crates[pkg["name"], pkg["version"]] = pkg

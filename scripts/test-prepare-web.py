@@ -273,6 +273,21 @@ class Notices(unittest.TestCase):
                 with self.assertRaises(OSError):
                     notices.transcoder_sections(scenewire)
 
+    @unittest.skipUnless(shutil.which("cargo") and (REPO / "scripts/lib/paths.sh").is_file(), "cargo is not installed")
+    def test_qr_decoder_crates_have_notices(self):
+        try:
+            scenewire = notices.scenewire_root()
+        except subprocess.CalledProcessError:
+            self.skipTest("no Scenewire checkout")
+        listed = {(pkg["name"], pkg["version"]) for pkg in notices.web_crates(scenewire)}
+        linked = [pkg for pkg in notices.wasm_packages(REPO / "core/qr/wasm/Cargo.toml", ()) if pkg["source"]]
+        # The decoder, its character sets and the browser clock that a decode reads.
+        self.assertLessEqual({"rxing", "encoding_rs", "chrono", "js-sys"}, {pkg["name"] for pkg in linked})
+        for pkg in linked:
+            with self.subTest(crate=pkg["name"]):
+                self.assertIn((pkg["name"], pkg["version"]), listed)
+                self.assertIn(f"Rust crate {pkg['name']} {pkg['version']} (", notices.crate_section(pkg))
+
     def test_vite_own_licence(self):
         own = "# Vite core license\nVite is released under the MIT license."
         bundled = f"{notices.VITE_BUNDLED}\nMIT License of a build tool"

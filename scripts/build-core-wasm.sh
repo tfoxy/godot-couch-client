@@ -51,3 +51,6 @@ validator="$out/guest_validator_bg.wasm"
 optimize "$validator"
 printf 'Optional predictor validator + glue: %s gzip bytes\n' \
   "$(gzip -nc -9 "$validator" "$out/guest_validator.js" | wc -c)"
+
+# The web client's QR decoder: every caller that needs the core needs it too.
+"$repo/scripts/build-qr-wasm.sh"

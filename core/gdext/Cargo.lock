@@ -61,7 +61,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -100,12 +102,19 @@ name = "couch-core-ext"
 version = "0.1.0"
 dependencies = [
  "couch-client-core",
+ "couch-qr",
  "godot",
  "if-addrs",
- "rxing",
  "serde_json",
  "socket2",
  "wasmi",
+]
+
+[[package]]
+name = "couch-qr"
+version = "0.1.0"
+dependencies = [
+ "rxing",
 ]
 
 [[package]]
