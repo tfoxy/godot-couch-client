@@ -48,6 +48,8 @@ var transport := WebTransport.new()
 var sound := Sound.new()
 ## The stream's descriptor, with the relay's addresses.
 var _descriptor := {}
+## The relay's receiver has started, and the sound waits for its connection to open.
+var _relay_opening := false
 var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
 var _joined := false
@@ -303,6 +305,7 @@ func _start_view(direct := false) -> void:
 	view.first_frame.connect(_submitted.bind(revision), CONNECT_DEFERRED)
 	view.finished.connect(_finished, CONNECT_DEFERRED)
 	_viewport.add_child(view)
+	_relay_opening = not direct
 
 
 func _no_relay() -> void:
@@ -341,6 +344,7 @@ func _add_picture() -> void:
 ## applies its first picture.
 func _poll_transport() -> void:
 	if _done or not transport.waiting:
+		_poll_relay()
 		return
 	if view == null:
 		match transport.lookup():
@@ -352,6 +356,14 @@ func _poll_transport() -> void:
 		sound.use_web_transport(transport.audio_track())
 		if profile != null:
 			_attach_profile()
+
+
+## The sound follows the picture's connection: over the relay it starts once that
+## connection has opened.
+func _poll_relay() -> void:
+	if not _done and _relay_opening and view.live_client().connect_outcome == "open":
+		_relay_opening = false
+		sound.use_web_socket(_descriptor.url, _descriptor.resourceBase)
 
 
 ## The first connection did not open: the same stream and control connection go on

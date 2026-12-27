@@ -12,7 +12,7 @@ const Track = preload("res://shell/render_stream/rs_audio_track.gd")
 
 const NOT_OFFERED := "This host does not send sound."
 const OWN_SCREEN := "No sound here: this is the host's own screen."
-const NO_UDP := "Sound needs the encrypted UDP connection, which is not in use."
+const NOT_HERE := "This version of the app cannot play sound on this connection."
 const UNAVAILABLE := "The host cannot send sound now. Turn Sound off and on to try again."
 const LOST := "The sound connection was lost. Turn Sound off and on to try again."
 ## The track's connect timeout.
@@ -33,7 +33,8 @@ var _described := false
 ## The track's credential and the stream's view token, from the descriptor.
 var _credential := ""
 var _view_token := ""
-## Where the track connects, from the stream's opening over WebTransport.
+## Where the track connects, from the opening of the picture's connection: `url`, with
+## `hashes` and `prefix` over WebTransport, or `resource_base` over a WebSocket.
 var _address := {}
 var _relayed := false
 ## The host's last state.
@@ -71,15 +72,40 @@ func describe(descriptor: Dictionary) -> void:
 ## The stream's connection opened over WebTransport. `address` is the track's `url`,
 ## `hashes` and `prefix`.
 func use_web_transport(address: Dictionary) -> void:
+	_connect(address)
+
+
+## The stream goes over the relay, whose connection is not open yet.
+func use_relay() -> void:
+	_relayed = true
+	changed.emit()
+
+
+## The stream's connection opened over the relay's WebSocket. `url` and `resource_base`
+## are the relay descriptor's.
+func use_web_socket(url: String, resource_base: String) -> void:
+	if _has_web_socket():
+		_connect({"url": url, "resource_base": resource_base})
+
+
+func _connect(address: Dictionary) -> void:
 	_address = address
 	_advance()
 	changed.emit()
 
 
-## The stream goes over the relay, which carries no sound.
-func use_relay() -> void:
-	_relayed = true
-	changed.emit()
+## An older adapter's track connects over WebTransport alone.
+static func _has_web_socket() -> bool:
+	return ClassDB.class_has_method(adapter_class, &"open_websocket")
+
+
+## The certificate authorities the track trusts for `url`, as PEM text: for `wss` the
+## ones Godot verifies the picture's connection with. "" is the adapter's built-in list.
+static func _authorities(url: String) -> String:
+	if not url.begins_with("wss://"):
+		return ""
+	var bundle: String = ProjectSettings.get_setting_with_override("network/tls/certificate_bundle_override")
+	return OS.get_system_ca_certificates() if bundle.is_empty() else FileAccess.get_file_as_string(bundle)
 
 
 func wish(on: bool) -> void:
@@ -143,8 +169,8 @@ func reason() -> String:
 		return ""
 	if _credential.is_empty():
 		return OWN_SCREEN
-	if _relayed:
-		return NO_UDP
+	if _relayed and not _has_web_socket():
+		return NOT_HERE
 	return _failure
 
 
@@ -177,7 +203,13 @@ func _play() -> void:
 		_track = track_script.new()
 		_track.set_volume(volume / 100.0)
 		add_child(_track)
-	var refused := _track.open(_address.url, _address.hashes, CONNECT_MS, _address.prefix, _credential, _view_token)
+	var refused: String
+	if _address.has("hashes"):
+		refused = _track.open(_address.url, _address.hashes, CONNECT_MS, _address.prefix, _credential, _view_token)
+	else:
+		# By name: the script of an older adapter's track lacks the method.
+		refused = _track.call(&"open_websocket", _address.url, _address.resource_base, CONNECT_MS,
+				_authorities(_address.url), _credential, _view_token)
 	if refused.is_empty():
 		_open = true
 	else:

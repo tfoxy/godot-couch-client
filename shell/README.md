@@ -136,12 +136,16 @@ nonzero exit with `Check host failed before Join` and zero host requests.
 that script serves the offer and the control records and points the stream at
 Scenewire's live host and its test tone. The staged app must play the tone while
 Sound is on and nothing after it is turned off. With the WebTransport UDP port
-closed, the picture must play on over the relay and the panel must say why there
-is no sound.
+closed, with a host that offers no WebTransport and with an `https` host, the
+picture plays over the relay, and the tone and the sound's files must come over it
+too, for the `https` host over `wss` and `https`. That host has a test authority
+and a server certificate that it signs: the track refuses a certificate that is
+its own authority (`CA:TRUE`) as a server's, which Godot accepts. Each case has its
+own process, stub and live host, and they run at the same time.
 
 Besides `gamescope`, it needs in `COUCHCLIENT_SCENEWIRE_ROOT`:
 
-* a receiver adapter that has `RsAudioTrack`;
+* a receiver adapter that has `RsAudioTrack` with `open_websocket`;
 * `capture/build/rs_live_host` and `capture/build/librender_stream_net.so`.
 
 The app runs with Godot's dummy audio driver, so nothing is heard. The evidence

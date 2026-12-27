@@ -1,18 +1,24 @@
 """The native client's sound against Scenewire's live host and its synthetic audio.
 
 The couch fixture host offers no sound, so a control stub here serves the offer and the
-control records, points the stream at `rs_live_host --audio-demo` and forwards the relay.
-Each client runs in its own headless compositor with a dummy audio driver."""
+control records, points the stream at `rs_live_host --audio-demo` and forwards the relay,
+over TLS for an `https` host. Each client runs in its own headless compositor with a dummy
+audio driver.
+
+The cases depend on nothing of each other, so each has its own process, stub, live host,
+ports and folders."""
 import base64
 import contextlib
 import hashlib
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import shutil
 import signal
 import socket
 from socketserver import BaseRequestHandler, ThreadingTCPServer
+import ssl
 import subprocess
 import sys
 from threading import Lock, Thread
@@ -30,6 +36,13 @@ out, rs = Path(directory) / "sound", Path(stream)
 project = Path(directory) / "project"
 VIEW_TOKEN = "5a" * 32
 ROUTE = "00112233445566778899aabbccddeeff"
+# A window's size and what carries the view: WebTransport, the relay after a closed UDP
+# port, the relay of a host that offers no WebTransport, or the relay of an `https` host.
+CASES = [("1280x720", "wt"), ("2400x1080", "wt"), ("1080x2400", "wt"),
+         ("1280x720", "closed"), ("1280x720", "relay"), ("1280x720", "https")]
+# The authority that both Godot and the track are told to trust, and its server certificate.
+authority, authority_key = project / "sound.crt", out / "authority.key"
+cert, key = out / "server.crt", out / "server.key"
 
 
 class Stub(ThreadingTCPServer):
@@ -37,8 +50,17 @@ class Stub(ThreadingTCPServer):
 
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, *, web_transport, secure):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.web_transport = web_transport
+        self.tls = None
+        if secure:
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.tls.load_cert_chain(cert, key)
+        # The certificate names `localhost`.
+        self.origin = f"{'https://localhost' if secure else 'http://127.0.0.1'}:{self.server_address[1]}"
+        # The sound's files that the relay has delivered.
+        self.sound_files = 0
         self.ws_port = self.wt_port = 0
         self.certificate = self.credential = ""
         self.control = None
@@ -47,9 +69,17 @@ class Stub(ThreadingTCPServer):
         self.asked = []
         self.failures = []
 
+    def get_request(self):
+        client, address = super().get_request()
+        if self.tls:
+            # The handshake is left to the connection's own thread.
+            client = self.tls.wrap_socket(client, server_side=True, do_handshake_on_connect=False)
+        return client, address
+
     def offer(self):
+        offered = {"webTransport": True} if self.web_transport else {}
         return {"sessionVersion": 1, "minor": 1, "gameId": "fixture", "streamVersions": [24],
-                "autoSeat": True, "hostLobby": False, "hostShaders": True, "webTransport": True,
+                "autoSeat": True, "hostLobby": False, "hostShaders": True, **offered,
                 "audio": True, "layers": [{"layer": "C", "features": [{"id": "view", "label": "Live view"}],
                                            "fallback": "Live view required", "requires": ["stream"]}]}
 
@@ -63,16 +93,17 @@ class Stub(ThreadingTCPServer):
     def record(self, message):
         kind = message["type"]
         if kind == "join":
-            if message.get("audio") is not True or message.get("webTransport") is not True:
-                raise ValueError(f"The join does not ask for sound and WebTransport: {message}")
+            if message.get("audio") is not True or message.get("webTransport", False) is not self.web_transport:
+                raise ValueError(f"The join does not ask for what was offered: {message}")
             self.generation = message["viewGeneration"]
             base = "/render-stream/" + ROUTE
+            carrier = {"webTransport": {"port": self.wt_port, "certificateHashes": [self.certificate]}} \
+                if self.web_transport else {}
             self.send({"type": "seat", "seatId": "01"})
             self.send({"type": "access", "allowed": True})
             self.send({"type": "stream", "presentationRevision": 5, "descriptor": {
                 "url": base + "/ws", "resourceBase": base, "token": VIEW_TOKEN, "protocol": 24,
-                "presentation": [1920, 1080], "audio": {"token": self.credential},
-                "webTransport": {"port": self.wt_port, "certificateHashes": [self.certificate]}}})
+                "presentation": [1920, 1080], "audio": {"token": self.credential}, **carrier}})
             self.send({"type": "settings", "values": {"refreshRate": 60}})
         elif kind == "audio":
             self.asked.append(message["on"])
@@ -106,11 +137,20 @@ class Handler(BaseRequestHandler):
             self.server.failures.append(error)
 
     def reply(self, body):
-        self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
-                             b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+        self.answer(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                    b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+
+    def answer(self, response):
+        """The whole of a connection's one response."""
+        self.request.sendall(response)
+        if self.server.tls:
+            # Godot takes a TLS connection that just closes for a failed one.
+            with contextlib.suppress(OSError):
+                self.request.unwrap()
 
     def forward(self, lines, path, rest):
-        """The relay: the stream's socket, and one request at a time for its files."""
+        """The relay: the sockets of the stream and of the sound, and one request at a time
+        for the files of both."""
         upgrade = path == "/ws"
         target = "/render-stream" if upgrade else path
         kept = [line for line in lines[1:] if not line.lower().startswith(("host:", "connection:") if not upgrade
@@ -121,7 +161,15 @@ class Handler(BaseRequestHandler):
         request = "\r\n".join([f"GET {target} HTTP/1.1", *kept, "", ""]).encode("latin1")
         with socket.create_connection(("127.0.0.1", self.server.ws_port), timeout=5) as host:
             host.sendall(request + rest)
-            _relay(self.request, host)
+            if upgrade:
+                _relay(self.request, host)
+                return
+            response = b"".join(iter(lambda: host.recv(65536), b""))
+        self.answer(response)
+        head, _, body = response.partition(b"\r\n\r\n")
+        # The sound's files are WAVs, and the picture has none.
+        if head.startswith(b"HTTP/1.1 200 ") and body.startswith(b"RIFF"):
+            self.server.sound_files += 1
 
     def control(self, key, buffered):
         accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
@@ -161,7 +209,7 @@ def live_host(stub, logdir):
     command = [rs / "capture/build/rs_live_host", "--carriers=ws,wt",
                f"--net-module={rs / 'capture/build/librender_stream_net.so'}", "--audio-demo", "--benchmark=24", "--items=256",
                f"--token={VIEW_TOKEN}", f"--evidence-dir={evidence}", "--track-keepalive-ms=30000"]
-    environment = dict(os.environ, GRC_LIVE_ALLOWED_ORIGINS=f"http://127.0.0.1:{stub.server_address[1]}")
+    environment = dict(os.environ, GRC_LIVE_ALLOWED_ORIGINS=stub.origin)
     with (logdir / "host.log").open("w") as log, subprocess.Popen(
             command, env=environment, stdout=subprocess.PIPE, stderr=log, text=True) as host:
         drain = None
@@ -200,6 +248,19 @@ def live_host(stub, logdir):
                 secret.unlink()
 
 
+def certificates():
+    """A host's chain: an authority and a server certificate that it signs. The track takes
+    no certificate that is its own authority as a server's."""
+    def make(subject, keyfile, certfile, *extra):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", subject, "-keyout", keyfile, "-out", certfile, *extra],
+                       stderr=subprocess.PIPE, check=True)
+
+    make("/CN=Sound fixture authority", authority_key, authority)
+    make("/CN=localhost", key, cert, "-CA", authority, "-CAkey", authority_key,
+         "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "subjectAltName=DNS:localhost")
+
+
 def timed_out(*_):
     raise TimeoutError("The sound check exceeded its deadline")
 
@@ -208,7 +269,7 @@ def play(size, mode):
     logdir = out / (size if mode == "wt" else mode)
     logdir.mkdir(parents=True)
     width, height = size.split("x")
-    stub = Stub()
+    stub = Stub(web_transport=mode in ("wt", "closed"), secure=mode == "https")
     worker = Thread(target=stub.serve_forever)
     worker.start()
     try:
@@ -217,12 +278,11 @@ def play(size, mode):
                 # Bound and never read: the client's packets get no answer.
                 silent.bind(("127.0.0.1", 0))
                 stub.wt_port = silent.getsockname()[1]
-            address = f"http://127.0.0.1:{stub.server_address[1]}"
             command = ["gamescope", "--backend", "headless", "-W", width, "-H", height, "-w", width, "-h", height,
                        "--", "sh", "-c", 'status=$1; shift; "$@"; echo $? > "$status"', "fixture", logdir / "exit",
                        editor, "--display-driver", "x11", "--audio-driver", "Dummy", "--path", project,
                        "--max-fps", "30", "--resolution", size, "--script", "res://session_sound_native_test.gd",
-                       "--", address, logdir, mode, str(stub.wt_port)]
+                       "--", stub.origin, logdir, mode, str(stub.wt_port)]
             environment = dict(os.environ, XDG_SESSION_TYPE="x11", XDG_DATA_HOME=str(logdir / "data"))
             passed = 0
             signal.alarm(90)
@@ -254,13 +314,29 @@ def play(size, mode):
     if stub.failures:
         raise stub.failures[0]
     # Off and on again, then an unasked `unavailable`, which needs no record.
-    expected = [True, False, True] if mode == "wt" else []
+    expected = [True, False, True]
     if stub.asked != expected:
         raise RuntimeError(f"Expected the records {expected}, got {stub.asked} in {logdir}")
-    print(f"Sound {mode} {size} checks={passed} records={len(stub.asked)}", flush=True)
+    # Over the relay the track fetches its files from the host's origin.
+    if mode != "wt" and not stub.sound_files:
+        raise RuntimeError(f"No file of the sound came over the relay in {logdir}")
+    print(f"Sound {mode} {size} checks={passed} records={len(stub.asked)} files={stub.sound_files}", flush=True)
 
 
 signal.signal(signal.SIGALRM, timed_out)
-for size in ("1280x720", "2400x1080", "1080x2400"):
-    play(size, "wt")
-play("1280x720", "closed")
+out.mkdir()
+certificates()
+# The last setting of a key holds, so this one replaces an earlier fixture's.
+with (project / "project.godot").open("a") as config:
+    config.write('\n[network]\ntls/certificate_bundle_override="res://sound.crt"\n')
+workers = [multiprocessing.get_context("fork").Process(target=play, args=case) for case in CASES]
+try:
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+finally:
+    authority_key.unlink(missing_ok=True)
+    key.unlink(missing_ok=True)
+if any(worker.exitcode for worker in workers):
+    raise SystemExit("Sound runs failed")

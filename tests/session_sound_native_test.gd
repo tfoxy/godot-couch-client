@@ -1,7 +1,8 @@
 extends SceneTree
 ## The staged app against Scenewire's live host: its synthetic lane tone in Godot's
-## output while Sound is on, silence after off, and the picture without sound when the
-## UDP port is closed. Saves pictures of the panel.
+## output while Sound is on and silence after off, over WebTransport and over the relay:
+## with the UDP port closed, with no WebTransport offered and over `wss` from an `https`
+## host. Saves pictures of the panel.
 
 const Entry = preload("res://shell/session/entry.gd")
 const Sound = preload("res://shell/session/sound.gd")
@@ -112,7 +113,8 @@ func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	var address: String = args[0]
 	folder = args[1]
-	var closed := args[2] == "closed"
+	var mode: String = args[2]
+	var closed := mode == "closed"
 	var port := args[3].to_int()
 	capture.buffer_length = 4.0
 	AudioServer.add_bus_effect(0, capture)
@@ -120,12 +122,16 @@ func run() -> void:
 	entry = load("res://shell.tscn").instantiate()
 	root.add_child(entry)
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
-	await until(func() -> bool: return entry.get_node("%Layers").visible, "the local join is offered")
-	entry.get_node("%JoinStream").pressed.emit()
+	# Only an unencrypted host's join is confirmed first.
+	if not address.begins_with("https://"):
+		await until(func() -> bool: return entry.get_node("%Layers").visible, "the local join is offered")
+		entry.get_node("%JoinStream").pressed.emit()
 	await until(func() -> bool: return entry._playing, "playing")
 	var live := entry._attempt.view.live_client()
-	check(live.connect_outcome == "open" and live.use_web_transport == not closed,
-			"the picture is %s" % ("over the relay" if closed else "over WebTransport"))
+	check(live.connect_outcome == "open" and live.use_web_transport == (mode == "wt"),
+			"the picture is %s" % ("over WebTransport" if mode == "wt" else "over the relay"))
+	if mode == "https":
+		check(live.peer.get_requested_url().begins_with("wss://"), "the relay is over wss")
 	entry._toggle_panel()
 	await until(func() -> bool: return entry._panel.visible, "the panel opens")
 	await wait(0.3)
@@ -135,38 +141,32 @@ func run() -> void:
 	check(not switch.button_pressed and not slider.editable and players() == 0, "off at first")
 	await silent("off at first")
 	await shot("off")
+	var why := "UDP port %d did not answer. Using the unencrypted connection." % port if closed else ""
+	check(note == why if closed else not note.contains("did not answer"), "the connection's note: %s" % note)
 	switch.button_pressed = true
-	if closed:
-		var why := "UDP port %d did not answer. Using the unencrypted connection." % port
-		check(note == why and line() == why + "\n" + Sound.NO_UDP, "the reason beside the note: %s" % line())
-		check(row("Sound").help == Sound.NO_UDP, "and as the switch's help")
-		await silent("with the UDP port closed")
-		check(players() == 0 and sound().get_child_count() == 0, "no track is made")
-		check(entry._playing and not entry._attempt._done, "the picture plays on")
-		await shot("reason")
-	else:
-		await until(func() -> bool: return players() == 1, "the track opens")
-		await wait(1.5)
-		check(line() == note, "no reason: %s" % line())
-		await heard(1.0, "on")
-		await shot("on")
-		slider.value = 10
-		row("SoundVolume").commit()
-		await wait(0.5)
-		await heard(0.5, "volume 50")
-		slider.value = 20
-		row("SoundVolume").commit()
-		switch.button_pressed = false
-		await wait(0.5)
-		await silent("after off")
-		switch.button_pressed = true
-		await wait(1.5)
-		await heard(1.0, "on again")
-		print("fixture unavailable")
-		await until(func() -> bool: return line().ends_with(Sound.UNAVAILABLE), "the host's reason is shown")
-		await wait(0.5)
-		await silent("unavailable")
-		await shot("reason")
+	await until(func() -> bool: return players() == 1, "the track opens")
+	await wait(1.5)
+	check(line() == note, "no reason: %s" % line())
+	await heard(1.0, "on")
+	await shot("on")
+	slider.value = 10
+	row("SoundVolume").commit()
+	await wait(0.5)
+	await heard(0.5, "volume 50")
+	slider.value = 20
+	row("SoundVolume").commit()
+	switch.button_pressed = false
+	await wait(0.5)
+	await silent("after off")
+	switch.button_pressed = true
+	await wait(1.5)
+	await heard(1.0, "on again")
+	check(entry._playing and not entry._attempt._done, "the picture plays on")
+	print("fixture unavailable")
+	await until(func() -> bool: return line().ends_with(Sound.UNAVAILABLE), "the host's reason is shown")
+	await wait(0.5)
+	await silent("unavailable")
+	await shot("reason")
 	entry._panel.get_node("%Resume").pressed.emit()
 	entry._leave()
 	# Time for the network threads to send their close before this process ends.

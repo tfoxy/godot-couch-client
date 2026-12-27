@@ -500,22 +500,40 @@ before a descriptor with `audio`, is `invalid_control`. Without the negotiation
 it is a record of an unknown type: with a minor it is ignored, otherwise it is
 refused.
 
-The native client plays the sound from a WebTransport session of its own, beside
-the picture's:
+The native client plays the sound over a connection of its own, beside the
+picture's and of the same kind: WebTransport, or the relay's WebSocket when the
+picture goes over the relay, from the start or after WebTransport did not open.
+
+Over WebTransport:
 
 * The address is `https://<IPv4>:<port>/render-stream?protocol=render-stream-audio.1`,
   with the IPv4 address, port, certificate hashes and connection ID prefix of the
   picture's [WebTransport](#webtransport) session.
+
+Over the relay:
+
+* The address is the descriptor's `url` on the host the player joined, `ws://` or
+  from an `https://` host `wss://`, with the subprotocol `render-stream-audio.1`.
+* Assets are fetched from the descriptor's `resourceBase` on the same host and
+  port, over `http://` or `https://`.
+* A `wss://` connection trusts the certificate authorities of the picture's: the
+  file that the project setting `network/tls/certificate_bundle_override` names,
+  else the system's, else the adapter's built-in list.
+
+Over both:
+
 * The credential is `audio.token`, and the view token is the descriptor's
   `token`. The relay's receiver is not given `audio.token`.
 * The connect timeout is 5 s.
+* A track that gives up does not try the other kind of connection.
 
 Sound is off until the player turns it on. The player's choice and volume are
 saved on the device for every game and host.
 
 * The client sends a record only when the descriptor has `audio` and the
-  picture's connection has opened over WebTransport. Over the relay it sends
-  none.
+  picture's connection has opened, over WebTransport or the relay. A shell whose
+  receiver adapter cannot play over a WebSocket sends none over the relay and
+  says so.
 * At most one record is unanswered. A change made meanwhile waits, and only the
   newest wish is sent after the answer. `on` is sent only while the host's last
   state is not `on`, so `off` is answered by `off` alone: an `unavailable` that

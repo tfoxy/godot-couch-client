@@ -35,6 +35,14 @@ for script in shell/session/entry.gd shell/net/connection_check.gd shell/ui/conn
   timeout 40 "$editor" --headless --path "$dir/project" --check-only --script "res://$script" \
     >>"$dir/check-only.log" 2>&1 || { cat "$dir/check-only.log"; exit 1; }
 done
+# A Scenewire whose track plays over WebTransport alone still gives a session that compiles.
+wrapper="$dir/project/shell/render_stream/rs_audio_track.gd"
+cp "$wrapper" "$dir/rs_audio_track.gd"
+sed -i '/^func open_websocket(/,/^$/d' "$wrapper"
+if cmp -s "$wrapper" "$dir/rs_audio_track.gd"; then echo "The track has no open_websocket to leave out" >&2; exit 1; fi
+timeout 40 "$editor" --headless --path "$dir/project" --check-only --script res://shell/session/sound.gd \
+  >"$dir/older-track.log" 2>&1 || { cat "$dir/older-track.log"; exit 1; }
+cp "$dir/rs_audio_track.gd" "$wrapper"
 timeout 40 "$editor" --headless --path "$dir/project" --script res://connection_test.gd \
   2>&1 | tee "$dir/connection.log"
 grep -Eq '^Connection check: [1-9][0-9]* passed, 0 failed' "$dir/connection.log"

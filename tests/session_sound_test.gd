@@ -15,6 +15,9 @@ const Fields = preload("res://shell/session/profile_fields.gd")
 const Transport = preload("res://session_transport_test.gd")
 
 const HTTPS := "https://192.168.1.5:13337"
+const HTTP := "http://192.168.1.5:13337"
+const BUNDLE_SETTING := "network/tls/certificate_bundle_override"
+const BUNDLE := "user://bundle.crt"
 const ROUTE := "00112233445566778899aabbccddeeff"
 const HELP := "Play the game's sound on this device."
 
@@ -43,11 +46,18 @@ class FakeTrack extends "res://shell/render_stream/rs_audio_track.gd":
 
 	func open(url: String, hashes: String, connect_timeout_ms: int, prefix: String, credential: String,
 			view_token: String) -> String:
+		return _take([url, hashes, connect_timeout_ms, prefix, credential, view_token])
+
+	func open_websocket(url: String, resource_base: String, connect_timeout_ms: int, authorities_pem: String,
+			credential: String, view_token: String) -> String:
+		return _take([url, resource_base, connect_timeout_ms, authorities_pem, credential, view_token])
+
+	func _take(arguments: Array) -> String:
 		if not get_parent().wanted:
 			unwished += 1
 		if not refusal.is_empty():
 			return refusal
-		opens.append([url, hashes, connect_timeout_ms, prefix, credential, view_token])
+		opens.append(arguments)
 		now = PLAYING
 		return ""
 
@@ -114,13 +124,13 @@ func fresh(sound := false) -> void:
 		saved().save_sound(true)
 
 
-func join(layer := "C", offered := true) -> void:
+func join(layer := "C", offered := true, address := HTTPS) -> void:
 	server.reset()
 	FakeTrack.made.clear()
 	entry = Scene.instantiate() as Entry
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
-	host = SoundHost.new(HTTPS)
+	host = SoundHost.new(address)
 	host.port = server.listener.get_local_port()
 	host.offers_audio = offered
 	entry.add_child(host)
@@ -142,23 +152,24 @@ func choose(layer: String) -> void:
 
 
 ## Sends the stream and settles its connection: "wt" opens over WebTransport,
-## "relay" has no endpoint, "missed" is not answered and "opening" is left to the caller.
+## "relay" has no endpoint and "missed" is not answered, and both then open over the
+## relay. "opening", "relay opening" and "missed opening" leave the opening to the caller.
 func stream(way := "wt", audio := true) -> void:
 	var base := "/render-stream/" + ROUTE
 	var value := {"url": base + "/ws", "resourceBase": base, "token": "cd".repeat(32), "protocol": 24,
 		"presentation": [1280, 720]}
-	if way != "relay":
+	if not way.begins_with("relay"):
 		value.webTransport = {"port": 13337, "certificateHashes": ["ab".repeat(32), "01".repeat(32)]}
 	if audio:
 		value.audio = {"token": credential}
 	server.send({"type": "stream", "descriptor": value, "presentationRevision": 5})
 	await until(func() -> bool: return not host.views.is_empty(), "a receiver")
 	await frames()
-	if way == "wt":
-		host.views[0].stub().answer("open")
-	elif way == "missed":
+	if way.begins_with("missed"):
 		host.views[0].give_up("no_answer")
 		await until(func() -> bool: return host.views.size() == 2, "the relay's receiver")
+	if way in ["wt", "relay", "missed"]:
+		host.views.back().stub().answer("open")
 	await frames()
 
 
@@ -337,8 +348,8 @@ func reasons() -> void:
 	for variant: Array in [
 			["not offered", false, "wt", false, "", Sound.NOT_OFFERED],
 			["the host's own screen", true, "wt", false, "", Sound.OWN_SCREEN],
-			["no endpoint", true, "relay", true, "", Sound.NO_UDP],
-			["a missed connection", true, "missed", true, "", Sound.NO_UDP],
+			["an older adapter, no endpoint", true, "relay", true, "", Sound.NOT_HERE],
+			["an older adapter, a missed connection", true, "missed", true, "", Sound.NOT_HERE],
 			["unavailable", true, "wt", true, "unavailable", Sound.UNAVAILABLE],
 			["the track gave up", true, "wt", true, "gave up", Sound.LOST],
 			["the track was refused", true, "wt", true, "refused", Sound.LOST]]:
@@ -347,6 +358,9 @@ func reasons() -> void:
 		var way: String = variant[2]
 		var why: String = variant[5]
 		var note := missed if way == "missed" else ""
+		if why == Sound.NOT_HERE:
+			# A class without the track's WebSocket method.
+			Sound.adapter_class = &"RefCounted"
 		fresh()
 		await join("C", offered)
 		check(server.sent("join")[0].has("audio") == offered, "%s: the join" % at)
@@ -382,7 +396,7 @@ func reasons() -> void:
 		check(line() == note and row("Sound").help == HELP and help_strip().contains(HELP),
 				"%s: nothing shown once off: %s" % [at, line()])
 		if not asks:
-			# No record over the relay, or with no track to ask for, however often.
+			# No record for a track that cannot connect, or with none to ask for, however often.
 			for on: bool in [true, false, true]:
 				switch().button_pressed = on
 				await frames(4)
@@ -391,13 +405,60 @@ func reasons() -> void:
 		FakeTrack.refusal = ""
 		entry._panel.close()
 		await leave()
+		Sound.adapter_class = &"RsAudioTrack"
+
+
+## Over the relay, from the start or after a missed connection, the host is asked once
+## the relay's connection has opened, and the track opens over its WebSocket.
+func relayed() -> void:
+	var base := "/render-stream/" + ROUTE
+	var https_base := HTTPS + base
+	var wss := https_base.replace("https://", "wss://") + "/ws"
+	var file := FileAccess.open(BUNDLE, FileAccess.WRITE)
+	file.store_string("a bundle's text")
+	file.close()
+	for variant: Array in [
+			["ws, no endpoint", "relay", HTTP, "", (HTTP + base).replace("http://", "ws://") + "/ws", HTTP + base, ""],
+			["wss, the system's authorities", "relay", HTTPS, "", wss, https_base, OS.get_system_ca_certificates()],
+			["wss, the configured bundle", "missed", HTTPS, BUNDLE, wss, https_base, "a bundle's text"]]:
+		var at: String = variant[0]
+		var way: String = variant[1]
+		ProjectSettings.set_setting(BUNDLE_SETTING, variant[3])
+		fresh()
+		await join("C", true, variant[2])
+		await stream(way + " opening")
+		await open_panel()
+		switch().button_pressed = true
+		switch().button_pressed = false
+		switch().button_pressed = true
+		await frames(10)
+		check(records().is_empty() and FakeTrack.made.is_empty(),
+				"%s: nothing asked before the connection opens: %s" % [at, records()])
+		host.views.back().stub().answer("open")
+		await sent([true], at + ": asked once it opens")
+		await answer("on")
+		var wanted := [variant[4], variant[5], Sound.CONNECT_MS, variant[6], credential, "cd".repeat(32)]
+		check(playing() and track().opens == [wanted],
+				"%s: opened over the WebSocket: %s" % [at, track().opens if track() != null else []])
+		var note: String = entry._attempt.transport.note
+		check(line() == note and note.is_empty() == (way == "relay") and row("Sound").help == HELP,
+				"%s: no reason: %s" % [at, line()])
+		check(not host.views.back().stub().descriptors[0].has("audio"),
+				"%s: the receiver is not given the credential" % at)
+		switch().button_pressed = false
+		await sent([true, false], at + ": switched off")
+		check(not playing(), "%s: closed" % at)
+		entry._panel.close()
+		await leave()
+	ProjectSettings.set_setting(BUNDLE_SETTING, "")
+	DirAccess.remove_absolute(BUNDLE)
 
 
 ## Changes while a record is unanswered wait, and only the newest one is sent.
-func quick_changes() -> void:
+func quick_changes(way: String) -> void:
 	fresh()
 	await join()
-	await stream()
+	await stream(way)
 	var wish := func(on: bool) -> void: entry._set_sound(on)
 	wish.call(true)
 	await sent([true], "on")
@@ -486,10 +547,10 @@ func unavailable_before_asking() -> void:
 	await leave()
 
 
-func gave_up() -> void:
+func gave_up(way: String) -> void:
 	fresh(true)
 	await join()
-	await stream()
+	await stream(way)
 	await answer("on")
 	await open_panel()
 	track().now = track().GIVEN_UP
@@ -733,14 +794,18 @@ func run() -> void:
 	process_frame.connect(server.poll)
 	Sound.track_script = FakeTrack
 	check(Sound.can_play(), "the installed adapter can play sound")
+	check(Sound._has_web_socket(), "also over a WebSocket")
 	settings_files()
 	await off_at_first()
 	await on_and_remembered()
 	await reasons()
-	await quick_changes()
+	await relayed()
+	await quick_changes("wt")
+	await quick_changes("relay")
 	await unavailable_unasked()
 	await unavailable_before_asking()
-	await gave_up()
+	await gave_up("wt")
+	await gave_up("relay")
 	await endings()
 	await kept()
 	await volume()
