@@ -31,8 +31,15 @@ for. A name lookup that outlasts its check keeps its place in the engine's resol
 engine is done with it, so that its answer cannot go to another name.
 
 While the attempt is still running at 6 s, the connecting view says **Still trying.** and the
-cause. For `other_network` with a host outside every subnet of this device, it says so as soon as
-the probes are done, and no sooner than 3 s after the selection. A failed attempt opens a help view with the cause, one next step, **Try again**,
+cause. For `other_network` with a host outside every subnet of this device, the help view below
+opens instead, as soon as the probes are done and no sooner than 3 s after the selection. The
+attempt goes on behind it, and the view says **Still trying to connect.** A success closes the
+view and goes on as from the connecting view. A failure with the same cause removes only that
+line, and one with another cause presents the view anew. **Try again** ends the running attempt
+and starts another, and **Back** ends it. A button, key or stick still held on the view when it
+closes does nothing on what follows until it is let go.
+
+A failed attempt opens the help view with the cause, one next step, **Try again**,
 **Back**, and the evidence under **Details** with **Copy report**. The report holds no player,
 host or network name and no file path, and goes only to the clipboard. A host chosen by name
 appears in it as the address that was checked. No button changes HTTPS to HTTP. A host that
@@ -43,9 +50,14 @@ The words are for a player who knows nothing about networks. For `other_network`
 this device's address above the game's, marks the first of the leading three numbers that
 differs, and names it for screen readers. A VPN's address says nothing about the network the
 device is on, so the Wi-Fi or cable address stands in for it. The details and the report name the
-same address, and the route's address on a line of its own when it is another one. On Android the main button opens
-the system's Wi-Fi page. The app does not try again by itself on the way back: it puts the focus
-on **Try again**.
+same address, and the route's address on a line of its own when it is another one.
+
+On Android the main button opens the system's Wi-Fi page, and on the way back the focus is on
+**Try again**. An attempt that was still running starts again by itself, as after any return to the
+app, and the view stays open. If the new check finds another cause, the view closes and the
+connecting view shows it. After an attempt that has ended, nothing starts by itself. A request
+that fails while the probes still run has ended: the line goes at once, and the view gives the
+cause when the check has it.
 
 A certain cause is stated as a fact, and any other says "may" or "probably". An IPv6 address, or a name with
 several addresses or an IPv6 one, is not probed. "No reply" below means no discovery reply and

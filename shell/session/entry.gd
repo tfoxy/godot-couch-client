@@ -77,8 +77,8 @@ func _ready() -> void:
 	_hosts.saved_hosts = SavedHosts.new(true)
 	_hosts.host_selected.connect(_connect_host)
 	_connecting.cancelled.connect(_leave)
-	_help.connect_requested.connect(_connect_host)
-	_help.back_requested.connect(_close_help)
+	_help.connect_requested.connect(_connect_again)
+	_help.back_requested.connect(return_to_hosts.bind(""))
 	session_ready.connect(_start)
 	settings_requested.connect(_toggle_panel)
 	back_requested.connect(_toggle_panel)
@@ -93,7 +93,8 @@ func _ready() -> void:
 	%ConnectingWarning.minimum_size_changed.connect(_fit_notes)
 	%ConnectingWarning.visibility_changed.connect(_fit_notes)
 	_connecting.get_node("SafeArea").resized.connect(_fit_notes)
-	%Layers.visibility_changed.connect(func() -> void: _connecting.cover(%Layers.visible))
+	%Layers.visibility_changed.connect(_cover_connecting)
+	_help.visibility_changed.connect(_cover_connecting)
 	%Features.resized.connect(_fit_features)
 	%List.resized.connect(_fit_features)
 	_style_layers()
@@ -119,6 +120,10 @@ func _fit_notes() -> void:
 	notes.custom_minimum_size.y = clampf(warning.get_combined_minimum_size().y, 0, maxf(room, 0))
 
 
+func _cover_connecting() -> void:
+	_connecting.cover(%Layers.visible or _help.visible)
+
+
 ## A phone that turns from one landscape to the other keeps the window's size, and
 ## Godot reports nothing. Every screen refits when the window has moved.
 func _check_safe_area() -> void:
@@ -130,7 +135,7 @@ func _check_safe_area() -> void:
 
 func return_to_hosts(reason: String) -> void:
 	_end_connection()
-	_help.hide()
+	_help.dismiss()
 	_hosts.present(reason)
 
 
@@ -154,11 +159,6 @@ func _end_connection() -> void:
 	_connecting.hide()
 
 
-func _close_help() -> void:
-	_help.hide()
-	_hosts.present("")
-
-
 func _start_check(host: SessionHost) -> void:
 	_drop_check()
 	var saved_name := ""
@@ -170,7 +170,9 @@ func _start_check(host: SessionHost) -> void:
 	_check.begin(host.origin, saved_name)
 	_check.interim.connect(_still_trying)
 	_check.finished.connect(_explain.bind(_epoch))
-	add_child(_check)
+	# The host's child: this also runs as the app comes back, while the tree is telling
+	# this screen so and takes no new child here.
+	host.add_child(_check)
 
 
 func _drop_check() -> void:
@@ -185,6 +187,17 @@ func _drop_check() -> void:
 
 
 func _still_trying(report: Dictionary) -> void:
+	# A player on another network can act now, so the whole view does not wait for the
+	# attempt, which goes on behind it. A view that is open, after a return to the app,
+	# stays while the cause does.
+	if _help.visible:
+		if report.code == _help.report.code:
+			_help.revise(report, true)
+			return
+		_help.dismiss()
+	elif report.elsewhere:
+		_help.present(report, _host_name, true)
+		return
 	_cause = "Still trying. " + ConnectionHelp.cause(report)
 	_warn(WebTransport.remembered(_host.origin))
 
@@ -194,13 +207,23 @@ func _explain(report: Dictionary, epoch: int) -> void:
 		return
 	var host_name := _host_name
 	_end_connection()
-	_help.present(report, host_name)
+	if _help.visible:
+		_help.revise(report)
+	else:
+		_help.present(report, host_name)
+
+
+## The help view can ask while an attempt still runs behind it, which ends first.
+func _connect_again(origin: String, host_name: String) -> void:
+	if _host != null:
+		_end_connection()
+	_connect_host(origin, host_name)
 
 
 func _connect_host(origin: String, host_name: String) -> void:
 	if _host != null:
 		return
-	_help.hide()
+	_help.dismiss()
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
 	_hosts.dismiss()
@@ -249,10 +272,14 @@ func _fetch(host: SessionHost) -> void:
 		var message := ConnectionCheck.kept_message(offer)
 		if message.is_empty():
 			_check.fail(offer)
+			# The probes may still run, but the attempt behind the help view has ended.
+			if _check != null and _help.visible:
+				_help.revise(_help.report)
 		else:
 			return_to_hosts(message)
 		return
 	_drop_check()
+	_help.dismiss()
 	_hosts.saved_hosts.remember(host.origin, _host_name)
 	_offer = offer
 	_offered_generation = offer.viewGeneration
@@ -700,13 +727,17 @@ func _notification(what: int) -> void:
 					or _help.gamepad.holds_back_button():
 				return
 			if _help.visible:
-				_close_help()
+				return_to_hosts("")
 			elif _playing:
 				back_requested.emit()
 			elif _host != null:
 				_leave()
 		NOTIFICATION_APPLICATION_PAUSED:
 			if _host == null or _suspended:
+				return
+			# Behind the help view an attempt that has failed only waits for its cause.
+			# Its check stays, to explain after the return, and nothing starts again.
+			if _help.visible and _check != null and _check.has_failed():
 				return
 			_epoch += 1
 			_suspended = true

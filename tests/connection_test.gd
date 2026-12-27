@@ -76,12 +76,30 @@ class FakeWifi extends "res://shell/net/wifi_settings.gd":
 		opened += 1
 
 
-## The attempt ends when the test says.
+## Each attempt's request ends when the test says, with a reply of its own.
 class Held extends "res://shell/session/host.gd":
-	signal answered(reply: Dictionary)
+	class Request:
+		signal answered(reply: Dictionary)
+
+	var requests: Array[Request] = []
 
 	func start(_installed: Array = ["stream"], _preference: String = "C", _current := Callable()) -> Dictionary:
-		return await answered
+		var request := Request.new()
+		requests.append(request)
+		return await request.answered
+
+	## Answers the last request, or another one.
+	func answer(reply: Dictionary, index := -1) -> void:
+		requests[index].answered.emit(reply)
+
+
+## A session that records the input it is given.
+class Played extends "res://shell/session/attempt.gd":
+	var seen: Array[float] = []
+
+	func forward(input: InputEvent) -> void:
+		if input is InputEventJoypadMotion:
+			seen.append(snappedf((input as InputEventJoypadMotion).axis_value, 0.01))
 
 
 var passed := 0
@@ -163,7 +181,8 @@ func finish() -> void:
 	entry.return_to_hosts("")
 	for held: Held in hosts:
 		if is_instance_valid(held):
-			held.answered.emit({"error": "cancelled"})
+			for index: int in held.requests.size():
+				held.answer({"error": "cancelled"}, index)
 	hosts.clear()
 	entry.free()
 	entry = null
@@ -173,7 +192,7 @@ func check_offers() -> void:
 	setup()
 	select()
 	at(999)
-	host.answered.emit(offer())
+	host.answer(offer())
 	at(8000)
 	check(fake.nets.is_empty() and entry._check == null and cause().is_empty(), "offer at 1 s: no check")
 	finish()
@@ -186,7 +205,7 @@ func check_offers() -> void:
 	fake.nets[0].reply = verdict("blocked", false)
 	at(5000)
 	check(cause().is_empty(), "no cause before 6 s")
-	host.answered.emit(offer())
+	host.answer(offer())
 	at(7000)
 	check(cause().is_empty() and fake.nets[0].cancelled and entry._check == null and not entry._help.visible,
 		"offer at 5 s: the check is cancelled and never seen")
@@ -206,7 +225,7 @@ func check_stalled() -> void:
 		check(not cause().is_empty() and entry._host == host and entry._connecting.visible and not entry._help.visible,
 			"a cause by 6 s while the attempt goes on (early %s): '%s'" % [early, cause()])
 		check(fake.nets[0].cancelled, "the probes end by the deadline")
-		host.answered.emit(offer())
+		host.answer(offer())
 		check(cause().is_empty(), "the offer removes the cause")
 		finish()
 
@@ -220,7 +239,7 @@ func elsewhere(source := "192.168.1.154", kind := "wifi", vpn := false, game := 
 		"onLink": false, "tcp": {"result": "timeout", "ms": 1500}}})
 
 
-## Another network is said from 3 s; every other cause from 6 s.
+## Another network opens the help view from 3 s; every other cause is a line from 6 s.
 func check_early() -> void:
 	setup()
 	select()
@@ -228,23 +247,21 @@ func check_early() -> void:
 	fake.nets[0].reply = elsewhere()
 	at(2500)
 	at(2999)
-	check(cause().is_empty(), "nothing before 3 s, whatever the probes know")
+	check(cause().is_empty() and not entry._help.visible, "nothing before 3 s, whatever the probes know")
 	at(3000)
-	check(cause() == "Still trying. You're probably on a different Wi-Fi than the game."
-		and entry._host == host and entry._connecting.visible and not entry._help.visible,
-		"another network is said at 3 s: '%s'" % cause())
-	host.answered.emit(offer())
-	check(cause().is_empty(), "the offer removes the early cause")
+	check(code() == "other_network" and still() == "Still trying to connect." and cause().is_empty()
+		and entry._host == host and entry._connecting.visible,
+		"another network opens the view at 3 s: '%s' '%s'" % [code(), still()])
 	finish()
 
 	setup()
 	select()
 	at(1000)
 	at(3500)
-	check(cause().is_empty(), "no cause while the probes run")
+	check(cause().is_empty() and not entry._help.visible, "no cause while the probes run")
 	fake.nets[0].reply = elsewhere()
 	at(3600)
-	check(not cause().is_empty(), "then it is said as soon as they are done")
+	check(code() == "other_network", "then the view opens as soon as they are done")
 	finish()
 
 	# A host inside a subnet of this device, though the route misses it.
@@ -258,17 +275,546 @@ func check_early() -> void:
 		fake.nets[0].reply = reply
 		at(3000)
 		at(5999)
-		check(cause().is_empty(), "%s with %s waits for 6 s: '%s'" % [reply.verdict, reply.facts.get("host"), cause()])
+		check(cause().is_empty() and not entry._help.visible,
+			"%s with %s waits for 6 s: '%s' '%s'" % [reply.verdict, reply.facts.get("host"), cause(), code()])
 		at(6000)
-		check(not cause().is_empty(), "%s is said at 6 s" % reply.verdict)
+		check(not cause().is_empty() and not entry._help.visible, "%s is a line at 6 s" % reply.verdict)
 		finish()
+
+
+func still() -> String:
+	var line := entry._help.get_node_or_null("%Still") as Label
+	return line.text if line != null and line.is_visible_in_tree() else ""
+
+
+## An attempt that has run for 3 s on another network.
+func open_running(origin := LOCAL, page: FakeWifi = null) -> void:
+	setup()
+	if page != null:
+		entry._help.wifi = page
+	select(origin)
+	at(1000)
+	fake.nets[0].reply = elsewhere()
+	at(3000)
+
+
+func session_hosts() -> int:
+	return entry.get_children().filter(func(node: Node) -> bool: return node is Entry.SessionHost).size()
+
+
+func checks() -> int:
+	return entry.find_children("*", "", true, false).filter(func(node: Node) -> bool: return node is Check).size()
+
+
+func click(at_point: Vector2, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = root.get_final_transform() * at_point
+	event.global_position = event.position
+	event.pressed = pressed
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func touch(at_point: Vector2, pressed: bool) -> void:
+	var event := InputEventScreenTouch.new()
+	event.position = root.get_final_transform() * at_point
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func tilt(value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.axis = JOY_AXIS_LEFT_Y
+	event.axis_value = value
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func repeat(action: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = action
+	event.physical_keycode = action
+	event.pressed = true
+	event.echo = true
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+## A stick or a direction key held on the view stays the view's until it is let go.
+func check_running_held() -> void:
+	for away: bool in [false, true]:
+		# A secure host with only the live view joins without a layer choice.
+		open_running("https://192.168.0.2:8443")
+		await settle()
+		var help := entry._help
+		tilt(0.84)
+		check((help.get_node("%Back") as Button).has_focus(), "a tilt moves on the view: %s" % root.gui_get_focus_owner())
+		if away:
+			# The samples that would centre the stick may never arrive.
+			notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+			notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_IN)
+		host.answer(offer())
+		check(not help.visible and not (entry.get_node("%Layers") as Control).visible, "and the join is direct")
+		# What the session does once it has a picture.
+		var played := Played.new()
+		entry.add_child(played)
+		played.set_process(false)
+		entry._attempt = played
+		entry._playing = true
+		entry._connecting.hide()
+		tilt(0.86)
+		tilt(0.0)
+		if away:
+			check(played.seen == [0.86, 0.0], "a tilt from before the app left is forgotten: %s" % [played.seen])
+		else:
+			check(played.seen.is_empty(), "a tilt held on the view does not reach the game: %s" % [played.seen])
+			tilt(0.84)
+			tilt(0.0)
+			check(played.seen == [0.84, 0.0], "a new tilt does: %s" % [played.seen])
+		finish()
+
+	for action: Key in [KEY_DOWN, KEY_TAB]:
+		var name := OS.get_keycode_string(action)
+		# With the Wi-Fi button there are two moves to make downwards.
+		open_running(LOCAL, FakeWifi.new())
+		await settle()
+		var help := entry._help
+		key(action, true)
+		var first := root.gui_get_focus_owner()
+		repeat(action)
+		var second := root.gui_get_focus_owner()
+		check(first != second and second != null and help.is_ancestor_of(second),
+			"a held %s repeats on the view: %s then %s" % [name, first, second])
+		host.answer(offer())
+		await settle()
+		var join := entry.get_node("%JoinStream") as Button
+		check(join.has_focus(), "the layer choice follows (%s)" % name)
+		repeat(action)
+		check(join.has_focus(), "a held %s does not move it: %s" % [name, root.gui_get_focus_owner()])
+		key(action, false)
+		check(join.has_focus(), "nor its release (%s)" % name)
+		join.grab_focus()
+		tap(action)
+		check((entry.get_node("%CancelJoin") as Button).has_focus(), "a new %s does" % name)
+		finish()
+
+
+## A request that fails after a return, before the probes are done: the attempt has ended.
+func check_running_ended() -> void:
+	for next: String in ["the same cause", "another cause"]:
+		open_running()
+		await settle()
+		var help := entry._help
+		var retry := help.get_node("%Retry") as Button
+		var scroll := help.get_node("%Scroll") as ScrollContainer
+		background()
+		foreground()
+		at(1000, 200000)
+		(help.get_node("%Details") as Button).pressed.emit()
+		retry.grab_focus()
+		await settle()
+		var scrolled := scroll.scroll_vertical
+		host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
+		check(help.visible and code() == "other_network" and still().is_empty() and retry.has_focus()
+			and (help.get_node("%Evidence") as Control).visible and scroll.scroll_vertical == scrolled
+			and entry._check != null and not fake.nets[1].cancelled,
+			"the line goes with the request (%s): '%s' '%s'" % [next, code(), still()])
+		background()
+		foreground()
+		check(host.requests.size() == 2 and fake.nets.size() == 2 and not fake.nets[1].cancelled
+			and entry._check != null and help.visible and still().is_empty(),
+			"another return starts nothing (%s): %d requests" % [next, host.requests.size()])
+		fake.nets[1].reply = elsewhere() if next == "the same cause" else verdict("blocked", false)
+		at(6000, 200000)
+		var expected := "other_network" if next == "the same cause" else "blocked"
+		check(help.visible and code() == expected and still().is_empty() and entry._host == null
+			and entry._check == null and not entry._connecting.visible
+			and "The request: could not connect." in (help.get_node("%Evidence") as Label).text,
+			"and the check explains (%s): '%s' %s" % [next, code(), entry._host])
+		finish()
+
+
+## A report that has changed is not the one that was copied.
+func check_running_copy() -> void:
+	open_running()
+	await settle()
+	var help := entry._help
+	var copy := help.get_node("%Copy") as Button
+	var copied: Array[String] = []
+	help.copy_text = func(text: String) -> void: copied.append(text)
+	(help.get_node("%Details") as Button).pressed.emit()
+	copy.grab_focus()
+	copy.pressed.emit()
+	help.revise(help.report, true)
+	check(copy.text == "Report copied", "the same report stays copied: '%s'" % copy.text)
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	await settle()
+	check(help.visible and copy.text == "Copy report" and copy.has_focus() and copied.size() == 1
+		and (help.get_node("%Evidence") as Control).visible,
+		"a changed report is offered again: '%s', %d copies" % [copy.text, copied.size()])
+	copy.pressed.emit()
+	check(copied.size() == 2 and "The request: timed out." in copied[1], "with what has happened since")
+	finish()
+
+
+## The view over a running attempt, and what is behind it.
+func check_running_view() -> void:
+	open_running()
+	await settle()
+	var help := entry._help
+	var cancel := entry._connecting.get_node("%Cancel") as Button
+	var cancelled: Array[bool] = []
+	entry._connecting.cancelled.connect(func() -> void: cancelled.append(true))
+	check(help.visible and entry._connecting.visible and cancel.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"the connecting view takes no focus")
+	for action: Key in [KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_UP, KEY_TAB, KEY_TAB, KEY_TAB, KEY_TAB, KEY_TAB]:
+		tap(action)
+		var focused := root.gui_get_focus_owner()
+		check(focused != null and help.is_ancestor_of(focused), "focus stays on the view: %s" % focused)
+	var spot := cancel.get_global_rect().get_center()
+	click(spot, true)
+	click(spot, false)
+	check(cancelled.is_empty(), "nor a click")
+	finish()
+
+	# With the Wi-Fi button the view is at its tallest, and still needs no scrolling.
+	setup()
+	entry._help.wifi = FakeWifi.new()
+	select()
+	at(1000)
+	fake.nets[0].reply = elsewhere()
+	at(3000)
+	for window: Vector2i in [Vector2i(1280, 720), Vector2i(2400, 1080), Vector2i(1080, 2400)]:
+		root.size = window
+		await settle()
+		var bar := (entry._help.get_node("%Scroll") as ScrollContainer).get_v_scroll_bar()
+		check(not still().is_empty() and not bar.visible and in_view(entry._help.get_node("%Title") as Control)
+			and in_view(entry._help.get_node("%Details") as Control),
+			"nothing to scroll while running at %s: %d in %d" % [window, bar.max_value, bar.page])
+		if window.y > window.x:
+			var retry := (entry._help.get_node("%Retry") as Control).get_global_rect()
+			var back := (entry._help.get_node("%Back") as Control).get_global_rect()
+			var details := (entry._help.get_node("%Details") as Control).get_global_rect()
+			var gaps := [back.position.y - retry.end.y, details.position.y - back.end.y]
+			check(is_equal_approx(gaps[0], gaps[1]), "the buttons are evenly spaced: %s" % [gaps])
+	root.size = Vector2i(1280, 720)
+	finish()
+
+
+func check_running_success() -> void:
+	open_running()
+	at(4000)
+	var shown := entry._help.visible
+	var running := entry._check
+	host.answer(offer())
+	check(shown and not entry._help.visible and (entry.get_node("%Layers") as Control).visible and entry._host == host
+		and entry._check == null and running != null and running.is_queued_for_deletion()
+		and entry._hosts.saved_hosts.list().any(func(saved: Dictionary) -> bool: return saved.origin == LOCAL),
+		"success at 4 s closes the view and goes on")
+	at(20000)
+	check(not entry._help.visible, "and it stays closed")
+	finish()
+
+
+## A press begun on the view acts neither on what follows a success nor on a view
+## presented anew for another cause.
+func check_running_presses() -> void:
+	for next: String in ["success", "another cause", "a cause for the connecting view"]:
+		for input: String in ["mouse", "touch", "key", "pad"]:
+			var label := "%s, then %s" % [input, next]
+			open_running()
+			if next == "a cause for the connecting view":
+				# Only the check after a return to the app has a later word to say.
+				background()
+				foreground()
+				at(1000, 200000)
+				fake.nets[1].reply = verdict("blocked", false)
+			await settle()
+			var help := entry._help
+			# A view presented anew leaves only its default button focused, which is where a held
+			# press would still answer. A gamepad press acts at once, so it goes to a button that
+			# keeps the view.
+			var held := "%Back" if next == "success" else "%Retry"
+			var button := help.get_node("%Details" if input == "pad" else held) as Button
+			button.grab_focus()
+			await settle()
+			var spot := button.get_global_rect().get_center()
+			match input:
+				"mouse": click(spot, true)
+				"touch": touch(spot, true)
+				"key": key(KEY_ENTER, true)
+				"pad": pad(JOY_BUTTON_A, true)
+			# The engine releases a button that is hidden while held, which presses it, unless the
+			# last event was used. Any stray one while it is held is not.
+			tap(KEY_F13)
+			check((help.get_node("%Evidence") as Control).visible if input == "pad" else button.is_pressed(),
+				"the press is on the view (%s)" % label)
+			var picked: Array[String] = []
+			for unique: String in ["%JoinStream", "%CancelJoin"]:
+				(entry.get_node(unique) as Button).pressed.connect(func() -> void: picked.append(unique))
+			if next == "success":
+				host.answer(offer())
+				await settle()
+				check((entry.get_node("%Layers") as Control).visible and not help.visible,
+					"the layer choice follows (%s)" % label)
+				spot = (entry.get_node("%JoinStream") as Button).get_global_rect().get_center()
+			elif next == "a cause for the connecting view":
+				at(6000, 200000)
+				await settle()
+				check(not help.visible and entry._connecting.visible and not cause().is_empty(),
+					"the connecting view follows (%s): '%s'" % [label, cause()])
+				spot = (entry._connecting.get_node("%Cancel") as Button).get_global_rect().get_center()
+			else:
+				host.answer({"error": "refused", "status": 503})
+				await settle()
+				check(code() == "game_refused", "another cause follows (%s): '%s'" % [label, code()])
+				spot = button.get_global_rect().get_center()
+			match input:
+				"mouse": click(spot, false)
+				"touch": touch(spot, false)
+				"key":
+					var echo := InputEventKey.new()
+					echo.keycode = KEY_ENTER
+					echo.physical_keycode = KEY_ENTER
+					echo.pressed = true
+					echo.echo = true
+					Input.parse_input_event(echo)
+					key(KEY_ENTER, false)
+				"pad": pad(JOY_BUTTON_A, false)
+			await settle()
+			if next == "success":
+				check(picked.is_empty() and entry._host == host and entry._offered_generation == 1
+					and (entry.get_node("%Layers") as Control).visible and not entry._hosts.visible,
+					"the release does nothing (%s): %s" % [label, picked])
+			elif next == "a cause for the connecting view":
+				check(entry._connecting.visible and not help.visible and entry._host == host and not entry._hosts.visible,
+					"the release does nothing (%s)" % label)
+			else:
+				check(help.visible and entry._host == null and not entry._hosts.visible,
+					"the release does nothing (%s)" % label)
+			finish()
+
+
+func check_running_failure() -> void:
+	open_running()
+	await settle()
+	var help := entry._help
+	var scroll := help.get_node("%Scroll") as ScrollContainer
+	var retry := help.get_node("%Retry") as Button
+	var copy := help.get_node("%Copy") as Button
+	(help.get_node("%Details") as Button).pressed.emit()
+	await settle()
+	copy.grab_focus()
+	await settle()
+	scroll.scroll_vertical = 40
+	await settle()
+	var scrolled := scroll.scroll_vertical
+	var place := retry.get_global_rect()
+	at(15000)
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	await settle()
+	check(help.visible and code() == "other_network" and still().is_empty() and entry._host == null
+		and entry._check == null and not entry._connecting.visible,
+		"the same cause: the view stays without the line: '%s' '%s'" % [code(), still()])
+	check(scrolled > 0 and scroll.scroll_vertical == scrolled and copy.has_focus() and copy.is_visible_in_tree()
+		and retry.get_global_rect() == place, "as the player left it: %d to %d, %s to %s"
+		% [scrolled, scroll.scroll_vertical, place, retry.get_global_rect()])
+	check("The request: timed out." in (help.get_node("%Evidence") as Label).text,
+		"with the evidence of the request: %s" % (help.get_node("%Evidence") as Label).text)
+	finish()
+
+	open_running()
+	await settle()
+	help = entry._help
+	var shown := help.visible
+	(help.get_node("%Details") as Button).pressed.emit()
+	(help.get_node("%Copy") as Button).grab_focus()
+	await settle()
+	host.answer({"error": "refused", "status": 503})
+	await settle()
+	check(shown and help.visible and code() == "game_refused" and still().is_empty() and entry._host == null
+		and not (help.get_node("%Evidence") as Control).visible
+		and (help.get_node("%Scroll") as ScrollContainer).scroll_vertical == 0
+		and (help.get_node("%Retry") as Button).has_focus(),
+		"another cause is presented anew: '%s' '%s'" % [code(), still()])
+	finish()
+
+	open_running()
+	shown = entry._help.visible
+	host.answer({"error": "legacy"})
+	check(shown and entry._hosts.visible and not entry._help.visible and entry._host == null
+		and entry._hosts._status.text == "Use the previous client or update the host.",
+		"a kept message goes to the hosts: '%s'" % entry._hosts._status.text)
+	finish()
+
+
+func check_running_again() -> void:
+	# The new attempt is a real one, to a port that takes its request and never answers.
+	var server := TCPServer.new()
+	server.listen(0, "127.0.0.1")
+	var origin := "http://127.0.0.1:%d" % server.get_local_port()
+	open_running(origin)
+	await settle()
+	var old := host
+	var old_check := entry._check
+	fake.now = 104000
+	check((entry._help.get_node("%Retry") as Button).has_focus() and not still().is_empty(),
+		"Try again is offered while running")
+	tap(KEY_ENTER)
+	var new: Node = entry._host
+	check(new != null and new != old and old.is_queued_for_deletion() and entry._check != old_check
+		and old_check.is_queued_for_deletion() and entry._connecting.visible and not entry._help.visible,
+		"Try again drops the old attempt")
+	old.answer(offer())
+	check(entry._host == new and not (entry.get_node("%Layers") as Control).visible,
+		"whose reply changes nothing")
+	var taken: Array[StreamPeerTCP] = []
+	var deadline := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+		if server.is_connection_available():
+			taken.append(server.take_connection())
+			# A moment for any second request.
+			deadline = mini(deadline, Time.get_ticks_msec() + 300)
+	at(1000, 104000)
+	check(taken.size() == 1 and session_hosts() == 1 and checks() == 1 and fake.nets.size() == 2
+		and not fake.nets[1].cancelled, "for one new attempt and one new check: %d, %d, %d, %d"
+		% [taken.size(), session_hosts(), checks(), fake.nets.size()])
+	# The real request ends before the screen goes, or its coroutine is left waiting.
+	for peer: StreamPeerTCP in taken:
+		peer.disconnect_from_host()
+	server.stop()
+	fake.nets[1].reply = verdict("reachable")
+	deadline = Time.get_ticks_msec() + 5000
+	while entry._host != null and Time.get_ticks_msec() < deadline:
+		await process_frame
+		at(1100, 104000)
+	finish()
+
+
+func check_running_back() -> void:
+	for way: String in ["Back", "Escape", "gamepad B", "Android Back", "Android Back over a held Try again"]:
+		open_running()
+		await settle()
+		var old := host
+		var running := entry._check
+		check(entry._help.visible, "the view is open (%s)" % way)
+		match way:
+			"Back":
+				(entry._help.get_node("%Back") as Button).grab_focus()
+				tap(KEY_ENTER)
+			"Escape":
+				tap(KEY_ESCAPE)
+			"gamepad B":
+				pad(JOY_BUTTON_B, true)
+				pad(JOY_BUTTON_B, false)
+			"Android Back":
+				entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+			"Android Back over a held Try again":
+				var spot := (entry._help.get_node("%Retry") as Button).get_global_rect().get_center()
+				click(spot, true)
+				tap(KEY_F13)
+				entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+				click(spot, false)
+		check(entry._hosts.visible and not entry._help.visible and entry._host == null and entry._check == null
+			and old.is_queued_for_deletion() and running != null and running.is_queued_for_deletion(),
+			"%s ends the attempt and shows the hosts" % way)
+		old.answer(offer())
+		at(20000)
+		await settle()
+		check(entry._hosts.visible and not entry._help.visible and not (entry.get_node("%Layers") as Control).visible
+			and session_hosts() == 0 and checks() == 0 and fake.nets.size() == 1,
+			"%s: a late reply changes nothing" % way)
+		finish()
+
+
+## To the Wi-Fi page and back, while the attempt runs behind the view.
+func check_running_return() -> void:
+	for next: String in ["success", "the same cause", "the same cause, in a subnet", "another cause"]:
+		var page := FakeWifi.new()
+		open_running(LOCAL, page)
+		await settle()
+		var help := entry._help
+		var action := help.get_node("%Action") as Button
+		var retry := help.get_node("%Retry") as Button
+		action.grab_focus()
+		action.pressed.emit()
+		background()
+		check(page.opened == 1 and help.visible and not still().is_empty() and entry._check == null
+			and fake.nets[0].cancelled, "the view stays open in the background (%s)" % next)
+		foreground()
+		check(help.visible and not still().is_empty() and retry.has_focus() and entry._host == host
+			and host.requests.size() == 2 and entry._check != null and fake.nets.size() == 1,
+			"back: the attempt starts again by itself (%s): %d requests" % [next, host.requests.size()])
+		# The request from before the background ends late, either way.
+		host.answer(offer() if next == "another cause" else {"error": "refused", "status": 503}, 0)
+		check(help.visible and code() == "other_network" and not still().is_empty() and entry._host == host
+			and entry._check != null and not (entry.get_node("%Layers") as Control).visible,
+			"its reply changes nothing (%s): '%s'" % [next, code()])
+		at(1000, 200000)
+		check(fake.nets.size() == 2 and not fake.nets[1].cancelled, "with a check of its own (%s)" % next)
+		(help.get_node("%Details") as Button).pressed.emit()
+		match next:
+			"success":
+				host.answer(offer())
+				check(not help.visible and (entry.get_node("%Layers") as Control).visible and entry._host == host
+					and entry._check == null, "success after the return goes on")
+			"the same cause", "the same cause, in a subnet":
+				# Inside a subnet of this device the word comes at 6 s, not at 3 s.
+				var when := 3000 if next == "the same cause" else 6000
+				fake.nets[1].reply = elsewhere() if when == 3000 \
+					else elsewhere("192.168.1.154", "wifi", false, "192.168.1.9")
+				at(when, 200000)
+				check(help.visible and code() == "other_network" and not still().is_empty() and retry.has_focus()
+					and (help.get_node("%Evidence") as Control).visible and cause().is_empty(),
+					"%s: the view stays as it is: '%s' '%s'" % [next, code(), cause()])
+				host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+				check(help.visible and code() == "other_network" and still().is_empty() and retry.has_focus()
+					and (help.get_node("%Evidence") as Control).visible and entry._host == null,
+					"%s: and after the failure: '%s' '%s'" % [next, code(), still()])
+			"another cause":
+				fake.nets[1].reply = verdict("blocked", false)
+				at(5999, 200000)
+				check(help.visible and not still().is_empty(), "the view waits for the check's word")
+				# Only frames move the check from here, as in the app.
+				fake.now = 206000
+				for i: int in 3:
+					await process_frame
+				var cancel := entry._connecting.get_node("%Cancel") as Button
+				check(not help.visible and entry._connecting.visible and entry._host == host and cancel.has_focus()
+					and cause() == "Still trying. The computer may be blocking this device.",
+					"another cause shows the connecting view with its line: '%s' %s" % [cause(), help.visible])
+				host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+				check(help.visible and code() == "blocked" and still().is_empty() and entry._host == null
+					and not entry._connecting.visible, "and its failure opens the view: '%s'" % code())
+		finish()
+
+	var page := FakeWifi.new()
+	open_running(LOCAL, page)
+	await settle()
+	var help := entry._help
+	var shown := help.visible
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	var action := help.get_node("%Action") as Button
+	action.grab_focus()
+	action.pressed.emit()
+	background()
+	foreground()
+	at(20000, 200000)
+	check(shown and help.visible and still().is_empty() and (help.get_node("%Retry") as Button).has_focus()
+		and entry._host == null and entry._check == null and host.requests.size() == 1 and fake.nets.size() == 1,
+		"after the attempt ended, a return starts nothing: %d requests" % host.requests.size())
+	finish()
 
 
 func check_failures() -> void:
 	setup()
 	select()
 	at(200)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
 	check(fake.nets.size() == 1 and entry._connecting.visible and code().is_empty(),
 		"a failure before the check starts it at once")
 	fake.nets[0].reply = verdict("not_listening")
@@ -281,7 +827,7 @@ func check_failures() -> void:
 	select()
 	at(1000)
 	at(3000)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
 	check(code().is_empty(), "a failure waits for the running check")
 	fake.nets[0].reply = verdict("nothing_there", false)
 	at(3100)
@@ -294,7 +840,7 @@ func check_failures() -> void:
 	fake.nets[0].reply = verdict("other_network", false)
 	at(2000)
 	at(15000)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
 	check(code() == "other_network", "a failure after the check explains at once: '%s'" % code())
 	finish()
 
@@ -311,7 +857,7 @@ func check_failures() -> void:
 		setup()
 		select()
 		at(100)
-		host.answered.emit(attempt[1])
+		host.answer(attempt[1])
 		fake.nets[0].reply = verdict("reachable")
 		at(200)
 		check(code() == attempt[0], "%s from %s: '%s'" % [attempt[0], attempt[1], code()])
@@ -328,10 +874,23 @@ func check_failures() -> void:
 		setup()
 		select()
 		at(1000)
-		host.answered.emit(attempt[0])
+		host.answer(attempt[0])
 		check(entry._hosts.visible and entry._hosts._status.text == attempt[1] and not entry._help.visible
 			and fake.nets[0].cancelled and entry._check == null, "%s keeps its message" % [attempt[0]])
 		finish()
+
+
+## The app leaves the screen, told as the engine tells it.
+func background() -> void:
+	notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	notification(MainLoop.NOTIFICATION_APPLICATION_PAUSED)
+
+
+## And comes back, at 200000 on the fake clock.
+func foreground() -> void:
+	fake.now = 200000
+	notification(MainLoop.NOTIFICATION_APPLICATION_RESUMED)
+	notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_IN)
 
 
 func check_interruptions() -> void:
@@ -341,24 +900,30 @@ func check_interruptions() -> void:
 	entry._connecting.cancelled.emit()
 	check(entry._hosts.visible and fake.nets[0].cancelled and entry._check == null, "Cancel drops the check")
 	fake.nets[0].reply = verdict("blocked", false)
-	host.answered.emit({"error": "unavailable"})
+	host.answer({"error": "unavailable"})
 	check(entry._hosts.visible and not entry._help.visible, "a cancelled attempt says nothing")
 	finish()
 
 	setup()
 	select()
 	at(1000)
-	entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	background()
 	check(fake.nets[0].cancelled and entry._check == null, "going to the background drops the check")
 	var old := host
-	old.answered.emit({"error": "unavailable"})
+	old.answer({"error": "unavailable"})
 	check(not entry._help.visible and entry._host == old, "a suspended attempt says nothing")
-	fake.now = 200000
-	entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	foreground()
 	at(999, 200000)
 	check(fake.nets.size() == 1, "the deadline counts again after resume")
 	at(1000, 200000)
 	check(fake.nets.size() == 2 and not fake.nets[1].cancelled, "resume checks again")
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	# Only frames move the check from here, as in the app.
+	fake.nets[1].reply = verdict("reachable")
+	for i: int in 3:
+		await process_frame
+	check(code() == "reachable" and entry._host == null,
+		"and a resumed attempt that fails says why: '%s'" % code())
 	finish()
 
 	setup()
@@ -370,7 +935,7 @@ func check_interruptions() -> void:
 	select("http://192.168.1.9:13337")
 	check(fake.nets[0].cancelled, "a second attempt drops the first check")
 	fake.nets[0].reply = verdict("blocked", false)
-	first.answered.emit({"error": "unavailable"})
+	first.answer({"error": "unavailable"})
 	check(not entry._help.visible and entry._host == host, "the first attempt says nothing")
 	at(1000, 103000)
 	check(fake.nets.size() == 2 and fake.nets[1].request.host == "192.168.1.9", "the second has its own check")
@@ -389,7 +954,7 @@ func check_moved() -> void:
 	found.host_found.emit({"name": "Den", "origin": "http://192.168.1.9:13337"})
 	fake.nets[0].reply = verdict("nothing_there", false)
 	at(2000)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
 	check(code() == "moved" and entry._help.report.moved == {"name": "Den", "origin": "http://192.168.1.9:13337"}
 		and not entry._help.report.certain and entry._host == null, "moved is offered, not taken: %s" % entry._help.report)
 	finish()
@@ -407,7 +972,7 @@ func check_names() -> void:
 	setup()
 	select(NAMED)
 	at(100)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_RESOLVE})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_RESOLVE})
 	check(fake.names == ["game.example"] and code().is_empty(), "the name is resolved first")
 	fake.status = IP.RESOLVER_STATUS_ERROR
 	at(200)
@@ -424,7 +989,7 @@ func check_names() -> void:
 		and fake.nets[0].request.timeoutMs == 2900.0, "probes share what resolution left")
 	fake.nets[0].reply = verdict("other_port", true, {"port": 13337})
 	at(3100)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
 	check(code() == "unknown" and not entry._help.report.has("port"),
 		"the unencrypted port is no port for HTTPS: %s" % entry._help.report)
 	finish()
@@ -435,7 +1000,7 @@ func check_names() -> void:
 		fake.addresses = variant[1]
 		fake.status = IP.RESOLVER_STATUS_DONE
 		at(1000)
-		host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+		host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
 		check(code() == "unknown" and fake.nets.is_empty()
 			and entry._help.report.attempt.result == HTTPRequest.RESULT_TIMEOUT,
 			"%s with %s is not probed: '%s'" % [variant[0], variant[1], code()])
@@ -502,7 +1067,7 @@ func check_queued_reply() -> void:
 			entry._check.interim.connect(func(of: Dictionary) -> void: said.append(of.code))
 			entry._check.finished.connect(func(of: Dictionary) -> void: said.append(of.code))
 		else:
-			host.answered.emit({"error": "invalid_offer", "isOffer": false})
+			host.answer({"error": "invalid_offer", "isOffer": false})
 		var search := fake.discoveries[0]
 		search.host_found.connect(func(info: Dictionary) -> void: said.append(info.origin))
 		var sender := PacketPeerUDP.new()
@@ -632,7 +1197,7 @@ func check_view() -> void:
 	var copied: Array[String] = []
 	entry._help.copy_text = func(text: String) -> void: copied.append(text)
 	var chosen: Array[String] = []
-	entry._help.connect_requested.disconnect(entry._connect_host)
+	entry._help.connect_requested.disconnect(entry._connect_again)
 	entry._help.connect_requested.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
 	at(1000)
 	fake.nets[0].reply = verdict("other_port", true, {"port": 13338, "facts": {"host": "192.168.1.5", "port": 13337,
@@ -641,7 +1206,7 @@ func check_view() -> void:
 		"discovery": [{"host": "192.168.1.5", "port": 13338, "name": "Secret Player", "url": "http://secret"}],
 		"ping": {"result": "not_measured", "ms": null}}})
 	at(1100)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT})
 	await process_frame
 	var help := entry._help
 	var action := help.get_node("%Action") as Button
@@ -729,7 +1294,7 @@ func check_compared() -> void:
 	at(1000)
 	fake.nets[0].reply = elsewhere()
 	at(1100)
-	host.answered.emit({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
 	await settle()
 	var help := entry._help
 	var block := help.get_node("%Compare") as Control
@@ -767,7 +1332,7 @@ func check_wifi_page() -> void:
 	var page := FakeWifi.new()
 	help.wifi = page
 	var chosen: Array[String] = []
-	help.connect_requested.disconnect(entry._connect_host)
+	help.connect_requested.disconnect(entry._connect_again)
 	help.connect_requested.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
 	var report := {"code": "other_network", "certain": false, "origin": LOCAL, "check": elsewhere(), "attempt": {}}
 	help.present(report, "Den")
@@ -858,7 +1423,7 @@ func check_unseen() -> void:
 		entry._hosts.dismiss()
 		var help := entry._help
 		var chosen: Array[String] = []
-		help.connect_requested.disconnect(entry._connect_host)
+		help.connect_requested.disconnect(entry._connect_again)
 		help.connect_requested.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
 		# Large enough to push the button below the fold of a wide screen.
 		enlarge()
@@ -888,7 +1453,7 @@ func check_port_name() -> void:
 	for variant: Array in [[LOCAL, "http://192.168.1.5:13338"], ["Den", "Den"]]:
 		setup()
 		var chosen: Array = []
-		entry._help.connect_requested.disconnect(entry._connect_host)
+		entry._help.connect_requested.disconnect(entry._connect_again)
 		entry._help.connect_requested.connect(func(origin: String, host_name: String) -> void:
 			chosen.append([origin, host_name]))
 		entry._help.present({"code": "other_port", "certain": true, "port": 13338, "origin": LOCAL, "check": {},
@@ -951,7 +1516,7 @@ func check_replaced_port() -> void:
 		at(1000)
 		fake.nets[0].reply = verdict("other_port", true, {"port": 13338})
 		at(1100)
-		host.answered.emit({"error": "refused", "status": attempt[1]})
+		host.answer({"error": "refused", "status": attempt[1]})
 		await process_frame
 		var action := entry._help.get_node("%Action") as Button
 		check(code() == attempt[0] and not entry._help.report.has("port") and not action.visible
@@ -1005,11 +1570,21 @@ func run() -> void:
 	await check_compared()
 	await check_wifi_page()
 	await check_refused()
+	await check_running_view()
+	check_running_success()
+	await check_running_presses()
+	await check_running_failure()
+	await check_running_again()
+	await check_running_back()
+	await check_running_return()
+	await check_running_held()
+	await check_running_ended()
+	await check_running_copy()
 	check_offers()
 	check_stalled()
 	check_early()
 	check_failures()
-	check_interruptions()
+	await check_interruptions()
 	check_moved()
 	check_queued_reply()
 	check_names()

@@ -3,7 +3,7 @@ extends Node
 ## the attempt and its requests are as they would be without it. See docs/discovery.md.
 
 ## The cause while the attempt is still running: at the deadline, or sooner for a
-## host that is elsewhere.
+## host that is elsewhere. The report's `elsewhere` says which host is.
 signal interim(report: Dictionary)
 ## The cause of a failed attempt, once.
 signal finished(report: Dictionary)
@@ -139,9 +139,13 @@ func tick() -> void:
 	if _failed:
 		_over = true
 		finished.emit(report())
-	elif not _shown and elapsed >= (EARLY_MS if _elsewhere() else DEADLINE_MS):
-		_shown = true
-		interim.emit(report())
+	elif not _shown:
+		var elsewhere := _elsewhere()
+		if elapsed >= (EARLY_MS if elsewhere else DEADLINE_MS):
+			_shown = true
+			var said := report()
+			said.elsewhere = elsewhere
+			interim.emit(said)
 
 
 ## The attempt ended without an offer. `finished` follows, when the probes are done.
@@ -149,6 +153,11 @@ func fail(attempt: Dictionary) -> void:
 	_attempt = attempt
 	_failed = true
 	tick()
+
+
+## True once the attempt has ended without an offer, with or without a cause yet.
+func has_failed() -> bool:
+	return _failed
 
 
 ## The attempt succeeded, or nobody waits for its cause any more.

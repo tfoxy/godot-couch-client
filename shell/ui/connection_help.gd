@@ -1,6 +1,6 @@
 extends Control
-## Says why a connection failed and what to do: one cause, one next step, and the
-## evidence on request.
+## Says why a connection failed, or why it may, and what to do: one cause, one next
+## step, and the evidence on request.
 
 signal connect_requested(origin: String, host_name: String)
 signal back_requested
@@ -19,12 +19,21 @@ const _TCP := {"ok": "The connection opened.", "refused": "The computer refused 
 	"timeout": "No reply to the connection.", "denied": "The system did not allow the connection.",
 	"error": "The connection failed."}
 const _ORDINALS: Array[String] = ["first", "second", "third"]
+const _STILL := "Still trying to connect."
 ## Coming back to the app from another one raises one or more of these.
 const _BACK: Array[int] = [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN,
 	NOTIFICATION_WM_WINDOW_FOCUS_IN]
 const _KINDS := {"wifi": "Wi-Fi", "ethernet": "cable", "mobile": "mobile data", "vpn": "VPN", "other": "other network"}
 
+## A stick or trigger counts as tilted from the first and as centred below the second,
+## as for the session panel.
+const _TILTED := 0.5
+const _CENTRED := 0.35
+
 var gamepad := ConnectingView.Gamepad.new()
+# Sticks and triggers tilted, and keys pressed, on this view. See _begun_here.
+var _tilted := {}
+var _keys := ConnectingView.Prompt.Presses.new()
 # Presses that only brought the focused button into view.
 var _revealing := ConnectingView.Prompt.Presses.new()
 var report := {}
@@ -210,12 +219,12 @@ static func evidence(of: Dictionary, for_report := false) -> PackedStringArray:
 
 ## Plain text for the player to copy. It holds no player, host or network name and no
 ## file path, so the host's advertised names and interface names are left out.
-static func report_text(of: Dictionary) -> String:
+static func report_text(of: Dictionary, at := Time.get_datetime_string_from_system(true, true)) -> String:
 	var facts := _facts(of)
 	var lines := PackedStringArray([
 		"Couch Client %s" % ProjectSettings.get_setting("application/config/version", ""),
 		"%s %s" % [OS.get_name(), OS.get_version()],
-		"%s UTC" % Time.get_datetime_string_from_system(true, true),
+		"%s UTC" % at,
 		"Verdict: %s (%s)" % [of.code, "certain" if of.certain else "not certain"]])
 	lines.append_array(evidence(of, true))
 	if facts.has("tcp"):
@@ -283,8 +292,6 @@ func _ready() -> void:
 	$Background.color = get_theme_color("ground", "Couch")
 	for margin: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
 		%Margin.add_theme_constant_override(margin, _size("space_4"))
-	_column.add_theme_constant_override("separation", _size("space_3"))
-	%Pair.add_theme_constant_override("separation", _size("space_3"))
 	%Rows.add_theme_constant_override("h_separation", _size("space_4"))
 	for address: RichTextLabel in [%Device, %Game]:
 		address.add_theme_color_override("default_color", get_theme_color("text", "Couch"))
@@ -300,27 +307,68 @@ func _ready() -> void:
 	resized.connect(_fit)
 
 
-func present(result: Dictionary, host_name: String) -> void:
-	report = result
+## `running` says that the attempt is still going on behind the view.
+func present(result: Dictionary, host_name: String, running := false) -> void:
 	_host_name = host_name
+	_went_to_wifi = false
+	# A press begun on what was shown before must not answer this.
+	_drop_presses()
+	_write(result)
+	%Still.text = _STILL if running else ""
+	%Still.visible = running
+	# The line takes what a sideways phone has to spare, so the rows stand closer. A later
+	# word on the same cause leaves them there.
+	_column.add_theme_constant_override("separation", _size("space_2" if running else "space_3"))
+	_open_details(false)
+	_scroll.scroll_vertical = 0
+	show()
+	_fit()
+	_default_focus().grab_focus()
+
+
+## A later word on the attempt behind the view. With the same cause the view stays as
+## the player left it; another cause is presented anew.
+func revise(result: Dictionary, running := false) -> void:
+	if result.code != report.code:
+		present(result, _host_name, running)
+		return
+	# With no time in either, only what has happened since tells the reports apart.
+	var changed := report_text(result, "") != report_text(report, "")
+	_write(result)
+	if changed:
+		# What was copied is no longer the report.
+		%Copy.text = "Copy report"
+	# The line keeps its room, so that no button moves under a finger.
+	%Still.text = _STILL if running else ""
+
+
+## Closes for what follows: nothing held down here acts on a button once it is gone.
+func dismiss() -> void:
+	_drop_presses()
+	hide()
+
+
+func _drop_presses() -> void:
+	# Hiding a button under a held mouse button or finger releases it, which would press it.
+	for button: Button in [%Action, %Retry, %Back, %Details, %Copy]:
+		button.disabled = true
+		button.disabled = false
+
+
+func _write(result: Dictionary) -> void:
+	report = result
 	%Title.text = title(report)
 	%Advice.text = advice(report)
 	%Addresses.text = addresses(report)
 	%Addresses.visible = not %Addresses.text.is_empty()
 	_show_comparison()
 	_offers_wifi = report.code == "other_network" and wifi.can_open()
-	_went_to_wifi = false
 	%Action.visible = _offers_wifi or _target() != ""
 	if _offers_wifi:
 		%Action.text = "Open Wi-Fi settings"
 	elif _target() != "":
 		%Action.text = "Connect to " + _short(_target(), report.origin)
 	%Evidence.text = "\n".join(evidence(report))
-	_open_details(false)
-	_scroll.scroll_vertical = 0
-	show()
-	_fit()
-	_default_focus().grab_focus()
 
 
 ## The part that differs is coloured and bold; a screen reader is told which it is.
@@ -379,6 +427,9 @@ func _fit() -> void:
 	ScreenLayout.fit_phone(self, _area)
 	# A wide window is short: one row for both leaves more lines to the details.
 	%Pair.vertical = _area.size.x <= _area.size.y
+	# Stacked, the two are spaced as the other buttons are.
+	%Pair.add_theme_constant_override("separation",
+		_column.get_theme_constant("separation") if %Pair.vertical else _size("space_3"))
 	_column.custom_minimum_size.x = minf(_size("panel"), _area.size.x - _size("space_4") * 2)
 
 
@@ -390,8 +441,11 @@ func _notification(what: int) -> void:
 	if what in ConnectingView.Prompt.AWAY:
 		gamepad.presses.clear()
 		_revealing.clear()
+		_keys.clear()
+		_tilted.clear()
 	elif _went_to_wifi and what in _BACK:
-		# Back from the Wi-Fi page: trying again is the player's to do.
+		# Back from the Wi-Fi page. A running attempt starts again by itself; after one
+		# that ended, trying again is the player's to do.
 		_went_to_wifi = false
 		if is_visible_in_tree():
 			%Retry.grab_focus()
@@ -400,7 +454,9 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	# Hidden too: the release of a press used here must not reach what follows.
+	# Hidden too: nothing begun or used here must reach what follows.
+	if _begun_here(event):
+		return
 	if _revealing.released(self, event, false) or _reveal(event):
 		return
 	if gamepad.take(self, event, back_requested.emit, func() -> void: _default_focus().grab_focus()) \
@@ -411,6 +467,29 @@ func _input(event: InputEvent) -> void:
 		back_requested.emit()
 	else:
 		_scroll_past(event)
+
+
+## A tilt or a key begun on the view is the view's until it is let go. It works as usual
+## while the view is shown; after that the rest of it is used up here, and true.
+func _begun_here(event: InputEvent) -> bool:
+	var listening := is_visible_in_tree()
+	if event is InputEventKey:
+		if not listening:
+			return _keys.released(self, event, false)
+		if event.is_pressed() and not event.is_echo():
+			_keys.note(event)
+	elif event is InputEventJoypadMotion:
+		var motion := event as InputEventJoypadMotion
+		var id := "%d/%d" % [motion.device, motion.axis]
+		var held := _tilted.has(id)
+		if absf(motion.axis_value) < _CENTRED:
+			_tilted.erase(id)
+		elif listening and absf(motion.axis_value) >= _TILTED:
+			_tilted[id] = true
+		if held and not listening:
+			get_viewport().set_input_as_handled()
+			return true
+	return false
 
 
 ## A or Enter on a button out of view only brings it back, so that nothing is done
