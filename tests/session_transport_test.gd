@@ -283,6 +283,7 @@ func until(condition: Callable, label: String, limit := 5000) -> bool:
 func join(origin: String, layer := "B", offers := true) -> void:
 	server.reset()
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	host = FixtureHost.new(origin)
@@ -501,6 +502,7 @@ func remembered_while_connecting() -> void:
 	var note := "UDP port 13338 did not answer. Using the unencrypted connection."
 	WebTransport._failed[origin] = note
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	entry._connect_host(origin, "Fixture")

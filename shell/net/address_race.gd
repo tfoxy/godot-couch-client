@@ -5,6 +5,8 @@ extends Node
 
 ## The address to ask, once: the first one when none opened.
 signal finished(origin: String)
+## An address took a connection, once for each, and before `finished`.
+signal opened(origin: String)
 
 const ConnectionCheck = preload("connection_check.gd")
 
@@ -20,6 +22,8 @@ var _probes: Array[ConnectionCheck.Probe] = []
 var _since_ms := 0
 ## The address that opened first, or -1 while none has.
 var _earliest := -1
+## The addresses that `opened` has named.
+var _opened: Array[int] = []
 
 
 ## `origins` are HTTP origins in the link's order, and `since_ms` is when the player
@@ -48,8 +52,12 @@ func tick() -> void:
 		var status := _probes[index].status()
 		if index == 0:
 			first = status
-		if status == StreamPeerTCP.STATUS_CONNECTED and _earliest < 0:
-			_earliest = index
+		if status == StreamPeerTCP.STATUS_CONNECTED:
+			if _earliest < 0:
+				_earliest = index
+			if not _opened.has(index):
+				_opened.append(index)
+				opened.emit(_origins[index])
 		waiting = waiting or status == StreamPeerTCP.STATUS_CONNECTING
 	var winner := -1
 	if first == StreamPeerTCP.STATUS_CONNECTED and (elapsed <= FIRST_MS or _earliest == 0):

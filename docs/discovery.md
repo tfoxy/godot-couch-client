@@ -1,6 +1,7 @@
 # Host discovery and saved hosts
 
-The native shell discovers hosts while the hosts screen is visible. Select a nearby or saved
+The native shell lists nearby hosts while the hosts screen is visible. It finds them with its
+probes and, on Android and Linux, by their [announcements](#announcements). Select a nearby or saved
 host, or use **Enter address**. Use **Forget** to remove a saved entry.
 
 ## Layered sessions
@@ -23,7 +24,7 @@ The layered client looks for the cause beside the connection attempt and leaves 
 requests as they are. The check starts 1 s after the player selects a host, or at once if the
 attempt fails first. It resolves an HTTPS host name, then opens a TCP connection to the port,
 sends the discovery request to that address on UDP ports 13337 to 13340 and, where the system
-allows, pings it. For a saved HTTP host with a name, it also runs discovery. The probes take at
+allows, pings it. For a saved HTTP host with a name or an identifier, it also runs discovery. The probes take at
 most 4.5 s, and the check has a cause 6 s after the selection. An offer cancels it. A host outside
 every subnet of this device that has answered nothing is not waited for longer than 1.5 s. The
 discovery replies that have arrived by the end of the probes are read, and no later ones are waited
@@ -73,7 +74,7 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | `not_listening` | The connection is refused | Yes |
 | `other_port` | A discovery reply from the address names another port. HTTP only | Yes |
 | `blocked` | Local link, the connection times out, and there is a reply or, on Linux and Android, 4 s of silence | No |
-| `moved` | Discovery finds the saved host's name at another address. Names do not prove identity | No |
+| `moved` | Discovery finds the saved host's [identifier](#host-identifier), or where there is none its name, at another address. Neither proves identity | No |
 | `os_denied` | The system does not allow the connection | Yes |
 | `tls` | The request's TLS handshake fails | No |
 | `game_refused` | The offer request is answered with HTTP 403, 429 or 5xx | Yes |
@@ -81,6 +82,9 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | `name_not_found` | The host name does not resolve | Yes |
 | `reachable` | The connection opens, but the request gets no offer | Yes |
 | `unknown` | None of the above, or no probe or no finished check. The request's error is shown | No |
+
+An announcement from the probed address and port counts as an answer too. A connection that then
+times out is `blocked`, on a local link or not, unless the code is `vpn` or a certain one.
 
 The request's own evidence (`tls`, `game_refused`, `not_a_host`, a name that does not resolve)
 replaces what the probes found. `moved` then replaces any cause except `reachable`, `other_port`,
@@ -135,14 +139,20 @@ Discovery reports hosts by their HTTP origin, including an explicit port and bra
 IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid legacy
 HTTP origin. The layered hosts screen applies the additional IPv4 rule above.
 Discovery emits `host_found` once per origin, and each valid
-repeat refreshes that origin's last-seen time. After 10 seconds without a reply for an origin,
-discovery emits `host_lost`.
+repeat refreshes that origin's last-seen time. An announcement counts as a reply does, so a host
+that is found both ways is listed once. After 10 seconds without a reply or an announcement for an
+origin, discovery emits `host_lost`.
 
 ### Host identifier
 
 `id` is 32 lowercase hexadecimal digits. A host picks it at random once per installation, keeps it
 with its settings and never derives it from hardware or accounts. It is a hint for finding a game
 again, not proof of identity.
+
+For the `moved` cause, a found host that has an `id` is compared with a saved `id` by that alone,
+whatever the names. Where the saved host or the found one has no `id`, the names are compared, and
+a match by `id` comes before a match by name. The new address is offered with a button and never
+followed by itself.
 
 ### Announcements
 
@@ -158,14 +168,20 @@ An announcement is shorter than 512 bytes and has every field above. `t` is
 `couchcoop-announce`, `id` is the host's identifier, and `v`, `host`, `port` and `name` follow the
 reply's rules. The native client listens on Android and Linux only, because a listening socket on
 Windows could raise a firewall prompt. It counts an announcement only when `host` is the address
-the datagram came from.
+the datagram came from, and keeps at most 32 announced hosts, each for 10 s. Further hosts are
+ignored until one of those expires. A port that another program holds is no error.
+
+The client listens while the hosts screen shows, while an attempt is pending and while the help
+view of an attempt shows, and while trouble messages are still to be sent. It stops once a session
+is connected and while the app is in the background, and listens again when one of those holds. On
+Android it holds a multicast lock only while it listens, which needs the `CHANGE_WIFI_MULTICAST_STATE` permission.
 
 ### Trouble messages
 
 A client tells a host that announces itself when a connection to it failed. It sends this to the
 source address and port of the last announcement, from the socket that heard it, so the source
-port is 13336. A firewall on the host may let that through as the
-answer to its own announcement, and drop a message sent from another port.
+port is 13336. A firewall on the host may let that through as the answer to its own announcement,
+and drop a message sent from another port.
 
 ```json
 {"t":"couchcoop-trouble","v":1,"id":"0123456789abcdef0123456789abcdef","port":13337,"code":"timeout"}
@@ -174,8 +190,16 @@ answer to its own announcement, and drop a message sent from another port.
 The message is shorter than 512 bytes. `id` and `port` are those of the announcement, and `code`
 is `timeout` or `refused`. It holds no free text and no names. The client sends it only after a
 TCP connection to that address and port, made for an attempt that the player started, has failed
-in that way. It sends it three times, 1 s apart, once per attempt. A host answers nothing to a
-trouble message, so the message cannot be used to amplify traffic.
+in that way, and only if an announcement from there is less than 10 s old when that failure is
+found. It sends it three times, 1 s apart, once per attempt, and the announcement expiring
+meanwhile does not cut the three short. A host answers nothing to a trouble message, so the message
+cannot be used to amplify traffic.
+
+The evidence is the TCP probe of [the connection check](#when-a-host-does-not-answer) alone. The
+offer request is none, but an HTTP answer to it, or a connection of it that broke after it was
+made, shows that the connection was made: the attempt then has nothing to report. Leaving the
+help view, going back and a new attempt do not cut the three messages short. A connection to that
+address and going to the background do. A reconnect that the client starts by itself sends none.
 
 The web client receives no announcements and sends no trouble messages, as a page has no UDP.
 [The message vectors](vectors/net/announce.json) hold accepted and refused examples.
@@ -184,7 +208,7 @@ The web client receives no announcements and sends no trouble messages, as a pag
 
 After a valid offer the layered client saves the origin, including its scheme and port, in
 `user://session-hosts.json`. HTTP and HTTPS on the same host and port have separate entries.
-Advertisements never change saved names or order. The layered client leaves the legacy
+Advertisements never change saved names, identifiers or order. The layered client leaves the legacy
 `user://hosts.json` file untouched.
 
 Each file contains a JSON array of up to 20 entries ordered from most to least recently used.
@@ -193,9 +217,16 @@ when entries were used in the same second.
 
 ```json
 [
-  {"origin":"http://192.168.1.5:13338","name":"Living room","last_used_unix":1780675200}
+  {"origin":"http://192.168.1.5:13338","name":"Living room","last_used_unix":1780675200,
+   "id":"0123456789abcdef0123456789abcdef"}
 ]
 ```
+
+`id` is optional: the [host's identifier](#host-identifier) where one was heard by the time of the
+offer, by announcement or reply, at that origin or with the choice. An offer for which none was
+heard leaves the entry's `id` as it was. A file without identifiers loads unchanged, an `id` of
+another form is dropped from its entry, and a client that does not know the field reads the list
+and leaves the field out when it next writes it.
 
 Legacy manual entry accepts a host of up to 253 characters and an optional port of up to five
 digits, defaulting to 13337. Legacy origins have the form `http://<host>:<port>` with one host

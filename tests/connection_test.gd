@@ -89,6 +89,18 @@ class Fake extends Check.Services:
 		return discovery
 
 
+## Stands in for Android's multicast lock.
+class FakeLock extends "res://shell/net/multicast_lock.gd":
+	var acquired := 0
+	var released := 0
+
+	func acquire() -> void:
+		acquired += 1
+
+	func release() -> void:
+		released += 1
+
+
 ## The system's Wi-Fi page, as on Android.
 class FakeWifi extends "res://shell/net/wifi_settings.gd":
 	var opened := 0
@@ -148,10 +160,14 @@ func check(ok: bool, label: String) -> void:
 		printerr("FAIL ", label)
 
 
-func setup() -> void:
+func setup(lock: FakeLock = null) -> void:
 	# Lookups that an earlier fake left waiting.
 	Check._abandoned.clear()
 	entry = Scene.instantiate() as Entry
+	# A port of its own, so that no host on the network is heard.
+	entry.announcements.port = 0
+	if lock != null:
+		entry.announcements.lock = lock
 	entry.get_node("HostsScreen")._discovery.targets = []
 	fake = Fake.new()
 	entry.check_services = fake
@@ -167,6 +183,7 @@ func select(origin := LOCAL, host_name := "Den") -> void:
 	entry._host = host
 	entry.add_child(host)
 	entry._host_name = host_name
+	entry._may_report = true
 	entry._connecting.present(host_name)
 	entry._fetch(host)
 
@@ -204,13 +221,19 @@ func offer() -> Dictionary:
 		"available": [{"layer": "C", "features": [], "fallback": "", "requires": ["stream"]}]}
 
 
-func finish() -> void:
-	# An attempt left waiting would leak its coroutine.
-	entry.return_to_hosts("")
+## Ends each request still waiting. A host that left is freed a frame later, so this comes
+## before that frame.
+func answer_held() -> void:
 	for held: Held in hosts:
 		if is_instance_valid(held):
 			for index: int in held.requests.size():
 				held.answer({"error": "cancelled"}, index)
+
+
+func finish() -> void:
+	# An attempt left waiting would leak its coroutine.
+	entry.return_to_hosts("")
+	answer_held()
 	hosts.clear()
 	entry.free()
 	entry = null
@@ -996,6 +1019,310 @@ func check_moved() -> void:
 	finish()
 
 
+## A loopback host that announces itself to the entry's listener. True once it is heard.
+func announce(sender: PacketPeerUDP, port: int, host_name := "Den") -> bool:
+	sender.set_dest_address("127.0.0.1", entry.announcements.local_port())
+	sender.put_packet(JSON.stringify({"t": "couchcoop-announce", "v": 1,
+		"id": "0123456789abcdef0123456789abcdef", "host": "127.0.0.1", "port": port,
+		"name": host_name}).to_utf8_buffer())
+	var deadline := Time.get_ticks_msec() + 2000
+	while Time.get_ticks_msec() < deadline:
+		entry.announcements.poll()
+		for heard: Dictionary in entry.announcements.heard():
+			if heard.info.port == port:
+				return true
+		OS.delay_msec(2)
+	return false
+
+
+## The entry owns the listener: it listens from the hosts screen until a session is
+## connected, and never in the background.
+func check_announcements() -> void:
+	var sender := PacketPeerUDP.new()
+	check(sender.bind(0, "127.0.0.1") == OK, "bind a loopback host")
+	var lock := FakeLock.new()
+	setup(lock)
+	check(entry.announcements.is_listening() and lock.acquired == 1, "listens on the hosts screen")
+	check(announce(sender, 14001) and entry._hosts._nearby_rows.keys() == ["http://127.0.0.1:14001"],
+		"the hosts screen lists an announced host: %s" % [entry._hosts._nearby_rows.keys()])
+
+	select()
+	await process_frame
+	at(1000)
+	fake.nets[0].reply = verdict("blocked", false)
+	at(6000)
+	await process_frame
+	check(not entry._hosts.visible and fake.nets[0].cancelled and not cause().is_empty(),
+		"the hosts screen is gone and the check has settled")
+	check(entry.announcements.is_listening() and announce(sender, 14002) and entry._hosts._nearby_rows.is_empty(),
+		"announcements still arrive while the attempt is pending")
+
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	await process_frame
+	check(entry._help.visible and entry._host == null and entry.announcements.is_listening()
+		and announce(sender, 14003), "and while the help view shows")
+
+	entry.return_to_hosts("")
+	await process_frame
+	check(entry.announcements.is_listening() and lock.acquired == 1 and lock.released == 0,
+		"without a gap back to the hosts")
+
+	select()
+	entry._submitted()
+	await process_frame
+	check(not entry.announcements.is_listening() and lock.released == 1, "a connected session stops it")
+	entry._drop_attempt()
+	await process_frame
+	check(entry.announcements.is_listening() and lock.acquired == 2, "a reconnect starts it again")
+
+	background()
+	check(not entry.announcements.is_listening() and lock.released == 2, "the background stops it at once")
+	await process_frame
+	await process_frame
+	check(not entry.announcements.is_listening() and lock.acquired == 2, "and keeps it stopped")
+	foreground()
+	check(entry.announcements.is_listening() and lock.acquired == 3 and announce(sender, 14004),
+		"the return starts it for a pending attempt")
+
+	entry._submitted()
+	await process_frame
+	background()
+	foreground()
+	await process_frame
+	check(not entry.announcements.is_listening() and lock.acquired == 3 and lock.released == 3,
+		"and not for a connected session")
+
+	entry.return_to_hosts("")
+	answer_held()
+	await process_frame
+	background()
+	check(not entry.announcements.is_listening() and lock.released == 4, "the hosts screen stops in the background")
+	foreground()
+	check(entry.announcements.is_listening() and lock.acquired == 5, "and listens on return")
+	finish()
+	check(lock.acquired == 5 and lock.released == 5, "the lock is released with the screen: %d %d"
+		% [lock.acquired, lock.released])
+
+	# A saved game that only announces itself at another address, heard before the choice.
+	setup()
+	entry._hosts.saved_hosts.remember(LOCAL, "Den")
+	check(announce(sender, 14005), "an announcement before the choice")
+	select()
+	at(1000)
+	fake.nets[0].reply = verdict("nothing_there", false)
+	at(2000)
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	check(code() == "moved" and entry._help.report.moved == {"name": "Den", "origin": "http://127.0.0.1:14005",
+		"id": "0123456789abcdef0123456789abcdef"}, "the check reads the listener: %s" % [entry._help.report])
+	entry._hosts.saved_hosts.forget(LOCAL)
+	finish()
+	sender.close()
+
+
+const ID := "0123456789abcdef0123456789abcdef"
+const OTHER_ID := "ffffffffffffffffffffffffffffffff"
+const MOVED_TO := "http://192.168.1.9:13337"
+
+
+## A game found by the search, as a reply gives it. An empty `id` is a reply without one.
+func game(last: int, host_name := "Den", id := "") -> Dictionary:
+	var info := {"name": host_name, "origin": "http://192.168.1.%d:13337" % last}
+	if not id.is_empty():
+		info.id = id
+	return info
+
+
+## The `moved` of a failed attempt at the saved LOCAL, after the search found `games`. With
+## `merged` they are sightings that pass the search's own merge, which reports an origin once.
+func moved_after(saved_name: String, saved_id: String, games: Array, merged := false) -> Dictionary:
+	setup()
+	entry._hosts.saved_hosts.forget(LOCAL)
+	entry._hosts.saved_hosts.remember(LOCAL, saved_name, saved_id)
+	select()
+	at(1000)
+	if not fake.discoveries.is_empty():
+		for info: Dictionary in games:
+			if merged:
+				fake.discoveries[0]._saw(info)
+			else:
+				fake.discoveries[0].host_found.emit(info)
+	fake.nets[0].reply = verdict("nothing_there", false)
+	at(2000)
+	host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+	var moved: Dictionary = entry._help.report.get("moved", {}) if code() == "moved" else {}
+	entry._hosts.saved_hosts.forget(LOCAL)
+	finish()
+	return moved
+
+
+func check_identifiers() -> void:
+	var by_id := {"name": "Den", "origin": MOVED_TO, "id": ID}
+	var found := moved_after("Den", ID, [game(7, "Den", OTHER_ID)])
+	check(found.is_empty(), "the same name with another identifier has not moved: %s" % [found])
+	found = moved_after("Den", ID, [game(9, "Study", ID)])
+	check(found == {"name": "Den", "origin": MOVED_TO, "id": ID, "otherName": true},
+		"the same identifier under another name has: %s" % [found])
+	for games: Array in [[game(9, "Den", ID), game(7, "Den", OTHER_ID)],
+			[game(7, "Den", OTHER_ID), game(9, "Den", ID)], [game(9, "Den", ID), game(7)],
+			[game(7), game(9, "Den", ID)]]:
+		found = moved_after("Den", ID, games)
+		check(found == by_id, "of two games with one name, the identifier picks: %s" % [found])
+	found = moved_after("Den", ID, [game(9)])
+	check(found == {"name": "Den", "origin": MOVED_TO}, "a game without an identifier is known by name: %s" % [found])
+	found = moved_after("Den", "", [game(9, "Den", OTHER_ID)])
+	check(found == {"name": "Den", "origin": MOVED_TO, "id": OTHER_ID},
+		"a saved host without one is known by name: %s" % [found])
+	found = moved_after("Den", "", [game(9, "Study", ID)])
+	check(found.is_empty(), "and only by name: %s" % [found])
+	# A host saved by its address alone has no name to compare.
+	found = moved_after(LOCAL, ID, [game(9, "Study", ID)])
+	check(found == {"name": "", "origin": MOVED_TO, "id": ID, "otherName": true},
+		"an unnamed saved host is known by identifier: %s" % [found])
+	found = moved_after("Den", ID, [{"name": "Den", "origin": "http://192.168.1.5:13338", "id": ID}])
+	check(found.is_empty(), "another port of the same address is not a move: %s" % [found])
+
+	# An identifier counts also when it comes after the first sighting of its origin, and a
+	# later sighting without one does not take it away.
+	for games: Array in [[game(9), game(9, "Den", OTHER_ID)], [game(9, "Den", OTHER_ID), game(9)]]:
+		found = moved_after("Den", ID, games, true)
+		check(found.is_empty(), "another identifier, in any order, has not moved: %s" % [found])
+	for games: Array in [[game(9, "Study"), game(9, "Study", ID)], [game(9, "Study", ID), game(9, "Study")]]:
+		found = moved_after("Den", ID, games, true)
+		check(found == {"name": "Den", "origin": MOVED_TO, "id": ID, "otherName": true},
+			"the saved identifier, in any order, has: %s" % [found])
+
+	var report := moved_report(MOVED_TO, "Den")
+	var same := Help.advice(report) + "\n".join(Help.evidence(report, true))
+	report.moved.otherName = true
+	var other := Help.advice(report) + "\n".join(Help.evidence(report, true))
+	check(same.contains("same name") and not other.contains("same name") and other.contains("192.168.1.9"),
+		"a game known by identifier is not said to have the same name: %s" % other)
+	check(Help.advice(report).split(" ", false).size() < 30, "and its advice stays under 30 words")
+
+
+## The identifier that came with an offer is saved with the host, and goes with the move.
+func check_saved_identifier() -> void:
+	# Announced while the attempt runs.
+	var sender := PacketPeerUDP.new()
+	check(sender.bind(0, "127.0.0.1") == OK, "bind a loopback host")
+	var origin := "http://127.0.0.1:14006"
+	setup()
+	entry._hosts.saved_hosts.forget(origin)
+	select(origin)
+	check(announce(sender, 14006), "an announcement during the attempt")
+	host.answer(offer())
+	check(saved_id(origin) == ID, "an offer saves the announced identifier: '%s'" % saved_id(origin))
+	finish()
+	sender.close()
+
+	# From a reply, where nothing is announced: it comes with the choice. These addresses are
+	# not private ones, so an attempt at them ends at once and sends nothing.
+	const CHOSEN := "http://192.0.2.9:13337"
+	const ELSEWHERE := "http://192.0.2.10:13337"
+	setup()
+	entry.announcements.set_listening(false)
+	entry.announcements.supported = false
+	entry._hosts._discovery._saw({"name": "Den", "origin": CHOSEN, "id": ID})
+	entry._hosts._select(CHOSEN, "Den")
+	check(entry._host == null and entry._host_ids == {CHOSEN: ID} and entry._hosts.selected_ids.is_empty(),
+		"the choice carries the identifier: %s" % entry._host_ids)
+	entry._help.report = {"origin": CHOSEN}
+	entry._connect_again(CHOSEN, "Den")
+	check(entry._host_ids == {CHOSEN: ID}, "Try again keeps it: %s" % entry._host_ids)
+	entry._help.report = {"origin": CHOSEN, "moved": {"name": "Den", "origin": ELSEWHERE, "id": OTHER_ID}}
+	entry._connect_again(ELSEWHERE, "Den")
+	check(entry._host_ids == {ELSEWHERE: OTHER_ID}, "the moved button carries the identifier that was found")
+	entry._help.report = {"origin": CHOSEN}
+	entry._connect_again(ELSEWHERE, "Den")
+	check(entry._host_ids.is_empty(), "and another address carries none: %s" % entry._host_ids)
+	finish()
+
+	setup()
+	entry._hosts.saved_hosts.forget(LOCAL)
+	select()
+	entry._host_ids = {LOCAL: ID}
+	host.answer(offer())
+	check(saved_id(LOCAL) == ID, "an offer saves the identifier of the choice: '%s'" % saved_id(LOCAL))
+	finish()
+	for saved: String in [origin, LOCAL]:
+		setup()
+		entry._hosts.saved_hosts.forget(saved)
+		finish()
+
+
+## The identifier that only the check's own search heard is saved too, whether the offer
+## comes before the probes settle or after.
+func check_searched_identifier() -> void:
+	for settled: bool in [false, true]:
+		setup()
+		entry._hosts.saved_hosts.forget(LOCAL)
+		entry._hosts.saved_hosts.remember(LOCAL, "Den")
+		select()
+		at(1000)
+		fake.discoveries[0]._saw(game(5, "Den", ID))
+		if settled:
+			fake.nets[0].reply = verdict("reachable")
+			at(2000)
+		host.answer(offer())
+		check(saved_id(LOCAL) == ID, "the search's identifier is saved, settled %s: '%s'"
+			% [settled, saved_id(LOCAL)])
+		entry._hosts.saved_hosts.forget(LOCAL)
+		finish()
+
+
+## The hosts screen's choice makes a host of its own, which has asked nothing while the
+## addresses are raced. This puts a held one in its place.
+func hold_raced() -> void:
+	host = Held.new(entry._host.origin)
+	hosts.append(host)
+	entry.add_child(host)
+	entry._host = host
+
+
+## Of a link's addresses, the winner is saved with its own identifier or with none, never
+## with the one of the address in front.
+func check_listed_identifier() -> void:
+	const FRONT := "http://127.0.0.1:1"
+	const WINNER := "http://127.0.0.1:2"
+	const KEPT := "11111111111111111111111111111111"
+	for known: String in [ID, ""]:
+		for again: bool in [false, true]:
+			setup()
+			forget_all()
+			entry._hosts.saved_hosts.remember(WINNER, "Den", KEPT)
+			entry._hosts._discovery._saw({"name": "Other", "origin": FRONT, "id": OTHER_ID})
+			if not known.is_empty():
+				entry._hosts._discovery._saw({"name": "Den", "origin": WINNER, "id": known})
+			var others: Array[String] = [WINNER]
+			entry._hosts._select(FRONT, "Den", others)
+			hold_raced()
+			connects(1)
+			at(301, fake.now)
+			if again:
+				at(1000, fake.now)
+				fake.nets.back().reply = verdict("reachable")
+				host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+				await settle()
+				(entry._help.get_node("%Retry") as Button).pressed.emit()
+				hold_raced()
+				connects(3)
+				at(301, fake.now)
+			check(asked() == [WINNER], "the second address wins: %s" % [asked()])
+			host.answer(offer())
+			var expected := KEPT if known.is_empty() else known
+			check(saved_id(WINNER) == expected, "it is saved with its own identifier, known '%s', again %s: '%s'"
+				% [known, again, saved_id(WINNER)])
+			forget_all()
+			finish()
+
+
+func saved_id(origin: String) -> String:
+	for saved: Dictionary in entry._hosts.saved_hosts.list():
+		if saved.origin == origin:
+			return saved.get("id", "")
+	return ""
+
+
 func check_names() -> void:
 	setup()
 	select(NAMED)
@@ -1115,6 +1442,446 @@ func check_queued_reply() -> void:
 				"a queued reply in the tick that ends the probes: '%s' %s" % [code(), said])
 		sender.close()
 		finish()
+
+
+## A game on loopback that announces itself to the entry's listener, and receives what the
+## client tells it.
+class Game:
+	var socket := PacketPeerUDP.new()
+	var port: int
+	var origin: String
+
+	func _init(of_port: int) -> void:
+		port = of_port
+		origin = "http://127.0.0.1:%d" % port
+		socket.bind(0, "127.0.0.1")
+
+	## `{"text", "from"}` for each datagram that has arrived, `from` being its source port.
+	func received() -> Array[Dictionary]:
+		OS.delay_msec(10)
+		var messages: Array[Dictionary] = []
+		while socket.get_available_packet_count() > 0:
+			var text := socket.get_packet().get_string_from_utf8()
+			messages.append({"text": text, "from": socket.get_packet_port()})
+		return messages
+
+
+func message(game_port: int, result: String, from: int) -> Dictionary:
+	return {"text": '{"t":"couchcoop-trouble","v":1,"id":"%s","port":%d,"code":"%s"}' % [ID, game_port, result],
+		"from": from}
+
+
+func frames() -> void:
+	for i: int in 2:
+		await process_frame
+
+
+## A probe reply with this TCP result, and the verdict that goes with it.
+func probe_found(result: String, value := "unknown") -> Dictionary:
+	return verdict(value, false, {"facts": {"tcp": {"result": result}}})
+
+
+## The messages `game` gets while the clock runs on for `ms`, in steps of 250.
+func listen_for(game: Game, ms := 5000) -> Array[Dictionary]:
+	var messages := game.received()
+	for step: int in ceili(ms / 250.0):
+		fake.now += 250
+		await frames()
+		messages.append_array(game.received())
+	return messages
+
+
+## Back to the hosts, with the request answered before frames free its host.
+func leave() -> void:
+	entry.return_to_hosts("")
+	answer_held()
+
+
+## A new screen with an attempt at `game`, which has announced itself unless told not to,
+## and whose check is probing. Returns the port that the listener has.
+func attempt_at(game: Game, announced := true) -> int:
+	setup()
+	entry._hosts.saved_hosts.forget(game.origin)
+	if announced:
+		check(announce(game.socket, game.port), "%d announces itself" % game.port)
+	var from := entry.announcements.local_port()
+	select(game.origin)
+	at(1000)
+	return from
+
+
+## The last net finds `result`, and the check reads it.
+func finds(result: String, value := "unknown") -> void:
+	fake.nets.back().reply = probe_found(result, value)
+	entry._check.tick()
+
+
+func check_trouble_evidence() -> void:
+	var game := Game.new(14101)
+	for result: String in ["timeout", "refused"]:
+		var from := attempt_at(game)
+		check(game.received().is_empty(), "nothing before there is evidence")
+		finds(result)
+		var first := game.received()
+		check(first == [message(game.port, result, from)] and from > 0,
+			"a probe %s is told at once, from the listening port: %s" % [result, first])
+		fake.now += 999
+		await frames()
+		check(game.received().is_empty(), "no second message within 1 s")
+		fake.now += 1
+		await frames()
+		check(game.received() == [message(game.port, result, from)], "the second after 1 s")
+		var rest := await listen_for(game)
+		check(rest == [message(game.port, result, from)] and entry._reports.is_empty(),
+			"and a third, and no more (%s): %s" % [result, rest])
+		finish()
+
+	for result: String in ["ok", "unreachable", "net_unreachable", "denied", "error"]:
+		attempt_at(game)
+		finds(result)
+		var said := await listen_for(game)
+		check(said.is_empty(), "a probe %s is not told: %s" % [result, said])
+		finish()
+
+	attempt_at(game)
+	at(6000)
+	var said := await listen_for(game)
+	check(said.is_empty(), "nor a probe with no result by the deadline: %s" % [said])
+	finish()
+
+	# What the request says is no evidence.
+	for reply: Dictionary in [{"error": "unavailable", "result": HTTPRequest.RESULT_CANT_CONNECT},
+			{"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT}]:
+		attempt_at(game)
+		host.answer(reply)
+		finds("ok")
+		said = await listen_for(game)
+		check(said.is_empty(), "TCP connected and the request %s: %s" % [reply, said])
+		finish()
+
+	# An HTTP answer, or a connection that broke, shows a connection, whatever the probe finds.
+	for reply: Dictionary in [{"error": "refused", "status": 503}, {"error": "invalid_offer"},
+			{"error": "unavailable", "result": HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED, "status": 200},
+			{"error": "legacy"},
+			# A connection that was made and broke before any status.
+			{"error": "unavailable", "result": HTTPRequest.RESULT_CONNECTION_ERROR},
+			{"error": "unavailable", "result": HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR}]:
+		attempt_at(game)
+		host.answer(reply)
+		if entry._check != null:
+			finds("timeout")
+		said = await listen_for(game)
+		check(said.is_empty(), "an HTTP answer %s before the probe: %s" % [reply, said])
+		finish()
+
+		attempt_at(game)
+		finds("timeout")
+		host.answer(reply)
+		said = await listen_for(game)
+		check(said.size() == 1, "and after the first message it ends them (%s): %d" % [reply, said.size()])
+		finish()
+
+	attempt_at(game)
+	host.answer(offer())
+	said = await listen_for(game)
+	check(said.is_empty(), "success before the evidence: %s" % [said])
+	finish()
+
+	attempt_at(game)
+	finds("timeout")
+	host.answer(offer())
+	said = await listen_for(game)
+	check(said.size() == 1, "success ends the three: %d" % said.size())
+	# The client's own reconnect asks again, and is not the player's attempt.
+	entry._fetch(host)
+	at(1000, fake.now)
+	announce(game.socket, game.port)
+	finds("timeout")
+	said = await listen_for(game)
+	check(fake.nets.size() == 2 and said.is_empty(), "a reconnect tells nothing: %s" % [said])
+	finish()
+
+	# A seat that the player chooses is.
+	attempt_at(game)
+	host.answer(offer())
+	entry._switch_seat("2")
+	var deadline := Time.get_ticks_msec() + 2000
+	while host.requests.size() < 2 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	at(1000, fake.now)
+	announce(game.socket, game.port)
+	finds("timeout")
+	said = await listen_for(game)
+	check(said.size() == 3, "a chosen seat that does not connect is told: %d" % said.size())
+	finish()
+
+
+func check_trouble_lifetime() -> void:
+	var game := Game.new(14102)
+	attempt_at(game)
+	leave()
+	check(fake.nets[0].cancelled, "the check is cancelled")
+	var said := await listen_for(game)
+	check(said.is_empty(), "cancelled before the evidence: %s" % [said])
+	finish()
+
+	attempt_at(game)
+	finds("timeout")
+	entry._connecting.cancelled.emit()
+	answer_held()
+	said = await listen_for(game)
+	check(said.size() == 3 and entry._hosts.visible, "cancelled after it: all three: %d" % said.size())
+	finish()
+
+	attempt_at(game)
+	finds("timeout")
+	var listening := entry.announcements.local_port()
+	background()
+	check(entry._reports.is_empty() and not entry.announcements.is_listening(), "the background ends them")
+	foreground()
+	at(1000, 200000)
+	check(announce(game.socket, game.port), "announced again after the return")
+	finds("timeout")
+	said = await listen_for(game)
+	check(said == [message(game.port, "timeout", listening)],
+		"one message before the background, and none after it, once per attempt: %s" % [said])
+	finish()
+
+	# Before there was evidence, the attempt still has all three to send after the return.
+	attempt_at(game)
+	background()
+	foreground()
+	at(1000, 200000)
+	check(announce(game.socket, game.port), "announced after the return")
+	finds("timeout")
+	said = await listen_for(game)
+	check(said.size() == 3, "the restarted check tells it: %d" % said.size())
+	finish()
+
+	# A new attempt leaves the three of the one before, and sends its own.
+	var other := Game.new(14103)
+	attempt_at(game)
+	finds("timeout")
+	leave()
+	select(other.origin)
+	at(1000, fake.now)
+	said = await listen_for(game)
+	check(said.size() == 3, "another attempt does not cut them short: %d" % said.size())
+	leave()
+	select(game.origin)
+	at(1000, fake.now)
+	announce(game.socket, game.port)
+	finds("timeout")
+	said = await listen_for(game)
+	check(said.size() == 3, "each attempt sends its own three: %d" % said.size())
+	finish()
+
+	# A connection to the address, by a later attempt's probe or offer.
+	for way: String in ["probe", "offer"]:
+		attempt_at(game)
+		finds("refused")
+		leave()
+		select(game.origin)
+		if way == "offer":
+			host.answer(offer())
+		else:
+			at(1000, fake.now)
+			finds("ok")
+		said = await listen_for(game)
+		check(said.size() == 1, "a connection to the address ends them (%s): %d" % [way, said.size()])
+		finish()
+
+	# A connection elsewhere does not, and the listener stays until the last one has gone.
+	attempt_at(game)
+	finds("timeout")
+	leave()
+	select(other.origin)
+	host.answer(offer())
+	entry._submitted()
+	await frames()
+	check(entry.announcements.is_listening(), "listening goes on while a report is being sent")
+	said = await listen_for(game)
+	check(said.size() == 3, "a connection to another game leaves them: %d" % said.size())
+	check(not entry.announcements.is_listening(), "and stops with the last message")
+	finish()
+
+	# The host's announcements stop.
+	var from := attempt_at(game)
+	finds("timeout")
+	fake.now += 10000
+	await frames()
+	check(entry.announcements.heard().is_empty(), "the announcement has expired")
+	said = await listen_for(game)
+	check(said.size() == 3 and said.all(func(one: Dictionary) -> bool: return one.from == from)
+		and entry.announcements._senders.is_empty(), "its sender is kept to the last message: %s" % [said])
+	finish()
+
+	# The host announces from another socket, as after a restart.
+	var restarted := Game.new(game.port)
+	attempt_at(game)
+	finds("timeout")
+	announce(restarted.socket, restarted.port)
+	while not entry.announcements.heard_at("127.0.0.1", game.port) or restarted.socket.get_local_port() \
+			!= entry.announcements._senders.values().back().get_packet_port():
+		entry.announcements.poll()
+	said = await listen_for(restarted)
+	check(said.size() == 2 and game.received().size() == 1,
+		"the rest go to the last announcement's sender: %d" % said.size())
+	finish()
+
+	# Both announcements wait for one reading: the later one is the last.
+	var replacement := Game.new(game.port)
+	attempt_at(game)
+	finds("timeout")
+	for sender: Game in [game, replacement]:
+		sender.socket.set_dest_address("127.0.0.1", entry.announcements.local_port())
+		sender.socket.put_packet(JSON.stringify({"t": "couchcoop-announce", "v": 1, "id": ID, "host": "127.0.0.1",
+			"port": sender.port, "name": "Den"}).to_utf8_buffer())
+	OS.delay_msec(50)
+	entry.announcements.poll()
+	said = await listen_for(replacement)
+	var before := game.received()
+	check(said.size() == 2 and before.size() == 1,
+		"queued together, the rest go to the later sender: %d, %d" % [said.size(), before.size()])
+	finish()
+
+
+## The address race makes a TCP connection too, which ends what is still to be said about
+## its address, whichever address wins. It sends nothing itself.
+func check_trouble_raced() -> void:
+	var game := Game.new(14109)
+	for case: Array in [["it wins", 1], ["another wins", 1], ["none opens", 3]]:
+		attempt_at(game)
+		finds("timeout")
+		leave()
+		select_listed([game.origin, OTHER])
+		var since := fake.now
+		if case[0] == "it wins":
+			connects(0)
+			at(10, since)
+		elif case[0] == "another wins":
+			connects(1)
+			at(100, since)
+			connects(0)
+			at(301, since)
+		var said := await listen_for(game)
+		check(said.size() == case[1] and asked() == [OTHER if case[0] == "another wins" else game.origin],
+			"a raced address that opened (%s): %d messages, asked %s" % [case[0], said.size(), asked()])
+		finish()
+
+
+func check_trouble_announcements() -> void:
+	var game := Game.new(14104)
+	attempt_at(game, false)
+	finds("timeout")
+	var said := await listen_for(game)
+	check(said.is_empty() and entry._reports.is_empty(), "no announcement, no message: %s" % [said])
+	finish()
+
+	# Another port of the address is not the game that was tried.
+	var neighbour := Game.new(14105)
+	setup()
+	check(announce(neighbour.socket, neighbour.port), "a neighbour announces itself")
+	select(game.origin)
+	at(1000)
+	finds("timeout")
+	said = await listen_for(neighbour)
+	check(said.is_empty(), "an announcement of another port: %s" % [said])
+	finish()
+
+	# Ten seconds without one.
+	setup()
+	check(announce(game.socket, game.port), "announced")
+	fake.now += 9000
+	select(game.origin)
+	at(1000, 109000)
+	finds("timeout")
+	said = await listen_for(game)
+	check(said.is_empty(), "an announcement 10 s old: %s" % [said])
+	finish()
+
+
+## An announcement counts as an answer in the check.
+func check_announced_cause() -> void:
+	var game := Game.new(14106)
+	for case: Array in [["timeout", "unknown", "blocked"], ["timeout", "other_network", "blocked"],
+			["timeout", "blocked", "blocked"], ["timeout", "vpn", "vpn"], ["timeout", "no_network", "no_network"],
+			["refused", "not_listening", "not_listening"], ["unreachable", "nothing_there", "nothing_there"]]:
+		for announced: bool in [true, false]:
+			attempt_at(game, announced)
+			finds(case[0], case[1])
+			host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+			var expected: String = case[2] if announced else case[1]
+			check(code() == expected and (expected != "blocked" or not entry._help.report.certain),
+				"%s %s, announced %s: '%s'" % [case[1], case[0], announced, code()])
+			finish()
+
+	# It is on this network, so the view does not open early to say otherwise.
+	attempt_at(game)
+	fake.nets[0].reply = elsewhere("192.168.1.154", "wifi", false, "127.0.0.1")
+	at(3000)
+	check(not entry._help.visible, "an announced game is not said to be elsewhere at 3 s")
+	at(6000)
+	check(cause() == "Still trying. The computer may be blocking this device.", "it may block: '%s'" % cause())
+	finish()
+
+
+## The choice itself, and Try again, each begin an attempt that may tell its host. The
+## request is a real one, to a port where nothing listens.
+func check_trouble_chosen() -> void:
+	var game := Game.new(14108)
+	setup()
+	entry._hosts.saved_hosts.forget(game.origin)
+	check(announce(game.socket, game.port), "announced before the choice")
+	entry._connect_host(game.origin, "Den")
+	for turn: String in ["the choice", "Try again"]:
+		var deadline := Time.get_ticks_msec() + 5000
+		while entry._check != null and not entry._check.has_failed() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(entry._check != null and entry._check.has_failed(), "the request has failed (%s)" % turn)
+		at(1000, fake.now - 1000)
+		announce(game.socket, game.port)
+		finds("refused")
+		var said := await listen_for(game)
+		check(said.size() == 3, "%s is told of three times: %d" % [turn, said.size()])
+		if turn == "the choice":
+			entry._connect_again(game.origin, "Den")
+	finish()
+
+
+## A whole check to its timeout, with the game announcing itself every 2 s and the view
+## dismissed as soon as it shows.
+func check_trouble_timed() -> void:
+	var game := Game.new(14107)
+	setup()
+	entry._hosts.saved_hosts.forget(game.origin)
+	var from := 0
+	var sent_at: Array[int] = []
+	var messages: Array[Dictionary] = []
+	var dismissed := false
+	for elapsed: int in range(0, 20001, 250):
+		fake.now = 100000 + elapsed
+		if elapsed % 2000 == 0:
+			check(announce(game.socket, game.port), "announces at %d" % elapsed)
+		if elapsed == 0:
+			from = entry.announcements.local_port()
+			select(game.origin)
+		# The probe gives up, and the request with it.
+		if elapsed == 5500:
+			fake.nets[0].reply = probe_found("timeout")
+			host.answer({"error": "unavailable", "result": HTTPRequest.RESULT_TIMEOUT})
+		await frames()
+		if entry._help.visible and not dismissed:
+			dismissed = true
+			check(code() == "blocked" and elapsed == 5500, "the view shows: '%s' at %d" % [code(), elapsed])
+			entry.return_to_hosts("")
+		for one: Dictionary in game.received():
+			sent_at.append(elapsed)
+			messages.append(one)
+	var expected := message(game.port, "timeout", from)
+	check(dismissed and messages == [expected, expected, expected] and sent_at == [5500, 6500, 7500],
+		"exactly three messages, 1 s apart: %s at %s" % [messages, sent_at])
+	finish()
 
 
 func check_wording() -> void:
@@ -1883,6 +2650,18 @@ func run() -> void:
 	check_failures()
 	await check_interruptions()
 	check_moved()
+	await check_announcements()
+	await check_trouble_evidence()
+	await check_trouble_lifetime()
+	await check_trouble_raced()
+	await check_trouble_announcements()
+	await check_announced_cause()
+	await check_trouble_chosen()
+	await check_trouble_timed()
+	check_identifiers()
+	check_saved_identifier()
+	check_searched_identifier()
+	await check_listed_identifier()
 	check_queued_reply()
 	check_names()
 	check_abandoned_lookups()

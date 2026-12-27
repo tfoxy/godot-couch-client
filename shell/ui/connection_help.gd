@@ -113,6 +113,8 @@ static func advice(of: Dictionary) -> String:
 				+ "about this when the game started."
 		"moved":
 			# Without the advertised name, which can be longer than the screen.
+			if of.get("moved", {}).get("otherName", false):
+				return "Your saved game may be at another address. Check that it is yours, then connect."
 			return "A game with the same name is at another address. Check that it is yours, then connect."
 		"os_denied":
 			return "Open this device's settings, let this app use your home network, then try again."
@@ -221,8 +223,10 @@ static func evidence(of: Dictionary, for_report := false) -> PackedStringArray:
 	if not error.is_empty():
 		lines.append("The request: %s" % error)
 	if of.code == "moved":
-		lines.append("A game with the same name answered at %s, port %d." \
-			% [str(of.moved.origin).get_slice("://", 1).get_slice(":", 0), _port(of.moved.origin)])
+		var found := "A game that looks like the saved one" if of.moved.get("otherName", false) \
+			else "A game with the same name"
+		lines.append("%s answered at %s, port %d." \
+			% [found, str(of.moved.origin).get_slice("://", 1).get_slice(":", 0), _port(of.moved.origin)])
 	return lines
 
 

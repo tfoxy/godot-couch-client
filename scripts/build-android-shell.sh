@@ -231,11 +231,12 @@ if [[ ! "$cert" =~ ^[0-9a-f]{64}$ ]]; then
   grep -iE 'sign|keystore|error|warn' "$OUT/android-export.log" | tail -n 30 >&2 || true
   exit 1
 fi
-# The scanner needs both: without VIBRATE a vibration does nothing, and says nothing.
+# The scanner needs CAMERA and VIBRATE: without VIBRATE a vibration does nothing, and says nothing.
+# Without CHANGE_WIFI_MULTICAST_STATE a host's announcements never reach the app.
 AAPT2="$(dirname "$APKSIGNER")/aapt2"
 [[ -x "$AAPT2" ]] || { echo "no aapt2 beside apksigner: '$AAPT2'" >&2; exit 1; }
 "$AAPT2" dump permissions "$OUT/shell.apk" > "$OUT/apk-permissions.txt"
-for permission in CAMERA VIBRATE; do
+for permission in CAMERA VIBRATE CHANGE_WIFI_MULTICAST_STATE; do
   grep -Fq "uses-permission: name='android.permission.$permission'" "$OUT/apk-permissions.txt" ||
     { echo "APK is missing the $permission permission" >&2; exit 1; }
 done

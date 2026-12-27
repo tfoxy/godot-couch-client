@@ -21,6 +21,9 @@ const SessionPanel = preload("res://shell/session/panel.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const ConnectionCheck = preload("res://shell/net/connection_check.gd")
 const AddressRace = preload("res://shell/net/address_race.gd")
+const Announcements = preload("res://shell/net/announcements.gd")
+const TroubleReport = preload("res://shell/net/trouble_report.gd")
+const HostMessages = preload("res://shell/net/host_messages.gd")
 const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
@@ -53,11 +56,23 @@ var _consumed: Dictionary = {}
 ## What the connection check takes from the system; tests replace it.
 var check_services := ConnectionCheck.Services.new()
 var _check: ConnectionCheck
+## Hears hosts that no probe reaches. Only this node starts and stops it, and its views
+## read it.
+var announcements := Announcements.new()
+## The messages about failed connections that are still being sent. They outlast their
+## attempt and its views; a connection to their address and the background end them.
+var _reports: Array[TroubleReport] = []
+## True while the attempt that the player started may still tell its host of a failure.
+var _may_report := false
+var _background := false
 ## The cause the connecting view shows while the attempt is still running.
 var _cause := ""
 ## The addresses that the chosen link lists for its game, the one in front first. They live
 ## with the attempt and Try again until an offer comes, and are empty for any other choice.
 var _candidates: Array[String] = []
+## The identifiers known at the choice, by origin, for the chosen address and the others
+## listed. They live with the attempt and Try again.
+var _host_ids: Dictionary[String, String] = {}
 ## True once the race has ended and its address was asked: the attempt stays with that one.
 var _settled := false
 var _race: AddressRace
@@ -83,6 +98,9 @@ func _ready() -> void:
 	_hosts.layered = true
 	_hosts.settings = PlayerSettings.new()
 	_hosts.saved_hosts = SavedHosts.new(true)
+	announcements.now_ms = func() -> int: return check_services.now_ms()
+	add_child(announcements)
+	_hosts.announcements = announcements
 	_hosts.host_selected.connect(_connect_host)
 	_connecting.cancelled.connect(_leave)
 	_help.connect_requested.connect(_connect_again)
@@ -114,6 +132,57 @@ func _ready() -> void:
 		add_child(timer)
 		timer.start(CUTOUT_CHECK)
 	_hosts.present("")
+	_listen()
+
+
+func _process(_delta: float) -> void:
+	_send_reports()
+	_listen()
+
+
+## Announcements are heard from the hosts screen until a session is connected, the help
+## view of a failed attempt included, and while a report is being sent; never in the
+## background.
+func _listen() -> void:
+	announcements.set_listening(not _background
+		and (_hosts.visible or _help.visible or (_host != null and not _playing) or not _reports.is_empty()))
+
+
+## A TCP connection that timed out or was refused is told to a host that announces itself,
+## once for each attempt.
+func _probed(address: String, port: int, result: String) -> void:
+	if result == "ok":
+		_drop_reports("%s:%d" % [address, port])
+	elif _may_report and result in HostMessages.TROUBLE_CODES:
+		var report := TroubleReport.new(announcements, address, port, result, _host.origin)
+		if report.tick(check_services.now_ms()):
+			_may_report = false
+			_reports.append(report)
+
+
+func _send_reports() -> void:
+	var now := check_services.now_ms()
+	for report: TroubleReport in _reports.duplicate():
+		if not report.tick(now):
+			_reports.erase(report)
+
+
+## Ends what is still to be said about `reached`, an origin or an address with its port,
+## or about every host.
+func _drop_reports(reached := "") -> void:
+	var at := reached.substr(reached.find("://") + 3) if reached.contains("://") else reached
+	for report: TroubleReport in _reports.duplicate():
+		if reached.is_empty() or reached == report.origin or at == "%s:%d" % [report.address, report.port]:
+			report.stop()
+			_reports.erase(report)
+
+
+## True when the offer request ended in a way that shows that its connection was made. The
+## two results are those of a connection that broke before any status.
+static func _reached(offer: Dictionary) -> bool:
+	return offer.get("ok", false) or offer.has("status") \
+		or offer.get("result") in [HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR] \
+		or offer.get("error") not in ["unavailable", "cancelled", "invalid_request"]
 
 
 ## The connecting view's warnings take the height of their text, up to the room that
@@ -176,6 +245,7 @@ func _start_race(host: SessionHost, since_ms: int) -> void:
 	_race = AddressRace.new()
 	_race.services = check_services
 	_race.finished.connect(_raced.bind(since_ms, _epoch))
+	_race.opened.connect(_drop_reports)
 	# The host's child, as the check is.
 	host.add_child(_race)
 	_race.begin(_candidates, since_ms)
@@ -207,12 +277,17 @@ func _raced(origin: String, since_ms: int, epoch: int) -> void:
 func _start_check(host: SessionHost, since_ms: int) -> void:
 	_drop_check()
 	var saved_name := ""
+	var saved_id := ""
 	for saved: Dictionary in _hosts.saved_hosts.list():
-		if saved.origin == host.origin and saved.name != host.origin:
-			saved_name = saved.name
+		if saved.origin == host.origin:
+			saved_id = saved.get("id", "")
+			if saved.name != host.origin:
+				saved_name = saved.name
 	_check = ConnectionCheck.new()
 	_check.services = check_services
-	_check.begin(host.origin, saved_name, since_ms)
+	_check.announcements = announcements
+	_check.begin(host.origin, saved_name, since_ms, saved_id)
+	_check.probed.connect(_probed)
 	_check.interim.connect(_still_trying)
 	_check.finished.connect(_explain.bind(_epoch))
 	# The host's child: this also runs as the app comes back, while the tree is telling
@@ -263,14 +338,28 @@ func _connect_again(origin: String, host_name: String) -> void:
 	# Try again asks for the address the view explains, and keeps the list. The view's
 	# other action names one address of its own.
 	var listed: Array[String] = []
+	var ids: Dictionary[String, String] = {}
 	if origin == _help.report.get("origin"):
 		listed = _candidates
+		ids = _host_ids
+	elif origin == _help.report.get("moved", {}).get("origin") and _help.report.moved.has("id"):
+		ids[origin] = _help.report.moved.id
 	if _host != null:
 		_end_connection()
-	_connect_host(origin, host_name, listed)
+	_connect_host(origin, host_name, listed, ids)
 
 
-func _connect_host(origin: String, host_name: String, listed: Array[String] = []) -> void:
+## The identifier to save beside `origin`: the one it announces now, or else the one that
+## the check's search heard, or else the one known at the choice.
+func _heard_id(origin: String, searched: String) -> String:
+	for heard: Dictionary in announcements.heard():
+		if heard.info.origin == origin:
+			return heard.info.id
+	return searched if not searched.is_empty() else _host_ids.get(origin, "")
+
+
+func _connect_host(origin: String, host_name: String, listed: Array[String] = [],
+		ids: Dictionary[String, String] = {}) -> void:
 	if _host != null:
 		return
 	if listed.is_empty() and not _hosts.selected_others.is_empty():
@@ -279,7 +368,9 @@ func _connect_host(origin: String, host_name: String, listed: Array[String] = []
 			if other not in listed:
 				listed.append(other)
 	_candidates = listed
+	_host_ids = ids if not ids.is_empty() else _hosts.selected_ids
 	_settled = false
+	_may_report = true
 	_help.dismiss()
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
@@ -336,6 +427,10 @@ func _request(host: SessionHost, since_ms: int) -> void:
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
+	if _reached(offer):
+		# This attempt has nothing to report, and nor has an earlier one of this host.
+		_may_report = false
+		_drop_reports(host.origin)
 	if not offer.get("ok", false):
 		var message := ConnectionCheck.kept_message(offer)
 		if message.is_empty():
@@ -348,9 +443,12 @@ func _request(host: SessionHost, since_ms: int) -> void:
 		return
 	# The address gave an offer: a later Try again asks it alone, as a reconnect does.
 	_candidates = []
+	# Cancelling keeps what the check's search heard of this address.
+	_check.cancel()
+	var searched := _check.heard_id
 	_drop_check()
 	_help.dismiss()
-	_hosts.saved_hosts.remember(host.origin, _host_name)
+	_hosts.saved_hosts.remember(host.origin, _host_name, _heard_id(host.origin, searched))
 	_offer = offer
 	_offered_generation = offer.viewGeneration
 	var show_picker: bool = offer.selected != "C" and _preference.is_empty()
@@ -626,6 +724,7 @@ func _set_sound_volume(percent: int) -> void:
 
 func _switch_seat(id: String) -> void:
 	_selected_seat = id
+	_may_report = true
 	_epoch += 1
 	_drop_attempt()
 	_connecting.present(_host_name)
@@ -795,6 +894,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
+	# An entry freed before it entered the tree never took the listener as a child.
+	if what == NOTIFICATION_PREDELETE and announcements.get_parent() == null:
+		announcements.free()
 	if not is_node_ready():
 		return
 	match what:
@@ -820,6 +922,9 @@ func _notification(what: int) -> void:
 			elif _host != null:
 				_leave()
 		NOTIFICATION_APPLICATION_PAUSED:
+			_background = true
+			_drop_reports()
+			_listen()
 			if _host == null or _suspended:
 				return
 			# Behind the help view an attempt that has failed only waits for its cause.
@@ -837,6 +942,8 @@ func _notification(what: int) -> void:
 				if _suspended:
 					_connecting.present(_host_name)
 		NOTIFICATION_APPLICATION_RESUMED:
+			_background = false
+			_listen()
 			if _suspended:
 				_suspended = false
 				_fetch(_host)

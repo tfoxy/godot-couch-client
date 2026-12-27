@@ -463,6 +463,7 @@ func shader_guard() -> void:
 
 	guard.starting(origin)
 	var entry := EntryScene.instantiate()
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry._connect_host(origin, "Example")
 	var warning: Label = entry.get_node("%ConnectingWarning")
@@ -1412,6 +1413,7 @@ func portrait_picture() -> void:
 	await resize(SIZES[2])
 	panel.hide()
 	var entry := EntryScene.instantiate()
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry._hosts.dismiss()
 	entry._hosts.hide()
@@ -2599,6 +2601,7 @@ func nothing_reaches_the_game() -> void:
 	await resize(SIZES[0])
 	panel.hide()
 	var entry := EntryScene.instantiate()
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry._hosts.dismiss()
 	entry._hosts.hide()

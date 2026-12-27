@@ -33,7 +33,7 @@ static func decode_reply(bytes: PackedByteArray) -> Dictionary:
 		"origin": origin,
 	}
 	# A reply without a usable `id` still names a host.
-	if _valid_id(reply.get("id")):
+	if valid_id(reply.get("id")):
 		info.id = reply.id
 	return info
 
@@ -42,7 +42,7 @@ static func decode_reply(bytes: PackedByteArray) -> Dictionary:
 ## the address of the datagram's sender. One that names another address is refused.
 static func decode_announcement(bytes: PackedByteArray, source: String) -> Dictionary:
 	var message := _message(bytes, ANNOUNCE_TYPE, MAX_SHORT_BYTES)
-	if not _valid_id(message.get("id")) or not message.has("name") \
+	if not valid_id(message.get("id")) or not message.has("name") \
 			or not _valid_advisory(message["name"]):
 		return {}
 	var origin := _origin(message.get("host"), message.get("port"))
@@ -57,7 +57,7 @@ static func decode_announcement(bytes: PackedByteArray, source: String) -> Dicti
 ## The message that tells a host of a failed connection, or no bytes when a value is not
 ## one the contract allows.
 static func encode_trouble(id: String, port: int, code: String) -> PackedByteArray:
-	if not _valid_id(id) or port < 1 or port > 65535 or code not in TROUBLE_CODES:
+	if not valid_id(id) or port < 1 or port > 65535 or code not in TROUBLE_CODES:
 		return PackedByteArray()
 	return ('{"t":"%s","v":1,"id":"%s","port":%d,"code":"%s"}'
 		% [TROUBLE_TYPE, id, port, code]).to_utf8_buffer()
@@ -68,7 +68,7 @@ static func decode_trouble(bytes: PackedByteArray) -> Dictionary:
 	var message := _message(bytes, TROUBLE_TYPE, MAX_SHORT_BYTES)
 	var port: Variant = message.get("port")
 	var code: Variant = message.get("code")
-	if not _valid_id(message.get("id")) or not _valid_port(port) \
+	if not valid_id(message.get("id")) or not _valid_port(port) \
 			or not code is String or code not in TROUBLE_CODES:
 		return {}
 	return {"id": message.id, "port": int(port), "code": code}
@@ -103,7 +103,8 @@ static func _valid_port(port: Variant) -> bool:
 	return port is float and port >= 1 and port <= 65535
 
 
-static func _valid_id(id: Variant) -> bool:
+## True for a host identifier as the contract writes it.
+static func valid_id(id: Variant) -> bool:
 	return id is String and _id.search(id) != null
 
 

@@ -7,6 +7,9 @@ extends Node
 signal interim(report: Dictionary)
 ## The cause of a failed attempt, once.
 signal finished(report: Dictionary)
+## What the TCP probe of `address` and `port` found, as `CouchNet` names it, as soon as
+## it is known.
+signal probed(address: String, port: int, result: String)
 
 const Discovery = preload("discovery.gd")
 const HostOrigin = preload("host_origin.gd")
@@ -75,19 +78,32 @@ class Services:
 static var _abandoned: Array[int] = []
 
 var services := Services.new()
+## The announced hosts, which the search for a saved host reads besides the replies.
+var announcements: Discovery.Announcements
 var origin: String
 ## The name of the saved host that was chosen, or "". Only a saved host can have moved.
 var saved_name: String
+## The identifier saved with that host, or "".
+var saved_id: String
+## The identifier that the search for a saved host heard for `origin` itself, or "". It is
+## kept when the search stops.
+var heard_id := ""
 
 var _state := State.WAITING
 var _selected_ms := 0
 var _host: String
 var _port := 0
+## The IPv4 address that the probes ask, or "".
+var _address := ""
+## True when the game at that address and port announced itself, which counts as an answer.
+var _announced := false
 var _net: RefCounted
 var _resolving := IP.RESOLVER_INVALID_ID
 var _discovery: Discovery
 var _reply := {}
 var _attempt := {}
+## The games that the search found, by origin, each as it was first seen.
+var _games: Dictionary[String, Dictionary] = {}
 var _moved := {}
 var _failed := false
 var _shown := false
@@ -125,9 +141,10 @@ static func answered_otherwise(attempt: Dictionary) -> bool:
 
 ## Call once, when the player selects the host. `selected_ms` is that moment on the
 ## services' clock, when something else ran between it and this call.
-func begin(address: String, name_of_saved := "", selected_ms := -1) -> void:
+func begin(address: String, name_of_saved := "", selected_ms := -1, id_of_saved := "") -> void:
 	origin = address
 	saved_name = name_of_saved
+	saved_id = id_of_saved
 	_selected_ms = services.now_ms() if selected_ms < 0 else selected_ms
 	var authority := origin.get_slice("://", 1)
 	var colon := authority.rfind(":")
@@ -186,15 +203,21 @@ func cancel() -> void:
 
 
 ## `{code, certain, origin, check, attempt}`, with `port` for `other_port` and
-## `moved` (`{name, origin}`) for `moved`.
+## `moved` (`{name, origin}`) for `moved`. `moved` also has `id` when the game found gave
+## one, and `otherName` when its name is not the saved one.
 func report() -> Dictionary:
 	var code := str(_reply.get("verdict", "unknown"))
 	var certain := bool(_reply.get("certain", false))
 	var result := {"origin": origin, "check": _reply, "attempt": _attempt}
 	if code == "other_port" and origin.begins_with("https://"):
 		# Discovery names the unencrypted port, which says nothing about this one.
-		certain = _reply.get("facts", {}).get("tcp", {}).get("result") == "refused"
+		certain = _tcp() == "refused"
 		code = "not_listening" if certain else "unknown"
+	# An announcement shows that the computer is there, so its silence may be a refusal to
+	# let this device in.
+	if _announced and _tcp() == "timeout" and code in ["unknown", "other_network"]:
+		code = "blocked"
+		certain = false
 	var failure: Variant = _attempt.get("result")
 	if failure == HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
 		code = "tls"
@@ -217,6 +240,11 @@ func report() -> Dictionary:
 	result.code = code
 	result.certain = certain
 	return result
+
+
+## The probe's TCP result, or "".
+func _tcp() -> String:
+	return str(_reply.get("facts", {}).get("tcp", {}).get("result", ""))
 
 
 ## True when the host is in none of this device's subnets and nothing else explains
@@ -248,8 +276,9 @@ func _start() -> void:
 		_settle({})
 	elif _host.is_valid_ip_address():
 		_probe(_host)
-		if origin.begins_with("http://") and not saved_name.is_empty():
+		if origin.begins_with("http://") and not (saved_name.is_empty() and saved_id.is_empty()):
 			_discovery = services.new_discovery()
+			_discovery.announcements = announcements
 			_discovery.host_found.connect(_found)
 			add_child(_discovery)
 			if _state == State.PROBING:
@@ -281,6 +310,7 @@ func _read_addresses() -> void:
 
 
 func _probe(address: String) -> void:
+	_address = address
 	var left := _selected_ms + DEADLINE_MS - MARGIN_MS - services.now_ms()
 	_net = services.new_net()
 	var request := {"host": address, "port": _port, "timeoutMs": mini(PROBE_MS, left)}
@@ -291,12 +321,36 @@ func _probe(address: String) -> void:
 
 
 func _found(info: Dictionary) -> void:
-	var advertised: Variant = info.get("name")
-	var address: String = HostOrigin.session_origin(str(info.get("origin", "")))
-	if not advertised is String or advertised != saved_name or address.is_empty() \
-			or address.get_slice("://", 1).get_slice(":", 0) == _host:
-		return
-	_moved = {"name": saved_name, "origin": address}
+	_games[str(info.get("origin", ""))] = info
+
+
+## A saved game is known again by its identifier. The name is compared only where the saved
+## host or the one found has none, and never replaces a match by identifier. This is decided
+## when the search ends: a game's identifier can arrive after it was first seen.
+func _find_moved() -> void:
+	var by_id := false
+	for found: String in _games:
+		var address: String = HostOrigin.session_origin(found)
+		if address.is_empty() or address.get_slice("://", 1).get_slice(":", 0) == _host:
+			continue
+		var info := _games[found]
+		var advertised: Variant = info.get("name")
+		var same_name: bool = advertised is String and not saved_name.is_empty() and advertised == saved_name
+		var id := _discovery.id_of(found)
+		if id.is_empty():
+			id = info.get("id", "")
+		var known := not saved_id.is_empty() and not id.is_empty()
+		if known:
+			if id != saved_id:
+				continue
+		elif not same_name or by_id:
+			continue
+		by_id = known
+		_moved = {"name": saved_name, "origin": address}
+		if not id.is_empty():
+			_moved.id = id
+		if not same_name:
+			_moved.otherName = true
 
 
 func _settle(reply: Dictionary) -> void:
@@ -305,7 +359,14 @@ func _settle(reply: Dictionary) -> void:
 	if _discovery != null:
 		# The search's own frame comes after this one, and closing it drops what has arrived.
 		_discovery.read_replies()
+		_find_moved()
 	_stop()
+	if _tcp().is_empty():
+		return
+	if announcements != null:
+		announcements.poll()
+		_announced = announcements.heard_at(_address, _port)
+	probed.emit(_address, _port, _tcp())
 
 
 func _drop_resolving() -> void:
@@ -332,6 +393,10 @@ func _stop() -> void:
 		_net.call(&"cancel")
 		_net = null
 	if _discovery != null:
+		# Stopping forgets the identifiers.
+		var heard := _discovery.id_of(origin)
+		if not heard.is_empty():
+			heard_id = heard
 		_discovery.stop()
 
 

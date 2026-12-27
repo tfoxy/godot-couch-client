@@ -123,6 +123,8 @@ func change(panel: Node, profile: Node, recorder: Recorder, key: String) -> void
 
 func cancel_download() -> void:
 	var waiting: Entry = load("res://shell.tscn").instantiate()
+	# A port of its own, so that no host on the network is heard.
+	waiting.announcements.port = 0
 	root.add_child(waiting)
 	waiting._host = DelayedHost.new("https://localhost")
 	waiting.add_child(waiting._host)
@@ -223,6 +225,8 @@ func run() -> void:
 	var local := address.begins_with("http://")
 	Saved.new(true).remember(args[0], "Movement fixture")
 	entry = load("res://shell.tscn").instantiate()
+	# A port of its own, so that no host on the network is heard.
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, _offer: Dictionary) -> void:
 		check(_offer.selected == ("A" if prediction else "B"), "joined the chosen layer")

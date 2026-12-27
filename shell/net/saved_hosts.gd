@@ -3,6 +3,7 @@ extends RefCounted
 
 const JsonDocument = preload("json_document.gd")
 const HostOrigin = preload("host_origin.gd")
+const HostMessages = preload("host_messages.gd")
 const PATH: String = "user://hosts.json"
 const SESSION_PATH: String = "user://session-hosts.json"
 const MAX_ENTRIES: int = 20
@@ -26,15 +27,25 @@ func list() -> Array[Dictionary]:
 	return _entries.duplicate(true)
 
 
-func remember(origin: String, host_name: String) -> void:
+## `id` is the host's identifier where one was heard. Without one, the entry of this origin
+## keeps the one it had.
+func remember(origin: String, host_name: String, id := "") -> void:
 	var normalized: String = _normalize(origin)
 	if normalized.is_empty():
 		return
 	var entries: Array[Dictionary] = _entries.duplicate()
-	_remove_origin(entries, normalized)
-	entries.push_front({
+	var entry := {
 		"origin": normalized, "name": host_name, "last_used_unix": int(Time.get_unix_time_from_system()),
-	})
+	}
+	if not HostMessages.valid_id(id):
+		id = ""
+		for saved: Dictionary in entries:
+			if saved.origin == normalized:
+				id = saved.get("id", "")
+	if not id.is_empty():
+		entry.id = id
+	_remove_origin(entries, normalized)
+	entries.push_front(entry)
 	if entries.size() > MAX_ENTRIES:
 		entries.pop_back()
 	_save(entries)
@@ -74,9 +85,13 @@ func _load() -> Array[Dictionary]:
 				if origin.is_empty() or seen.has(origin) or entries.size() == MAX_ENTRIES:
 					break
 				seen[origin] = true
-				entries.append({
+				var saved := {
 					"origin": origin, "name": entry.name, "last_used_unix": int(entry.last_used_unix),
-				})
+				}
+				# An entry with an unusable `id` is still a host.
+				if HostMessages.valid_id(entry.get("id")):
+					saved.id = entry.id
+				entries.append(saved)
 			if entries.size() == data.size():
 				return entries
 	print("[saved hosts] cannot read host list, starting with an empty list")

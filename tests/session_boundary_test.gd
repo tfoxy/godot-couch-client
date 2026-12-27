@@ -660,6 +660,7 @@ func run() -> void:
 	actual.queue_free()
 	var scene: PackedScene = load("res://shell.tscn")
 	var entry := scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	check(entry != null and not entry.has_node("PacksScreen"), "separate layered scene")

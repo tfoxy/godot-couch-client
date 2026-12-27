@@ -120,6 +120,8 @@ func run() -> void:
 	AudioServer.add_bus_effect(0, capture)
 	Saved.new(true).remember(address, "Sound fixture")
 	entry = load("res://shell.tscn").instantiate()
+	# A port of its own, so that no host on the network is heard.
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
 	# Only an unencrypted host's join is confirmed first.

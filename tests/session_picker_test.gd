@@ -92,6 +92,7 @@ func setup(with_prediction := true, missing := "", requirement := "prediction",
 		local_layer := "", remembered := "", minor := 0, refused := false) -> void:
 	joined.clear()
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, offer: Dictionary) -> void:
@@ -640,6 +641,7 @@ func release_enter() -> void:
 func check_keyboard() -> void:
 	var origin := "https://fixture.example"
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	await settle()
@@ -695,6 +697,7 @@ func check_keyboard() -> void:
 	# The offer arrives while Enter is held on Connecting's Cancel.
 	joined.clear()
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	entry.session_ready.connect(func(_host: Node, offer: Dictionary) -> void:

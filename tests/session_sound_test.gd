@@ -128,6 +128,7 @@ func join(layer := "C", offered := true, address := HTTPS) -> void:
 	server.reset()
 	FakeTrack.made.clear()
 	entry = Scene.instantiate() as Entry
+	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
 	host = SoundHost.new(address)

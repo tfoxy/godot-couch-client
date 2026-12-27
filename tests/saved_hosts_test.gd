@@ -76,7 +76,52 @@ func _initialize() -> void:
 	_check(data != null and Array(data.get_files()) == ["hosts.json"]
 		and not FileAccess.file_exists(HOSTS_PATH + ".tmp"), "atomic replacement leaves only hosts.json")
 	_check_control_names(hosts)
+	_check_identifiers()
 	_finish()
+
+
+## The identifier is an added field: files without it and readers without it both go on.
+func _check_identifiers() -> void:
+	const ID := "0123456789abcdef0123456789abcdef"
+	const OTHER := "ffffffffffffffffffffffffffffffff"
+	var old := '[{"origin":"%s","name":"First","last_used_unix":200},' % FIRST \
+		+ '{"origin":"%s","name":"Second","last_used_unix":100}]\n' % SECOND
+	_write(old)
+	var hosts := SavedHosts.new()
+	_check(hosts.list() == [{"origin": FIRST, "name": "First", "last_used_unix": 200},
+		{"origin": SECOND, "name": "Second", "last_used_unix": 100}]
+		and FileAccess.get_file_as_string(HOSTS_PATH) == old,
+		"a file without identifiers loads unchanged: %s" % [hosts.list()])
+
+	hosts.remember(FIRST, "First", ID)
+	var written: Array = JSON.parse_string(FileAccess.get_file_as_string(HOSTS_PATH))
+	var keys: Array = written[0].keys()
+	keys.sort()
+	_check(SavedHosts.new().list()[0].get("id") == ID and not SavedHosts.new().list()[1].has("id")
+		and keys == ["id", "last_used_unix", "name", "origin"] and written[0].origin == FIRST
+		and written[0].name == "First" and written[1].size() == 3,
+		"an identifier is one more field beside the three: %s" % [written])
+
+	hosts.remember(SECOND, "Second")
+	hosts.remember(FIRST, "Renamed")
+	_check(hosts.list()[0].get("id") == ID and not hosts.list()[1].has("id"),
+		"a connection that heard none keeps the identifier: %s" % [hosts.list()])
+	hosts.remember(FIRST, "Renamed", "not an identifier")
+	_check(hosts.list()[0].get("id") == ID, "nor does one of another form replace it")
+	hosts.remember(FIRST, "Renamed", OTHER)
+	_check(SavedHosts.new().list()[0].get("id") == OTHER, "another game at the address replaces it")
+
+	_write('[{"origin":"%s","name":"First","last_used_unix":200,"id":"short"},' % FIRST \
+		+ '{"origin":"%s","name":"Second","last_used_unix":100,"id":7,"more":true}]' % SECOND)
+	var loaded := SavedHosts.new().list()
+	_check(loaded.size() == 2 and not loaded[0].has("id") and not loaded[1].has("id"),
+		"an unusable identifier or an unknown field costs no host: %s" % [loaded])
+
+
+func _write(text: String) -> void:
+	var file := FileAccess.open(HOSTS_PATH, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
 
 
 func _check_control_names(hosts: SavedHosts) -> void:

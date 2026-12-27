@@ -203,6 +203,8 @@ func run() -> void:
 	pointer_checks()
 	Saved.new(true).remember(args[0], "Stream fixture")
 	entry = load("res://shell.tscn").instantiate()
+	# A port of its own, so that no host on the network is heard.
+	entry.announcements.port = 0
 	root.add_child(entry)
 	entry.session_ready.connect(on_offer)
 	var hosts := entry._hosts

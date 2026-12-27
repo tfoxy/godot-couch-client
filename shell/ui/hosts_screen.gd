@@ -20,6 +20,8 @@ var layered: bool = false
 var mobile_controls := OS.has_feature("mobile")
 var edge_settings := OS.has_feature("mobile") and not OS.has_feature("android")
 var saved_hosts: SavedHosts
+## Hosts heard without a probe, or null. Whoever owns the listener starts and stops it.
+var announcements: Discovery.Announcements
 var settings: PlayerSettings
 var gamepad := ConnectingView.Gamepad.new()
 ## The layered address box reads every form of join link a scanned code can hold. Not in a browser.
@@ -28,6 +30,9 @@ var native := not OS.has_feature("web")
 var resolver := Resolver.new()
 ## The other addresses that the chosen link lists. Set only while `host_selected` is emitted.
 var selected_others: Array[String] = []
+## The identifiers that the hosts found gave for the chosen address and the others listed,
+## by origin. Set only while `host_selected` is emitted.
+var selected_ids: Dictionary[String, String] = {}
 
 ## The other addresses of the pasted link whose name is being looked up.
 var _looking_others: Array[String] = []
@@ -165,6 +170,7 @@ func present(reason: String) -> void:
 	_player_name.text = settings.player_name
 	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
+	_discovery.announcements = announcements
 	_discovery.start()
 	_scroll.scroll_vertical = 0
 	# A message is read beside Connect; a host further down would scroll it away.
@@ -459,8 +465,14 @@ func _select(origin: String, host_name: String, others: Array[String] = []) -> v
 	_save_name()
 	var name: String = host_name if not ScreenLayout.display_text(host_name).strip_edges().is_empty() else origin
 	selected_others = others
+	selected_ids = {}
+	for address: String in [origin] + others:
+		var id := _discovery.id_of(address)
+		if not id.is_empty():
+			selected_ids[address] = id
 	host_selected.emit(origin, name)
 	selected_others = []
+	selected_ids = {}
 
 
 func _save_name() -> void:
