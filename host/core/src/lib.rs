@@ -7,13 +7,17 @@
 //! `E_HANDLE`.
 //!
 //! Without `couch_host_start` there is no thread, socket or timer. A started host's thread sleeps
-//! until it is asked to announce.
+//! until it is asked to announce. A request about the firewall has a thread of its own while it
+//! runs.
 //!
 //! The contract is `docs/host-library.md`.
 
 mod address;
 mod announce;
 mod codec;
+/// Public for `examples/firewall-check`; no part of the C interface.
+#[doc(hidden)]
+pub mod firewall;
 mod identity;
 mod os;
 mod request;
@@ -21,6 +25,7 @@ mod udp;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_char;
+use std::num::NonZeroU16;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -30,6 +35,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use announce::{Announcer, Game, Net};
+use firewall::job::{self, Reading, Work};
+use firewall::{Native, System, Target};
 use request::{Facts, Request};
 
 /// The version of the C interface. A caller built against another one gets no handle.
@@ -82,6 +89,7 @@ struct Board {
     /// How often the host was stopped, for the waits of one holder on several threads.
     stops: u64,
     announcer: Announcer,
+    firewall: job::Shared,
 }
 
 impl Board {
@@ -118,6 +126,7 @@ static BOARD: Mutex<Board> = Mutex::new(Board {
     holders: BTreeMap::new(),
     stops: 0,
     announcer: Announcer::new(),
+    firewall: job::Shared::new(),
 });
 /// Notified, with `BOARD`, when a `couch_host_wait` may have a reason to return.
 static WOKEN: Condvar = Condvar::new();
@@ -133,6 +142,9 @@ struct Host {
     /// The identifier read from the settings folder of `facts`, once one is needed.
     id: Option<String>,
     running: Option<Running>,
+    firewall: Arc<dyn System>,
+    /// The last reading's thread, until it is joined.
+    reading: Option<Reading>,
 }
 
 impl Host {
@@ -142,6 +154,8 @@ impl Host {
             facts: None,
             id: None,
             running: None,
+            firewall: Arc::new(Native),
+            reading: None,
         }
     }
 
@@ -150,9 +164,86 @@ impl Host {
         if folder != Some(&facts.settings_dir) {
             self.id = None;
         }
+        let asked = self.asked_about();
         self.facts = Some(facts);
+        if asked.is_some() && asked != self.asked_about() {
+            let mut board = board();
+            if board.firewall.forget() {
+                board.changed("firewall");
+            }
+        }
         if board().announcer.announcing() {
             self.name_game();
+        }
+    }
+
+    /// The game that the firewall is asked about, or `None` when the mod has not named one or
+    /// wants no reading of it.
+    fn target(&self) -> Option<Target> {
+        let facts = self.facts.as_ref().filter(|facts| facts.firewall)?;
+        let port = NonZeroU16::new(facts.port)?;
+        Some(Target::new(facts.executable.to_str()?, port, &facts.name))
+    }
+
+    /// The program and port of [`Host::target`].
+    fn asked_about(&self) -> Option<(String, u16)> {
+        let target = self.target()?;
+        Some((target.path().to_owned(), target.port()))
+    }
+
+    /// Reads or changes the firewall on a thread of its own. It does nothing while one runs.
+    fn ask_firewall(&mut self, work: Work) -> i32 {
+        if self.running.is_none() {
+            return E_REQUEST;
+        }
+        let Some(target) = self.target() else {
+            return OK;
+        };
+        if !self.firewall.supported() || board().firewall.busy() {
+            return OK;
+        }
+        // Two changes at once could each remove the rule that the other has just made.
+        if work == Work::Fix && self.firewall.changing() {
+            return OK;
+        }
+        // The earlier one has said its last word.
+        self.end_reading();
+        if work == Work::Fix && !self.firewall.pin() {
+            let mut board = board();
+            let subject = board.firewall.begin(work);
+            board.firewall.end(work, subject, None, "unknown");
+            board.changed("firewall");
+            return OK;
+        }
+        let subject = {
+            let mut board = board();
+            let subject = board.firewall.begin(work);
+            board.changed("firewall");
+            subject
+        };
+        let done = move |verdict, result| {
+            let mut board = board();
+            board.firewall.end(work, subject, verdict, result);
+            board.changed("firewall");
+        };
+        match job::spawn(Arc::clone(&self.firewall), target, work, done) {
+            Ok(reading) => {
+                self.reading = reading;
+                OK
+            }
+            Err(_) => {
+                let mut board = board();
+                board.firewall.end(work, subject, None, "");
+                board.changed("firewall");
+                E_IO
+            }
+        }
+    }
+
+    /// Ends the last reading, when there is one, and joins its thread.
+    fn end_reading(&mut self) {
+        if let Some(reading) = self.reading.take() {
+            reading.end();
         }
     }
 
@@ -218,8 +309,7 @@ impl Host {
             "id": id,
             "announcing": board.announcer.announcing(),
             "trouble": trouble,
-            // Nothing reads the firewall yet.
-            "firewall": {"verdict": "unknown", "busy": "", "result": ""},
+            "firewall": board.firewall.state(),
         })
     }
 
@@ -470,6 +560,10 @@ fn answer(handle: u64, request: &str) -> Result<String, i32> {
                 status => Err(status),
             }
         }
+        Request::Firewall(work) => match with_host(handle, |host| host.ask_firewall(work)) {
+            OK => Ok("{}".into()),
+            status => Err(status),
+        },
         Request::State => {
             let mut state = Value::Null;
             let status = with_host(handle, |host| {
@@ -602,11 +696,25 @@ pub extern "C" fn couch_host_release(handle: u64) -> i32 {
         if last {
             if let Some(mut host) = process.host.take() {
                 host.halt();
+                // A change is not waited for: see `firewall::job`.
+                host.end_reading();
             }
-            // The next host starts with nothing, not even the rows.
-            board().announcer = Announcer::new();
+            // The next host starts with nothing, not even the rows. A change still running
+            // keeps it busy, and its outcome is not for that host.
+            let mut board = board();
+            board.announcer = Announcer::new();
+            board.firewall.forget();
         }
         WOKEN.notify_all();
+        OK
+    })
+}
+
+/// For `examples/firewall-standin`: the host of `handle` asks `system` about the firewall.
+#[doc(hidden)]
+pub fn use_firewall_system(handle: u64, system: Arc<dyn firewall::System>) -> i32 {
+    with_host(handle, |host| {
+        host.firewall = system;
         OK
     })
 }

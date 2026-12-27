@@ -7,6 +7,7 @@ use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::{json, Deserializer, Map, Value};
 
 use crate::address::{self, Adapter};
+use crate::firewall::job::Work;
 use crate::{os, E_REQUEST, E_TOO_LONG};
 
 /// The most characters of a reply's `host`, and of its `url` and `name`, that a client reads.
@@ -20,7 +21,6 @@ fn readable(text: &str, most: usize) -> bool {
 
 /// What the mod says about its game.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))] // Nothing reads `executable` and `firewall` yet.
 pub(crate) struct Facts {
     pub name: String,
     pub host: String,
@@ -94,6 +94,7 @@ pub(crate) enum Request {
     Discovery(String),
     Announce(bool),
     Connected(IpAddr),
+    Firewall(Work),
     State,
     Qr(String),
 }
@@ -132,6 +133,11 @@ impl Request {
                     .map_or(address, |(address, _)| address);
                 address.parse().ok().map(Self::Connected)
             }
+            "firewall" => match value.as_str()? {
+                "read" => Some(Self::Firewall(Work::Read)),
+                "fix" => Some(Self::Firewall(Work::Fix)),
+                _ => None,
+            },
             "state" => value.is_object().then_some(Self::State),
             "qr" => value.as_str().map(|text| Self::Qr(text.to_owned())),
             _ => None,

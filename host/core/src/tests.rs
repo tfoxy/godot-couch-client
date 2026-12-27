@@ -9,6 +9,8 @@ use super::*;
 use crate::announce::fake::{adapter, FakeNet};
 use crate::codec::tests::read_reply;
 
+mod firewall;
+
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)

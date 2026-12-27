@@ -60,18 +60,20 @@ each text it is given with `couch_host_free`, with the length it came with.
 Every `acquire` gives a new handle to the one shared host, so that each part of a process that
 uses it holds its own. `release` ends only that handle, and a released or unknown handle gets
 status 6 from every function. Handles are not used twice. The last release stops the host and
-frees it, and nothing of it runs afterwards.
+frees it, and nothing of it runs afterwards, with [one exception](#a-change-that-outlives-the-host):
+a firewall change that still runs.
 
 Without `start` there is no thread, socket or timer. A started host has one sleeping thread and no
-socket until it is asked to [announce](#announcing). `stop` ends the announcing, and every socket
-is closed when it returns.
+socket until it is asked to [announce](#announcing), and a
+[firewall request](#firewall-requests) has a thread of its own while it runs. `stop` ends the
+announcing, and every socket is closed when it returns.
 
 ### Changes
 
 `poll` gives `{"changed":["trouble"]}`: the names of the parts of the host's [state](#state),
-`trouble` or `announcing`, that changed
-since this holder's last poll, each once however often it changed. With nothing changed it gives a
-null pointer and length 0. Every holder has its own list.
+`trouble`, `announcing` or `firewall`, that changed since this holder's last poll, each once
+however often it changed. With nothing changed it gives a null pointer and length 0. Every holder
+has its own list.
 
 `wait` blocks until something changed for this holder, the time is over, or the host was stopped,
 all of which give `ok`, or until the handle is released, which gives status 6. A change or a stop
@@ -92,12 +94,13 @@ A request is an object with one member, whose name says what is asked.
 | `{"discovery":{"datagram":"…"}}` | `{"reply":"…"}` or `{"reply":null}`: the [discovery reply](#discovery-reply) |
 | `{"announce":true}` | `{}`; players can or cannot join now: see [Announcing](#announcing) |
 | `{"connected":{"address":"192.168.1.9"}}` | `{}`; a device's connection was accepted: see [Trouble](#trouble) |
+| `{"firewall":"read"}`, `{"firewall":"fix"}` | `{}` at once; see [Firewall requests](#firewall-requests) |
 | `{"state":{}}` | [What the host knows now](#state) |
 | `{"qr":"text"}` | `{"size":n,"rows":[…]}`: the modules of a QR code with medium error correction, one string of `0` and `1` (dark) per row |
 
 `addresses`, `rank`, `join_link`, `discovery` and `qr` need no `start` and start nothing. Nor do
-`connected`, `state` and `{"announce":false}`. `{"announce":true}` needs `start`, and gets status 4
-without it.
+`connected`, `state` and `{"announce":false}`. `{"announce":true}` and both `firewall` requests
+need `start`, and get status 4 without it.
 
 ### Addresses
 
@@ -227,7 +230,147 @@ forgets them.
 | `id` | The [host identifier](discovery.md#host-identifier), or `""` before `configure` |
 | `announcing` | Whether `announce` is on |
 | `trouble` | The rows, in the order they appeared. `age_s` is in whole seconds |
-| `firewall` | The library does not read the firewall yet: the verdict is `unknown`, and the other two are empty |
+| `firewall` | `verdict` of the last [reading](#reading), `unknown` before one; `busy`, `""`, `read` or `fix`; `result` of the last [change](#change), `""` before one. See [Firewall requests](#firewall-requests) |
+
+## Firewall
+
+The library reads whether the Windows firewall lets players reach one program on one TCP and UDP
+port, and can change that after the Windows prompt. Other systems and other firewalls are not
+read: the verdict there is `unknown`, and nothing is started. Nothing is asked before the first
+`configure`, or with `"firewall":false` in it.
+
+### Reading
+
+A rule counts only when it is inbound and enabled, names that full path (environment variables
+expanded, case ignored), covers the profile in question and covers the game's traffic: protocol
+TCP, UDP or any; local port any, or a list or range with the game's port; remote address any or
+the local subnet; and no further condition, such as an interface, a service or a user. A rule for
+the same file name in another folder never counts.
+
+An active profile is one of a network that the PC is on, with its firewall on. A profile whose
+firewall is off keeps nothing out, so it never counts against the game. The first verdict that
+applies wins:
+
+| Verdict | When |
+| --- | --- |
+| `unknown` | Something that is needed could not be read, there is no active network, or no rule can name the program |
+| `managed` | On an active profile, policy ignores local rules, all incoming connections are blocked, or a policy rule that counts blocks the game |
+| `blocked` | On an active profile, a Block rule counts, for TCP or UDP |
+| `not_allowed` | On an active profile, TCP or UDP has no Allow rule that counts |
+| `allowed` | Otherwise, which includes a firewall that is off on every active profile |
+
+No rule can name a path with `%`, since Windows expands variables in a rule's program and a rule
+would then be for another one, or with a character that no Windows path has: `"`, `<`, `>`, `|`,
+`*`, a control character, or `?` outside the prefix `\\?\`. For such a path there is no reading and
+no prompt.
+
+### Change
+
+One change asks with one Windows prompt, which names Windows PowerShell. The elevated part does
+only this, in this order:
+
+1. It creates or replaces two rules, `CouchHost-Inbound-TCP-<id>` and
+   `CouchHost-Inbound-UDP-<id>`, shown as `<name> co-op (TCP)` and `(UDP)`. `<id>` is the first
+   16 hex digits of the SHA-256 of the lower-case full path in UTF-8, so each installation has its
+   own pair. Each allows its protocol inbound for that program, on any local port, from the local
+   subnet, on the active profiles and on those that the pair already covered.
+2. It disables the Block rules of this PC that count on an active profile. It deletes none of
+   them. A rule that also covers other profiles is disabled as a whole; Windows still refuses
+   incoming connections there by default. A Block rule for single addresses or for another port
+   is somebody's own choice and stays.
+
+The new pair is made first: a Block wins over every Allow, so the pair lets nothing in while the
+Block stands, and a change that is cut short leaves the game blocked, not without its rules.
+
+When a rule under one of those two names belongs to another program or is not an Allow, or when
+a fact that the reading needs is missing or unheard of, nothing at all is changed.
+
+The result of a change comes from a new reading afterwards, never from how the elevated process
+ended:
+
+| Result | When |
+| --- | --- |
+| `done` | The reading says `allowed` |
+| `refused` | The player refused the prompt. There is no reading |
+| `not_fixed` | The reading still says `blocked` or `not_allowed`, as after half a change |
+| `managed` | The reading says `managed` |
+| `unknown` | The reading says `unknown`, or [no prompt was shown](#when-no-prompt-is-shown) |
+
+### How it runs
+
+Both the reading and the change are the system's own Windows PowerShell, by its full path under
+the system folder, with `-NoProfile -NonInteractive`. The script is a constant that first limits
+`PSModulePath` to the system's module folder and `PATH` to PowerShell's own folder, since
+PowerShell would run a program in `PATH` that is named like a cmdlet instead of loading the
+cmdlet's module. It is the text of `-Command`, so no script file is written. The program's path
+and the name go into it as Base64 of UTF-16, each in one single-quoted literal, and the port as a
+number: no text becomes part of the script. The name in the rules is cut to 64 characters, without
+control characters and `|`.
+
+The elevated start names the machine's own class of programs,
+`HKEY_LOCAL_MACHINE\Software\Classes\exefile`, for what `runas` starts, so that an entry in the
+user's own classes cannot put another command in PowerShell's place.
+
+A reading runs without elevation and is ended after 30 seconds. After the answer to the prompt the
+library waits at most 45 seconds for the change, and goes on as soon as it ends. It cannot end an
+elevated process, so after 45 seconds it reads whatever the firewall says.
+
+### When no prompt is shown
+
+The result is then `unknown`:
+
+- no rule can name the program, as in [Reading](#reading);
+- the user's `Environment` or `Volatile Environment` key in the registry has a value whose name
+  starts with `COR_`, `COMPLUS_` or `APPDOMAIN_MANAGER_`, or is `windir` or `SystemRoot`, or those
+  keys cannot be read. This also stops a PC where the user has set such a variable for their own
+  work;
+- the user's `HKEY_CURRENT_USER\Software\Microsoft\.NETFramework` key has a value whose name
+  starts with `COR_`, or is `Version` or `InstallRoot`, or the key is there but cannot be read;
+- the machine's class of programs cannot be opened.
+
+The second and third are a partial defence. Windows PowerShell is a .NET program, and .NET loads a
+library that such a variable, or such a value of that key, names before the first line of any
+script, in the elevated process too, which gets the user's variables and key from the registry.
+`windir` and `SystemRoot` say where system libraries are looked for. Every elevated PowerShell on
+Windows has this weakness. The check stops what was left there, not a program that sets it while
+the prompt is open.
+When the player accepts with another account's password, that account's variables and key count,
+which the library does not read.
+
+### Firewall requests
+
+`{"firewall":"read"}` takes a reading, and `{"firewall":"fix"}` asks for the change. Both return
+`{}` at once, and the work runs on its own thread, which ends when it is done. The prompt and the
+waits are never on the caller's thread. The host marks `firewall` as changed when the work starts
+and when it ends.
+
+One runs at a time: a request while `busy` is not `""` does nothing. Nor does `fix` while the
+elevated process of an earlier change still runs after its wait, as far as that process's handle
+tells: two changes at once could each remove a rule that the other has just made. A request that
+starts work empties `result`. A refused prompt leaves the verdict as it was. Every reading is new:
+the state keeps the last verdict, but no reading is answered from it.
+
+The verdict and the result are about one program and port. A `configure` that changes
+`executable` or `port`, or turns `firewall` off, forgets both, and what still runs then will not
+set them.
+
+`stop` waits for neither: a reading or a change that runs still finishes and shows in the state.
+The last release ends the process of a running reading and joins its thread. When a process that
+the game started just then holds the reading's output open, the thread that reads it is left after
+one second, and the library pins its file as for a change.
+
+#### A change that outlives the host
+
+A running change is the one exception to "nothing runs after the last release". It may wait for
+the Windows prompt, which nothing can end. `release` and `stop` do not wait for it, and before
+its thread starts the library pins its own file in memory, so that unloading the library is safe.
+When it cannot, it shows no prompt, and the result is `unknown`.
+
+The thread ends by itself, at most 75 seconds after the prompt is answered: up to 45 seconds for
+the change, then up to 30 seconds for the reading, whose process it ends at that point. A reading
+cut off this way gives `unknown`. The result belongs to the host that asked, and a host acquired
+later never sees it. Until the thread has ended, that later host's `busy` is `fix`, and its
+firewall requests do nothing.
 
 ## GDScript
 
@@ -263,6 +406,18 @@ would then hear only the directed broadcast.
 `HOST_ENGINES=skip` leaves them out and says so in its last line. It type-checks the macOS code for
 each of `aarch64-apple-darwin` and `x86_64-apple-darwin` whose Rust target is installed, and names a
 missing one in its last line.
+
+The firewall's tests read recorded facts, change a fake store of rules and hold a stand-in's
+prompt open; no test runs PowerShell. One unloads the library of the `firewall-standin` example
+while its change runs, on Linux. The `firewall-check` example, which is not shipped, is for a real
+Windows:
+
+| Command | Does |
+| --- | --- |
+| `firewall-check self-test` | Runs the script's own choice of rules in Windows PowerShell on the recorded facts, and changes nothing |
+| `firewall-check read --program PATH --port N` | Prints the verdict for that program and port |
+| `firewall-check fix --program PATH --port N` | Shows the Windows prompt, changes the firewall and prints the result |
+| `firewall-check serve --port N` | Is a game to ask about: it listens on TCP and UDP `N`, announces itself, and prints its own path, the owner of each socket, each connection and datagram, and each trouble message |
 
 `cargo run --manifest-path host/Cargo.toml -p couch-host-core --example addresses` prints this
 PC's addresses, one line each in the form of a mod's start log. With

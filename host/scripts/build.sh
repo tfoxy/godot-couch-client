@@ -86,7 +86,7 @@ assert exports == wanted, sorted(exports ^ wanted)
 imports = re.findall(r"Import \{\n  Name: (\S+)", text)
 assert imports, "no imports inspected"
 system = {"advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "iphlpapi.dll", "kernel32.dll",
-          "ntdll.dll", "ucrtbase.dll", "userenv.dll", "ws2_32.dll"}
+          "ntdll.dll", "ole32.dll", "shell32.dll", "ucrtbase.dll", "userenv.dll", "ws2_32.dll"}
 for name in imports:
     assert name.lower() in system or re.fullmatch(r"api-ms-win-[\w-]+\.dll", name.lower()), name
 print("Windows x64: imports: " + ", ".join(imports))
