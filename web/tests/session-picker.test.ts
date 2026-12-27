@@ -300,8 +300,132 @@ it('does not retry failed HTTPS over HTTP', async () => {
   document.querySelector<HTMLInputElement>('#address')!.value = secure
   await import('../src/main')
   button().click()
-  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/Cannot reach this host/))
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/may be out of reach.*same Wi-Fi/))
   expect(fetch).toHaveBeenCalledExactlyOnceWith(secure + offerRequest, expect.anything())
+})
+
+it('offers Try again and Copy report after a failed check, until the address changes', async () => {
+  const written = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { writeText: written }, userAgent: 'Mozilla/5.0 (Linux; Android 15)' })
+  const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+  vi.stubGlobal('fetch', fetch)
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  const copy = () => document.querySelector<HTMLButtonElement>('#copy-report')!
+  const status = () => document.querySelector('output')!.textContent
+  document.querySelector<HTMLInputElement>('#player')!.value = 'Alex'
+  address.value = local
+  await import('../src/main')
+  expect(copy().hidden).toBe(true)
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
+  expect(status()).toContain('You can also use the Couch Client app for Android.')
+  copy().click()
+  await vi.waitFor(() => expect(copy().textContent).toBe('Report copied'))
+  expect(written).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Game: 192.168.1.5, port 13337, HTTP.'))
+  expect(written).toHaveBeenCalledExactlyOnceWith(expect.not.stringContaining('Alex'))
+
+  button().click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
+  expect(copy().textContent).toBe('Copy report')
+  address.dispatchEvent(new Event('input'))
+  expect([button().textContent, status(), copy().hidden]).toEqual(['Check host', '', true])
+})
+
+it('keeps the words of a host that answered with something else', async () => {
+  vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(0xff)))
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/offer is invalid/))
+  expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(true)
+})
+
+/** A device on another network than the local host, as its one scan would have found it. */
+async function readAddresses(address: string) {
+  vi.stubGlobal('RTCPeerConnection', class {
+    onicecandidate: ((event: unknown) => void) | null = null
+    createDataChannel() {}
+    async createOffer() { return {} }
+    async setLocalDescription() {
+      this.onicecandidate?.({ candidate: { candidate: `candidate:1 1 udp 1 ${address} 5000 typ host` } })
+      this.onicecandidate?.({ candidate: null })
+    }
+    close() {}
+  })
+  const { ownAddresses, readOwnAddresses } = await import('../src/own-address')
+  readOwnAddresses()
+  expect(await ownAddresses()).toEqual([address])
+}
+
+it.each([
+  ['breaks off', 'The host\u2019s reply was incomplete.'],
+  ['stalls', 'The host took too long.'],
+])('does not call a host unreached when its reply %s', async (how, message) => {
+  const secure = local.replace('http:', 'https:')
+  vi.stubGlobal('fetch', async (_: string, { signal }: RequestInit) => new Response(new ReadableStream({
+    start: body => {
+      body.enqueue(new TextEncoder().encode('{"sessionVersion":'))
+      signal!.addEventListener('abort', () => body.error(signal!.reason))
+    },
+    pull: body => { if (how === 'breaks off') body.error(new TypeError('network error')) },
+  })))
+  document.querySelector<HTMLInputElement>('#address')!.value = secure
+  await readAddresses('192.168.2.8')
+  await import('../src/main')
+  // Only the request's own deadline is faked.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    button().click()
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(document.querySelector('output')!.textContent).toBe(message)
+    })
+  } finally { vi.useRealTimers() }
+  expect(button().textContent).toBe('Check host')
+  expect(document.querySelector('.failure-compare')).toBeNull()
+  expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(true)
+})
+
+it.each([
+  new TypeError('Failed to fetch'), new DOMException('The host took too long.', 'TimeoutError'),
+])('diagnoses a request that ends with no response: $name', async error => {
+  vi.stubGlobal('fetch', async () => { throw error })
+  document.querySelector<HTMLInputElement>('#address')!.value = local.replace('http:', 'https:')
+  await readAddresses('192.168.2.8')
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
+  expect(document.querySelector('.failure-compare')).not.toBeNull()
+  expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(false)
+})
+
+it.each([
+  ['undecided', 'prompt', true], ['granted', 'granted', false], ['unsupported', undefined, false],
+] as const)('mentions the browser\u2019s question only while access is undecided: %s', async (_, state, shown) => {
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0', permissions: {
+    query: async () => {
+      if (!state) throw new TypeError('unknown name')
+      return Object.assign(new EventTarget(), { state })
+    },
+  } })
+  vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch') })
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  for (const [own, first] of [[undefined, /^Use the same Wi-Fi/], ['192.168.1.20', /firewall/]] as const) {
+    vi.resetModules()
+    if (own) await readAddresses(own)
+    const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
+    document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('main, dialog'))
+    document.querySelector<HTMLInputElement>('#address')!.value = local
+    await import('../src/main')
+    button().click()
+    // An undecided permission is waited on for a second after the failed request.
+    await vi.waitFor(() => expect(button().textContent).toBe('Try again'), { timeout: 3000 })
+    const checks = [...document.querySelectorAll('[role=listitem]')].map(item => item.textContent)
+    expect(checks[0]).toMatch(shown ? /^If your browser asks about your local network, allow it\.$/ : first)
+    expect(checks[shown ? 1 : 0]).toMatch(first)
+    window.dispatchEvent(new Event('pagehide'))
+  }
 })
 
 it('keeps HTTP and HTTPS saved separately and clears the warning when switching hosts', async () => {

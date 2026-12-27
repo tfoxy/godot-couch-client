@@ -1,5 +1,6 @@
 import { chromium, expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { preview, type PreviewServer } from 'vite'
@@ -330,4 +331,58 @@ test('sends a WebKit browser to the page of an unencrypted host, with no check',
   await scanButton(page).click()
   await game.click()
   await expect(page).toHaveURL('http://192.168.1.5:13337/')
+})
+
+interface Gathered { configuration: RTCConfiguration, addresses: string[], closed: () => boolean }
+declare global { interface Window { gathered: Gathered[] } }
+
+/** Records the connections the page makes to learn its own addresses, and what the browser tells them. */
+function watchConnections() {
+  window.gathered = []
+  window.RTCPeerConnection = class extends RTCPeerConnection {
+    constructor(configuration: RTCConfiguration = {}) {
+      super(configuration)
+      const addresses: string[] = []
+      window.gathered.push({ configuration, addresses, closed: () => this.signalingState === 'closed' })
+      this.addEventListener('icecandidate', ({ candidate }) => {
+        if (candidate) addresses.push(candidate.candidate.split(' ')[4])
+      })
+    }
+  }
+}
+const gathered = (page: Page) => page.evaluate(() =>
+  window.gathered.map(made => ({ configuration: made.configuration, addresses: made.addresses, closed: made.closed() })))
+
+test('learns its own address once while the camera is live, with no server', async () => {
+  const own = Object.values(networkInterfaces()).flat().filter(entry => entry && !entry.internal &&
+    entry.family === 'IPv4' && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address))
+    .map(entry => entry!.address)
+  test.skip(!own.length, 'This machine has no private IPv4 address')
+  const page = await open({ prepare: context => context.addInitScript(watchConnections) })
+  expect(await gathered(page)).toEqual([])
+  await startScan(page)
+  await expect.poll(async () => (await gathered(page)).map(made => made.closed)).toEqual([true])
+  const [made] = await gathered(page)
+  expect(made.configuration).toEqual({ iceServers: [] })
+  expect(made.addresses.filter(address => own.includes(address))).not.toEqual([])
+  await cancel(page).click()
+  expect(await gathered(page)).toHaveLength(1)
+})
+
+test('learns no address when the camera is refused', async () => {
+  const page = await open({ allow: false, prepare: context => context.addInitScript(watchConnections) })
+  await scanButton(page).click()
+  await expect(scanner(page)).toContainText('The camera is not allowed.')
+  expect(await gathered(page)).toEqual([])
+})
+
+test('reads a code without waiting for its own address', async () => {
+  // A browser that never finishes gathering.
+  const page = await open({ frame: photoFrame(), prepare: context => context.addInitScript(() => {
+    RTCPeerConnection.prototype.createOffer = () => new Promise<never>(() => {})
+  }) })
+  await hostAt(page, 'http://192.168.0.1')
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toHaveText('Live view', { timeout: 10_000 })
+  await expectClosed(page, ['ended'])
 })

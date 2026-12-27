@@ -1,3 +1,4 @@
+import { readOwnAddresses } from './own-address'
 import { ScanDecoder } from './scan-decoder'
 import { ScanRules, warningMs, type Warning } from './scan-rules'
 
@@ -131,6 +132,8 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string) => v
     // Closed while the browser was asking.
     if (own !== attempt) return stop(opened)
     stream = opened
+    // Not waited for: the scanner reads meanwhile.
+    readOwnAddresses()
     const track = opened.getVideoTracks()[0]
     // Unplugged, or taken away by the browser.
     track?.addEventListener('ended', () => { if (own === attempt) fail(cameraFailed) })

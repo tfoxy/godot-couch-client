@@ -1,6 +1,9 @@
 import { loadCore, type CoreSession } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
-import { enteredAddress, sessionOrigin, SessionHost, undecidedAccess } from './session-host'
+import { deniedAccess, enteredAddress, sessionOrigin, SessionHost, undecidedAccess } from './session-host'
+import { appNote, checkFailure, reportText } from './check-failure'
+import { showFailure } from './failure-view'
+import { ownAddresses } from './own-address'
 import { play, type JoinTarget } from './session'
 import { loadProfile } from './session-profile'
 import { forgetHost, loadSavedHosts, rememberHost, type SavedHost } from './saved-hosts'
@@ -22,6 +25,7 @@ const player = form.querySelector<HTMLInputElement>('#player')!
 const button = form.querySelector<HTMLButtonElement>('#action button')!
 const scanButton = form.querySelector<HTMLButtonElement>('#scan')!
 const openGame = form.querySelector<HTMLButtonElement>('#open-game')!
+const copyReport = form.querySelector<HTMLButtonElement>('#copy-report')!
 const warning = form.querySelector<HTMLElement>('#unencrypted')!
 const action = warning.parentElement!
 const status = form.querySelector<HTMLOutputElement>('output')!
@@ -129,12 +133,43 @@ function reset() {
   // Which button is the main one follows from these.
   form.classList.remove('offered', 'blocked')
   openGame.hidden = true
+  copyReport.hidden = true
   joining = false
   reconnecting = false
   button.textContent = 'Check host'
   status.textContent = ''
   entry.hidden = false
   refreshUpdate()
+}
+
+function offerGamePage(origin: string) {
+  form.classList.add('blocked')
+  openGame.hidden = false
+  // The only other site ever opened: the unencrypted host's own page.
+  openGame.onclick = () => location.assign(origin)
+}
+
+/** Says why the host of this attempt was not reached. */
+async function explain(origin: string, attempt: AbortSignal) {
+  const [own, denied, undecided] = await Promise.all(
+    [ownAddresses(), deniedAccess(origin), undecidedAccess(origin)])
+  if (attempt.aborted) return
+  const failure = checkFailure({ origin, own, denied, undecided: Boolean(undecided), blocked: cannotConnect(origin) })
+  const note = appNote()
+  showFailure(status, failure, note)
+  if (failure.cause === 'blocked') offerGamePage(origin)
+  button.textContent = 'Try again'
+  const report = reportText(failure, origin, note)
+  copyReport.textContent = 'Copy report'
+  copyReport.hidden = false
+  copyReport.onclick = () => {
+    void navigator.clipboard.writeText(report).then(
+      () => { copyReport.textContent = 'Report copied' },
+      () => { copyReport.textContent = 'Could not copy the report' })
+  }
+  // The buttons come into view, but never at the cost of the cause.
+  copyReport.scrollIntoView({ block: 'nearest' })
+  status.firstElementChild!.scrollIntoView({ block: 'nearest' })
 }
 
 async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAddress(address.value)) {
@@ -149,6 +184,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
   pending = attempt
   status.textContent = reconnect ? 'Reconnecting…' : 'Checking host…'
   let local = false
+  let asked: SessionHost | undefined
   try {
     const host = new SessionHost(origin)
     // A reconnect shows the origin it kept. An accepted link gives way to its host.
@@ -163,6 +199,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
     if (!reconnect && await undecidedAccess(host.origin) && !attempt.signal.aborted)
       status.textContent = 'Checking host… If your browser asks, allow local network access.'
+    asked = host
     const offer = await host.start(session, attempt.signal, installed, tier)
     attempt.signal.throwIfAborted()
     renderSavedHosts(rememberHost(host.origin))
@@ -260,9 +297,14 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     if (reconnect) join(reconnect.name)
   } catch (error) {
     if (attempt.signal.aborted) return
-    if (error instanceof Error && !(error instanceof TypeError) && !(local && error.name === 'TimeoutError'))
+    // A request ends in one of these two when it is cut off or runs out of time.
+    if (error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError')
       status.textContent = error.message
-    else status.textContent = local ? localConnectionHelp : 'Cannot reach this host. Check the address or update the host.'
+    else if (!asked) status.textContent = 'Couch Client did not load completely. Reload the page and try again.'
+    // Only a host that never answered was not reached.
+    else if (!asked.answered) await explain(asked.origin, attempt.signal)
+    else status.textContent = error instanceof TypeError
+      ? 'The host\u2019s reply was incomplete.' : 'The host took too long.'
   } finally {
     if (reconnect && !attempt.signal.aborted) {
       reconnecting = false
@@ -346,10 +388,7 @@ const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!,
   }
   reset()
   status.textContent = 'This browser can\u2019t connect from here'
-  form.classList.add('blocked')
-  openGame.hidden = false
-  // The only other site ever opened: the unencrypted host's own page.
-  openGame.onclick = () => location.assign(origin)
+  offerGamePage(origin)
   openGame.scrollIntoView({ block: 'nearest' })
 })
 scanButton.onclick = () => scanner.open(scanButton)

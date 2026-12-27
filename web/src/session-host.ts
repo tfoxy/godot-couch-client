@@ -56,20 +56,30 @@ export function relay(origin: string, descriptor: Descriptor): Descriptor {
   return { ...descriptor, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
 }
 
-/** The permission that guards this host while it is undecided. The first request may then wait for the player's answer. */
-export async function undecidedAccess(origin: string) {
+/** The permission that guards this host, where the browser knows one. */
+async function accessPermission(origin: string) {
   const { hostname } = new URL(origin)
   const loopback = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.')
   // Older Chromium versions have one permission for both kinds of address.
   for (const name of [loopback ? 'loopback-network' : 'local-network', 'local-network-access']) {
     try {
-      const permission = await navigator.permissions.query({ name: name as PermissionName })
-      return permission.state === 'prompt' ? permission : undefined
+      return await navigator.permissions.query({ name: name as PermissionName })
     } catch {
       // This browser does not know the name.
     }
   }
   return undefined
+}
+
+/** The permission that guards this host while it is undecided. The first request may then wait for the player's answer. */
+export async function undecidedAccess(origin: string) {
+  const permission = await accessPermission(origin)
+  return permission?.state === 'prompt' ? permission : undefined
+}
+
+/** Whether the browser says that it refuses the access this host needs. An unknown answer is no. */
+export async function deniedAccess(origin: string) {
+  return (await accessPermission(origin))?.state === 'denied'
 }
 
 const requestLimit = 15_000
@@ -116,6 +126,8 @@ export class SessionHost {
   readonly control: string
   /** Set by the negotiated offer: the receiver runs the host's shaders. */
   hostShaders = false
+  /** Set once any request here got a response, however its body ends. */
+  answered = false
 
   constructor(origin: string) {
     this.origin = sessionOrigin(origin)
@@ -152,6 +164,7 @@ export class SessionHost {
       redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       signal,
     })
+    this.answered = true
     responded()
     if (kind === 'offer' && [404, 410].includes(response.status)) {
       await response.body?.cancel()
@@ -197,7 +210,13 @@ export class SessionHost {
 
   async start(core: CoreSession, signal: AbortSignal, installed = ['stream'], preference = 'C') {
     const bytes = await this.read('offer', signal, undefined, minorQuery)
-    const offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    let offer: string
+    try {
+      offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    } catch {
+      // The host did answer, so this is no `TypeError` of an unreachable one.
+      throw new Error('The host offer is invalid or incompatible.')
+    }
     signal.throwIfAborted()
     if (!this.secure) {
       installed = installed.filter(capability => capability !== 'prediction')

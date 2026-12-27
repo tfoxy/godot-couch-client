@@ -87,6 +87,8 @@ replaces what the probes found. `moved` then replaces any cause except `reachabl
 `os_denied`, `no_network`, `tls` and `game_refused`. The probe facts behind the other codes are
 replayed from [the verdict vectors](vectors/net/verdicts.json).
 
+The web client cannot probe. [Its failed check](session.md#a-failed-check) says less, in the same words.
+
 ## Discovery protocol v1
 
 The client sends one UDP datagram per target every second from an ephemeral port with broadcast enabled.

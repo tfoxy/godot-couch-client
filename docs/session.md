@@ -36,8 +36,9 @@ raises a warning for 3 seconds and scanning goes on. A `.local` name over HTTP
 works only in the native client or on the host's own page.
 
 WebKit and Firefox block an HTTP host from this HTTPS page. When a scanned link
-names one, those browsers show **Open the game's page**, which goes to that
-host's own origin. No other scanned site is opened. The site's
+names one, or a [check of one fails](#a-failed-check), those browsers show
+**Open the game's page**, which goes to that host's own origin. No other site
+is opened. The site's
 `Permissions-Policy` allows the camera to itself only, and the service worker
 caches the decoder with the other files, so scanning works offline.
 
@@ -46,8 +47,46 @@ the browser when prompted. The host must allow the exact HTTPS origin of
 the client. Check for **Unencrypted local connection** before pressing
 **Join**. Others on the network can read or change this traffic. Live view
 and extra controls are available over HTTP. Local prediction requires HTTPS.
-If the browser cannot reach a local host, use an HTTPS address, the native
-client or the game's own address.
+
+### A failed check
+
+When a check gets no answer from the host, the page names the likeliest cause
+and the next step, in the words of the
+[native client](discovery.md#when-a-host-does-not-answer). A page cannot tell a
+refused connection from a dropped one or a TLS failure, so no cause is stated
+as certain. A host that answers with something else keeps its own message. Once
+its reply has started, one that runs out of time says that the host took too
+long, and one that breaks off says that the reply was incomplete. The first of
+these that applies to a host that sent no reply is shown:
+
+| Evidence | What the page says |
+| --- | --- |
+| WebKit or Firefox, and an HTTP host | The browser can't connect from here. **Open the game's page** |
+| The browser reports local network access as denied, and the host is not a public IP address | The browser blocks the home network. Allow it in the site's settings |
+| The host is in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16, and none of the device's known addresses shares its first three numbers | Probably a different Wi-Fi. Both addresses, with the number that differs |
+| One of them does | The firewall, then whether the game is open |
+| Anything else | The same Wi-Fi, whether the game is open, then the firewall |
+
+In the last two rows, while the browser reports local network access as
+undecided, the first check is: "If your browser asks about your local network,
+allow it." A public IP address never gets it. Public means an IPv4 address
+outside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10
+and 127.0.0.0/8, or an IPv6 address in 2000::/3. A host name does not show its
+address, so it is treated as local.
+
+A browser shows its own local addresses only to a page that may use the camera.
+While the scanner's picture is live, the client asks for them once, through a
+WebRTC connection with no ICE server, within 1 s. It contacts nothing. It keeps
+the private IPv4 addresses (10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16) in
+memory for this visit, or until the device goes offline, and never stores, sends or logs
+them. A browser that reveals only mDNS names leaves the address unknown. With
+several addresses the page shows a 192.168 one before a 10 one, and a 10 one
+before a 172 one.
+
+**Try again** repeats the check. **Copy report** puts the shown cause, advice
+and addresses, the port and the scheme on the clipboard. It holds no player or
+host name: a named host appears as "a host name". It holds no page history. On
+Android, the page also offers the app.
 
 After a valid offer the client remembers up to 20 host origins and their last
 use in local storage. HTTP and HTTPS entries stay separate. **Forget** removes

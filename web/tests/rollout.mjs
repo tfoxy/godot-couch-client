@@ -220,7 +220,7 @@ async function verifyRollout(browser, tls) {
 
     const expectedHostTraffic = []
     assert.deepEqual(hostTraffic, expectedHostTraffic, 'Saved links contacted the host before Check host')
-    for (const location of [host + redirectPath, target + redirectPath]) {
+    for (const [location, check] of [[host + redirectPath, 'Check host'], [target + redirectPath, 'Try again']]) {
       redirectTo = location
       servedRedirect = undefined
       const requests = []
@@ -229,8 +229,10 @@ async function verifyRollout(browser, tls) {
       }
       newTab.on('request', record)
       try {
-        await newTab.getByRole('button', { name: 'Check host', exact: true }).click()
-        await expect(newTab.getByRole('status')).toHaveText('Cannot reach this host. Check the address or update the host.')
+        // The second time, the button offers the failed check again.
+        await newTab.getByRole('button', { name: check, exact: true }).click()
+        await expect(newTab.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+        await expect(newTab.getByRole('status')).toContainText('The game may be out of reach')
         await expect(newTab.getByRole('button', { name: 'Join', exact: true })).toHaveCount(0)
         assert.equal(servedRedirect, location)
         assert.deepEqual(requests, [host + offerPath])

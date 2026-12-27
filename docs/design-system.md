@@ -166,6 +166,9 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
 - Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones, and on
   wide ones too small for two columns at the current text size.
+- Web failed check: below the hosts form, the cause as a title, the two addresses in two columns with the differing
+  number bold in `warn`, then what to do, as a list when there is more than one check, and **Copy report**. **Check
+  host** reads **Try again**. **Open the game's page** is the main button where the browser blocks the host.
 - Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
   Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
   message and its buttons stand together in the middle. The web client's scanner is laid out the same way. There,

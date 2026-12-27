@@ -95,7 +95,7 @@ async function withoutPermission(host, address) {
   await page.goto(origin)
   await page.getByLabel('Host address').fill(address)
   await page.getByRole('button', { name: 'Check host', exact: true }).click()
-  await expect(page.getByRole('status')).toHaveText(/local network access.*HTTPS.*native client.*game’s own address/)
+  await expect(page.getByRole('status')).toContainText('The game may be out of reach')
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeHidden()
   await page.context().close()
   assert.deepEqual(await counts(host), before, 'Without permission no request should reach the host')
@@ -141,7 +141,7 @@ async function verify(port, local) {
     await button('Check host').click()
     if (unbound) {
       assert.equal((await failedOffer).failure().errorText, 'net::ERR_CONNECTION_REFUSED')
-      await expect(page.getByRole('status')).toHaveText(/local network access.*HTTPS.*native client/)
+      await expect(page.getByRole('status')).toContainText('The game may be out of reach')
       await expect(button('Join')).toBeHidden()
       assert.deepEqual(await counts(host), { offer: 0, profile: 0, predictor: 0, control: 0, relay: 0 })
       throw Error('Check host failed before Join: HTTP fixture is not listening on the private interface')

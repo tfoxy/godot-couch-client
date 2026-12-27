@@ -230,7 +230,7 @@ async function verifyLocalHost(options, origin) {
       const join = page.getByRole('button', { name: 'Join', exact: true })
       await check.click()
       if (!grant) {
-        await expect(page.getByRole('status')).toHaveText(/local network access.*HTTPS.*native client.*game’s own address/)
+        await expect(page.getByRole('status')).toContainText('The game may be out of reach')
         await expect(join).toBeHidden()
         assert.equal(requests, 0, 'Without permission no request should reach the HTTP fixture')
       } else {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import links from '../../docs/vectors/session/links.json'
 import vectors from '../../docs/vectors/session/origins.json'
 import { core } from './test-core'
-import { enteredAddress, relay, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
+import { deniedAccess, enteredAddress, relay, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
 
 const origin = 'https://host.example:13337'
 const local = 'http://192.168.1.5:13337'
@@ -176,6 +176,26 @@ describe('installed session host', () => {
     await expect(host.artifact('profile', { ...spec, bytes: 4 }, signal)).rejects.toThrow(/match/)
     await expect(host.artifact('profile', { ...spec, bytes: 2 }, signal)).rejects.toThrow(/too large/)
     await expect(host.artifact('profile', { ...spec, bytes: 65537 }, signal)).rejects.toThrow(/size/)
+  })
+
+  it.each([
+    ['denied', true], ['granted', false], ['prompt', false],
+  ] as const)('reports a denial only where the browser says so: %s', async (state, denied) => {
+    const asked: string[] = []
+    vi.stubGlobal('navigator', { permissions: { query: async ({ name }: { name: string }) => {
+      asked.push(name)
+      return { state }
+    } } })
+    expect(await deniedAccess(local)).toBe(denied)
+    expect(await deniedAccess('https://127.0.0.1:13337')).toBe(denied)
+    expect(asked).toEqual(['local-network', 'loopback-network'])
+  })
+
+  it('reports no denial where the browser cannot tell', async () => {
+    vi.stubGlobal('navigator', { permissions: { query: async () => { throw new TypeError('unknown name') } } })
+    expect(await deniedAccess(local)).toBe(false)
+    vi.stubGlobal('navigator', {})
+    expect(await deniedAccess(local)).toBe(false)
   })
 
   describe('waiting for a silent host', () => {

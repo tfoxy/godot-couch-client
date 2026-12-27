@@ -55,6 +55,15 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 /* Scrolling must never leave Join in view without its warning. */
 #action:has(#unencrypted:not([hidden])) { position: sticky; top: 0; bottom: 0; z-index: 1; padding-block: var(--size-space-2); background: var(--color-ground); }
 #hosts output { color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+/* A failed check: the cause, the two addresses to compare, and what to do. */
+#hosts output > * { display: block; margin-top: var(--size-space-2); }
+#hosts output .failure-title { margin: 0; color: var(--color-text); font-size: var(--size-text-l); font-weight: 650; }
+#hosts output .failure-compare { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--size-space-4); color: var(--color-text); }
+.compare-address { position: relative; font-size: var(--size-text-l); font-variant-numeric: tabular-nums; }
+.compare-address b { color: var(--color-warn); }
+.compare-same { grid-column: 1 / -1; color: var(--color-muted); }
+.failure-checks > span { display: list-item; margin-left: var(--size-space-4); }
+.unseen { position: absolute; width: var(--size-hairline); height: var(--size-hairline); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #update-message { margin: 0; color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 .extra-controls { display: flex; align-items: center; gap: var(--size-space-2); min-height: var(--size-touch); padding-inline: var(--size-space-2); border-radius: var(--size-radius-s); font-size: var(--size-text-m); cursor: pointer; }
 .extra-controls input { flex: none; width: var(--size-icon); height: var(--size-icon); margin: 0; accent-color: var(--color-accent); }
