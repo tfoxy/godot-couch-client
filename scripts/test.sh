@@ -21,6 +21,7 @@ tests=(
   test-signed-packs.sh
   test-settings-schema.sh
   ../tests/run_host_network.sh
+  ../host/scripts/test.sh
   test-trust.sh
   test-stage-shell.py
   test-prepare-web.py

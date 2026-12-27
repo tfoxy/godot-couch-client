@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "couch_host_gdextension_init"
+compatibility_minimum = "4.1"
+
+[libraries]
+linux.x86_64 = "libcouch_host.so"
+windows.x86_64 = "couch_host.dll"
+macos = "libcouch_host.dylib"

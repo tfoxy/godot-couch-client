@@ -75,6 +75,14 @@ null for a refused message. An announcement case also has `from`, the sender's a
 unknown fields is byte for byte what the native client sends for its `expected` values. Run
 `scripts/test-session-boundary.sh` to replay these vectors.
 
+## Host addresses
+
+`net/adapters.json` gives the order of a PC's addresses in the
+[host library](../host-library.md#addresses). Each named case has `adapters`, the facts that
+`rank` takes, and `expected`, the `addresses` of its answer: best first, without the adapters that
+cannot be offered. Run `scripts/heavy.sh host -- bash host/scripts/test.sh` to replay these
+vectors.
+
 ## Scanned join links
 
 `session/scan-links.json` gives the text of join links and what a reader of a

@@ -1,0 +1,13 @@
+[package]
+name = "couch-host"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+# The one library file per platform: the core's C interface and the GDExtension entry.
+[lib]
+name = "couch_host"
+crate-type = ["cdylib"]
+
+[dependencies]
+couch-host-core = { path = "../core" }
