@@ -72,6 +72,7 @@ func _test() -> void:
 			_check("%d×%d px, publisher case %d" % [window_size.x, window_size.y, index + 1], checks)
 		viewport.free()
 
+	await _test_settles()
 	var screen := Screen.instantiate() as Approval
 	root.add_child(screen)
 	var controls := ""
@@ -86,6 +87,44 @@ func _test() -> void:
 	_check("publisher display character filter", checks)
 	print("Approval layout cases: %d passed, %d failed, 0 skipped" % [_passed, _failed])
 	quit(int(_failed != 0))
+
+
+## Wrapped texts change the height the details need, which changes the width they get. Every size must settle, on the
+## first show, after a resize and with another publisher.
+func _test_settles() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(640, 360)
+	root.add_child(viewport)
+	var screen := Screen.instantiate() as Approval
+	viewport.add_child(screen)
+	var margin: MarginContainer = screen.get_node("SafeArea/Margin")
+	# A loop runs until the message queue is full, so stop it here to report it.
+	var fits: Array[int] = [0]
+	margin.minimum_size_changed.connect(func() -> void:
+		fits[0] += 1
+		if fits[0] == 100:
+			margin.minimum_size_changed.disconnect(screen._layout_safe_area))
+	var checks: Array[String] = []
+	var sizes: Array[Vector2i] = [Vector2i(766, 450)]
+	for width: int in range(480, 1280, 11):
+		sizes.append(Vector2i(width, 450))
+	for window_size: Vector2i in sizes:
+		viewport.size = window_size
+		for length: int in [17, 40, 64]:
+			fits[0] = 0
+			screen.show_publisher("w".repeat(length), "Example Publishing", FINGERPRINT, ORIGIN)
+			await process_frame
+			await process_frame
+			var label := "%s with a publisher ID of %d" % [window_size, length]
+			if fits[0] >= 100:
+				checks.append(label + " never settles")
+				margin.minimum_size_changed.connect(screen._layout_safe_area)
+			for control: Control in [screen.get_node("%PublisherId"), screen.get_node("%Warning"),
+					screen.get_node("%Cancel"), screen.get_node("%Approve")]:
+				if not Rect2(Vector2.ZERO, Vector2(window_size)).grow(0.01).encloses(_rect(control)):
+					checks.append("%s puts %s outside" % [label, control.name])
+	viewport.free()
+	_check("%d window sizes settle" % sizes.size(), checks)
 
 
 func _rect(control: Control) -> Rect2:
