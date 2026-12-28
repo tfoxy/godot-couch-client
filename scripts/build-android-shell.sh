@@ -5,6 +5,8 @@
 #   COUCHCLIENT_GODOT          Godot editor binary of the pinned version (default: the mise-managed one).
 #   COUCHCLIENT_VERSION_NAME   versionName stamped into the staged preset (default 0.0.0-dev+<commit>).
 #   COUCHCLIENT_VERSION_CODE   versionCode stamped into the staged preset (default 1).
+#   COUCHCLIENT_ANDROID_ARGS   Engine and user arguments to build into the APK, for a device check. Godot 4.7
+#                              and later ignore arguments that another app or adb passes at launch.
 #   COUCHCLIENT_EXPECTED_CERT_SHA256
 #                              Release signer certificate SHA-256 the APK must carry. Required in CI.
 #   GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD
@@ -57,6 +59,9 @@ VERSION_CODE="${COUCHCLIENT_VERSION_CODE:-1}"
 if [[ "$mode" = release && "${CI:-}" = true && -z "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
   echo 'COUCHCLIENT_EXPECTED_CERT_SHA256 is required for CI release builds' >&2; exit 1
 fi
+if [[ -n "${COUCHCLIENT_ANDROID_ARGS:-}" && ( "${CI:-}" = true || -n "${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-}" ) ]]; then
+  echo 'COUCHCLIENT_ANDROID_ARGS is for local device checks, not for CI builds or the release key' >&2; exit 1
+fi
 bash "$REPO/scripts/fetch-android-template.sh"
 mkdir -p "$OUT"
 rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
@@ -65,7 +70,7 @@ rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \
 # Recreate only staging trees, leaving evidence and already-served content-addressed packs intact.
 PACKAGE="$(python3 - "$REPO" "$RS" "$OUT" "$VERSION_NAME" "$VERSION_CODE" "$mode" <<'PY'
 from pathlib import Path
-import os
+import json, os
 import re, shutil, subprocess, sys
 repo, rs, out = map(Path, sys.argv[1:4])
 version_name, version_code, mode = sys.argv[4:7]
@@ -116,6 +121,8 @@ def stamp(path, section, key, value):
 preset = out / 'shell/export_presets.cfg'
 stamp(preset, 'preset.0.options', 'version/code', version_code)
 stamp(preset, 'preset.0.options', 'version/name', f'"{version_name}"')
+if os.getenv('COUCHCLIENT_ANDROID_ARGS'):
+    stamp(preset, 'preset.0.options', 'command_line/extra_args', json.dumps(os.environ['COUCHCLIENT_ANDROID_ARGS']))
 stamp(out / 'shell/project.godot', 'application', 'config/version', f'"{version_name}"')
 package = re.search(r'^package/unique_name="([^"]+)"$', preset.read_text(), re.M)
 print(package.group(1))
@@ -259,6 +266,7 @@ with zipfile.ZipFile(template) as original, zipfile.ZipFile(apk) as exported:
     assert exported.read(engine) == engine_bytes, 'packaged Godot engine differs from template'
 metadata = {
     'entry': 'legacy' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'layered',
+    'launch_args': os.getenv('COUCHCLIENT_ANDROID_ARGS', ''),
     'mode': sys.argv[4], 'template': str(template),
     'receiver_sources': json.loads(report.with_name('receiver-sources.json').read_text()),
     'template_sha256': hashlib.sha256(template.read_bytes()).hexdigest(),

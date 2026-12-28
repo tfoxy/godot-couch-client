@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ $# == 0 || ( $# == 1 && $1 == --debug ) ]] || { echo "usage: $0 [--debug]" >&2; exit 2; }
 export COUCHCLIENT_LAYERED=1
+[[ -z "${COUCHCLIENT_ANDROID_ARGS:-}" ]] || {
+  echo 'COUCHCLIENT_ANDROID_ARGS is for device checks. Unset it to prepare files for others.' >&2; exit 1;
+}
 scripts/build-android-shell.sh "$@"
 scripts/build-windows-shell.sh
 python3 - <<'PY'

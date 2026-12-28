@@ -8,11 +8,20 @@ OUT="$REPO/artifacts/shell"
 cmp -s "$REPO/build/shell/shell.gd" "$REPO/shell/shell.gd" || {
   echo 'Run COUCHCLIENT_LAYERED=0 scripts/build-android-shell.sh and check-desktop.sh first' >&2; exit 1;
 }
+# The app cannot be given arguments at launch, so the APK must carry the address of this check's server.
+# Only a debug build approves the demo's publisher by itself.
+launch_args='-- --connect=http://127.0.0.1:8765 --auto-approve-for-test'
+python3 - "$REPO/build/build.json" "$launch_args" <<'PY' || {
+import json, sys
+build = json.load(open(sys.argv[1]))
+sys.exit(build.get('launch_args') != sys.argv[2] or build['mode'] != 'debug')
+PY
+  echo "Rebuild with COUCHCLIENT_LAYERED=0 COUCHCLIENT_ANDROID_ARGS='$launch_args' scripts/build-android-shell.sh --debug" >&2; exit 1;
+}
 [[ -f "$OUT/desktop-summary.json" ]] || { echo 'run check-desktop.sh first' >&2; exit 1; }
 # A failed screenshot must not reuse evidence left by an earlier leg.
 rm -f "$OUT/device-summary.json" "$OUT/device/device-replay.png"
 server_pid=""
-device_adb="${ADB:-adb}"
 start="$EPOCHREALTIME"
 cleanup() {
   if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
@@ -40,8 +49,8 @@ stop_server() {
   server_pid=""
 }
 run_leg() {
-  ADB="$REPO/scripts/device-launch-args.sh" COUCHCLIENT_DEVICE_ADB="$device_adb" \
-    COUCHCLIENT_DEVICE_ORIGIN="$server_origin" "$SCENEWIRE/scripts/phone-leg.sh" run "$@"
+  [[ "$server_origin" = http://127.0.0.1:8765 ]] || { echo "unexpected server address $server_origin" >&2; return 1; }
+  "$SCENEWIRE/scripts/phone-leg.sh" run "$@"
 }
 start_server "$OUT/device-server.log"
 run_leg --pkg io.github.tfoxy.couchclient --apk "$REPO/build/shell.apk" \

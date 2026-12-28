@@ -57,7 +57,9 @@ the editor's debug keystore. Tagged releases are built in CI, as `docs/commit-an
 describes.
 
 The legacy release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
-The Android demo replay through `scripts/check-device.sh` requires publisher trust support.
+The Android demo replay through `scripts/check-device.sh` requires a debug APK that carries its
+arguments, because the app ignores arguments passed at launch. Build it with
+`COUCHCLIENT_LAYERED=0 COUCHCLIENT_ANDROID_ARGS='-- --connect=http://127.0.0.1:8765 --auto-approve-for-test' scripts/build-android-shell.sh --debug`.
 
 ## Windows export
 
