@@ -5,11 +5,14 @@
 #                       builds pass it, because the export templates are pinned to the same version.
 # Call it before setting XDG_DATA_HOME: mise finds its installs there.
 set -euo pipefail
-version=4.5.1
+version=4.8
 editor="${COUCHCLIENT_GODOT:-}"
 if [[ -z "$editor" ]]; then
   cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-  editor="$(mise where "godot@$version-stable")/Godot_v$version-stable_linux.x86_64"
+  # The name of the binary depends on the mise version that installed it.
+  install="$(mise where "godot@$version-stable")"
+  editor="$install/bin/godot"
+  [[ -x "$editor" ]] || editor="$install/Godot_v$version-stable_linux.x86_64"
 fi
 [[ -x "$editor" ]] || { echo "no Godot editor at $editor" >&2; exit 1; }
 if [[ "${1:-}" = --pinned && "$("$editor" --version)" != "$version".stable.official.* ]]; then

@@ -1,4 +1,4 @@
-// A Godot 4.5.1 `.pck` directory reader for the build checks: inspect-pack.mjs (a client pack holds
+// A Godot `.pck` directory reader for the build checks: inspect-pack.mjs (a client pack holds
 // no native code) and inspect-windows-shell.mjs (the shell's own resources). Read from the engine source,
 // `core/io/file_access_pack.cpp` (PackedSourcePCK::try_open_pack) and `file_access_pack.h`:
 //
@@ -95,7 +95,7 @@ export function pckEntryBytes(
  * `<path>\t<size>\t<md5>\n` line each (md5 is Godot's own per-entry digest of the entry's bytes,
  * which web-build-json.ts verifies against the data).
  *
- * Why not the pack's own sha256: Godot 4.5.1's web export writes the same entries with the same
+ * Why not the pack's own sha256: Godot's web export writes the same entries with the same
  * bytes, but the DATA ORDER of some entries is nondeterministic across machines (measured: four
  * class_name scripts written right after ext/rs_core.gdextension came out in three different orders
  * over 16 remote builds and the local one, from identical inputs; the directory is sorted, the data

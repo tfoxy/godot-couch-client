@@ -16,7 +16,7 @@ cd "$REPO"
 EDITOR="$("$REPO/scripts/lib/godot-editor.sh" --pinned)"
 version="$("$EDITOR" --version)"
 bash "$REPO/scripts/fetch-windows-template.sh"
-template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.5.1-stable/windows_release_x86_64.exe}"
+template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.8-stable/windows_release_x86_64.exe}"
 mkdir -p "$OUT"
 rm -f "$OUT/shell.exe" "$OUT/shell.pck" "$OUT/rs_core_ext.dll" "$OUT/couch_core_ext.dll" "$OUT/build.json"
 # Isolated staging leaves the Android build and its served packs untouched.

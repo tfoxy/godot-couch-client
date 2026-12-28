@@ -1,5 +1,5 @@
 [tools]
-godot = "4.5.1"
+godot = "4.8-stable"
 python = "3.12"
 node = "24.12.0"
 pnpm = "10.26.0"

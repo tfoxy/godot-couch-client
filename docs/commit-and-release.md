@@ -82,7 +82,7 @@ Only a tag creates a release. Pushing a `vX.Y.Z` tag runs `.github/workflows/rel
 
 1. refuses the tag when `scripts/changelog-section.sh X.Y.Z` finds no notes;
 2. builds the receiver adapters from the Scenewire commit pinned in `release-dependencies.json`;
-3. exports the arm64 APK with the official Godot 4.5.1 editor and templates, with a debug-stripped
+3. exports the arm64 APK with the official Godot 4.8 editor and templates, with a debug-stripped
    copy of the adapter, signed with the release keystore;
 4. checks that the release certificate signed it;
 5. refuses to replace an existing release;

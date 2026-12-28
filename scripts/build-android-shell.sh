@@ -241,7 +241,7 @@ if [[ -n "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
     { echo "APK signer certificate $cert is not the expected release certificate" >&2; exit 1; }
 fi
 # Verify the selected engine template, as well as the native adapter below.
-template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.5.1.stable}/android_$mode.apk"
+template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.8.stable}/android_$mode.apk"
 python3 - "$template" "$OUT/shell.apk" "$OUT/build.json" "$mode" "$ADAPTER" "$STAGED_ADAPTER" \
   "$VERSION_NAME" "$VERSION_CODE" "$PACKAGE" "$cert" "$STAGED_CORE" <<'PYMETA'
 from pathlib import Path

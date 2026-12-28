@@ -327,6 +327,9 @@ func run() -> void:
 	await create_timer(0.3).timeout
 	check(results.size() == 11, "touch edges and wheel reached host")
 	root.size = previous
+	# A resize drops queued motion, and the engine may report it a frame or two later.
+	for frame in 3:
+		await process_frame
 	for i in 200:
 		attempt.send_action({"kind": "move", "x": i, "y": 3})
 		attempt.send_action({"kind": "wheel", "ticks": 1, "x": i, "y": 3})

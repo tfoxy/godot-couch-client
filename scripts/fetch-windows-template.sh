@@ -3,8 +3,8 @@
 set -euo pipefail
 [[ $# = 0 || ( $# = 1 && "$1" = --cached-only ) ]] || { echo "usage: $0 [--cached-only]" >&2; exit 2; }
 
-EXPECTED_WINDOWS_TEMPLATE_SHA256="78ccc576e8f8bffd7ef6ad6f36ebd72a41e609a1052225a55b3407c96ea84065"
-WINDOWS_TEMPLATE="${GRC_WINDOWS_TEMPLATE:-${HOME}/.cache/godot-render-stream/templates/4.5.1-stable/windows_release_x86_64.exe}"
+EXPECTED_WINDOWS_TEMPLATE_SHA256="582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb"
+WINDOWS_TEMPLATE="${GRC_WINDOWS_TEMPLATE:-${HOME}/.cache/godot-render-stream/templates/4.8-stable/windows_release_x86_64.exe}"
 
 verify() {
 	[[ -n "$EXPECTED_WINDOWS_TEMPLATE_SHA256" && -f "$WINDOWS_TEMPLATE" ]] &&
@@ -23,8 +23,8 @@ fi
 TEMP="$(mktemp -d)"
 trap 'rm -rf "$TEMP"' EXIT
 curl -fsSL --retry 3 -o "$TEMP/t.tpz" \
-	https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_export_templates.tpz
-printf '%s  %s\n' 1998af37f1387684e2c211cdb483daf492fc64dc6b12096bddcdca25b6910c86 "$TEMP/t.tpz" |
+	https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+printf '%s  %s\n' b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78 "$TEMP/t.tpz" |
 	sha256sum -c --quiet -
 unzip -q -j -o "$TEMP/t.tpz" '*/windows_release_x86_64.exe' -d "$TEMP"
 rm "$TEMP/t.tpz"

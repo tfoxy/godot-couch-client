@@ -9,7 +9,9 @@ game concepts: game-specific behaviour lives in each game's pack (for example co
 
 ## Godot references
 
-Use `../godot-4.5.1-stable` for engine implementation and `../godot-docs-4.5` for documentation.
+The app runs on Godot 4.8: use `../godot-4.8-stable` for engine implementation and `../godot-docs-4.8` for
+documentation. The games that host players bring their own engine, such as 4.5.1. For the host library in `host/`
+and for what a game sends, use `../godot-4.5.1-stable` and `../godot-docs-4.5`.
 
 ## Architecture rules
 

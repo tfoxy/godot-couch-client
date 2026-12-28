@@ -24,7 +24,7 @@ static func write(path: String, contents: PackedByteArray) -> Error:
 static func replace(temporary: String, destination: String) -> Error:
 	if OS.get_name() != "Windows":
 		return DirAccess.rename_absolute(temporary, destination)
-	# Godot 4.5's Windows rename deletes the destination first. Use Windows'
+	# Godot's Windows rename deletes the destination first. Use Windows'
 	# same-volume replacement and move operations to keep the rename atomic.
 	var source: String = Marshalls.utf8_to_base64(ProjectSettings.globalize_path(temporary))
 	var target: String = Marshalls.utf8_to_base64(ProjectSettings.globalize_path(destination))

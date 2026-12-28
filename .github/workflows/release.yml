@@ -24,11 +24,13 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.name }}
     env:
-      # Official non-mono Godot 4.5.1 Linux editor; matches the release's SHA512-SUMS.txt.
-      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
-      GODOT_SHA256: 02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd
+      # Official non-mono Godot 4.8 Linux editor; matches the release's SHA512-SUMS.txt.
+      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+      GODOT_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
       # The NDK the Scenewire Android adapter build expects.
       NDK_VERSION: 27.2.12479018
+      # The build-tools Godot 4.8 signs with.
+      BUILD_TOOLS_VERSION: 36.1.0
       RUSTUP_TOOLCHAIN: stable
     steps:
       # This repository uses the SHA-256 object format. No actions/checkout release (latest checked:
@@ -92,6 +94,11 @@ jobs:
               yes | JAVA_HOME="$jdk" "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null )
             [[ -x "$clang" ]] || { echo "NDK $NDK_VERSION install left no $clang" >&2; exit 1; }
           fi
+          if [[ ! -x "$sdk/build-tools/$BUILD_TOOLS_VERSION/apksigner" ]]; then
+            ( set +o pipefail
+              yes | JAVA_HOME="$jdk" "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$BUILD_TOOLS_VERSION" > /dev/null )
+            [[ -x "$sdk/build-tools/$BUILD_TOOLS_VERSION/apksigner" ]] || { echo "build-tools $BUILD_TOOLS_VERSION install left no apksigner" >&2; exit 1; }
+          fi
           # Godot's export reads JAVA_HOME and ANDROID_HOME when no editor settings override them.
           {
             echo "ANDROID_HOME=$sdk"
@@ -137,7 +144,7 @@ jobs:
           curl -fsSL --retry 3 -o "$dir/godot.zip" "$GODOT_URL"
           printf '%s  %s\n' "$GODOT_SHA256" "$dir/godot.zip" | sha256sum --check --strict -
           unzip -q "$dir/godot.zip" -d "$dir"
-          echo "COUCHCLIENT_GODOT=$dir/Godot_v4.5.1-stable_linux.x86_64" >> "$GITHUB_ENV"
+          echo "COUCHCLIENT_GODOT=$dir/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
 
       - name: Decode the release keystore
         env:

@@ -135,7 +135,7 @@ func _write_entries(entries: Array[Dictionary]) -> Error:
 		if file != null:
 			file.close()
 	if error == OK and OS.has_feature("windows") and FileAccess.file_exists(_path):
-		# Godot 4.5.1 removes an existing Windows destination before a move.
+		# Godot removes an existing Windows destination before a move.
 		# Move it to a recovery path first to preserve it across interruptions.
 		error = DirAccess.rename_absolute(_path, _path + ".bak")
 	if error == OK:

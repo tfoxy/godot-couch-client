@@ -1,7 +1,7 @@
 extends SceneTree
 ## Writes the Godot Engine notices a shell build ships into the directory given after `--`:
 ## LICENSE (the engine's license) and COPYRIGHT (its third-party components and their license
-## texts). Both come from the running engine, so they match the 4.5.1 release the build checks.
+## texts). Both come from the running engine, so they match the 4.8 release the build checks.
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()

@@ -23,7 +23,7 @@ confirmation. The shell restarts to switch to a pack with a different SHA-256 di
 The restart preserves headless mode. Godot consumes flags such as `--rendering-driver` and
 `--resolution`, so those flags are unavailable to the restarted process.
 
-Run the commands below from the repository root. Use non-mono Godot 4.5.1.
+Run the commands below from the repository root. Use non-mono Godot 4.8.
 
 ## Android and desktop check
 

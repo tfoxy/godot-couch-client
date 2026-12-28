@@ -17,7 +17,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 
 
-DEPENDENCIES = ("godot-4.5.1-stable", "godot-docs-4.5", "godot-scenewire", "sts2-couch-coop")
+DEPENDENCIES = ("godot-4.8-stable", "godot-docs-4.8", "godot-4.5.1-stable", "godot-docs-4.5", "godot-scenewire", "sts2-couch-coop")
 
 
 class WorktreeToolsTest(unittest.TestCase):

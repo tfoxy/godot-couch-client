@@ -9,7 +9,7 @@ if [[ $# != 1 || "$1" == -h || "$1" == --help ]]; then
 fi
 name="$1"
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die 'name must be 1-64 letters, digits, dots, underscores, or hyphens, starting with a letter or digit'
-dependencies=(godot-4.5.1-stable godot-docs-4.5 godot-scenewire sts2-couch-coop)
+dependencies=(godot-4.8-stable godot-docs-4.8 godot-4.5.1-stable godot-docs-4.5 godot-scenewire sts2-couch-coop)
 for dependency in "${dependencies[@]}"; do
   [[ "$name" != "$dependency" ]] || die "reserved name: $name"
 done

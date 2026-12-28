@@ -63,7 +63,7 @@ static func parse(bytes: PackedByteArray, mark_non_integer_numbers: bool = false
 
 
 static func stringify(value: Variant) -> String:
-	# Godot 4.5.1 writes vertical tabs as \v and leaves some controls raw.
+	# Godot writes vertical tabs as \v and leaves some controls raw.
 	# Escape them without changing literal backslashes or the saved names.
 	var message: String = JSON.stringify(value)
 	var parts: PackedStringArray = []
