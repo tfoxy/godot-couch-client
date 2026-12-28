@@ -182,7 +182,7 @@ impl Host {
     fn target(&self) -> Option<Target> {
         let facts = self.facts.as_ref().filter(|facts| facts.firewall)?;
         let port = NonZeroU16::new(facts.port)?;
-        Some(Target::new(facts.executable.to_str()?, port, &facts.name))
+        Some(Target::new(facts.executable.to_str()?, port, &facts.title))
     }
 
     /// The program and port of [`Host::target`].

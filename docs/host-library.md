@@ -156,13 +156,14 @@ The mod says what it knows about its game. A later `configure` replaces all of i
 before and after `start`.
 
 ```json
-{"configure":{"name":"Living room","host":"192.168.1.5","url":"http://192.168.1.5:13337/","port":13337,
+{"configure":{"name":"Living room","title":"A Game","host":"192.168.1.5","url":"http://192.168.1.5:13337/","port":13337,
   "executable":"/abs/path","settings_dir":"/abs/dir","firewall":true}}
 ```
 
 | Member | Value |
 | --- | --- |
 | `name` | The host's name, a string. NUL is left out of it, and it is cut after 512 characters |
+| `title` | The game's title, a string, for the [firewall rules](#change). It is cut as `name` is. It may be missing, null or blank, and then `name` stands in for it. Any other type is refused with status 4, and the earlier configuration stays |
 | `host`, `url` | What a discovery reply says. `host` is a non-empty string of at most 253 characters; `url` is at most 512 characters, and may be missing or null. Neither may hold NUL |
 | `port` | The game's port, an integer from 1 to 65535 |
 | `executable` | The absolute path of the game's program |
@@ -302,7 +303,7 @@ One change asks with one Windows prompt, which names Windows PowerShell. The ele
 only this, in this order:
 
 1. It creates or replaces two rules, `CouchHost-Inbound-TCP-<id>` and
-   `CouchHost-Inbound-UDP-<id>`, shown as `<name> co-op (TCP)` and `(UDP)`. `<id>` is the first
+   `CouchHost-Inbound-UDP-<id>`, shown as `<title> co-op (TCP)` and `(UDP)`. `<id>` is the first
    16 hex digits of the SHA-256 of the lower-case full path in UTF-8, so each installation has its
    own pair. Each allows its protocol inbound for that program, on any local port, from the local
    subnet, on the active profiles and on those that the pair already covered.
@@ -335,8 +336,8 @@ the system folder, with `-NoProfile -NonInteractive`. The script is a constant t
 `PSModulePath` to the system's module folder and `PATH` to PowerShell's own folder, since
 PowerShell would run a program in `PATH` that is named like a cmdlet instead of loading the
 cmdlet's module. It is the text of `-Command`, so no script file is written. The program's path
-and the name go into it as Base64 of UTF-16, each in one single-quoted literal, and the port as a
-number: no text becomes part of the script. The name in the rules is cut to 64 characters, without
+and the title go into it as Base64 of UTF-16, each in one single-quoted literal, and the port as a
+number: no text becomes part of the script. The title in the rules is cut to 64 characters, without
 control characters and `|`.
 
 The elevated start names the machine's own class of programs,

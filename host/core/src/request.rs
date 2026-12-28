@@ -23,6 +23,8 @@ fn readable(text: &str, most: usize) -> bool {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Facts {
     pub name: String,
+    /// What a firewall rule is called: the game's title, or `name` without one.
+    pub title: String,
     pub host: String,
     pub url: Option<String>,
     pub port: u16,
@@ -36,13 +38,21 @@ impl Facts {
         let facts = value.as_object()?;
         let text = |name: &str| facts.get(name).and_then(Value::as_str);
         let path = |name: &str| text(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        // The player may have chosen it, so it is cut to what a client reads, not refused.
+        let cut =
+            |text: &str| -> String { text.chars().filter(|&c| c != '\0').take(MAX_TEXT).collect() };
+        let name = cut(text("name")?);
+        let title = match facts.get("title") {
+            None | Some(Value::Null) => String::new(),
+            Some(title) => cut(title.as_str()?),
+        };
         Some(Self {
-            // The player may have chosen it, so it is cut to what a client reads, not refused.
-            name: text("name")?
-                .chars()
-                .filter(|&c| c != '\0')
-                .take(MAX_TEXT)
-                .collect(),
+            title: if title.trim().is_empty() {
+                name.clone()
+            } else {
+                title
+            },
+            name,
             host: text("host")
                 .filter(|host| !host.is_empty() && readable(host, MAX_HOST))?
                 .to_owned(),

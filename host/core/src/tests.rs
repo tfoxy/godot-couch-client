@@ -172,6 +172,47 @@ fn configure_replaces_the_facts_before_and_after_start() {
     assert_eq!(couch_host_release(handle), OK);
 }
 
+/// A firewall rule is called after the game, and after the host where the mod names no game.
+#[test]
+fn a_firewall_rule_takes_the_title_of_the_game() {
+    let _turn = turn();
+    let handle = acquire();
+    let configure = |title: Option<Value>| {
+        let mut facts = json!({"name": "Living room", "host": "192.168.1.5", "port": 13337,
+            "executable": std::env::current_exe().unwrap(),
+            "settings_dir": std::env::temp_dir(), "firewall": true});
+        if let Some(title) = title {
+            facts["title"] = title;
+        }
+        answer(handle, &json!({ "configure": facts }).to_string())
+    };
+    let title = || {
+        let mut title = None;
+        with_host(handle, |host| {
+            title = host.target().map(|target| target.title().to_owned());
+            OK
+        });
+        title.unwrap()
+    };
+    for (given, expected) in [
+        (Some(json!("A Game")), "A Game"),
+        (None, "Living room"),
+        (Some(Value::Null), "Living room"),
+        (Some(json!(" \0")), "Living room"),
+    ] {
+        assert_eq!(configure(given), Ok("{}".into()));
+        assert_eq!(title(), expected);
+    }
+    assert_eq!(configure(Some(json!("A Game"))), Ok("{}".into()));
+    assert_eq!(configure(Some(json!(7))), Err(E_REQUEST));
+    assert_eq!(title(), "A Game");
+    with_host(handle, |host| {
+        assert_eq!(host.facts.as_ref().unwrap().name, "Living room");
+        OK
+    });
+    assert_eq!(couch_host_release(handle), OK);
+}
+
 /// What the mod does, over the host's own thread, with a fake network.
 #[test]
 fn a_started_host_announces_and_says_who_could_not_get_in() {
