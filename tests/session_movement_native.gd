@@ -37,6 +37,9 @@ class Recorder extends RefCounted:
 	func _init(core: RefCounted) -> void:
 		_core = core
 
+	func call_value(method: String, input: String) -> Dictionary:
+		return call(method, input)
+
 	func session_start(input: String) -> Dictionary:
 		return _core.call(&"call_value", "session_start", input)
 
