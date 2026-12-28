@@ -23,6 +23,7 @@ PACK_DIR_ENCRYPTED = 1
 PACK_SPARSE_BUNDLE = 4
 PACK_FILE_ENCRYPTED = 1
 PACK_FILE_REMOVAL = 2
+PACK_FILE_DELTA = 4
 ENTRY_METADATA = struct.Struct("<QQ16xI")
 CLASS_CACHE = "res://.godot/global_script_class_cache.cfg"
 IGNORED_FILES = {"res://project.binary", CLASS_CACHE, "res://.godot/uid_cache.bin"}
@@ -49,10 +50,10 @@ def allowed_path(path, pack_id):
 
 
 def check_pck(data, pack_id):
-    """Match the shell's standalone version 3 PCK directory checks."""
+    """Match the shell's standalone version 3 or 4 PCK directory checks."""
     length = len(data)
-    if length < HEADER_SIZE or struct.unpack_from("<4sI", data) != (b"GDPC", 3):
-        raise ValueError("PCK must start with a version 3 header")
+    if length < HEADER_SIZE or struct.unpack_from("<4sI", data) not in ((b"GDPC", 3), (b"GDPC", 4)):
+        raise ValueError("PCK must start with a version 3 or 4 header")
     flags, file_base, directory = struct.unpack_from("<IQQ", data, 20)
     if flags & (PACK_DIR_ENCRYPTED | PACK_SPARSE_BUNDLE):
         raise ValueError("PCK directory is encrypted or sparse")
@@ -84,8 +85,8 @@ def check_pck(data, pack_id):
         start = file_base + offset
         if start > length or size > length - start:
             raise ValueError(f"PCK file range is out of bounds: {path}")
-        if flags & (PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL):
-            raise ValueError(f"PCK file is encrypted or marked for removal: {path}")
+        if flags & (PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL | PACK_FILE_DELTA):
+            raise ValueError(f"PCK file is encrypted, a delta or marked for removal: {path}")
         if path == CLASS_CACHE and data.find(b"res://packs/", start, start + size) != -1:
             raise ValueError("PCK class cache contains a pack class")
         cursor += ENTRY_METADATA.size

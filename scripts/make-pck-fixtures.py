@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate small standalone PCK v3 archives for directory-check tests."""
+"""Generate small standalone PCK v3 and v4 archives for directory-check tests."""
 
 import argparse
 import hashlib
@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 
 
-def pack(entries, flags=2):
+def pack(entries, flags=2, version=3, engine=(4, 5, 1)):
     data = bytearray()
     directory = bytearray(struct.pack("<I", len(entries)))
     for path, payload, file_flags, override_offset in entries:
@@ -17,7 +17,7 @@ def pack(entries, flags=2):
         directory.extend(struct.pack("<I", len(raw)) + raw)
         directory.extend(struct.pack("<QQ16sI", offset, len(payload), hashlib.md5(payload).digest(), file_flags))
         data.extend(payload)
-    header = struct.pack("<4sIIIIIQQ64x", b"GDPC", 3, 4, 5, 1, flags, 104, 104 + len(data))
+    header = struct.pack("<4sIIIIIQQ64x", b"GDPC", version, *engine, flags, 104, 104 + len(data))
     return header + data + directory
 
 
@@ -43,6 +43,7 @@ def fixtures():
             entry(".godot/uid_cache.bin"),
             entry(".godot/global_script_class_cache.cfg", b"list=[]"),
         ]),
+        "valid-v4": pack([scene], version=4, engine=(4, 8, 0)),
         "traversal": pack([entry("packs/vector/../file.txt")]),
         "out-of-prefix": pack([scene, entry("outside.txt")]),
         "native-extension": pack([entry("packs/vector/test.gdextension")]),
@@ -51,12 +52,17 @@ def fixtures():
         "sparse": pack([scene], flags=6),
         "encrypted-file": pack([entry("packs/vector/file.txt", flags=1)]),
         "removed-file": pack([entry("packs/vector/file.txt", flags=2)]),
+        # Newer engines honour the delta flag whatever the header version says.
+        "delta-file": pack([entry("packs/vector/file.txt", flags=4)], version=4, engine=(4, 8, 0)),
+        "delta-file-v3": pack([entry("packs/vector/file.txt", flags=4)]),
+        "sparse-v4": pack([scene], flags=6, version=4, engine=(4, 8, 0)),
         "duplicate": pack([scene, entry("res://packs/vector/entry.tscn")]),
         "bad-offset": pack([entry("packs/vector/file.txt", offset=2000)]),
         "bad-directory-offset": standalone[:32] + struct.pack("<Q", 2000) + standalone[40:],
         "bad-path-length": malformed_path_length,
         "trailing-header": trailing_header,
         "version-2": standalone[:4] + struct.pack("<I", 2) + standalone[8:],
+        "version-5": standalone[:4] + struct.pack("<I", 5) + standalone[8:],
         "pack-class": pack([
             scene,
             entry(".godot/global_script_class_cache.cfg", b'list=[{"path":"res://packs/vector/entry.gd"}]'),

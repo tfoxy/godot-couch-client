@@ -2,11 +2,11 @@
 // no native code) and inspect-windows-shell.mjs (the shell's own resources). Read from the engine source,
 // `core/io/file_access_pack.cpp` (PackedSourcePCK::try_open_pack) and `file_access_pack.h`:
 //
-//   u32 magic "GDPC" (0x43504447), u32 format version (2 or 3), u32 major, minor, patch,
+//   u32 magic "GDPC" (0x43504447), u32 format version (2 to 4), u32 major, minor, patch,
 //   u32 pack flags (bit 0 encrypted directory, bit 1 relative file base, bit 2 sparse bundle),
-//   u64 file base; v3: u64 directory offset (seek there); v2: 16 reserved u32;
+//   u64 file base; v3 and v4: u64 directory offset (seek there); v2: 16 reserved u32;
 //   then u32 file count and per file: u32 path length (padded), path bytes (NUL padded),
-//   u64 offset, u64 size, 16 bytes md5, u32 flags (bit 0 encrypted, bit 1 removal).
+//   u64 offset, u64 size, 16 bytes md5, u32 flags (bit 0 encrypted, bit 1 removal, bit 2 delta).
 //
 // Only an unencrypted directory at the start of the file is read: the shell and pack exports write
 // standalone `.pck` files, never embedded ones, and never encrypt them.
@@ -48,14 +48,14 @@ export function listPck(bytes: Uint8Array): PckListing {
   if (u32() !== MAGIC)
     throw new Error("pck: bad magic (not a standalone GDPC file)");
   const formatVersion = u32();
-  if (formatVersion !== 2 && formatVersion !== 3) {
+  if (formatVersion < 2 || formatVersion > 4) {
     throw new Error(`pck: unsupported format version ${formatVersion}`);
   }
   const engine = `${u32()}.${u32()}.${u32()}`;
   const packFlags = u32();
   if (packFlags & 1) throw new Error("pck: encrypted directory");
   const fileBase = u64(); // standalone pack: relative-to-pack == absolute
-  if (formatVersion === 3) {
+  if (formatVersion >= 3) {
     at = u64();
   } else {
     at += 16 * 4;

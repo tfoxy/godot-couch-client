@@ -1,5 +1,5 @@
 extends RefCounted
-## Checks a standalone Godot 4.5 PCK directory before Godot sees the archive.
+## Checks a standalone Godot PCK directory before Godot sees the archive.
 
 const HEADER_SIZE: int = 104
 const MAGIC: int = 0x43504447  # GDPC
@@ -7,6 +7,7 @@ const PACK_DIR_ENCRYPTED: int = 1
 const PACK_SPARSE_BUNDLE: int = 4
 const PACK_FILE_ENCRYPTED: int = 1
 const PACK_FILE_REMOVAL: int = 2
+const PACK_FILE_DELTA: int = 4  # A patch to another pack. Read by Godot 4.6 and later, whatever the header version.
 const ENTRY_METADATA_SIZE: int = 36  # Offset, size, MD5 and flags.
 const CLASS_CACHE: String = "res://.godot/global_script_class_cache.cfg"
 const IGNORED_FILES: Array[String] = ["res://project.binary", CLASS_CACHE, "res://.godot/uid_cache.bin"]
@@ -15,8 +16,8 @@ const NATIVE_EXTENSIONS: Array[String] = ["so", "dll", "dylib", "dex", "jar", "a
 
 static func check(bytes: PackedByteArray, pack_id: String) -> String:
 	var length: int = bytes.size()
-	if length < HEADER_SIZE or bytes.decode_u32(0) != MAGIC or bytes.decode_u32(4) != 3:
-		return "PCK must start with a version 3 header"
+	if length < HEADER_SIZE or bytes.decode_u32(0) != MAGIC or bytes.decode_u32(4) not in [3, 4]:
+		return "PCK must start with a version 3 or 4 header"
 	if bytes.decode_u32(20) & (PACK_DIR_ENCRYPTED | PACK_SPARSE_BUNDLE):
 		return "PCK directory is encrypted or sparse"
 	var file_base: int = bytes.decode_u64(24)
@@ -48,8 +49,8 @@ static func check(bytes: PackedByteArray, pack_id: String) -> String:
 		var size: int = bytes.decode_u64(cursor + 8)
 		if offset < 0 or offset > length - file_base or size < 0 or size > length - file_base - offset:
 			return "PCK file range is out of bounds: " + path
-		if bytes.decode_u32(cursor + 32) & (PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL):
-			return "PCK file is encrypted or marked for removal: " + path
+		if bytes.decode_u32(cursor + 32) & (PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL | PACK_FILE_DELTA):
+			return "PCK file is encrypted, a delta or marked for removal: " + path
 		if path == CLASS_CACHE and _has_pack_class(bytes, file_base + offset, size):
 			return "PCK class cache contains a pack class"
 		cursor += ENTRY_METADATA_SIZE

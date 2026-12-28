@@ -152,9 +152,9 @@ Release exports ignore both arguments.
 
 ## PCK resources
 
-Export a standalone Godot PCK with a version 3 header at byte zero and an unencrypted,
-non-sparse directory. Each entry's path and file range must be in bounds. The shell
-refuses duplicate paths and encrypted or removal entries.
+Export a standalone Godot PCK with a version 3 or 4 header at byte zero and an unencrypted,
+non-sparse directory. Godot 4.5 and 4.6 write version 3, and Godot 4.7 and later write version 4. Each entry's path and file range must be in bounds. The shell
+refuses duplicate paths and encrypted, removal or delta (patch) entries.
 
 Allowed resource paths are
 
