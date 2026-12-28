@@ -14,7 +14,7 @@ export COUCHCOOP_SESSION_B=0
 unset COUCHCOOP_SESSION_HOST_BIND
 export CouchCoopBuildToLocalMods=false
 host="${SESSION_HOST_PROJECT:-$SCENEWIRE/../sts2-couch-coop/tests/CouchCoop.Mod.Tests}"
-editor="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$REPO/scripts/lib/godot-editor.sh")"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 net="$RS/capture/build/librender_stream_net.so"
 [[ -f "$net" ]] || { echo "Missing $net. Build Scenewire's capture with its net module." >&2; exit 1; }

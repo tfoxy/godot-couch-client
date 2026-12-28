@@ -11,7 +11,7 @@ ulimit -c 0
 umask 077
 export CouchCoopBuildToLocalMods=false
 host="${SESSION_HOST_PROJECT:-${COUCHCLIENT_SESSION_HOST_ROOT:-$SCENEWIRE/../sts2-couch-coop}/tests/CouchCoop.Mod.Tests}"
-editor="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$REPO/scripts/lib/godot-editor.sh")"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 mkdir -p .local
 out=$(mktemp -d "$REPO/.local/session-movement.XXXXXX")

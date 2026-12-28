@@ -13,9 +13,8 @@ if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != windows-shell ]]; then
 fi
 OUT="$REPO/build/windows"
 cd "$REPO"
-EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+EDITOR="$("$REPO/scripts/lib/godot-editor.sh" --pinned)"
 version="$("$EDITOR" --version)"
-[[ "$version" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
 bash "$REPO/scripts/fetch-windows-template.sh"
 template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.5.1-stable/windows_release_x86_64.exe}"
 mkdir -p "$OUT"

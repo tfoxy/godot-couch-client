@@ -8,7 +8,7 @@ python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered -
 cp "$REPO/tests/"scan_*.gd "$dir/project/"
 mkdir -p "$dir/project/fixtures"
 cp -r "$REPO/core/gdext/fixtures/qr" "$dir/project/fixtures/"
-editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$REPO/scripts/lib/godot-editor.sh")"
 export XDG_DATA_HOME="$dir/data"
 unset DISPLAY WAYLAND_DISPLAY
 timeout 45 "$editor" --headless --path "$dir/project" --import >"$dir/import.log" 2>&1

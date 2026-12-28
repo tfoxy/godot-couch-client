@@ -2,7 +2,7 @@
 # Build the Android shell. COUCHCLIENT_LAYERED=0 also stages the legacy demo.
 #
 # Environment (all optional):
-#   COUCHCLIENT_GODOT          Godot 4.5.1 non-mono editor binary (default: the mise-managed one).
+#   COUCHCLIENT_GODOT          Godot editor binary of the pinned version (default: the mise-managed one).
 #   COUCHCLIENT_VERSION_NAME   versionName stamped into the staged preset (default 0.0.0-dev+<commit>).
 #   COUCHCLIENT_VERSION_CODE   versionCode stamped into the staged preset (default 1).
 #   COUCHCLIENT_EXPECTED_CERT_SHA256
@@ -36,11 +36,7 @@ if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell && "${CI:-}" != true ]];
 fi
 OUT="$REPO/build"
 cd "$REPO"
-if [[ -n "${COUCHCLIENT_GODOT:-}" ]]; then
-  EDITOR="$COUCHCLIENT_GODOT"
-else
-  EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
-fi
+EDITOR="$("$REPO/scripts/lib/godot-editor.sh" --pinned)"
 if command -v mise > /dev/null 2>&1; then NODE=(mise exec -- node); else NODE=(node); fi
 NDK="${ANDROID_NDK_HOME:-$HOME/.local/android-sdk/ndk/27.2.12479018}"
 NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -61,7 +57,6 @@ VERSION_CODE="${COUCHCLIENT_VERSION_CODE:-1}"
 if [[ "$mode" = release && "${CI:-}" = true && -z "${COUCHCLIENT_EXPECTED_CERT_SHA256:-}" ]]; then
   echo 'COUCHCLIENT_EXPECTED_CERT_SHA256 is required for CI release builds' >&2; exit 1
 fi
-[[ "$("$EDITOR" --version)" = 4.5.1.stable.official.* ]] || { echo 'non-mono Godot 4.5.1 required' >&2; exit 1; }
 bash "$REPO/scripts/fetch-android-template.sh"
 mkdir -p "$OUT"
 rm -f "$OUT/shell.apk" "$OUT/pack-import.log" "$OUT/pack-export.log" \

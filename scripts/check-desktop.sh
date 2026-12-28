@@ -11,7 +11,7 @@ if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != check-desktop ]]; then
     exec "$REPO/scripts/heavy.sh" check-desktop -- "$REPO/scripts/check-desktop.sh" "$@"
 fi
 cd "$REPO"
-EDITOR="$(mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+EDITOR="$("$REPO/scripts/lib/godot-editor.sh")"
 [[ -f "$BUILD/shell/project.godot" && -f "$BUILD/client-pack/manifest.json" ]] &&
   cmp -s "$BUILD/shell/shell.gd" "$REPO/shell/shell.gd" || {
   echo 'Run COUCHCLIENT_LAYERED=0 scripts/build-android-shell.sh to stage the shell and demo pack first.' >&2

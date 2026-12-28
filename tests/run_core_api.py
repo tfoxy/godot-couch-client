@@ -30,10 +30,7 @@ def main():
         COUCHCLIENT_TEST_BOTH="env",
         COUCHCLIENT_TEST_ARG="",
     )
-    install = subprocess.check_output(
-        ["mise", "where", "godot@4.5.1-stable"], cwd=repo, text=True,
-    ).strip()
-    editor = Path(install) / "Godot_v4.5.1-stable_linux.x86_64"
+    editor = subprocess.check_output([repo / "scripts/lib/godot-editor.sh"], text=True).strip()
     godot = [editor, "--headless", "--path", project]
 
     def run(log, *args):

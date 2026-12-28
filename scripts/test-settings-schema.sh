@@ -28,7 +28,7 @@ cp "$repo/shell/ui/"{pack_settings_screen.gd,pack_settings_screen.tscn,screen_la
 cp "$repo/tests/"{settings_schema_test,pack_settings_screen_test}.gd "$project/tests/"
 cp "$repo/docs/vectors/"{settings,settings-3}.json "$project/docs/vectors/"
 cp "$repo/scripts/demo-pack-fields.json" "$project/scripts/"
-editor="$(cd "$repo" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$repo/scripts/lib/godot-editor.sh")"
 echo "Settings schema logs: $scratch"
 status=0
 python3 "$repo/tests/test_settings_schema.py" | tee "$scratch/python.log" || status=1

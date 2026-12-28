@@ -10,7 +10,7 @@ echo "Trust logs: $scratch"
 project="$scratch/project"
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project" --legacy
 cp "$REPO/tests/"{trust_store_test,approve_publisher_layout_test}.gd "$project/"
-editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$REPO/scripts/lib/godot-editor.sh")"
 export XDG_DATA_HOME="$scratch/user-data"
 unset DISPLAY WAYLAND_DISPLAY
 run() {

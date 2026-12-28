@@ -8,7 +8,7 @@ dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
 cp "$REPO/tests/"{announce_test,connection_test,session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,session_sound_test,session_transport_test,theme_test}.gd \
   "$REPO/design/"{tokens,icons}.json "$REPO/docs/vectors/net/"{announce,verdicts}.json "$dir/project/"
-editor="$(cd "$REPO" && mise where godot@4.5.1-stable)/Godot_v4.5.1-stable_linux.x86_64"
+editor="$("$REPO/scripts/lib/godot-editor.sh")"
 export XDG_DATA_HOME="$dir/data"
 unset DISPLAY WAYLAND_DISPLAY
 timeout 45 "$editor" --headless --path "$dir/project" --import >"$dir/import.log" 2>&1

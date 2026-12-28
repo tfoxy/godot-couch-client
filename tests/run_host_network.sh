@@ -14,10 +14,10 @@ done
 cp "$repo/docs/vectors/session/"{links,scan-links}.json "$project/tests/"
 echo "Host network logs: $scratch"
 cd "$repo"
-install="$(mise where godot@4.5.1-stable)"
+editor="$(scripts/lib/godot-editor.sh)"
 export XDG_DATA_HOME="$scratch/user-data"
 unset DISPLAY WAYLAND_DISPLAY
-godot=("$install/Godot_v4.5.1-stable_linux.x86_64" --headless --path "$project")
+godot=("$editor" --headless --path "$project")
 
 run() {
   local log="$1"
