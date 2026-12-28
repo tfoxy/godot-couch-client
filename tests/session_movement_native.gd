@@ -38,7 +38,7 @@ class Recorder extends RefCounted:
 		_core = core
 
 	func session_start(input: String) -> Dictionary:
-		return _core.call(&"call", "session_start", input)
+		return _core.call(&"call_value", "session_start", input)
 
 	func session_event(input: String) -> Dictionary:
 		var request: Dictionary = JSON.parse_string(input)
@@ -46,7 +46,7 @@ class Recorder extends RefCounted:
 			var record: Variant = JSON.parse_string(request.event.text)
 			if record is Dictionary and record.get("type") == "settings":
 				replies.append(record)
-		var reply: Dictionary = _core.call(&"call", "session_event", input)
+		var reply: Dictionary = _core.call(&"call_value", "session_event", input)
 		for effect: Dictionary in reply.get("effects", []):
 			if effect.type == "send":
 				sent.append(effect.message)

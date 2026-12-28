@@ -45,7 +45,7 @@ func submit(inputs: Array) -> bool:
 			_fail("invalid_input")
 			return false
 		var request := {"input": input, "bindings": bindings.duplicate(true)}
-		var checked: Dictionary = _core.call(&"call", "guest_snapshot", JSON.stringify(request, "", true, true))
+		var checked: Dictionary = _core.call(&"call_value", "guest_snapshot", JSON.stringify(request, "", true, true))
 		if not checked.get("ok", false):
 			_fail("invalid_input")
 			return false
@@ -60,7 +60,7 @@ func submit(inputs: Array) -> bool:
 func _batch(request: Dictionary, output: PackedByteArray, current: Dictionary) -> Dictionary:
 	request.output = output.hex_encode()
 	request.current = current
-	return _core.call(&"call", "guest_batch", JSON.stringify(request, "", true, true))
+	return _core.call(&"call_value", "guest_batch", JSON.stringify(request, "", true, true))
 
 
 func poll(current: Variant = null) -> Dictionary:

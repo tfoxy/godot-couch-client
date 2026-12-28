@@ -74,7 +74,7 @@ func start(generation: int, bytes: PackedByteArray, drag_continuity := false, se
 	if minor > 0:
 		args["minor"] = minor
 	# Stored numbers and text reach the core as they are, whatever they hold.
-	var reply: Dictionary = _core.call(&"call", "profile_start", JsonDocument.encode(args))
+	var reply: Dictionary = _core.call(&"call_value", "profile_start", JsonDocument.encode(args))
 	if not reply.get("ok", false):
 		return false
 	definitions = reply.profile
@@ -238,7 +238,7 @@ func _now() -> int:
 func _invoke(method: String, args: Dictionary) -> Dictionary:
 	if _closed:
 		return {}
-	return _core.call(&"call", method, JSON.stringify(args, "", false, true))
+	return _core.call(&"call_value", method, JSON.stringify(args, "", false, true))
 
 
 func _timed(method: String, args: Dictionary) -> Dictionary:

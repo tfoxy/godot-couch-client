@@ -297,7 +297,7 @@ reports the number of live instances for lifecycle tests.
 - `call_json(name: String, json: String) -> String` dispatches the three
   free calls to the stateless core and the remaining calls to the instance's
   session. It returns the JSON reply as text.
-- `call(name: String, json: String) -> Variant` performs the same dispatch
+- `call_value(name: String, json: String) -> Variant` performs the same dispatch
   and returns the reply as a Godot `Dictionary`, including error replies.
 - `parse_json(text: String) -> Variant` decodes a JSON document, including a
   stored settings file, without changing the session. Invalid JSON returns
@@ -309,7 +309,7 @@ Godot integers and other numbers become Godot floats. Strings, booleans
 and null retain their JSON types.
 
 Use `ClassDB.instantiate(&"CouchCore")` and dispatch with
-`core.call(&"call", method, input_json)`, `core.call(&"call_json", method, input_json)`
+`core.call(&"call_value", method, input_json)`, `core.call(&"call_json", method, input_json)`
 or `core.call(&"parse_json", text)` in GDScript. The editor that
 stages a target export may have no compatible native library, so scripts
 must resolve the class by name at runtime. Tests can observe the live count

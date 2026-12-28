@@ -102,7 +102,7 @@ func _check_variants() -> bool:
 	var core: RefCounted = _new_core()
 	if not core.has_method(&"parse_json"):
 		return false
-	var reply: Dictionary = core.call(&"call", "footprint", "{}")
+	var reply: Dictionary = core.call(&"call_value", "footprint", "{}")
 	var parsed: Dictionary = core.call(&"parse_json", '{"items":[9007199254740993,1.5,true,null,"text"]}')
 	var items: Array = parsed["items"]
 	return reply == {"ok": true, "buffers": 0, "retained": 0} and reply["buffers"] is int \

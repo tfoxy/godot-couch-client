@@ -447,11 +447,11 @@ func interrupted_seat() -> void:
 			{"layer": "B", "features": [{"id": "movement", "label": "Movement"}],
 				"fallback": "Unavailable", "requires": ["movement"], "schema": 1,
 				"bytes": 65536, "sha256": "a".repeat(64)}]}
-	var start: Dictionary = service.call(&"call", "session_start", JSON.stringify({
+	var start: Dictionary = service.call(&"call_value", "session_start", JSON.stringify({
 		"offer": JSON.stringify(offer), "installed": ["stream", "movement"], "preference": "B"}))
 	check(start.get("selected") == "B", "seat change uses a profile session")
 	pending.generation = start.viewGeneration
-	service.call(&"call", "session_event", JSON.stringify({"viewGeneration": pending.generation,
+	service.call(&"call_value", "session_event", JSON.stringify({"viewGeneration": pending.generation,
 		"event": {"type": "join", "name": "Guest"}}))
 	var messages := []
 	pending.closed.connect(func(_reason: String, message: String): messages.append(message))
@@ -745,7 +745,7 @@ func join_session(device := "computer", definition := CHOICES, minor := 1, game 
 				"bytes": 65536, "sha256": "a".repeat(64)}]}
 	if minor > 0:
 		offer.minor = minor
-	var start: Dictionary = attempt.host.core.call(&"call", "session_start", JSON.stringify({
+	var start: Dictionary = attempt.host.core.call(&"call_value", "session_start", JSON.stringify({
 		"offer": JSON.stringify(offer), "installed": ["stream", "movement"], "preference": preference}))
 	check(start.get("selected") == preference, "joined in the layer asked for")
 	attempt.generation = start.viewGeneration

@@ -37,7 +37,7 @@ func run() -> void:
 		while runner.busy:
 			await process_frame
 			reply = runner.poll(row.current)
-		var expected: Dictionary = core.call(&"call", "guest_batch", JSON.stringify({
+		var expected: Dictionary = core.call(&"call_value", "guest_batch", JSON.stringify({
 			"input": row.input, "bindings": row.bindings, "output": row.output,
 			"current": row.current}, "", true, true))
 		if not expected.get("ok", false) or reply != expected:

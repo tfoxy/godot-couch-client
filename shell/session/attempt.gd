@@ -138,7 +138,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 		# A lost seat result cannot be retried as automatic assignment.
 		_reason = INTERRUPTED_SEAT
 	var request := {"viewGeneration": generation, "event": data}
-	var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify(request))
+	var reply: Dictionary = host.core.call(&"call_value", "session_event", JSON.stringify(request))
 	if reply.has("error"):
 		# A refused settings or sound event ends nothing.
 		if reply.error != "stale_generation" and data.type not in ["settings", "audio"]:

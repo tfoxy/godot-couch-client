@@ -41,7 +41,7 @@ impl CouchCore {
     }
 
     #[func]
-    fn call(&mut self, name: String, json: String) -> Variant {
+    fn call_value(&mut self, name: String, json: String) -> Variant {
         let reply = self.call_json(name, json);
         self.parse_json(reply)
     }

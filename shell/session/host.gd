@@ -93,7 +93,7 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 			or JsonDocument._utf8.search(raw) == null:
 		return {"error": "invalid_offer"}
 	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
-	var result: Dictionary = core.call(&"call", "session_start", JSON.stringify(input))
+	var result: Dictionary = core.call(&"call_value", "session_start", JSON.stringify(input))
 	if result.get("error") == "invalid_offer":
 		# A refused offer, rather than a reply that is no offer at all.
 		var document: Variant = JsonDocument.parse(bytes)

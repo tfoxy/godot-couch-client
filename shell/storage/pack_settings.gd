@@ -127,7 +127,7 @@ static func _call(handle: RefCounted, method: String, input: Dictionary) -> Dict
 	var encoded: String = JsonDocument.encode(input)
 	if encoded.is_empty():
 		return {"ok": false, "error": "invalid_json"}
-	var result: Dictionary = handle.call(&"call", method, encoded)
+	var result: Dictionary = handle.call(&"call_value", method, encoded)
 	if result.has("error"):
 		result["ok"] = false
 	return result

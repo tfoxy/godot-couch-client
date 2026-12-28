@@ -488,7 +488,7 @@ func _abandon_offer() -> void:
 	_offer = {}
 	%Layers.hide()
 	if _offered_generation != 0 and is_instance_valid(_host):
-		_host.core.call(&"call", "session_event", JSON.stringify({
+		_host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": _offered_generation, "event": {"type": "disconnect"}}))
 	_offered_generation = 0
 
@@ -651,7 +651,7 @@ func _choose(layer: String) -> void:
 	if _profile == null:
 		_preference = "C"
 	if offer.selected != _preference:
-		var reply: Dictionary = host.core.call(&"call", "session_event", JSON.stringify({
+		var reply: Dictionary = host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": offer.viewGeneration, "event": {"type": "fallback", "layer": _preference}}))
 		if not reply.get("ok", false):
 			return_to_hosts("Cannot start live view.")
