@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use super::{Prompt, System};
 
-/// The most a script reports, which is far less.
-const MAX_REPORT: u64 = 1024 * 1024;
+/// Keep room for every Base64 report that fit in 1 MiB without display names. A name adds
+/// at most 256 UTF-16 units of up to six JSON bytes each, plus its key, before encoding.
+const MAX_REPORT: u64 = 16 * 1024 * 1024;
 /// How often a running process is looked at for `cancel`.
 const LOOK: Duration = Duration::from_millis(50);
 /// How long the pipe of a process that has ended may take to close.
@@ -117,7 +118,7 @@ pub(super) fn pin_library() -> bool {
 /// What `command` writes to its output, when it ends it within `limit`. The process is ended
 /// after that, or once `cancel` is set.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn output(mut command: Command, limit: Duration, cancel: &AtomicBool) -> Option<String> {
+pub(super) fn output(mut command: Command, limit: Duration, cancel: &AtomicBool) -> Option<String> {
     let deadline = Instant::now() + limit;
     let mut child: Child = command
         .stdin(Stdio::null())

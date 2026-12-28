@@ -221,9 +221,9 @@ impl Host {
             board.changed("firewall");
             subject
         };
-        let done = move |verdict, result| {
+        let done = move |report, result| {
             let mut board = board();
-            board.firewall.end(work, subject, verdict, result);
+            board.firewall.end(work, subject, report, result);
             board.changed("firewall");
         };
         match job::spawn(Arc::clone(&self.firewall), target, work, done) {

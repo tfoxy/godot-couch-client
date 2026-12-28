@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 
 use serde_json::{json, Value};
 
-use super::{change, read, System, Target, Verdict};
+use super::{change, read, Report, System, Target, PROFILES};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Work {
@@ -23,7 +23,7 @@ pub(crate) enum Work {
 pub(crate) struct Shared {
     /// Grows whenever what was asked before stops mattering: another host, program or port.
     subject: u64,
-    verdict: Verdict,
+    report: Report,
     result: &'static str,
     reading: bool,
     /// A change runs, of this host or of an earlier one.
@@ -34,7 +34,7 @@ impl Shared {
     pub(crate) const fn new() -> Self {
         Self {
             subject: 0,
-            verdict: Verdict::Unknown,
+            report: Report::UNKNOWN,
             result: "",
             reading: false,
             changing: false,
@@ -51,15 +51,24 @@ impl Shared {
             (_, true) => "read",
             _ => "",
         };
-        json!({"verdict": self.verdict.name(), "busy": busy, "result": self.result})
+        let profiles = |bits: u8| {
+            PROFILES
+                .into_iter()
+                .enumerate()
+                .filter_map(|(at, name)| (bits & (1 << at) != 0).then_some(name))
+                .collect::<Vec<_>>()
+        };
+        json!({"verdict": self.report.verdict.name(), "busy": busy, "result": self.result,
+            "blocking": self.report.blocking, "allowed": profiles(self.report.allowed),
+            "networks": profiles(self.report.networks)})
     }
 
-    /// Forgets the verdict and the result, and whatever still runs will not set them. `true`
+    /// Forgets the report and the result, and whatever still runs will not set them. `true`
     /// when the state changed.
     pub(crate) fn forget(&mut self) -> bool {
-        let changed = self.verdict != Verdict::Unknown || !self.result.is_empty();
+        let changed = self.report != Report::UNKNOWN || !self.result.is_empty();
         self.subject += 1;
-        self.verdict = Verdict::Unknown;
+        self.report = Report::UNKNOWN;
         self.result = "";
         changed
     }
@@ -74,12 +83,12 @@ impl Shared {
         self.subject
     }
 
-    /// The end of `work`. Without a verdict, as after a refused prompt, the earlier one stays.
+    /// The end of `work`. Without a reading, as after a refused prompt, the earlier one stays.
     pub(crate) fn end(
         &mut self,
         work: Work,
         subject: u64,
-        verdict: Option<Verdict>,
+        report: Option<Report>,
         result: &'static str,
     ) {
         match work {
@@ -87,7 +96,9 @@ impl Shared {
             Work::Fix => self.changing = false,
         }
         if subject == self.subject {
-            self.verdict = verdict.unwrap_or(self.verdict);
+            if let Some(report) = report {
+                self.report = report;
+            }
             self.result = result;
         }
     }
@@ -113,7 +124,7 @@ pub(crate) fn spawn(
     system: Arc<dyn System>,
     target: Target,
     work: Work,
-    done: impl FnOnce(Option<Verdict>, &'static str) + Send + 'static,
+    done: impl FnOnce(Option<Report>, &'static str) + Send + 'static,
 ) -> std::io::Result<Option<Reading>> {
     let cancel = Arc::new(AtomicBool::new(false));
     let cancelled = Arc::clone(&cancel);
@@ -124,15 +135,15 @@ pub(crate) fn spawn(
                 Work::Read => (Some(read(&*system, &target, &cancelled)), ""),
                 Work::Fix => {
                     let outcome = change(&*system, &target);
-                    (outcome.verdict, outcome.result)
+                    (outcome.report, outcome.result)
                 }
             }));
             // A panic must not leave the host busy for good.
-            let (verdict, result) = outcome.unwrap_or_else(|_| {
+            let (report, result) = outcome.unwrap_or_else(|_| {
                 let result = if work == Work::Fix { "unknown" } else { "" };
-                (Some(Verdict::Unknown), result)
+                (Some(Report::UNKNOWN), result)
             });
-            done(verdict, result);
+            done(report, result);
         })?;
     Ok((work == Work::Read).then_some(Reading { cancel, thread }))
 }

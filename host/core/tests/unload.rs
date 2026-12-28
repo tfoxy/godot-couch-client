@@ -186,7 +186,8 @@ fn a_library_unloaded_during_the_prompt_stays_until_the_change_ends() {
     on_its_own_thread(|| {
         let library = Loaded::open(&path);
         let handle = library.host(prompt);
-        let busy = json!({"verdict": "unknown", "busy": "fix", "result": ""});
+        let busy = json!({"verdict": "unknown", "blocking": [], "allowed": [], "networks": [],
+            "busy": "fix", "result": ""});
         assert_eq!(library.firewall(handle), busy);
         assert_eq!(library.call(handle, json!({"firewall": "fix"})), json!({}));
         assert_eq!(library.prompts(), 1, "refused as busy");
@@ -195,7 +196,8 @@ fn a_library_unloaded_during_the_prompt_stays_until_the_change_ends() {
         assert_eq!(unsafe { libc::write(answer, b"y".as_ptr().cast(), 1) }, 1);
         wait_until("the change ends", || firewall_threads() == 0);
         // The result belongs to the host that asked.
-        let idle = json!({"verdict": "unknown", "busy": "", "result": ""});
+        let idle = json!({"verdict": "unknown", "blocking": [], "allowed": [], "networks": [],
+            "busy": "", "result": ""});
         assert_eq!(library.firewall(handle), idle);
         library.with_handle(c"couch_host_release", handle);
         library.close();

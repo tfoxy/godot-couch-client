@@ -23,6 +23,7 @@ function Get-Rule($rule, $application) {
   )
   @{
     name = [string]$rule.Name
+    # Query only: displayName = [string]$rule.DisplayName -replace '(?s)^(.{256}).*', '$1'
     program = Expand-Program $application.Program
     direction = [string]$rule.Direction
     enabled = [string]$rule.Enabled

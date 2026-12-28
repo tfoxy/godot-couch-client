@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 use super::change::{apply, names, plan, Own, Plan};
 use super::*;
 
+fn verdict(facts: &str, target: &Target) -> Verdict {
+    report(facts, target).verdict
+}
+
 fn fixtures() -> Value {
     serde_json::from_str(include_str!("fixtures.json")).unwrap()
 }
@@ -54,10 +58,16 @@ fn each_case(mut check: impl FnMut(&str, &Target, &Value, &str)) {
 }
 
 #[test]
-fn every_fixture_has_its_verdict() {
+fn every_fixture_has_its_verdict_and_details() {
     each_case(|label, target, case, _| {
-        let read = verdict(&case["facts"].to_string(), target);
-        assert_eq!(read.name(), case["verdict"], "{label}");
+        let mut shared = job::Shared::new();
+        let subject = shared.begin(job::Work::Read);
+        let report = report(&case["facts"].to_string(), target);
+        shared.end(job::Work::Read, subject, Some(report), "");
+        let state = shared.state();
+        for key in ["verdict", "blocking", "allowed", "networks"] {
+            assert_eq!(state[key], case[key], "{label}: {key}");
+        }
     });
 }
 
@@ -88,7 +98,7 @@ fn the_change_does_to_a_fake_store_what_each_fixture_says() {
             assert_eq!(made, wanted, "{label}: {name}");
         }
         // What the change makes counts in the reading, unless policy stands in the way.
-        let after = facts.verdict(target);
+        let after = facts.report(target).verdict;
         if case["verdict"] == "managed" {
             assert_eq!(after, Verdict::Managed, "{label}");
         } else {
@@ -297,6 +307,65 @@ fn a_script_has_the_path_it_was_asked_about_and_the_port_as_a_number() {
 }
 
 #[test]
+fn only_the_query_reads_display_names() {
+    let target = Target::new(
+        r"C:\Games\game.exe",
+        NonZeroU16::new(13337).unwrap(),
+        "Game",
+    );
+    assert!(script::query(&target)
+        .contains("displayName = [string]$rule.DisplayName -replace '(?s)^(.{256}).*', '$1'"));
+    let fix = script::fix(&target);
+    assert!(!fix.contains("$rule.DisplayName"));
+    // FNV-1a over every byte of the elevated script before the query added display names.
+    let hash = fix.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    assert_eq!(hash, 0x50036fe6c407d78c);
+}
+
+#[cfg(unix)]
+#[test]
+fn display_names_do_not_truncate_a_large_report() {
+    use std::io::Write;
+    use std::process::Command;
+
+    let fixtures = fixtures();
+    let target = target(&fixtures);
+    let mut facts = fixtures["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["case"] == "two Blocks in reading order")
+        .unwrap()["facts"]
+        .clone();
+    let mut block = facts["rules"].as_array_mut().unwrap().pop().unwrap();
+    block.as_object_mut().unwrap().remove("displayName");
+    facts["rules"] = Value::Array(vec![block; 3100]);
+    let before = script::base64(facts.to_string().as_bytes()).len();
+    assert!((1_000_000..=1_048_576).contains(&before), "{before}");
+
+    // Each UTF-16 unit takes six bytes in JSON before Base64 encoding.
+    for rule in facts["rules"].as_array_mut().unwrap() {
+        rule["displayName"] = json!("\u{1}".repeat(256));
+    }
+    let encoded = script::base64(facts.to_string().as_bytes());
+    let path = std::env::temp_dir().join(format!("firewall-report-{}", std::process::id()));
+    std::fs::File::create_new(&path)
+        .unwrap()
+        .write_all(encoded.as_bytes())
+        .unwrap();
+    let mut command = Command::new("cat");
+    command.arg(&path);
+    let text = system::output(command, READ_LIMIT, &AtomicBool::new(false));
+    std::fs::remove_file(path).unwrap();
+    let bytes = script::decode(&text.unwrap()).unwrap();
+    let reading = report(std::str::from_utf8(&bytes).unwrap(), &target);
+    assert_eq!(reading.verdict, Verdict::Blocked);
+    assert_eq!(reading.blocking, vec![" ".repeat(128); 4]);
+}
+
+#[test]
 fn the_pair_is_made_before_a_block_is_switched_off() {
     let script = script::fix(&target(&fixtures()));
     let at = |cmdlet: &str| script.find(cmdlet).unwrap();
@@ -328,7 +397,7 @@ impl System for Unasked {
 fn no_prompt_while_a_users_variable_could_load_a_library() {
     let target = target(&fixtures());
     let refused = Outcome {
-        verdict: None,
+        report: None,
         result: "unknown",
     };
     for name in [
@@ -368,7 +437,7 @@ fn no_prompt_while_a_users_variable_could_load_a_library() {
 fn no_prompt_while_the_users_framework_key_could_load_a_library() {
     let target = target(&fixtures());
     let refused = Outcome {
-        verdict: None,
+        report: None,
         result: "unknown",
     };
     let variables = Some(vec!["Path".into()]);
@@ -404,7 +473,7 @@ fn a_program_that_no_rule_can_name_is_neither_asked_about_nor_changed() {
     let port = NonZeroU16::new(13337).unwrap();
     let system = Unasked(Some(Vec::new()), Some(Vec::new()));
     let unknown = Outcome {
-        verdict: Some(Verdict::Unknown),
+        report: Some(Report::UNKNOWN),
         result: "unknown",
     };
     for folder in [
@@ -412,7 +481,7 @@ fn a_program_that_no_rule_can_name_is_neither_asked_about_nor_changed() {
     ] {
         let target = Target::new(&format!(r"C:\{folder}\game.exe"), port, "Game");
         let cancel = AtomicBool::new(false);
-        assert_eq!(read(&system, &target, &cancel), Verdict::Unknown);
+        assert_eq!(read(&system, &target, &cancel), Report::UNKNOWN);
         assert_eq!(change(&system, &target), unknown, "{folder}");
         // Not even with facts that would allow it.
         let mut facts = fixtures["cases"][0]["facts"].clone();
@@ -527,7 +596,7 @@ fn the_result_comes_from_a_new_reading() {
         };
         let outcome = change(&system, &target);
         assert_eq!(outcome.result, result, "{verdict}");
-        assert_eq!(outcome.verdict.map(Verdict::name), Some(verdict));
+        assert_eq!(outcome.report.map(|r| r.verdict.name()), Some(verdict));
     }
     let unread = Fake {
         refuse: false,
@@ -540,7 +609,7 @@ fn the_result_comes_from_a_new_reading() {
         facts: Some(facts_of("allowed")),
     };
     let expected = Outcome {
-        verdict: None,
+        report: None,
         result: "refused",
     };
     assert_eq!(change(&refused, &target), expected);

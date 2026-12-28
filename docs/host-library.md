@@ -6,6 +6,7 @@ GDExtension class, `CouchHost`, for GDScript. Both reach the same host, one per 
 in [`host/`](../host).
 
 This page is the contract between the library and its callers. The interface has ABI version 1.
+Readers ignore JSON members they do not know.
 
 ## Files
 
@@ -220,9 +221,10 @@ forgets them.
 ### State
 
 ```json
-{"id":"0123456789abcdef0123456789abcdef","announcing":true,
+{"id":"0123456789abcdef0123456789abcdef","announcing":false,
   "trouble":[{"address":"192.168.1.9","code":"timeout","age_s":4}],
-  "firewall":{"verdict":"unknown","busy":"","result":""}}
+  "firewall":{"verdict":"unknown","busy":"","result":"",
+    "blocking":[],"allowed":[],"networks":[]}}
 ```
 
 | Member | Value |
@@ -230,7 +232,22 @@ forgets them.
 | `id` | The [host identifier](discovery.md#host-identifier), or `""` before `configure` |
 | `announcing` | Whether `announce` is on |
 | `trouble` | The rows, in the order they appeared. `age_s` is in whole seconds |
-| `firewall` | `verdict` of the last [reading](#reading), `unknown` before one; `busy`, `""`, `read` or `fix`; `result` of the last [change](#change), `""` before one. See [Firewall requests](#firewall-requests) |
+| `firewall` | The last [reading](#reading) and the status of [firewall requests](#firewall-requests) |
+
+Every `firewall` object has all six members.
+
+| Member | Value |
+| --- | --- |
+| `verdict` | The verdict of the last reading, or `unknown` before one |
+| `busy` | `read` or `fix` while a request runs, otherwise `""` |
+| `result` | The result of the last [change](#change), or `""` before one or when a request starts |
+| `blocking` | Display names of the Block rules behind the verdict |
+| `allowed` | Network profiles where Allow rules cover both TCP and UDP |
+| `networks` | Network profiles the PC is on |
+
+The three lists come from the same reading as `verdict`. All three are empty before the first
+reading and whenever the verdict is `unknown`. A change to any list counts as a change to
+`firewall` for [`poll` and `wait`](#changes), even if the verdict stays the same.
 
 ## Firewall
 
@@ -258,6 +275,21 @@ applies wins:
 | `blocked` | On an active profile, a Block rule counts, for TCP or UDP |
 | `not_allowed` | On an active profile, TCP or UDP has no Allow rule that counts |
 | `allowed` | Otherwise, which includes a firewall that is off on every active profile |
+
+`blocking` lists the rules that count on an active profile and caused `blocked`. For `managed`
+it lists only the policy Block rules that count on an active profile. Otherwise it is empty.
+The ordinary query reads the display names. The elevated change still uses internal rule names.
+A missing or empty display name is skipped and has no effect on the verdict. The list keeps the
+first four names in reading order, replaces each control character with a space and cuts each
+name after 128 characters.
+
+`allowed` and `networks` list each profile at most once, in the order `domain`, `private`, `public`.
+`allowed` includes every profile where rules that count allow both protocols, even if the PC is
+elsewhere or a Block rule takes precedence. `networks` includes profiles whose firewall is off.
+
+The library adds no network name, program path or account name to these lists. A display name
+is text someone chose and can contain anything, including a personal path. A mod must check
+each name before showing it or including it in a report.
 
 No rule can name a path with `%`, since Windows expands variables in a rule's program and a rule
 would then be for another one, or with a character that no Windows path has: `"`, `<`, `>`, `|`,
@@ -347,12 +379,12 @@ and when it ends.
 One runs at a time: a request while `busy` is not `""` does nothing. Nor does `fix` while the
 elevated process of an earlier change still runs after its wait, as far as that process's handle
 tells: two changes at once could each remove a rule that the other has just made. A request that
-starts work empties `result`. A refused prompt leaves the verdict as it was. Every reading is new:
-the state keeps the last verdict, but no reading is answered from it.
+starts work empties `result`. A refused prompt keeps the previous verdict and its lists.
+Every reading queries the firewall again.
 
-The verdict and the result are about one program and port. A `configure` that changes
-`executable` or `port`, or turns `firewall` off, forgets both, and what still runs then will not
-set them.
+The reading and the result apply to one program and port. A `configure` that changes
+`executable` or `port`, or turns `firewall` off, clears the verdict, its lists and the result.
+Work already running cannot set them again.
 
 `stop` waits for neither: a reading or a change that runs still finishes and shows in the state.
 The last release ends the process of a running reading and joins its thread. When a process that
@@ -416,6 +448,7 @@ Windows:
 | --- | --- |
 | `firewall-check self-test` | Runs the script's own choice of rules in Windows PowerShell on the recorded facts, and changes nothing |
 | `firewall-check read --program PATH --port N` | Prints the verdict for that program and port |
+| `firewall-check state --program PATH --port N` | Requests one reading, waits for it to finish and prints the `firewall` object of [state](#state) as one line of JSON |
 | `firewall-check fix --program PATH --port N` | Shows the Windows prompt, changes the firewall and prints the result |
 | `firewall-check serve --port N` | Is a game to ask about: it listens on TCP and UDP `N`, announces itself, and prints its own path, the owner of each socket, each connection and datagram, and each trouble message |
 

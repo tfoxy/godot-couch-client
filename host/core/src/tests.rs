@@ -187,7 +187,8 @@ fn a_started_host_announces_and_says_who_could_not_get_in() {
         answer(handle, &request.to_string()).map(|text| serde_json::from_str(&text).unwrap())
     };
     let state = |handle| call(handle, json!({"state": {}})).unwrap();
-    let firewall = json!({"verdict": "unknown", "busy": "", "result": ""});
+    let firewall = json!({"verdict": "unknown", "blocking": [], "allowed": [], "networks": [],
+            "busy": "", "result": ""});
     let idle = json!({"id": "", "announcing": false, "trouble": [], "firewall": firewall});
     assert_eq!(state(first), idle);
     let announce = |on: bool| call(first, json!({ "announce": on }));

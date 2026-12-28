@@ -67,6 +67,24 @@ fn padded(length: usize) -> Vec<u8> {
 }
 
 #[test]
+fn the_documented_state_matches_a_fresh_host() {
+    let _turn = turn();
+    let handle = acquire();
+    let actual = call(handle, br#"{"state":{}}"#).unwrap();
+    assert_eq!(couch_host_release(handle), OK);
+
+    let document = include_str!("../../../docs/host-library.md").replace("\r\n", "\n");
+    let (_, section) = document.split_once("\n### State\n").unwrap();
+    let (_, block) = section.split_once("```json\n").unwrap();
+    let (example, _) = block.split_once("\n```").unwrap();
+    let mut expected: Value = serde_json::from_str(example).unwrap();
+    for key in ["id", "trouble"] {
+        *expected.get_mut(key).unwrap() = actual.get(key).unwrap().clone();
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn a_call_answers_with_the_modules_of_a_code() {
     let _turn = turn();
     let handle = acquire();

@@ -1,8 +1,8 @@
 //! The library's firewall reading and change, by hand. Not shipped.
-//!   usage: firewall-check read|fix --program PATH --port N
+//!   usage: firewall-check read|state|fix --program PATH --port N
 //!          firewall-check serve --port N
 //!          firewall-check self-test
-//! `read` and `fix` ask about PATH and print JSON; `fix` shows the Windows prompt. `serve` is a
+//! `read`, `state` and `fix` ask about PATH and print JSON; `fix` shows the Windows prompt. `serve` is a
 //! game for them to be asked about: it listens on TCP and UDP N and announces itself through the
 //! library. `self-test` runs the shipped script's rule choice in Windows PowerShell on the
 //! recorded fixtures and changes nothing.
@@ -19,7 +19,7 @@ use couch_host_core::firewall::{self, script, Native, Target};
 use couch_host_core::*;
 use serde_json::{json, Value};
 
-const USAGE: &str = "usage: firewall-check read|fix --program PATH --port N
+const USAGE: &str = "usage: firewall-check read|state|fix --program PATH --port N
        firewall-check serve --port N
        firewall-check self-test";
 
@@ -61,19 +61,20 @@ fn main() {
     match (command.as_str(), program, port) {
         ("read", Some(program), Some(port)) => {
             let target = Target::new(&program, port, "firewall-check");
-            let verdict = firewall::read(&Native, &target, &AtomicBool::new(false));
+            let verdict = firewall::read(&Native, &target, &AtomicBool::new(false)).verdict;
             println!(
                 "{}",
                 json!({"program": target.path(), "port": target.port(), "verdict": verdict.name()})
             );
         }
+        ("state", Some(program), Some(port)) => state(&program, port.get()),
         ("fix", Some(program), Some(port)) => {
             let target = Target::new(&program, port, "firewall-check");
             let outcome = firewall::change(&Native, &target);
             println!(
                 "{}",
                 json!({"program": target.path(), "port": target.port(), "result": outcome.result,
-                    "verdict": outcome.verdict.map(firewall::Verdict::name)})
+                    "verdict": outcome.report.map(|r| r.verdict.name())})
             );
         }
         ("serve", None, Some(port)) => serve(port.get()),
@@ -109,23 +110,15 @@ fn call(handle: u64, request: &Value) -> Value {
     }
 }
 
-fn serve(port: u16) {
-    let executable = std::env::current_exe().expect("this program has a path");
-    let settings = std::env::temp_dir().join("couch-host-firewall-check");
-    let tcp = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|error| {
-        stop(&format!("TCP {port}: {error}"));
-    });
-    let udp = UdpSocket::bind(("0.0.0.0", port)).unwrap_or_else(|error| {
-        stop(&format!("UDP {port}: {error}"));
-    });
-
+fn acquire() -> u64 {
     let mut handle = 0;
     // SAFETY: the pointer is this function's own.
     assert_eq!(unsafe { couch_host_acquire(ABI_VERSION, &mut handle) }, OK);
-    let addresses = call(handle, &json!({"addresses": {}}));
-    let host = addresses["addresses"][0]["address"]
-        .as_str()
-        .unwrap_or("127.0.0.1");
+    handle
+}
+
+fn configure(handle: u64, host: &str, executable: &std::path::Path, port: u16) {
+    let settings = std::env::temp_dir().join("couch-host-firewall-check");
     let configured = call(
         handle,
         &json!({"configure": {"name": "firewall-check", "host": host, "port": port,
@@ -133,6 +126,55 @@ fn serve(port: u16) {
     );
     assert_eq!(configured, json!({}), "configure");
     assert_eq!(couch_host_start(handle), OK);
+}
+
+fn poll(handle: u64) -> Value {
+    let (mut text, mut length) = (std::ptr::null_mut(), 0);
+    // SAFETY: the pointers are this function's own and the answer is read before it is freed.
+    unsafe {
+        assert_eq!(couch_host_poll(handle, &mut text, &mut length), OK);
+        if text.is_null() {
+            return Value::Null;
+        }
+        let changed = serde_json::from_slice(std::slice::from_raw_parts(text, length));
+        couch_host_free(text, length);
+        changed.expect("the changes are JSON")
+    }
+}
+
+fn state(program: &str, port: u16) {
+    let handle = acquire();
+    configure(handle, "127.0.0.1", program.as_ref(), port);
+    assert_eq!(call(handle, &json!({"firewall": "read"})), json!({}));
+    loop {
+        // Consume the start notification before checking busy. A finish after that check
+        // wakes the wait even if it happened before the call.
+        poll(handle);
+        let firewall = call(handle, &json!({"state": {}}))["firewall"].take();
+        if firewall["busy"] == "" {
+            say(firewall);
+            break;
+        }
+        assert_eq!(couch_host_wait(handle, 60_000), OK);
+    }
+    assert_eq!(couch_host_release(handle), OK);
+}
+
+fn serve(port: u16) {
+    let executable = std::env::current_exe().expect("this program has a path");
+    let tcp = TcpListener::bind(("0.0.0.0", port)).unwrap_or_else(|error| {
+        stop(&format!("TCP {port}: {error}"));
+    });
+    let udp = UdpSocket::bind(("0.0.0.0", port)).unwrap_or_else(|error| {
+        stop(&format!("UDP {port}: {error}"));
+    });
+
+    let handle = acquire();
+    let addresses = call(handle, &json!({"addresses": {}}));
+    let host = addresses["addresses"][0]["address"]
+        .as_str()
+        .unwrap_or("127.0.0.1");
+    configure(handle, host, &executable, port);
     assert_eq!(call(handle, &json!({"announce": true})), json!({}));
 
     say(json!({"path": executable, "pid": std::process::id(), "host": host, "port": port}));
@@ -173,17 +215,10 @@ fn serve(port: u16) {
     // Trouble messages, which the library hears on its own sockets.
     loop {
         assert_eq!(couch_host_wait(handle, 60_000), OK);
-        let (mut text, mut length) = (std::ptr::null_mut(), 0);
-        // SAFETY: the pointers are this function's own; the text is read before it is freed.
-        let changed = unsafe {
-            assert_eq!(couch_host_poll(handle, &mut text, &mut length), OK);
-            let changed = (!text.is_null())
-                .then(|| String::from_utf8_lossy(std::slice::from_raw_parts(text, length)));
-            let trouble = changed.is_some_and(|changed| changed.contains("\"trouble\""));
-            couch_host_free(text, length);
-            trouble
-        };
-        if changed {
+        if list(&poll(handle)["changed"])
+            .iter()
+            .any(|name| name == "trouble")
+        {
             say(json!({"trouble": call(handle, &json!({"state": {}}))["trouble"]}));
         }
     }

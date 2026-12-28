@@ -125,7 +125,7 @@ fn executable() -> String {
 /// What a reading reports that comes to `verdict`, and nothing for `unknown`.
 fn facts(verdict: &str) -> Option<String> {
     let rule = |name: &str, action: &str, protocol: &str| {
-        json!({"name": name, "program": executable(), "direction": "Inbound", "enabled": "True",
+        json!({"name": name, "displayName": "Game rule", "program": executable(), "direction": "Inbound", "enabled": "True",
             "action": action, "profiles": "Any", "source": "Local", "protocol": protocol,
             "localPorts": ["Any"], "remoteAddresses": ["Any"], "limits": []})
     };
@@ -186,7 +186,17 @@ fn state(handle: u64) -> Value {
 }
 
 fn is(verdict: &str, busy: &str, result: &str) -> Value {
-    json!({"verdict": verdict, "busy": busy, "result": result})
+    let mut state = json!({"verdict": verdict, "busy": busy, "result": result,
+        "blocking": [], "allowed": [], "networks": []});
+    if verdict != "unknown" {
+        state["networks"] = json!(["private"]);
+    }
+    match verdict {
+        "blocked" => state["blocking"] = json!(["Game rule"]),
+        "allowed" => state["allowed"] = json!(["domain", "private", "public"]),
+        _ => {}
+    }
+    state
 }
 
 /// The state once nothing runs.
@@ -223,6 +233,42 @@ fn a_reading_shows_its_verdict_to_every_holder() {
         release(other);
         release(handle);
     }
+}
+
+#[test]
+fn a_different_display_name_alone_changes_the_firewall_state() {
+    let _turn = turn();
+    let windows = Windows::with("blocked");
+    let handle = host(&windows);
+    ask(handle, "read");
+    let mut expected = is("blocked", "", "");
+    assert_eq!(settled(handle), expected);
+    let changed = Some(json!({"changed": ["firewall"]}));
+    assert_eq!(poll(handle), changed);
+
+    {
+        let mut world = windows.world();
+        world.facts = world
+            .facts
+            .take()
+            .map(|s| s.replace("Game rule", "New name"));
+        world.hold_reading = true;
+    }
+    ask(handle, "read");
+    assert_eq!(state(handle), is("blocked", "read", ""));
+    assert_eq!(poll(handle), changed);
+    let wait = sleeping_wait(handle);
+    windows.let_go();
+    assert_eq!(wait.join().unwrap(), (OK, true));
+    assert_eq!(poll(handle), changed);
+    expected["blocking"] = json!(["New name"]);
+    assert_eq!(state(handle), expected);
+    assert_eq!(poll(handle), None);
+
+    windows.world().facts = None;
+    ask(handle, "read");
+    assert_eq!(settled(handle), is("unknown", "", ""));
+    release(handle);
 }
 
 #[test]

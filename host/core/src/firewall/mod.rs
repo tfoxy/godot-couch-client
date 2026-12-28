@@ -1,6 +1,6 @@
 //! Whether the Windows firewall lets players reach a game, and the change that lets them in.
 //!
-//! A query script reports the firewall as facts in JSON, and [`verdict`] reads them. The change is
+//! A query script reports the firewall as facts in JSON, and [`report`] reads them. The change is
 //! a second script, run elevated after the Windows prompt, which makes its own reading and its own
 //! choice of rules: an elevated process takes nothing from its parent but the game's path, port
 //! and name. [`System`] runs both, so that the rules here can be checked without Windows.
@@ -104,11 +104,30 @@ impl Verdict {
     }
 }
 
+/// The verdict and the details from the same reading. Only the names needed for the report
+/// survive the reading.
+#[derive(Debug, PartialEq)]
+pub struct Report {
+    pub verdict: Verdict,
+    blocking: Vec<String>,
+    allowed: u8,
+    networks: u8,
+}
+
+impl Report {
+    const UNKNOWN: Self = Self {
+        verdict: Verdict::Unknown,
+        blocking: Vec::new(),
+        allowed: 0,
+        networks: 0,
+    };
+}
+
 /// What a change came to.
 #[derive(Debug, PartialEq)]
 pub struct Outcome {
     /// The reading after the change, and `None` when there was none.
-    pub verdict: Option<Verdict>,
+    pub report: Option<Report>,
     /// `done`, `refused`, `not_fixed`, `managed` or `unknown`.
     pub result: &'static str,
 }
@@ -160,13 +179,13 @@ pub trait System: Send + Sync {
 }
 
 /// A new reading of the firewall, never a kept one.
-pub fn read(system: &dyn System, target: &Target, cancel: &AtomicBool) -> Verdict {
+pub fn read(system: &dyn System, target: &Target, cancel: &AtomicBool) -> Report {
     if !target.nameable() {
-        return Verdict::Unknown;
+        return Report::UNKNOWN;
     }
     system
         .query(&script::query(target), READ_LIMIT, cancel)
-        .map_or(Verdict::Unknown, |facts| verdict(&facts, target))
+        .map_or(Report::UNKNOWN, |facts| report(&facts, target))
 }
 
 /// The beginnings of the variables with which .NET, and so Windows PowerShell, loads a library
@@ -201,9 +220,9 @@ fn unsafe_setting(name: &str) -> bool {
 /// variables or .NET Framework key could load a library into the elevated process or cannot be
 /// read.
 pub fn change(system: &dyn System, target: &Target) -> Outcome {
-    let unasked = |verdict, result| Outcome { verdict, result };
+    let unasked = |report, result| Outcome { report, result };
     if !target.nameable() {
-        return unasked(Some(Verdict::Unknown), "unknown");
+        return unasked(Some(Report::UNKNOWN), "unknown");
     }
     let none = |names: Option<Vec<String>>, refused: fn(&str) -> bool| {
         names.is_some_and(|names| !names.iter().any(|name| refused(name)))
@@ -218,29 +237,29 @@ pub fn change(system: &dyn System, target: &Target) -> Outcome {
         Prompt::NotShown => return unasked(None, "unknown"),
         Prompt::Answered => {}
     }
-    let verdict = read(system, target, &AtomicBool::new(false));
+    let report = read(system, target, &AtomicBool::new(false));
     Outcome {
-        verdict: Some(verdict),
-        result: match verdict {
+        result: match report.verdict {
             Verdict::Allowed => "done",
             Verdict::Blocked | Verdict::NotAllowed => "not_fixed",
             Verdict::Managed => "managed",
             Verdict::Unknown => "unknown",
         },
+        report: Some(report),
     }
 }
 
 /// The verdict on the facts that a query reported: `Unknown` when they cannot be read.
-pub fn verdict(facts: &str, target: &Target) -> Verdict {
+fn report(facts: &str, target: &Target) -> Report {
     serde_json::from_str(facts)
         .ok()
         .filter(|_| target.nameable())
         .and_then(|facts| Facts::parse(&facts))
-        .map_or(Verdict::Unknown, |facts| facts.verdict(target))
+        .map_or(Report::UNKNOWN, |facts| facts.report(target))
 }
 
 /// The firewall's profiles, as bits.
-const PROFILES: [&str; 3] = ["Domain", "Private", "Public"];
+const PROFILES: [&str; 3] = ["domain", "private", "public"];
 
 fn profile_bit(name: &str) -> u8 {
     PROFILES
@@ -262,6 +281,7 @@ struct Rule {
     /// The change in the tests names rules by it; here it only has to be readable.
     #[cfg_attr(not(test), allow(dead_code))]
     name: String,
+    display_name: String,
     program: String,
     inbound: bool,
     enabled: bool,
@@ -298,6 +318,7 @@ impl Rule {
         }
         let rule = Self {
             name: text("name")?,
+            display_name: text("displayName").unwrap_or_default(),
             program: text("program")?,
             inbound: first("direction", "Inbound", "Outbound")?,
             enabled: first("enabled", "True", "False")?,
@@ -451,32 +472,53 @@ impl Facts {
         })
     }
 
-    fn verdict(&self, target: &Target) -> Verdict {
+    fn report(&self, target: &Target) -> Report {
         if self.active == 0 {
-            return Verdict::Unknown;
+            return Report::UNKNOWN;
         }
-        // A profile whose firewall is off keeps nothing out.
-        let on = self.active & self.on;
-        let counting = || {
+        // Report Allow coverage even on profiles the PC is not using.
+        let allows = |protocol| {
             self.rules
                 .iter()
-                .filter(|rule| rule.profiles & on != 0 && rule.counts(target))
+                .filter(|rule| rule.allow && rule.covers(protocol) && rule.counts(target))
+                .fold(0, |bits, rule| bits | rule.profiles)
         };
-        if self.closed & on != 0 || counting().any(|rule| rule.block && !rule.local) {
-            return Verdict::Managed;
+        let allowed = allows("TCP") & allows("UDP");
+
+        // Only a Block on an active profile with its firewall on can decide the verdict.
+        let on = self.active & self.on;
+        let blocks = || {
+            self.rules
+                .iter()
+                .filter(|rule| rule.block && rule.profiles & on != 0 && rule.counts(target))
+        };
+        let verdict = if self.closed & on != 0 || blocks().any(|rule| !rule.local) {
+            Verdict::Managed
+        } else if blocks().next().is_some() {
+            Verdict::Blocked
+        } else if allowed & on != on {
+            Verdict::NotAllowed
+        } else {
+            Verdict::Allowed
+        };
+        let blocking = blocks()
+            .filter(|rule| verdict == Verdict::Blocked || !rule.local)
+            .filter(|rule| !rule.display_name.is_empty())
+            .take(4)
+            .map(|rule| {
+                rule.display_name
+                    .chars()
+                    .take(128)
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect()
+            })
+            .collect();
+        Report {
+            verdict,
+            blocking,
+            allowed,
+            networks: self.active,
         }
-        if counting().any(|rule| rule.block) {
-            return Verdict::Blocked;
-        }
-        for protocol in ["TCP", "UDP"] {
-            let allowed = counting()
-                .filter(|rule| rule.allow && rule.covers(protocol))
-                .fold(0, |bits, rule| bits | rule.profiles);
-            if allowed & on != on {
-                return Verdict::NotAllowed;
-            }
-        }
-        Verdict::Allowed
     }
 }
 

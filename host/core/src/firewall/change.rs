@@ -75,6 +75,7 @@ pub(super) fn apply(facts: &mut Facts, own: &mut Vec<Own>, plan: &Plan, target: 
         });
         facts.rules.push(Rule {
             name,
+            display_name: String::new(),
             program: target.path.clone(),
             inbound: true,
             enabled: true,

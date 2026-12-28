@@ -35,7 +35,9 @@ pub fn report() -> String {
 /// Reports the facts of the firewall and changes nothing.
 pub fn query(target: &Target) -> String {
     let asked = "Write-Report (Get-Facts)";
-    [header(target), report(), compact(GATHER), asked.into()].join("\n")
+    // In the elevated script this line stays a comment, removed by compact.
+    let gather = GATHER.replace("# Query only: ", "");
+    [header(target), report(), compact(&gather), asked.into()].join("\n")
 }
 
 /// The change, which is run elevated.
@@ -71,7 +73,7 @@ fn wide_base64(text: &str) -> String {
 
 const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let group = (0..3).fold(0u32, |group, at| {
