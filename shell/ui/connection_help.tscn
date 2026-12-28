@@ -129,6 +129,7 @@ autowrap_mode = 3
 [node name="Retry" type="Button" parent="SafeArea/Scroll/Margin/Column"]
 unique_name_in_owner = true
 layout_mode = 2
+focus_neighbor_bottom = NodePath("../Pair/Back")
 text = "Try again"
 
 [node name="Pair" type="BoxContainer" parent="SafeArea/Scroll/Margin/Column"]
