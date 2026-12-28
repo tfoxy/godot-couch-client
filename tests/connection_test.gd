@@ -1804,7 +1804,8 @@ func check_trouble_announcements() -> void:
 ## An announcement counts as an answer in the check.
 func check_announced_cause() -> void:
 	var game := Game.new(14106)
-	for case: Array in [["timeout", "unknown", "blocked"], ["timeout", "other_network", "blocked"],
+	for case: Array in [["timeout", "unknown", "blocked"], ["timeout", "other_network", "blocked"], ["timeout", "other_port", "blocked"],
+			["refused", "other_port", "other_port"],
 			["timeout", "blocked", "blocked"], ["timeout", "vpn", "vpn"], ["timeout", "no_network", "no_network"],
 			["refused", "not_listening", "not_listening"], ["unreachable", "nothing_there", "nothing_there"]]:
 		for announced: bool in [true, false]:

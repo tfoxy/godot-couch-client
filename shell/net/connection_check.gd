@@ -214,8 +214,9 @@ func report() -> Dictionary:
 		certain = _tcp() == "refused"
 		code = "not_listening" if certain else "unknown"
 	# An announcement shows that the computer is there, so its silence may be a refusal to
-	# let this device in.
-	if _announced and _tcp() == "timeout" and code in ["unknown", "other_network"]:
+	# let this device in. It also says that the chosen game is still at its port, whatever
+	# another game on that computer answers.
+	if _announced and _tcp() == "timeout" and code in ["unknown", "other_network", "other_port"]:
 		code = "blocked"
 		certain = false
 	var failure: Variant = _attempt.get("result")

@@ -72,7 +72,7 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | `vpn` | As `other_network`, but a Wi-Fi or cable subnet holds the address and the route leaves through a VPN | No |
 | `nothing_there` | Local link, the address is reported unreachable, no reply | No |
 | `not_listening` | The connection is refused | Yes |
-| `other_port` | A discovery reply from the address names another port. HTTP only | Yes |
+| `other_port` | A discovery reply from the address names another port. HTTP only, and not while the game announces the chosen port and the connection times out | Yes |
 | `blocked` | Local link, the connection times out, and there is a reply or, on Linux and Android, 4 s of silence | No |
 | `moved` | Discovery finds the saved host's [identifier](#host-identifier), or where there is none its name, at another address. Neither proves identity | No |
 | `os_denied` | The system does not allow the connection | Yes |
@@ -84,7 +84,8 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | `unknown` | None of the above, or no probe or no finished check. The request's error is shown | No |
 
 An announcement from the probed address and port counts as an answer too. A connection that then
-times out is `blocked`, on a local link or not, unless the code is `vpn` or a certain one.
+times out is `blocked`, on a local link or not, unless the code is `vpn` or a certain one other than
+`other_port`: the reply is then another game's on the same computer.
 
 The request's own evidence (`tls`, `game_refused`, `not_a_host`, a name that does not resolve)
 replaces what the probes found. `moved` then replaces any cause except `reachable`, `other_port`,
