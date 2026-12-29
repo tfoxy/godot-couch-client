@@ -119,12 +119,13 @@ export class SessionProfile {
   private get kept() { return this.minor === undefined ? undefined : this.game }
 
   // The host's settings record, for a host with a minor. The core keeps the
-  // player's own values until the host has them. What the player chose in the
-  // host's picture is stored like a change here, and nothing is sent for it.
-  hostSettings(values: Settings, unavailable?: readonly string[], gestures?: object, chosen?: readonly string[]) {
+  // player's own values until the host has them, unless the device joined a
+  // screen already in use. What the player chose in the host's picture is stored
+  // like a change here, and nothing is sent for it.
+  hostSettings(values: Settings, unavailable?: readonly string[], gestures?: object, chosen?: readonly string[], inUse?: boolean) {
     if (unavailable) this.unavailable = new Set(unavailable)
     const reply = this.session.require<{ send: Settings; chosen?: Settings }>('host_settings',
-      { values, unavailable, gestures, chosen: this.held.record(values, chosen, unavailable !== undefined) })
+      { values, unavailable, gestures, inUse, chosen: this.held.record(values, chosen, unavailable !== undefined) })
     this.held.hold(reply.send)
     if (reply.chosen) {
       this.held.drop(Object.keys(reply.chosen))

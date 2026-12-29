@@ -214,6 +214,33 @@ it('sends a stored choice once, over the phone default', async () => {
   expect(run.records()).toEqual([{ refresh_rate: 45 }])
 })
 
+it('takes the settings of a screen in use and keeps the device’s choices for the next join', async () => {
+  onPhone()
+  store({ refresh_rate: 45 })
+  const before = localStorage.getItem(storageKey)
+  const run = join({ allowed: false })
+  await run.host(hostValues, { inUse: true, sharedScreen: true })
+  await run.access(true)
+  await run.open()
+  expect(run.records()).toEqual([])
+  expect([rate(), on('freeze')]).toEqual(['60', 'false'])
+  expect(localStorage.getItem(storageKey)).toBe(before)
+
+  await slide(25)
+  expect(run.records()).toEqual([{ refresh_rate: 25 }])
+  expect(rate()).toBe('25')
+  expect(stored()).toEqual({ refresh_rate: 25 })
+  await run.host({ refresh_rate: 25 })
+  await run.host({ refresh_rate: 50 })
+  expect(rate()).toBe('50')
+  expect(run.records()).toEqual([{ refresh_rate: 25 }])
+  expect(stored()).toEqual({ refresh_rate: 25 })
+
+  const next = join()
+  await next.host(hostValues)
+  expect(next.records()).toEqual([{ refresh_rate: 25 }])
+})
+
 it('holds what the host is to receive until the player has control, and refuses edits before that', async () => {
   store({ refresh_rate: 45, freeze: true })
   const run = join({ allowed: false })

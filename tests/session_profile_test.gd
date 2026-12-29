@@ -4,6 +4,8 @@ extends SceneTree
 
 const Profile = preload("res://shell/session/profile.gd")
 const Fields = preload("res://shell/session/profile_fields.gd")
+const PanelScene = preload("res://shell/session/panel.tscn")
+const Prompt = preload("res://shell/ui/confirm_dialog.gd")
 const Host = preload("res://shell/session/host.gd")
 const Held = preload("res://shell/session/held_settings.gd")
 const Kinds = preload("res://shell/session/setting_kinds.gd")
@@ -391,6 +393,7 @@ func _run() -> void:
 	held_values()
 	host_records()
 	stored_choices()
+	await screen_in_use()
 	picture_choices()
 	full_and_broken_storage()
 	without_a_minor()
@@ -957,6 +960,49 @@ func stored_choices() -> void:
 	var numbers := {"small": 2e-21, "long": 10000000000000.25, "whole": 60.0}
 	Choices.remember("numbers", numbers, [])
 	check(Choices.load_game("numbers") == numbers, "a number is kept in full: %s" % [Choices.load_game("numbers")])
+
+
+func screen_in_use() -> void:
+	forget_choices()
+	store('[{"game":"example","values":{"controls":true,"quiet":false}}]')
+	var before := FileAccess.get_file_as_string(Choices.PATH)
+	var attempt := join_session("phone")
+	report(attempt, PLAIN, {"inUse": true, "sharedScreen": true})
+	allow(attempt)
+	attempt.view = Host.View.new({} as Dictionary[String, String])
+	var panel: Control = PanelScene.instantiate()
+	root.add_child(panel)
+	attempt.settings_changed.connect(panel.refresh)
+	panel.open(attempt)
+	await process_frame
+	await process_frame
+	var fields: Fields = panel.get_node("%ProfileFields")
+	var text_row: Fields.Row = fields.get_node("Setting0")
+	var normal := text_row.control.get_child(0) as Button
+	var controls: Button = fields.get_node("Setting1").control
+	var quiet: Button = fields.get_node("Setting2").control
+	check(attempt.wishes().is_empty(), "joining a screen in use sends no wishes: %s" % [attempt.wishes()])
+	check(normal.button_pressed and not controls.button_pressed and not quiet.button_pressed,
+			"the panel shows the settings of the screen in use")
+	check(FileAccess.get_file_as_string(Choices.PATH) == before, "joining in use keeps stored choices")
+	Prompt.press(quiet)
+	check(attempt.wishes() == [{"quiet": true}] and quiet.button_pressed,
+			"the panel sends the player's new choice: %s" % [attempt.wishes()])
+	check(Choices.load_game("example") == {"controls": true, "quiet": true}, "the panel stores that choice")
+	report(attempt, {"quiet": true})
+	report(attempt, {"quiet": false})
+	check(not quiet.button_pressed and attempt.wishes() == [{"quiet": true}],
+			"another device's change is shown without sending anything")
+	check(Choices.load_game("example") == {"controls": true, "quiet": true}, "another device's change is not stored")
+	panel.close()
+	panel.free()
+	attempt.view.free()
+	end(attempt)
+	attempt = join_session()
+	allow(attempt)
+	report(attempt, PLAIN)
+	check(attempt.wishes() == [{"controls": true, "quiet": true}], "a new join alone sends the stored choices")
+	end(attempt)
 
 
 ## What the player chose with a control in the host's picture, as the host's

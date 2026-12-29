@@ -356,15 +356,17 @@ func _remember(values: Dictionary) -> void:
 ## The host's settings record, for a host with a minor, with its list of
 ## unavailable settings or null, its gestures or null, and the keys the player
 ## chose in the host's picture or null. The core keeps the player's own values
-## until the host has them. A choice in the picture is stored like a change here,
-## and nothing is sent for it.
+## until the host has them, unless the device joined a screen already in use.
+## A choice in the picture is stored like a change here, and nothing is sent for it.
 func host_settings(values: Dictionary, unavailable: Variant = null, gestures: Variant = null,
-		chosen: Variant = null) -> void:
+		chosen: Variant = null, in_use: Variant = null) -> void:
 	var args := {"values": values}
 	if unavailable != null:
 		args.unavailable = unavailable
 	if gestures != null:
 		args.gestures = gestures
+	if in_use != null:
+		args.inUse = in_use
 	var counted: Variant = _held.record(values, chosen, unavailable != null)
 	if counted != null:
 		args.chosen = counted

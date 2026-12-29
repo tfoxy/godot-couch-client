@@ -139,8 +139,9 @@ impl SettingsSession {
     }
 
     /// Take the host's record. Its values win, except that the first report of
-    /// an available setting the player has a wish for is answered with it. A
-    /// value that the record calls `chosen` is the player's own, and wins.
+    /// an available setting the player has a wish for is answered with it.
+    /// Joining a screen in use drops all wishes. A value that the record calls
+    /// `chosen` is the player's own, and wins.
     fn host_settings(&mut self, input: &Map<String, Value>) -> CoreResult {
         let values = required(input, "values")?
             .as_object()
@@ -154,8 +155,15 @@ impl SettingsSession {
                 .ok_or("invalid_input"),
         };
         let chosen = strings("chosen")?;
+        let in_use = match input.get("inUse") {
+            Some(value) => value.as_bool().ok_or("invalid_input")?,
+            None => false,
+        };
         if let Some(list) = strings("unavailable")? {
             self.unavailable = list.clone();
+        }
+        if in_use {
+            self.wishes.clear();
         }
         let mut send = Values::new();
         let mut accepted = Values::new();

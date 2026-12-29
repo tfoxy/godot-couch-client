@@ -198,7 +198,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 				# With a minor the core settles the record, also before there is a view.
 				if profile != null and profile.minor > 0:
 					profile.host_settings(effect.values, effect.get("unavailable"), effect.get("gestures"),
-							effect.get("chosen"))
+							effect.get("chosen"), effect.get("inUse"))
 				elif profile != null:
 					profile.acknowledge(effect.values)
 				settings_changed.emit()

@@ -17319,5 +17319,1005 @@
         }
       }
     }
+  ],
+  "host settings in use drops stored wishes until a new profile": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "inUse": true
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false
+          },
+          "effective": {
+            "labels": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "change",
+      "input": {
+        "patch": {
+          "labels": true
+        },
+        "confirm_host": false
+      },
+      "expected": {
+        "ok": true,
+        "live": {
+          "labels": true
+        },
+        "reconnect": {},
+        "session": {}
+      }
+    },
+    {
+      "target": "session",
+      "method": "settings_state",
+      "input": {},
+      "expected": {
+        "ok": true,
+        "saved": {
+          "labels": true
+        },
+        "effective": {
+          "labels": true
+        },
+        "reconnect": {},
+        "session": {},
+        "visible_keys": [
+          "labels"
+        ],
+        "preset_ids": []
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": true
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false
+          },
+          "effective": {
+            "labels": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 2,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "labels": true
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings false in use keeps a wish": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "inUse": false
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "labels": true
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings in use drops phone defaults": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": null,
+        "minor": 1,
+        "device": "phone"
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "inUse": true
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false
+          },
+          "effective": {
+            "labels": false
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings in use drops wishes for later and unavailable keys": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\",\"deviceDefaults\":{\"phone\":true}},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "rate": 45
+        },
+        "minor": 1,
+        "device": "phone"
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live",
+              "deviceDefaults": {
+                "phone": true
+              }
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "rate": 45
+          },
+          "effective": {
+            "labels": true,
+            "rate": 45
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "unavailable": [
+          "labels"
+        ],
+        "inUse": true
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {},
+        "unavailable": []
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 45
+          },
+          "effective": {
+            "labels": false,
+            "rate": 45
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "rate": 30
+        },
+        "inUse": false
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 30
+          },
+          "effective": {
+            "labels": false,
+            "rate": 30
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings in use takes chosen values and drops other wishes": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"},{\"key\":\"rate\",\"label\":\"Rate\",\"type\":\"range\",\"min\":4,\"max\":60,\"step\":1,\"default\":30,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true,
+          "rate": 45
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            },
+            {
+              "key": "rate",
+              "label": "Rate",
+              "type": "range",
+              "min": 4,
+              "max": 60,
+              "step": 1,
+              "default": 30,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "rate": 45
+          },
+          "effective": {
+            "labels": true,
+            "rate": 45
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false,
+          "rate": 20
+        },
+        "chosen": [
+          "rate"
+        ],
+        "inUse": true
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 20
+          },
+          "effective": {
+            "labels": false,
+            "rate": 20
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {
+          "rate": 20
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": true
+        },
+        "chosen": [
+          "labels"
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true,
+            "rate": 20
+          },
+          "effective": {
+            "labels": true,
+            "rate": 20
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        },
+        "chosen": {
+          "labels": true
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {},
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": false,
+            "rate": 20
+          },
+          "effective": {
+            "labels": false,
+            "rate": 20
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels",
+            "rate"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
+  ],
+  "host settings in use arguments are atomic": [
+    {
+      "target": "session",
+      "method": "profile_start",
+      "input": {
+        "viewGeneration": 1,
+        "text": "{\"schema\":1,\"settings\":[{\"key\":\"labels\",\"label\":\"Labels\",\"type\":\"bool\",\"default\":false,\"scope\":\"seat\",\"applies\":\"live\"}],\"presets\":[],\"actions\":[],\"seats\":[],\"gestures\":{\"peek\":true,\"drag\":true,\"scroll\":true}}",
+        "platform": "web",
+        "saved": {
+          "labels": true
+        },
+        "minor": 1
+      },
+      "expected": {
+        "ok": true,
+        "profile": {
+          "schema": 1,
+          "settings": [
+            {
+              "key": "labels",
+              "label": "Labels",
+              "type": "bool",
+              "default": false,
+              "scope": "seat",
+              "applies": "live"
+            }
+          ],
+          "presets": [],
+          "actions": [],
+          "seats": [],
+          "gestures": {
+            "peek": true,
+            "drag": true,
+            "scroll": true
+          }
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "unavailable": [
+          "labels"
+        ],
+        "inUse": 1
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "unavailable": [
+          "labels"
+        ],
+        "inUse": null
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "unavailable": [
+          "labels"
+        ],
+        "inUse": "true"
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "unavailable": [
+          "labels"
+        ],
+        "inUse": {}
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "inUse": true,
+        "unavailable": null
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        },
+        "inUse": true,
+        "chosen": null
+      },
+      "expected": {
+        "error": "invalid_input"
+      }
+    },
+    {
+      "target": "session",
+      "method": "settings_state",
+      "input": {},
+      "expected": {
+        "ok": true,
+        "saved": {
+          "labels": true
+        },
+        "effective": {
+          "labels": true
+        },
+        "reconnect": {},
+        "session": {},
+        "visible_keys": [
+          "labels"
+        ],
+        "preset_ids": []
+      }
+    },
+    {
+      "target": "session",
+      "method": "host_settings",
+      "input": {
+        "values": {
+          "labels": false
+        }
+      },
+      "expected": {
+        "ok": true,
+        "send": {
+          "labels": true
+        },
+        "state": {
+          "ok": true,
+          "saved": {
+            "labels": true
+          },
+          "effective": {
+            "labels": true
+          },
+          "reconnect": {},
+          "session": {},
+          "visible_keys": [
+            "labels"
+          ],
+          "preset_ids": []
+        }
+      }
+    }
   ]
 }

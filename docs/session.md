@@ -760,6 +760,7 @@ A malformed field is `invalid_control`.
 | --- | --- | --- |
 | `unavailable` | 0…64 distinct setting IDs | These settings do nothing in this game now. The list replaces the earlier one. A record without it leaves that list in place. |
 | `sharedScreen` | boolean | This player's settings also change a screen that others look at. A record without it leaves the earlier value. |
+| `inUse` | boolean | Others already used this screen when the device joined it. A record without it says nothing. `false` means the same as absent. |
 | `gestures` | `{oneTapActs, releaseClearsFocus, peekLift, dragLift, returnsCanceled}`, all required. The lifts are numbers from 0 to 4096 in presentation pixels, the rest booleans | How touch behaves on the host, and that the host reads [pointer marks](#input-and-recovery). It replaces the earlier one, and a record without it leaves that one in place. |
 | `chosen` | 0…64 distinct setting IDs, each a key of this record's `values` | The player chose the values of these settings that apply `live`, given in `values`, with a control in the picture. A record without it says nothing. |
 
@@ -775,16 +776,25 @@ The members of `gestures` mean:
 
 A shell with a profile (B or A) passes every such record the control handle
 hands it to [`host_settings`](../core/CONTRACT.md#the-hosts-record) on the
-profile handle, with its `values`, and its `unavailable`, `gestures` and
-`chosen` if it has them. The [gesture service](#the-hosts-gestures) obeys the latter. The
-reply draws nothing, so after a record with `gestures` a shell that has a view
-and access runs `gesture_sync`, which shows a change on a still picture. The
-reply says what to show and which of the player's own values the host is
-still to receive. Send a `send` that is not empty as the `values` of a
-`settings` event, only while access is allowed. A refused event ends nothing:
+profile handle, with its `values`, and its `unavailable`, `gestures`, `inUse`
+and `chosen` if it has them. The [gesture service](#the-hosts-gestures) obeys
+`gestures`. The reply draws nothing, so after a record with `gestures` a shell
+that has a view and access runs `gesture_sync`, which shows a change on a
+still picture. The reply says what to show and which of the player's own
+values the host is still to receive. Send a `send` that is not empty as the
+`values` of a `settings` event, only while access is allowed. A refused event ends nothing:
 the attempt goes on. The core returns such a value once and does not offer it
 again. A shell keeps a `send` that it may not send yet and sends it when access
 is allowed; a value that the player changes meanwhile replaces it.
+
+Settings belong to the screen. When a device joins a screen already in use,
+the host includes `inUse: true` in its initial settings record. The profile
+drops all wishes for this join, including phone defaults and wishes
+for settings the host reports later. The panel shows the host's values and the
+device keeps its stored choices for the next time it joins a screen alone.
+Every join or reconnect starts afresh. `inUse` needs no further negotiation
+beyond the session minor. A client with a minor that does not know the field
+ignores it.
 
 A shell with a profile stores the reply's `chosen` as the player's choices for
 the game, under the limits of a change in its own panel. It sends nothing for

@@ -164,6 +164,7 @@ fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static 
             "values",
             "unavailable",
             "sharedScreen",
+            "inUse",
             "gestures",
             "chosen",
         ],
@@ -653,6 +654,9 @@ impl Attempt {
                 }
                 if let Some(shared) = m.get("sharedScreen") {
                     shared.as_bool().ok_or(bad)?;
+                }
+                if let Some(in_use) = m.get("inUse") {
+                    in_use.as_bool().ok_or(bad)?;
                 }
                 if let Some(gestures) = m.get("gestures") {
                     host_gestures(gestures).ok_or(bad)?;
