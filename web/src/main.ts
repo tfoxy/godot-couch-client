@@ -1,6 +1,7 @@
 import { loadCore, type CoreSession } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
 import { deniedAccess, enteredAddress, sessionOrigin, SessionHost, undecidedAccess } from './session-host'
+import { raceAddresses } from './address-race'
 import { appNote, checkFailure, reportText } from './check-failure'
 import { showFailure } from './failure-view'
 import { ownAddresses } from './own-address'
@@ -42,7 +43,8 @@ let updating = false
 let refreshUpdate = () => {}
 let begin: ((name: string) => Promise<void>) | undefined
 /** The addresses of a scanned code that listed several: the one in front, and the others. */
-let listed: { front: string; others: string[] } | undefined
+let listed: { front: string; others: string[]; race: boolean } | undefined
+let checkingList = false
 const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
 const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A !== '0'
 const predictionChoice = document.createElement('label')
@@ -123,6 +125,7 @@ async function recheck(choice: HTMLInputElement) {
 function reset() {
   pending?.abort()
   pending = undefined
+  checkingList = false
   current?.leave()
   current = undefined
   begin = undefined
@@ -155,10 +158,7 @@ function offerGamePage(origin: string) {
   openGame.onclick = () => location.assign(origin)
 }
 
-/**
- * After a failed check of one of a scanned code's addresses, offers all the others, the one in front
- * first. None is tried by itself, since each may make the browser ask the player for a permission.
- */
+/** After a failed check, offer all the other addresses, the one in front first. */
 function offerOthers(origin: string) {
   const addresses = listed ? [listed.front, ...listed.others] : []
   if (!addresses.includes(origin)) return
@@ -168,6 +168,8 @@ function offerOthers(origin: string) {
     choose.textContent = 'Try ' + new URL(other).hostname
     choose.onclick = () => {
       if (updating) return
+      // Try again must respect an explicit choice, even one of the front address.
+      if (listed) listed.race = false
       address.value = other
       // The button goes with the check. A heading takes focus, where a repeated key acts on nothing.
       title.focus({ preventScroll: true })
@@ -204,8 +206,10 @@ async function explain(origin: string, attempt: AbortSignal) {
 
 async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAddress(address.value)) {
   if (updating) return
+  const candidates = !reconnect && listed?.race ? listed : undefined
   const seatId = reconnect?.seatId
   reset()
+  checkingList = Boolean(candidates)
   reconnecting = Boolean(reconnect)
   // The session is coming back, and a scanner left open would cover it and could end it.
   if (reconnecting) scanButton.disabled = true
@@ -213,27 +217,48 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
   const attempt = new AbortController()
   pending = attempt
   status.textContent = reconnect ? 'Reconnecting…' : 'Checking host…'
+  const prompting = (waiting: boolean) => {
+    status.textContent = waiting ? 'Checking host… If your browser asks, allow local network access.' : 'Checking host…'
+  }
   let local = false
   let asked: SessionHost | undefined
   let offered = false
   try {
-    const host = new SessionHost(origin)
+    let host = new SessionHost(origin)
     // A reconnect shows the origin it kept. An accepted link gives way to its host.
     if (reconnect || address.value.includes('#host=')) address.value = host.origin
-    local = !host.secure
+    if (candidates && cannotConnect(host.origin)) return await explain(host.origin, attempt.signal)
     const core = await loadCore(wasmUrl)
     attempt.signal.throwIfAborted()
-    session ??= core.createSession()
     const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity'] : ['stream']
     installed.push('hostShaders')
     if (supportsPrediction) installed.push('prediction')
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
-    if (!reconnect && await undecidedAccess(host.origin) && !attempt.signal.aborted)
-      status.textContent = 'Checking host… If your browser asks, allow local network access.'
+    let fallbackSince: number | undefined
+    if (candidates) {
+      const result = await raceAddresses(candidates, {
+        core, installed, preference: tier, signal: attempt.signal, since: performance.now(), prompting,
+      })
+      attempt.signal.throwIfAborted()
+      host = new SessionHost('winner' in result ? result.winner : candidates.front)
+      address.value = host.origin
+      if ('explain' in result) return await explain(host.origin, attempt.signal)
+      if ('failure' in result) {
+        asked = result.host
+        throw result.failure
+      }
+      if ('fallbackSince' in result) fallbackSince = result.fallbackSince
+    }
+    local = !host.secure
+    const permission = !reconnect && await undecidedAccess(host.origin)
+    attempt.signal.throwIfAborted()
+    if (permission) prompting(true)
+    session ??= core.createSession()
     asked = host
-    const offer = await host.start(session, attempt.signal, installed, tier)
+    const offer = await host.start(session, attempt.signal, installed, tier, fallbackSince)
     attempt.signal.throwIfAborted()
     offered = true
+    if (listed) listed.race = false
     renderSavedHosts(rememberHost(host.origin))
     let selected: Layer = offer.selected
     const available = supportsMovement && offer.available[1]?.layer === 'B'
@@ -340,6 +365,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
       ? 'The host\u2019s reply was incomplete.' : 'The host took too long.'
     if (asked && !offered) offerOthers(asked.origin)
   } finally {
+    if (!attempt.signal.aborted) checkingList = false
     if (reconnect && !attempt.signal.aborted) {
       reconnecting = false
       scanButton.disabled = updating || joining
@@ -417,7 +443,7 @@ function prefillHost() {
 const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!, (origin, others) => {
   if (updating) return
   address.value = origin
-  listed = others.length ? { front: origin, others } : undefined
+  listed = others.length ? { front: origin, others, race: true } : undefined
   if (!cannotConnect(origin)) {
     void check()
     return
@@ -427,7 +453,10 @@ const scanner = scanView(document.querySelector<HTMLDialogElement>('#scanner')!,
   offerGamePage(origin)
   openGame.scrollIntoView({ block: 'nearest' })
 })
-scanButton.onclick = () => scanner.open(scanButton)
+scanButton.onclick = () => {
+  if (checkingList) reset()
+  scanner.open(scanButton)
+}
 async function offerScanning() {
   scanButton.hidden = !await cameraAvailable()
   form.classList.toggle('can-scan', !scanButton.hidden)

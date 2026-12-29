@@ -212,9 +212,10 @@ describe('installed session host', () => {
         : new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))))
       const ended = vi.fn()
       const session = new SessionHost(host)
-      return { ended, async offer() {
+      return { ended, async offer(since?: number) {
         const handle = core.createSession()
-        session.start(handle, signal).finally(() => handle.free()).then(() => ended(), error => ended(error.name))
+        session.start(handle, signal, undefined, undefined, since)
+          .finally(() => handle.free()).then(() => ended(), error => ended(error.name))
         await vi.advanceTimersByTimeAsync(0)
       }, async artifact() {
         session.artifact('profile', { bytes: 3, sha256: '0'.repeat(64) }, signal).catch(error => ended(error.name))
@@ -228,6 +229,15 @@ describe('installed session host', () => {
       expect(ended).toHaveBeenCalledExactlyOnceWith('TimeoutError')
     }
     afterEach(() => vi.useRealTimers())
+
+    it.each([['granted', 15_000], ['prompt', 60_000]] as const)(
+      'counts the race against the fallback deadline with permission %s', async (state, limit) => {
+        const { ended, offer } = await begin(local, { 'local-network': new Permission(state) })
+        const since = performance.now()
+        await vi.advanceTimersByTimeAsync(2000)
+        await offer(since)
+        await endsAfter(ended, limit - 2000)
+      })
 
     it.each([
       [local, { 'local-network': new Permission('granted') }],

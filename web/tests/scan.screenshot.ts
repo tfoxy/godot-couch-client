@@ -392,39 +392,50 @@ const listedCode = () => codeFrame(new URL('listed-code.txt', import.meta.url).h
 const listedOthers = ['10.0.0.3', '172.16.0.4', '10.0.0.5']
 const gameAt = (address: string) => `http://${address}:13337`
 
-/**
- * Opens the page with none of a code's addresses answering, except those in `up`. Every request
- * to one of them is recorded, by its address. `held` keeps an address's request waiting.
- */
-async function openUnreachable({ frame = listedCode(), userAgent, up = [], held }:
-  Setup & { up?: string[], held?: [address: string, until: Promise<void>] } = {}) {
+const front = '192.168.1.5'
+const second = listedOthers[0]
+const listedAddresses = [front, ...listedOthers]
+
+/** Record each request. A held address waits for release, and only addresses in up serve an offer. */
+async function openUnreachable({ frame = listedCode(), userAgent, prepare, up = [], hold, wrong }:
+  Setup & { up?: string[], hold?: (address: string, visit: number) => boolean, wrong?: string } = {}) {
   const requests: string[] = []
+  let release = () => {}
+  const until = new Promise<void>(done => { release = done })
   const page = await open({ frame, userAgent, prepare: async context => {
     await context.grantPermissions(['camera', 'local-network-access'], { origin })
-    await context.route(/^http:\/\/(192\.168|10|172\.16)\./, async route => {
+    await prepare?.(context)
+    await context.route(/^http:\/\/(?:(192\.168|10|172\.16)\.|127\.0\.0\.1:13337\/)/, async route => {
       const { hostname } = new URL(route.request().url())
       requests.push(hostname)
-      if (held?.[0] === hostname) await held[1]
-      if (up.includes(hostname))
-        await route.fulfill({ headers: { 'Access-Control-Allow-Origin': origin }, json: offer })
+      if (hold?.(hostname, requests.filter(address => address === hostname).length)) await until
+      const headers = { 'Access-Control-Allow-Origin': origin }
+      if (hostname === wrong) await route.fulfill({ headers, json: { sessionVersion: 1 } })
+      else if (up.includes(hostname)) await route.fulfill({ headers, json: offer })
       else await route.abort('connectionrefused')
     })
   } })
-  return { page, requests }
+  return { page, requests, release }
+}
+
+function expectRace(requests: string[], checked: string) {
+  expect(requests.slice(0, 4).sort()).toEqual([...listedAddresses].sort())
+  expect(requests.slice(4)).toEqual([checked])
 }
 
 const tryButtons = (page: Page) => page.getByRole('button', { name: /^Try \d/ })
 const named = (addresses: string[]) => addresses.map(address => 'Try ' + address)
 const retry = (page: Page) => page.getByRole('button', { name: 'Try again', exact: true })
 
-test('offers a code\u2019s other addresses after a failed check, and tries none by itself', async () => {
-  let release = () => {}
-  const until = new Promise<void>(done => { release = done })
-  const { page, requests } = await openUnreachable({ held: ['172.16.0.4', until] })
+test('offers the other addresses after a failed race and tries each pressed address alone', async () => {
+  const { page, requests, release } = await openUnreachable({
+    hold: (address, visit) => address === '172.16.0.4' && visit === 2,
+  })
   await scanButton(page).click()
   await expect(tryButtons(page)).toHaveText(named(listedOthers))
   await page.waitForTimeout(1000)
-  expect(requests).toEqual(['192.168.1.5'])
+  expectRace(requests, front)
+  const manual = requests.length
   await capture(page, 'others')
   for (const address of listedOthers) {
     const choose = page.getByRole('button', { name: 'Try ' + address, exact: true })
@@ -436,22 +447,22 @@ test('offers a code\u2019s other addresses after a failed check, and tries none 
   await expect(page.getByLabel('Host address')).toHaveValue(gameAt('10.0.0.3'))
   await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '172.16.0.4', '10.0.0.5']))
   await expect(page.getByRole('heading', { name: 'Hosts' })).toBeFocused()
-  expect(requests).toEqual(['192.168.1.5', '10.0.0.3'])
+  expect(requests.slice(manual)).toEqual([second])
 
   // The buttons go when a check starts, and come back when it has failed.
   await page.getByRole('button', { name: 'Try 172.16.0.4', exact: true }).click()
-  await expect.poll(() => requests).toEqual(['192.168.1.5', '10.0.0.3', '172.16.0.4'])
+  await expect.poll(() => requests.slice(manual)).toEqual([second, '172.16.0.4'])
   await expect(tryButtons(page)).toHaveCount(0)
   release()
   await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '10.0.0.3', '10.0.0.5']))
   await retry(page).click()
   await expect(tryButtons(page)).toHaveText(named(['192.168.1.5', '10.0.0.3', '10.0.0.5']))
-  expect(requests.slice(3)).toEqual(['172.16.0.4'])
+  expect(requests.slice(manual + 2)).toEqual(['172.16.0.4'])
 
   // The address in front is offered again, and a press asks it once.
   await page.getByRole('button', { name: 'Try 192.168.1.5', exact: true }).click()
   await expect(tryButtons(page)).toHaveText(named(listedOthers))
-  expect(requests.slice(4)).toEqual(['192.168.1.5'])
+  expect(requests.slice(manual + 3)).toEqual([front])
 
   // A typed address is not the code\u2019s, even when it names the same host.
   await page.getByLabel('Host address').fill('192.168.1.5')
@@ -459,16 +470,167 @@ test('offers a code\u2019s other addresses after a failed check, and tries none 
   await page.getByRole('button', { name: 'Check host', exact: true }).click()
   await expect(retry(page)).toBeVisible()
   await expect(tryButtons(page)).toHaveCount(0)
+  expect(requests.slice(manual + 4)).toEqual([front])
 })
 
-test('stops offering once an address answers', async () => {
-  const { page, requests } = await openUnreachable({ up: ['10.0.0.5'] })
-  await scanButton(page).click()
-  await page.getByRole('button', { name: 'Try 10.0.0.5', exact: true }).click()
+// Only a test of the race's speed sets a tight limit: a busy machine starts pages slowly.
+async function expectOffer(page: Page, host: string, timeout = 10_000) {
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible({ timeout })
   await expect(page.getByRole('status')).toHaveText('Live view')
-  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Host address')).toHaveValue(gameAt(host))
+  await expect(page.locator('#saved-hosts .host-address')).toHaveText([gameAt(host)])
   await expect(tryButtons(page)).toHaveCount(0)
-  expect(requests).toEqual(['192.168.1.5', '10.0.0.5'])
+}
+
+test('finds the second address within 3 s when the front never answers and saves only the second', async () => {
+  const { page, requests } = await openUnreachable({ up: [second], hold: address => address === front })
+  await scanButton(page).click()
+  await expectOffer(page, second, 3000)
+  expectRace(requests, second)
+})
+
+test('a slow core download leaves the full race for a silent front address', async () => {
+  const wasm = /\/assets\/couch_client_core_wasm_bg-[\w-]+\.wasm$/
+  const { page, requests } = await openUnreachable({
+    up: [second], hold: address => address === front,
+    prepare: context => context.route(wasm, async route => {
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      await route.continue()
+    }),
+  })
+  const loaded = page.waitForResponse(wasm)
+  await scanButton(page).click()
+  await loaded
+  await expectOffer(page, second)
+  expectRace(requests, second)
+})
+
+function undecidedLan(context: BrowserContext) {
+  return context.addInitScript(() => {
+    const query = navigator.permissions.query.bind(navigator.permissions)
+    navigator.permissions.query = async descriptor => {
+      if (!/network/.test(descriptor.name)) return query(descriptor)
+      const state = /loopback/.test(descriptor.name) ? 'granted' : 'prompt'
+      return Object.assign(new EventTarget(), { state }) as PermissionStatus
+    }
+  })
+}
+
+test('checks an unprobed loopback front after LAN probes fail while undecided', async () => {
+  const loopback = '127.0.0.1'
+  const { page, requests } = await openUnreachable({
+    frame: codeFrame(new URL('loopback-code.txt', import.meta.url).href), up: [loopback], prepare: undecidedLan,
+  })
+  await scanButton(page).click()
+  await expectOffer(page, loopback)
+  expect(requests).toEqual([second, loopback])
+})
+
+test('keeps the front 404 message and other buttons while undecided without another request', async () => {
+  const { page, requests } = await openUnreachable({ prepare: undecidedLan })
+  await page.route(gameAt(front) + '/**', route => {
+    requests.push(front)
+    return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': origin } })
+  })
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toHaveText('Use the previous client or update the host.')
+  await expect(tryButtons(page)).toHaveText(named(listedOthers))
+  expect([...requests].sort()).toEqual([...listedAddresses].sort())
+})
+
+test('checks the front address again when all answer', async () => {
+  const { page, requests } = await openUnreachable({ up: listedAddresses })
+  await scanButton(page).click()
+  await expectOffer(page, front)
+  expectRace(requests, front)
+})
+
+test('ignores a wrong machine that answers first', async () => {
+  const { page, requests, release } = await openUnreachable({
+    up: [second], wrong: front, hold: address => address === second,
+  })
+  const wrong = page.waitForResponse(gameAt(front) + '/client/session/offer.json?minor=1')
+  await scanButton(page).click()
+  await (await wrong).finished()
+  release()
+  await expectOffer(page, second)
+  expectRace(requests, second)
+})
+
+test('starts over on Allow with a dead front address', async () => {
+  const { page, requests } = await openUnreachable({
+    up: [second], hold: (address, visit) => visit === 1 || address === front,
+    prepare: context => context.addInitScript(() => {
+      const query = navigator.permissions.query.bind(navigator.permissions)
+      const permission = Object.assign(new EventTarget(), { state: 'prompt' })
+      navigator.permissions.query = async descriptor => /network/.test(descriptor.name)
+        ? permission as PermissionStatus : query(descriptor)
+      window.addEventListener('allow', () => {
+        permission.state = 'granted'
+        permission.dispatchEvent(new Event('change'))
+      })
+    }),
+  })
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toContainText('If your browser asks, allow local network access.')
+  await expect.poll(() => requests.length).toBe(4)
+  await page.evaluate(() => window.dispatchEvent(new Event('allow')))
+  await expectOffer(page, second)
+  expect(requests.slice(0, 4).sort()).toEqual([...listedAddresses].sort())
+  expectRace(requests.slice(4), second)
+})
+
+test('Try again races again after no offer', async () => {
+  const up: string[] = []
+  const { page, requests } = await openUnreachable({ up })
+  await scanButton(page).click()
+  await expect(retry(page)).toBeVisible()
+  const before = requests.length
+  up.push(second)
+  await retry(page).click()
+  await expectOffer(page, second)
+  expectRace(requests.slice(before), second)
+})
+
+test('Check host races again after the front replied without a valid offer', async () => {
+  const up: string[] = []
+  const { page, requests } = await openUnreachable({ up, wrong: front })
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toHaveText('The host offer is invalid or incompatible.')
+  const before = requests.length
+  up.push(second)
+  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await expectOffer(page, second)
+  expectRace(requests.slice(before), second)
+})
+
+test('editing during a race aborts every probe and drops the list', async () => {
+  const { page, requests, release } = await openUnreachable({
+    up: listedAddresses, hold: () => true,
+    prepare: context => context.addInitScript(() => {
+      const fetch = window.fetch
+      window.fetch = (input, init) => {
+        if (String(input).includes('/client/session/offer.json')) {
+          init?.signal?.addEventListener('abort', () => {
+            sessionStorage.aborted = Number(sessionStorage.aborted ?? 0) + 1
+          })
+        }
+        return fetch(input, init)
+      }
+    }),
+  })
+  await scanButton(page).click()
+  await expect.poll(() => requests.length).toBe(4)
+  const address = page.getByLabel('Host address')
+  await address.fill('10.0.0.7')
+  expect(await page.evaluate(() => sessionStorage.aborted)).toBe('4')
+  release()
+  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await expect(retry(page)).toBeVisible()
+  await expect(address).toHaveValue('10.0.0.7')
+  await expect(tryButtons(page)).toHaveCount(0)
+  await expect(page.locator('#saved-hosts .host-address')).toHaveCount(0)
+  expect(requests.slice(4)).toEqual(['10.0.0.7'])
 })
 
 test('offers no other address for a code without a list', async () => {
@@ -488,4 +650,5 @@ test('offers no other address where the browser blocks unencrypted hosts', async
   await page.getByRole('button', { name: 'Check host', exact: true }).click()
   await expect(retry(page)).toBeVisible()
   await expect(tryButtons(page)).toHaveCount(0)
+  expect(requests).toEqual([])
 })

@@ -1,4 +1,4 @@
-import type { CoreSession } from '../core'
+import type { Core, CoreSession } from '../core'
 import type { SessionMinor } from './core-api'
 
 const routes = {
@@ -56,10 +56,14 @@ export function relay(origin: string, descriptor: Descriptor): Descriptor {
   return { ...descriptor, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
 }
 
+export function isLoopback(origin: string) {
+  const { hostname } = new URL(origin)
+  return hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.')
+}
+
 /** The permission that guards this host, where the browser knows one. */
 async function accessPermission(origin: string) {
-  const { hostname } = new URL(origin)
-  const loopback = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.')
+  const loopback = isLoopback(origin)
   // Older Chromium versions have one permission for both kinds of address.
   for (const name of [loopback ? 'loopback-network' : 'local-network', 'local-network-access']) {
     try {
@@ -83,14 +87,17 @@ export async function deniedAccess(origin: string) {
 }
 
 const requestLimit = 15_000
-const promptLimit = 60_000
+export const promptLimit = 60_000
+export const lateGrantLimit = 1000
 
 /** Ends a request after the limit. Time the player spends on a permission prompt does not count against it. */
-function deadline(permission?: PermissionStatus) {
+function deadline(permission?: PermissionStatus, since?: number) {
   const expired = new AbortController()
   const start = (ms: number) =>
     setTimeout(() => expired.abort(new DOMException('The host took too long.', 'TimeoutError')), ms)
-  let timer = start(permission ? promptLimit : requestLimit)
+  // A fallback request spends only the time left after probing the list.
+  const elapsed = since === undefined ? 0 : performance.now() - since
+  let timer = start(Math.ceil((permission ? promptLimit : requestLimit) - elapsed))
   const clear = () => {
     clearTimeout(timer)
     permission?.removeEventListener('change', settled)
@@ -114,7 +121,7 @@ async function allowed(permission: PermissionStatus) {
       permission.removeEventListener('change', done)
       resolve()
     }
-    const timer = setTimeout(done, 1000)
+    const timer = setTimeout(done, lateGrantLimit)
     permission.addEventListener('change', done)
   })
   return permission.state === 'granted'
@@ -135,14 +142,14 @@ export class SessionHost {
     this.control = this.origin.replace(/^http/, 'ws') + '/client/session/control'
   }
 
-  private async read(kind: keyof typeof routes, signal: AbortSignal, exact?: number, query = '') {
+  private async read(kind: keyof typeof routes, signal: AbortSignal, exact?: number, query = '', since?: number) {
     const [route, limit] = routes[kind]
     const path = route + query
     const max = exact ?? limit
     if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
     // Only the first request of a check can open the prompt.
     const permission = kind === 'offer' ? await undecidedAccess(this.origin) : undefined
-    const limited = deadline(permission)
+    const limited = deadline(permission, since)
     const either = AbortSignal.any([signal, limited.signal])
     try {
       signal.throwIfAborted()
@@ -159,13 +166,13 @@ export class SessionHost {
     }
   }
 
-  private async download(kind: keyof typeof routes, path: string, max: number, signal: AbortSignal, responded: () => void) {
+  private async download(kind: keyof typeof routes, path: string, max: number, signal: AbortSignal, responded?: () => void) {
     const response = await fetch(this.origin + path, {
       redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       signal,
     })
     this.answered = true
-    responded()
+    responded?.()
     if (kind === 'offer' && [404, 410].includes(response.status)) {
       await response.body?.cancel()
       throw new Error('Use the previous client or update the host.')
@@ -208,8 +215,7 @@ export class SessionHost {
     }
   }
 
-  async start(core: CoreSession, signal: AbortSignal, installed = ['stream'], preference = 'C') {
-    const bytes = await this.read('offer', signal, undefined, minorQuery)
+  private negotiate(core: CoreSession, bytes: Uint8Array, installed: string[], preference: string) {
     let offer: string
     try {
       offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
@@ -217,14 +223,35 @@ export class SessionHost {
       // The host did answer, so this is no `TypeError` of an unreachable one.
       throw new Error('The host offer is invalid or incompatible.')
     }
-    signal.throwIfAborted()
     if (!this.secure) {
       installed = installed.filter(capability => capability !== 'prediction')
       if (preference === 'A') preference = 'B'
     }
     const result = JSON.parse(core.call('session_start', JSON.stringify({ offer, installed, preference })))
-    if (!result.ok) throw new Error(result.error === 'seat_unavailable'
-      ? 'The host needs a seat choice before joining.' : 'The host offer is invalid or incompatible.')
+    // A seat choice prevents joining, but still identifies a game during a race.
+    if (!result.ok && result.error !== 'seat_unavailable')
+      throw new Error('The host offer is invalid or incompatible.')
+    return result
+  }
+
+  /** One offer, with the race controlling the deadline and any retry after a permission grant. */
+  async probe(core: Core, signal: AbortSignal, installed: string[], preference: string) {
+    const [path, max] = routes.offer
+    const bytes = await this.download('offer', path + minorQuery, max, signal)
+    signal.throwIfAborted()
+    const session = core.createSession()
+    try {
+      this.negotiate(session, bytes, installed, preference)
+    } finally {
+      session.free()
+    }
+  }
+
+  async start(core: CoreSession, signal: AbortSignal, installed = ['stream'], preference = 'C', since?: number) {
+    const bytes = await this.read('offer', signal, undefined, minorQuery, since)
+    signal.throwIfAborted()
+    const result = this.negotiate(core, bytes, installed, preference)
+    if (!result.ok) throw new Error('The host needs a seat choice before joining.')
     this.hostShaders = result.hostShaders === true
     return result
   }

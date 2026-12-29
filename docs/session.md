@@ -277,13 +277,34 @@ and a return to the app go to it. A return that ends the race itself races the
 list again, and so does Try again after an attempt that got no offer. A build
 without the layered session client asks only the address in front.
 
-The web client tries none by itself, because a page cannot open a plain
-connection and each request may make the browser ask the player for a
-permission. It checks the address in front of a scanned code. After a failed
-check of one of the code's addresses it offers all the others as buttons, such
-as "Try 10.0.0.3", the address in front first and then the list's order, except
-where the browser blocks the unencrypted host. A button checks that address.
-Editing the address box or choosing a saved host drops the list.
+The web client uses the same 300 ms preference and 2 s limit for a scanned
+list. The race and fallback deadlines run from the choice, once the page has
+loaded. A page cannot open a plain TCP connection, so it asks all the addresses
+at once for an offer, a request that changes nothing on the host. An address
+counts as open if the core accepts its offer or says a seat choice is needed.
+The browser can require a separate permission for loopback, so a mixed list
+skips loopback during the race. It remains available as a button or, if in
+front, as the fallback. Where the browser blocks the unencrypted host, the
+scanner makes no request.
+
+While local network permission is undecided, the web client waits up to 60 s.
+Allow starts the probes and both timers anew. If an offer gets through while
+permission is still undecided, the address in front has 300 ms from that
+answer. If all probes fail while undecided, the client waits up to 1 s for a
+late grant. On refusal, prompt expiry or failures with no late grant, the
+client shows the front host's own message if it replied, or the connection
+explanation if it did not. If the client skipped a loopback address in front,
+it checks that address instead, unless the 60 s expired. Its time counts
+from the refusal or the last probe's failure.
+
+The web client checks the winner with a fresh offer request and saves only
+that address. If the 2 s race has no winner, it checks the front address
+in the time left from the choice or grant. Try again and Check host repeat
+the race until a check gets an offer or the player picks an address.
+After a failed check the other addresses appear as buttons, such as
+"Try 10.0.0.3", the address in front first and then the list's order, except
+where the browser blocks the host. A button and its retries check only that
+address. Editing the address box or choosing a saved host drops the list.
 
 ## Encoding and limits
 
