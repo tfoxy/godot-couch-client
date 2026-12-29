@@ -1,0 +1,1225 @@
+--- a/drivers/gles3/rasterizer_canvas_gles3.cpp
++++ b/drivers/gles3/rasterizer_canvas_gles3.cpp
+@@ -720,6 +720,13 @@
+ 
+ 		bool success = material_storage->shaders.canvas_shader.version_bind_shader(shader_version, variant, specialization);
+ 		if (!success) {
++			if (ShaderGLES3::is_last_bind_pending()) {
++				if (state.canvas_instance_batches[i].command_type == Item::Command::TYPE_PARTICLES) {
++					// The emitter must go on while its look is compiled.
++					GLES3::ParticlesStorage::get_singleton()->particles_request_process(static_cast<const Item::CommandParticles *>(state.canvas_instance_batches[i].command)->particles);
++				}
++				RenderingServerDefault::redraw_request();
++			}
+ 			continue;
+ 		}
+ 
+@@ -1432,6 +1439,10 @@
+ 				if (particles_storage->particles_is_inactive(particles)) {
+ 					break;
+ 				}
++				if (particles_storage->particles_is_waiting(particles)) {
++					RenderingServerDefault::redraw_request();
++					break;
++				}
+ 
+ 				RenderingServerDefault::redraw_request(); // Active particles means redraw request.
+ 
+@@ -2884,6 +2895,9 @@
+ 
+ 		material_storage->material_set_shader(default_clip_children_material, default_clip_children_shader);
+ 	}
++	// Only versions that get their code from here on: the engine's own shaders draw the plain interface and are never left out.
++	material_storage->shaders.canvas_shader.set_background_mode(ShaderGLES3::BACKGROUND_NEW_CODE);
++
+ 
+ 	default_canvas_texture = texture_storage->canvas_texture_allocate();
+ 	texture_storage->canvas_texture_initialize(default_canvas_texture);
+--- a/drivers/gles3/rasterizer_canvas_gles3.h
++++ b/drivers/gles3/rasterizer_canvas_gles3.h
+@@ -350,6 +350,7 @@
+ 
+ 	bool free(RID p_rid) override;
+ 	void update() override;
++	void set_complete_draws(bool p_complete) override { ShaderGLES3::set_wait_for_background(p_complete); }
+ 
+ 	void _bind_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat);
+ 	void _prepare_canvas_texture(RID p_texture, RSE::CanvasItemTextureFilter p_base_filter, RSE::CanvasItemTextureRepeat p_base_repeat, uint32_t &r_index, Size2 &r_texpixel_size);
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -202,6 +202,7 @@
+ 
+ void RasterizerGLES3::finalize() {
+ 	// Has to be a separate call due to TextureStorage & MaterialStorage needing to interact for TexBlit Shaders
++	ShaderGLES3::stop_worker();
+ 	texture_storage->_tex_blit_shader_free();
+ 	memdelete(scene);
+ 	memdelete(canvas);
+@@ -219,6 +220,7 @@
+ 	memdelete(texture_storage);
+ 	memdelete(utilities);
+ 	memdelete(config);
++	ShaderGLES3::free_worker();
+ }
+ 
+ void RasterizerGLES3::make_current(bool p_gles_over_gl) {
+@@ -368,6 +370,7 @@
+ 
+ 	// OpenGL needs to be initialized before initializing the Rasterizers
+ 	config = memnew(GLES3::Config);
++	ShaderGLES3::start_worker();
+ 	utilities = memnew(GLES3::Utilities);
+ 	texture_storage = memnew(GLES3::TextureStorage);
+ 	material_storage = memnew(GLES3::MaterialStorage);
+--- a/drivers/gles3/shader_gles3.cpp
++++ b/drivers/gles3/shader_gles3.cpp
+@@ -263,7 +263,7 @@
+ 	}
+ }
+ 
+-static void _display_error_with_code(const String &p_error, const String &p_code) {
++void _display_error_with_code(const String &p_error, const String &p_code) {
+ 	int line = 1;
+ 	Vector<String> lines = p_code.split("\n");
+ 
+@@ -702,6 +702,9 @@
+ 
+ 	for (int i = 0; i < variant_count; i++) {
+ 		for (KeyValue<uint64_t, Version::Specialization> &kv : p_version->variants[i]) {
++			if (kv.value.job) {
++				_job_abandon(kv.value.job);
++			}
+ 			if (kv.value.id != 0) {
+ 				glDeleteShader(kv.value.vert_id);
+ 				glDeleteShader(kv.value.frag_id);
+@@ -742,6 +745,7 @@
+ 	version->uniforms = p_uniforms.utf8();
+ 	version->code_sections.clear();
+ 	version->texture_uniforms = p_texture_uniforms;
++	version->has_background_code = background_mode == BACKGROUND_NEW_CODE;
+ 	for (const KeyValue<String, String> &E : p_code) {
+ 		version->code_sections[StringName(E.key.to_upper())] = E.value.utf8();
+ 	}
+@@ -756,6 +760,20 @@
+ 	}
+ }
+ 
++bool ShaderGLES3::version_prepare(RID p_version, int p_variant, uint64_t p_specialization) {
++	ERR_FAIL_INDEX_V(p_variant, variant_count, true);
++	Version *version = version_owner.get_or_null(p_version);
++	ERR_FAIL_NULL_V(version, true);
++	if (!_is_background_version(version)) {
++		return true;
++	}
++	const Version::Specialization *spec = version->variants.is_empty() ? nullptr : version->variants[p_variant].getptr(p_specialization);
++	if (spec && !spec->job) {
++		return true;
++	}
++	return (!spec && !_worker_usable()) || _version_prepare_in_background(version, p_variant, p_specialization);
++}
++
+ bool ShaderGLES3::version_is_valid(RID p_version) {
+ 	Version *version = version_owner.get_or_null(p_version);
+ 	return version != nullptr;
+--- a/drivers/gles3/shader_gles3.h
++++ b/drivers/gles3/shader_gles3.h
+@@ -49,6 +49,13 @@
+ 		int array_size;
+ 	};
+ 
++	// Which of a shader's versions may be compiled by the worker, see shader_worker_gles3.cpp.
++	enum BackgroundMode {
++		BACKGROUND_NONE,
++		BACKGROUND_NEW_CODE, // Only versions that are given code while this mode is set.
++		BACKGROUND_ALL,
++	};
++
+ protected:
+ 	struct TexUnitPair {
+ 		const char *name;
+@@ -71,6 +78,9 @@
+ 	};
+ 
+ private:
++	struct Job;
++	struct Worker;
++
+ 	//versions
+ 	CharString general_defines;
+ 
+@@ -93,7 +103,7 @@
+ 			GLuint frag_id;
+ 			LocalVector<GLint> uniform_location;
+ 			LocalVector<GLint> texture_uniform_locations;
+-			bool build_queued = false;
++			Job *job = nullptr; // Set while the worker owns the compile.
+ 			bool ok = false;
+ 			Specialization() {
+ 				id = 0;
+@@ -103,8 +113,34 @@
+ 		};
+ 
+ 		LocalVector<AHashMap<uint64_t, Specialization>> variants;
++		bool has_background_code = false;
+ 	};
+ 
++	static constexpr uint32_t JOB_FILE_MAGIC = 0x50534c47;
++	static constexpr uint32_t JOB_FILE_VERSION = 1;
++
++	static Worker *worker;
++	static bool wait_for_background;
++	static bool last_bind_pending;
++	BackgroundMode background_mode = BACKGROUND_NONE;
++
++	static void _worker_main(void *p_worker);
++	static bool _worker_usable();
++	static void _delete_programs(Version::Specialization &p_spec);
++	void _set_feedback(GLuint p_program, uint64_t p_specialization) const;
++	bool _job_load(Job *p_job, const String &p_path);
++	void _job_save(const Job *p_job, const String &p_path);
++	void _job_compile(Job *p_job, const String *p_code);
++	void _job_run(Job *p_job);
++	Job *_job_queue(const Version *p_version, uint32_t p_variant, uint64_t p_specialization);
++	static void _job_abandon(Job *p_job);
++	bool _job_take(Version *p_version, uint32_t p_variant, uint64_t p_specialization, Version::Specialization *p_spec);
++	bool _version_prepare_in_background(Version *p_version, uint32_t p_variant, uint64_t p_specialization);
++
++	_FORCE_INLINE_ bool _is_background_version(const Version *p_version) const {
++		return worker && (background_mode == BACKGROUND_ALL || p_version->has_background_code);
++	}
++
+ 	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
+ 	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
+ 
+@@ -188,29 +224,29 @@
+ 		Version *version = version_owner.get_or_null(p_version);
+ 		ERR_FAIL_NULL_V(version, false);
+ 
++		last_bind_pending = false;
++		if (_is_background_version(version)) {
++			// The usual case, a program that is ready, takes no lock.
++			const Version::Specialization *ready = version->variants.is_empty() ? nullptr : version->variants[p_variant].getptr(p_specialization);
++			if ((!ready || ready->job) && (ready || _worker_usable()) && !_version_prepare_in_background(version, p_variant, p_specialization)) {
++				return false;
++			}
++		}
++
+ 		if (version->variants.is_empty()) {
+ 			_initialize_version(version); //may lack initialization
+ 		}
+ 
+ 		Version::Specialization *spec = version->variants[p_variant].getptr(p_specialization);
+ 		if (!spec) {
+-			if (false) {
+-				// Queue load this specialization and use defaults in the meantime (TODO)
+-
+-				spec = version->variants[p_variant].getptr(specialization_default_mask);
+-			} else {
+-				// Compile on the spot
+-				Version::Specialization s;
+-				_compile_specialization(s, p_variant, version, p_specialization);
+-				version->variants[p_variant].insert(p_specialization, s);
+-				spec = version->variants[p_variant].getptr(p_specialization);
+-				if (shader_cache_dir_valid) {
+-					_save_to_cache(version);
+-				}
++			// Compile on the spot
++			Version::Specialization s;
++			_compile_specialization(s, p_variant, version, p_specialization);
++			version->variants[p_variant].insert(p_specialization, s);
++			spec = version->variants[p_variant].getptr(p_specialization);
++			if (shader_cache_dir_valid) {
++				_save_to_cache(version);
+ 			}
+-		} else if (spec->build_queued) {
+-			// Still queued, wait
+-			spec = version->variants[p_variant].getptr(specialization_default_mask);
+ 		}
+ 
+ 		if (!spec || !spec->ok) {
+@@ -245,6 +281,20 @@
+ 
+ 	bool version_free(RID p_version);
+ 
++	// Asks for a program without binding it. Returns false while the worker still has it; a failed compile returns true.
++	bool version_prepare(RID p_version, int p_variant, uint64_t p_specialization);
++	void set_background_mode(BackgroundMode p_mode) { background_mode = p_mode; }
++
++	// The render thread's context must be current.
++	static void start_worker();
++	static void stop_worker();
++	static void free_worker(); // After every version was freed.
++	// While set, a bind waits for the worker, for pictures that are not drawn again.
++	static void set_wait_for_background(bool p_wait) { wait_for_background = p_wait; }
++	static bool has_worker() { return worker != nullptr; }
++	// Whether the last bind returned false only because the worker still has the program.
++	static bool is_last_bind_pending() { return last_bind_pending; }
++
+ 	static void set_shader_cache_dir(const String &p_dir);
+ 	static void set_shader_cache_save_compressed(bool p_enable);
+ 	static void set_shader_cache_save_compressed_zstd(bool p_enable);
+--- a/drivers/gles3/shader_worker_gles3.cpp
++++ b/drivers/gles3/shader_worker_gles3.cpp
+@@ -0,0 +1,502 @@
++/**************************************************************************/
++/*  shader_worker_gles3.cpp                                               */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#ifdef GLES3_ENABLED
++
++// Compiles programs on a thread with a second GL context, so that the render thread keeps drawing.
++//
++// The second context shares its objects with the render context. A job owns a copy of the source and never points into a
++// Version. The render thread owns a finished program from the moment it takes the job; a job that nobody waits for any
++// more deletes its own program on the worker.
++
++#include "shader_gles3.h"
++
++#include "core/config/project_settings.h"
++#include "core/io/file_access.h"
++#include "core/os/condition_variable.h"
++#include "core/os/mutex.h"
++#include "core/os/os.h"
++#include "core/os/thread.h"
++#include "core/string/string_builder.h"
++#include "core/templates/list.h"
++#include "drivers/gles3/rasterizer_util_gles3.h"
++#include "drivers/gles3/storage/config.h"
++
++#if defined(EGL_ENABLED) || defined(ANDROID_ENABLED)
++#include <platform_egl.h>
++#define SHADER_WORKER_AVAILABLE
++#endif
++
++#ifndef GL_PROGRAM_BINARY_RETRIEVABLE_HINT
++#define GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257
++#endif
++
++struct ShaderGLES3::Job {
++	enum State {
++		STATE_QUEUED,
++		STATE_RUNNING,
++		STATE_DONE,
++	};
++
++	ShaderGLES3 *shader = nullptr;
++	Version source; // Without variants.
++	uint32_t variant = 0;
++	uint64_t specialization = 0;
++	bool use_cache = false;
++
++	// Guarded by the worker's mutex.
++	State state = STATE_QUEUED;
++	bool abandoned = false;
++
++	// Written by the worker while running, read by the render thread once done.
++	Version::Specialization result;
++	bool from_cache = false;
++	String error;
++	String error_code;
++
++	uint64_t queued_usec = 0;
++	uint64_t started_usec = 0;
++	uint64_t finished_usec = 0;
++};
++
++struct ShaderGLES3::Worker {
++	Thread thread;
++	BinaryMutex mutex;
++	ConditionVariable work_changed; // A job was queued, or the worker must stop.
++	ConditionVariable job_finished;
++	List<Job *> queue;
++	Job *running = nullptr;
++	bool stop = false;
++	bool failed = false; // The context could not be used: everything compiles on the render thread.
++	bool log = false;
++	uint32_t test_delay_msec = 0;
++
++#ifdef SHADER_WORKER_AVAILABLE
++	EGLDisplay display = EGL_NO_DISPLAY;
++	EGLContext context = EGL_NO_CONTEXT;
++	EGLSurface surface = EGL_NO_SURFACE;
++#endif
++};
++
++void _display_error_with_code(const String &p_error, const String &p_code); // In shader_gles3.cpp.
++
++ShaderGLES3::Worker *ShaderGLES3::worker = nullptr;
++bool ShaderGLES3::wait_for_background = false;
++bool ShaderGLES3::last_bind_pending = false;
++
++bool ShaderGLES3::_job_load(Job *p_job, const String &p_path) {
++	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
++	if (f.is_null() || f->get_length() <= 16) {
++		return false;
++	}
++	if (f->get_32() != JOB_FILE_MAGIC || f->get_32() != JOB_FILE_VERSION) {
++		return false;
++	}
++	uint32_t format = f->get_32();
++	uint32_t size = f->get_32();
++	if (size == 0 || size != f->get_length() - 16) {
++		return false; // Cut short.
++	}
++	Vector<uint8_t> bytes;
++	bytes.resize(size);
++	if (f->get_buffer(bytes.ptrw(), size) != size) {
++		return false;
++	}
++
++	GLuint id = glCreateProgram();
++	_set_feedback(id, p_job->specialization);
++	glProgramBinary(id, format, bytes.ptr(), size);
++	GLint status = GL_FALSE;
++	glGetProgramiv(id, GL_LINK_STATUS, &status);
++	if (status != GL_TRUE) {
++		// The driver changed. glProgramBinary() reported that as an error as well.
++		glGetError();
++		glDeleteProgram(id);
++		return false;
++	}
++	p_job->result.id = id;
++	return true;
++}
++
++void ShaderGLES3::_job_save(const Job *p_job, const String &p_path) {
++	GLint size = 0;
++	glGetProgramiv(p_job->result.id, GL_PROGRAM_BINARY_LENGTH, &size);
++	if (size <= 0) {
++		return;
++	}
++	Vector<uint8_t> bytes;
++	bytes.resize(size);
++	GLenum format = 0;
++	GLsizei written = 0;
++	glGetProgramBinary(p_job->result.id, size, &written, &format, bytes.ptrw());
++	if (written <= 0) {
++		return;
++	}
++	size = written;
++	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
++	if (f.is_null()) {
++		return; // Compiled again at the next start.
++	}
++	f->store_32(JOB_FILE_MAGIC);
++	f->store_32(JOB_FILE_VERSION);
++	f->store_32(format);
++	f->store_32(size);
++	f->store_buffer(bytes.ptr(), size);
++}
++
++void ShaderGLES3::_job_compile(Job *p_job, const String *p_code) {
++	Version::Specialization &result = p_job->result;
++	result.id = glCreateProgram();
++	GLuint *ids[STAGE_TYPE_MAX] = { &result.vert_id, &result.frag_id };
++	const GLenum types[STAGE_TYPE_MAX] = { GL_VERTEX_SHADER, GL_FRAGMENT_SHADER };
++	const char *names[STAGE_TYPE_MAX] = { "Vertex", "Fragment" };
++
++	for (int i = 0; i < STAGE_TYPE_MAX; i++) {
++		const String &code = p_code[i];
++		CharString utf8 = code.utf8();
++		const char *text = utf8.ptr();
++		GLint length = utf8.length();
++
++		*ids[i] = glCreateShader(types[i]);
++		glShaderSource(*ids[i], 1, &text, &length);
++		glCompileShader(*ids[i]);
++		GLint status = GL_FALSE;
++		glGetShaderiv(*ids[i], GL_COMPILE_STATUS, &status);
++		if (status != GL_TRUE) {
++			char message[4096] = {};
++			glGetShaderInfoLog(*ids[i], sizeof(message) - 1, nullptr, message);
++			p_job->error = name + ": " + names[i] + " shader compilation failed:\n" + String::utf8(message);
++			p_job->error_code = code;
++			_delete_programs(result);
++			return;
++		}
++		glAttachShader(result.id, *ids[i]);
++	}
++
++	_set_feedback(result.id, p_job->specialization);
++	glProgramParameteri(result.id, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
++	glLinkProgram(result.id);
++	GLint status = GL_FALSE;
++	glGetProgramiv(result.id, GL_LINK_STATUS, &status);
++	if (status != GL_TRUE) {
++		char message[4096] = {};
++		glGetProgramInfoLog(result.id, sizeof(message) - 1, nullptr, message);
++		p_job->error = name + ": Program linking failed:\n" + String::utf8(message);
++		_delete_programs(result);
++	}
++}
++
++void ShaderGLES3::_job_run(Job *p_job) {
++	String code[STAGE_TYPE_MAX];
++	for (int i = 0; i < STAGE_TYPE_MAX; i++) {
++		StringBuilder builder;
++		_build_variant_code(builder, p_job->variant, &p_job->source, StageType(i), p_job->specialization);
++		code[i] = builder.as_string();
++	}
++	String path;
++	if (p_job->use_cache) {
++		// The key is what the driver gets: both texts, which name the feedback outputs as well.
++		path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join((code[0] + "[fragment]" + code[1]).sha1_text()) + ".program";
++	}
++	if (p_job->use_cache && _job_load(p_job, path)) {
++		p_job->from_cache = true;
++	} else {
++		_job_compile(p_job, code);
++		if (p_job->use_cache && p_job->result.id != 0) {
++			_job_save(p_job, path);
++		}
++	}
++	// The other context may use the program only after these commands are complete.
++	glFinish();
++}
++
++void ShaderGLES3::_set_feedback(GLuint p_program, uint64_t p_specialization) const {
++	Vector<const char *> names;
++	for (int i = 0; i < feedback_count; i++) {
++		if (feedbacks[i].specialization == 0 || (feedbacks[i].specialization & p_specialization)) {
++			names.push_back(feedbacks[i].name);
++		}
++	}
++	if (!names.is_empty()) {
++		glTransformFeedbackVaryings(p_program, names.size(), names.ptr(), GL_INTERLEAVED_ATTRIBS);
++	}
++}
++
++void ShaderGLES3::_delete_programs(Version::Specialization &p_spec) {
++	// Zero is ignored by both.
++	glDeleteShader(p_spec.vert_id);
++	glDeleteShader(p_spec.frag_id);
++	glDeleteProgram(p_spec.id);
++	p_spec.vert_id = 0;
++	p_spec.frag_id = 0;
++	p_spec.id = 0;
++}
++
++void ShaderGLES3::_worker_main(void *p_worker) {
++#ifdef SHADER_WORKER_AVAILABLE
++	Worker *w = static_cast<Worker *>(p_worker);
++	Thread::set_name("ShaderCompiler");
++	bool current = eglBindAPI(EGL_OPENGL_ES_API) && eglMakeCurrent(w->display, w->surface, w->surface, w->context);
++
++	MutexLock lock(w->mutex);
++	if (!current) {
++		w->failed = true;
++		w->job_finished.notify_all();
++		return;
++	}
++	while (true) {
++		while (!w->stop && w->queue.is_empty()) {
++			w->work_changed.wait(lock);
++		}
++		if (w->stop) {
++			break;
++		}
++		Job *job = w->queue.front()->get();
++		w->queue.pop_front();
++		w->running = job;
++		job->state = Job::STATE_RUNNING;
++		lock.temp_unlock();
++
++		job->started_usec = OS::get_singleton()->get_ticks_usec();
++		if (w->test_delay_msec > 0) {
++			OS::get_singleton()->delay_usec(w->test_delay_msec * 1000);
++		}
++		job->shader->_job_run(job);
++		job->finished_usec = OS::get_singleton()->get_ticks_usec();
++
++		lock.temp_relock();
++		w->running = nullptr;
++		job->state = Job::STATE_DONE;
++		if (job->abandoned) {
++			_delete_programs(job->result);
++			memdelete(job);
++		}
++		w->job_finished.notify_all();
++	}
++	eglMakeCurrent(w->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++	eglReleaseThread();
++#endif
++}
++
++void ShaderGLES3::start_worker() {
++#ifdef SHADER_WORKER_AVAILABLE
++	if (worker || RasterizerUtilGLES3::is_gles_over_gl() || !bool(GLOBAL_GET("rendering/gl_compatibility/background_shader_compilation/enabled"))) {
++		return;
++	}
++#ifndef ANDROID_ENABLED
++	if (eglGetCurrentContext == nullptr) {
++		return; // This display server does not use EGL.
++	}
++#endif
++	EGLDisplay display = eglGetCurrentDisplay();
++	EGLContext render_context = eglGetCurrentContext();
++	if (display == EGL_NO_DISPLAY || render_context == EGL_NO_CONTEXT) {
++		return;
++	}
++
++	EGLint config_id = 0;
++	EGLConfig config = nullptr;
++	EGLint count = 0;
++	EGLint config_attributes[] = { EGL_CONFIG_ID, 0, EGL_NONE };
++	if (!eglQueryContext(display, render_context, EGL_CONFIG_ID, &config_id)) {
++		return;
++	}
++	config_attributes[1] = config_id;
++	if (!eglChooseConfig(display, config_attributes, &config, 1, &count) || count != 1) {
++		return;
++	}
++	const EGLint context_attributes[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
++	EGLContext context = eglCreateContext(display, config, render_context, context_attributes);
++	if (context == EGL_NO_CONTEXT) {
++		WARN_PRINT("No second OpenGL context: shaders are compiled on the render thread.");
++		return;
++	}
++	EGLSurface surface = EGL_NO_SURFACE;
++	const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
++	if (!extensions || !String(extensions).split(" ").has("EGL_KHR_surfaceless_context")) {
++		const EGLint surface_attributes[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
++		surface = eglCreatePbufferSurface(display, config, surface_attributes);
++		if (surface == EGL_NO_SURFACE) {
++			eglDestroyContext(display, context);
++			WARN_PRINT("No surface for a second OpenGL context: shaders are compiled on the render thread.");
++			return;
++		}
++	}
++
++	worker = memnew(Worker);
++	worker->display = display;
++	worker->context = context;
++	worker->surface = surface;
++	worker->log = GLOBAL_GET("rendering/gl_compatibility/background_shader_compilation/log");
++	worker->test_delay_msec = MAX(0, int(GLOBAL_GET("rendering/gl_compatibility/background_shader_compilation/test_delay_msec")));
++	worker->thread.start(_worker_main, worker);
++	if (worker->log) {
++		print_line("Shader worker started.");
++	}
++#endif
++}
++
++void ShaderGLES3::stop_worker() {
++#ifdef SHADER_WORKER_AVAILABLE
++	if (!worker) {
++		return;
++	}
++	{
++		MutexLock lock(worker->mutex);
++		worker->stop = true;
++		worker->work_changed.notify_all();
++	}
++	worker->thread.wait_to_finish(); // Waits for a compile that is running; a driver cannot interrupt it.
++	// Jobs that never ran belong to versions that are freed after this; those versions still point to them.
++	worker->failed = true;
++	eglDestroyContext(worker->display, worker->context);
++	if (worker->surface != EGL_NO_SURFACE) {
++		eglDestroySurface(worker->display, worker->surface);
++	}
++#endif
++}
++
++void ShaderGLES3::free_worker() {
++	if (worker) {
++		memdelete(worker);
++		worker = nullptr;
++	}
++}
++
++ShaderGLES3::Job *ShaderGLES3::_job_queue(const Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
++	Job *job = memnew(Job);
++	job->shader = this;
++	job->source.texture_uniforms = p_version->texture_uniforms;
++	job->source.uniforms = p_version->uniforms;
++	job->source.vertex_globals = p_version->vertex_globals;
++	job->source.fragment_globals = p_version->fragment_globals;
++	job->source.code_sections = p_version->code_sections;
++	job->source.custom_defines = p_version->custom_defines;
++	job->variant = p_variant;
++	job->specialization = p_specialization;
++	job->use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
++	job->queued_usec = OS::get_singleton()->get_ticks_usec();
++
++	MutexLock lock(worker->mutex);
++	worker->queue.push_back(job);
++	worker->work_changed.notify_one();
++	return job;
++}
++
++void ShaderGLES3::_job_abandon(Job *p_job) {
++	MutexLock lock(worker->mutex);
++	if (p_job->state == Job::STATE_RUNNING) {
++		p_job->abandoned = true; // The worker deletes it.
++		return;
++	}
++	if (p_job->state == Job::STATE_QUEUED) {
++		worker->queue.erase(p_job);
++	} else {
++		_delete_programs(p_job->result);
++	}
++	memdelete(p_job);
++}
++
++bool ShaderGLES3::_worker_usable() {
++	if (!worker) {
++		return false;
++	}
++	MutexLock lock(worker->mutex);
++	return !worker->failed && !worker->stop;
++}
++
++// Returns false while the job is not finished. After true the specialization has no job, and `ok` tells whether it can be used.
++bool ShaderGLES3::_job_take(Version *p_version, uint32_t p_variant, uint64_t p_specialization, Version::Specialization *p_spec) {
++	Job *job = p_spec->job;
++	{
++		MutexLock lock(worker->mutex);
++		if (wait_for_background && job->state == Job::STATE_QUEUED && !worker->failed) {
++			worker->queue.erase(job);
++			worker->queue.push_front(job);
++		}
++		while (wait_for_background && job->state != Job::STATE_DONE && !worker->failed) {
++			worker->job_finished.wait(lock);
++		}
++		if (job->state != Job::STATE_DONE) {
++			if (!worker->failed) {
++				return false;
++			}
++			worker->queue.erase(job);
++		}
++	}
++
++	p_spec->job = nullptr;
++	if (job->state != Job::STATE_DONE) {
++		// The worker has no context.
++		memdelete(job);
++		_compile_specialization(*p_spec, p_variant, p_version, p_specialization);
++		return true;
++	}
++
++	p_spec->id = job->result.id;
++	p_spec->vert_id = job->result.vert_id;
++	p_spec->frag_id = job->result.frag_id;
++	p_spec->ok = p_spec->id != 0;
++	uint64_t taken_usec = OS::get_singleton()->get_ticks_usec();
++	if (p_spec->ok) {
++		_get_uniform_locations(*p_spec, p_version);
++	} else {
++		_display_error_with_code(job->error, job->error_code);
++	}
++	if (worker->log) {
++		uint64_t now = OS::get_singleton()->get_ticks_usec();
++		print_line(vformat("Shader worker: %s %s %d.%x, queued at %d ms, waited %d ms, took %d ms, taken over at %d ms in %.1f ms",
++				name, p_spec->ok ? (job->from_cache ? "loaded" : "compiled") : "FAILED", p_variant, p_specialization, job->queued_usec / 1000,
++				(job->started_usec - job->queued_usec) / 1000, (job->finished_usec - job->started_usec) / 1000, taken_usec / 1000, (now - taken_usec) / 1000.0));
++	}
++	memdelete(job);
++	return true;
++}
++
++bool ShaderGLES3::_version_prepare_in_background(Version *p_version, uint32_t p_variant, uint64_t p_specialization) {
++	last_bind_pending = false;
++	if (p_version->variants.is_empty()) {
++		p_version->variants.resize(variant_count);
++	}
++	Version::Specialization *spec = p_version->variants[p_variant].getptr(p_specialization);
++	if (!spec) {
++		Version::Specialization queued;
++		queued.job = _job_queue(p_version, p_variant, p_specialization);
++		p_version->variants[p_variant].insert(p_specialization, queued);
++		spec = p_version->variants[p_variant].getptr(p_specialization);
++	}
++	if (spec->job && !_job_take(p_version, p_variant, p_specialization, spec)) {
++		last_bind_pending = true;
++		return false;
++	}
++	return true;
++}
++
++#endif // GLES3_ENABLED
+--- a/drivers/gles3/storage/particles_storage.cpp
++++ b/drivers/gles3/storage/particles_storage.cpp
+@@ -32,6 +32,7 @@
+ 
+ #ifdef GLES3_ENABLED
+ 
++#include "core/os/os.h"
+ #include "drivers/gles3/storage/config.h"
+ #include "drivers/gles3/storage/material_storage.h"
+ #include "drivers/gles3/storage/mesh_storage.h"
+@@ -55,6 +56,7 @@
+ 		String global_defines;
+ 		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
+ 		material_storage->shaders.particles_process_shader.initialize(global_defines, 1);
++		material_storage->shaders.particles_process_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL);
+ 	}
+ 	{
+ 		// default material and shader for particles shader
+@@ -75,6 +77,7 @@
+ 	}
+ 	{
+ 		particles_shader.copy_shader.initialize();
++		particles_shader.copy_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL);
+ 		particles_shader.copy_shader_version = particles_shader.copy_shader.version_create();
+ 	}
+ }
+@@ -194,6 +197,7 @@
+ 	particles->phase = 0;
+ 	particles->prev_phase = 0;
+ 	particles->clear = true;
++	_particles_forget_settling(particles);
+ 
+ 	particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_PARTICLES);
+ }
+@@ -280,6 +284,7 @@
+ 	particles->phase = 0;
+ 	particles->prev_phase = 0;
+ 	particles->clear = true;
++	_particles_forget_settling(particles);
+ 
+ 	particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_PARTICLES);
+ }
+@@ -522,30 +527,199 @@
+ 	particles->sdf_collision_texture = p_texture;
+ }
+ 
+-// Does one step of processing particles by reading from back_process_buffer and writing to front_process_buffer.
+-void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta) {
+-	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
++// The process material, or the default one, with the program that _particles_process() binds for it.
++ParticleProcessMaterialData *ParticlesStorage::_particles_get_process_shader(const Particles *p_particles, RID &r_version, uint64_t &r_specialization) const {
+ 	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
++	ParticleProcessMaterialData *m = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(p_particles->process_material, RSE::SHADER_PARTICLES));
++	if (!m) {
++		m = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(particles_shader.default_material, RSE::SHADER_PARTICLES));
++	}
++	ERR_FAIL_NULL_V(m, nullptr);
+ 
+-	double new_phase = Math::fmod(p_particles->phase + (p_delta / p_particles->lifetime), 1.0);
+-
+-	//update current frame
+-	ParticlesFrameParams frame_params;
++	r_specialization = 0;
++	for (uint32_t i = 0; i < PARTICLES_MAX_USERDATAS; i++) {
++		if (m->shader_data->userdatas_used[i]) {
++			r_specialization |= ParticlesShaderGLES3::USERDATA1_USED << i;
++		}
++	}
++	if (p_particles->mode == RSE::ParticlesMode::PARTICLES_MODE_3D) {
++		r_specialization |= ParticlesShaderGLES3::MODE_3D;
++	}
++	r_version = particles_shader.default_shader_version;
++	if (m->shader_data->version.is_valid() && m->shader_data->valid) {
++		r_version = m->shader_data->version;
++	}
++	return m;
++}
+ 
+-	if (p_particles->clear) {
++// Whether this emitter must stand still because the worker still compiles for it.
++bool ParticlesStorage::_particles_wait_for_shaders(Particles *p_particles) {
++	RID version;
++	uint64_t specialization = 0;
++	if (!_particles_get_process_shader(p_particles, version, specialization) || version.is_null()) {
++		return false;
++	}
++	bool ready = GLES3::MaterialStorage::get_singleton()->shaders.particles_process_shader.version_prepare(version, ParticlesShaderGLES3::MODE_DEFAULT, specialization);
++	// Ask for both before returning, so that they do not wait for each other.
++	uint64_t copy_specialization = p_particles->mode == RSE::ParticlesMode::PARTICLES_MODE_3D ? uint64_t(ParticlesCopyShaderGLES3::MODE_3D) : 0;
++	ready = particles_shader.copy_shader.version_prepare(particles_shader.copy_shader_version, ParticlesCopyShaderGLES3::MODE_DEFAULT, copy_specialization) && ready;
++	return !ready;
++}
++
++static const double max_frame_delta = 0.1;
++
++void ParticlesStorage::_particles_forget_settling(Particles *p_particles) {
++	p_particles->spans.clear();
++	p_particles->settling = false;
++	p_particles->settling_hidden = false;
++	p_particles->settling_clock = false;
++	p_particles->settling_ended = false;
++}
++
++// Moves the emitter's own clock and returns the phase before.
++double ParticlesStorage::_particles_advance_clock(Particles *p_particles, double p_delta) {
++	double previous = p_particles->phase;
++	double phase = Math::fmod(previous + (p_delta / p_particles->lifetime), 1.0);
++	if (p_particles->clear && !p_particles->settling_clock) {
+ 		p_particles->cycle_number = 0;
+-	} else if (new_phase < p_particles->phase) {
++	} else if (phase < previous) {
+ 		if (p_particles->one_shot) {
+ 			p_particles->emitting = false;
+ 		}
+ 		p_particles->cycle_number++;
+ 	}
++	p_particles->phase = phase;
++	return previous;
++}
+ 
+-	frame_params.emitting = p_particles->emitting;
+-	frame_params.system_phase = new_phase;
+-	frame_params.prev_system_phase = p_particles->phase;
++// Records this frame for an emitter that cannot process it at once: its shaders are not ready, or it starts with a long
++// pre-process or request. Returns whether the emitter is settling.
++bool ParticlesStorage::_particles_record(Particles *p_particles, bool p_ready) {
++	const double at_once = 0.3; // Seconds of processing that fit into a frame.
++	if (!p_particles->settling) {
++		double burst = p_particles->clear ? p_particles->pre_process_time : 0.0;
++		burst += p_particles->request_process_time + p_particles->request_process_time_residual;
++		if (p_ready && burst <= at_once) {
++			return false;
++		}
++		p_particles->settling = true;
++		p_particles->settling_hidden = p_particles->clear;
++		if (p_particles->clear && p_particles->pre_process_time > 0.0) {
++			p_particles->spans.push_back({ p_particles->pre_process_time, p_particles->emitting });
++		}
++	}
++
++	auto record = [p_particles](double p_seconds) {
++		if (p_seconds <= 0.0) {
++			return;
++		}
++		uint32_t count = p_particles->spans.size();
++		if (count > 0 && p_particles->spans[count - 1].emitting == p_particles->emitting) {
++			p_particles->spans[count - 1].seconds += p_seconds;
++		} else {
++			p_particles->spans.push_back({ p_seconds, p_particles->emitting });
++		}
++	};
++	record(p_particles->request_process_time);
++	if (p_particles->request_process_time_residual > 0.0) {
++		p_particles->emitting = false;
++		record(p_particles->request_process_time_residual);
++	}
++	p_particles->request_process_time = 0.0;
++	p_particles->request_process_time_residual = 0.0;
++	double frame = RSG::rasterizer->get_frame_delta_time();
++	if (p_ready) {
++		frame = MIN(frame, max_frame_delta); // As without settling, so that slow frames cannot add more than is processed.
++	}
++	record(frame * MAX(p_particles->speed_scale, 0.0));
++	return true;
++}
++
++// Processes recorded time until p_until_usec, at least a few steps more than a frame adds. Returns whether all of it is done.
++//
++// Every particle starts again once in each cycle, and a start replaces all of its state. So only the last lifetime can be
++// seen: before that only the emitter's clock moves. A shader that keeps state across starts loses it here.
++bool ParticlesStorage::_particles_settle(Particles *p_particles, uint64_t p_until_usec) {
++	double step = p_particles->fixed_fps > 0 ? 1.0 / p_particles->fixed_fps : 1.0 / 30.0;
++	// Always more than this frame has added, or the emitter would never be done.
++	double added = CLAMP(RSG::rasterizer->get_frame_delta_time(), 0.0, max_frame_delta) * MAX(p_particles->speed_scale, 0.0);
++	const int min_steps = 4 + int(Math::ceil(added / step));
++	double window = p_particles->lifetime + step * 2.0;
++	double left = p_particles->frame_remainder;
++	for (const Particles::Span &span : p_particles->spans) {
++		left += span.seconds;
++	}
++
++	bool emitting = p_particles->emitting;
++	int steps = 0;
++	bool done = true;
++	double carried = p_particles->frame_remainder; // Less than a step.
++	uint32_t index = 0;
++	while (index < p_particles->spans.size()) {
++		Particles::Span &span = p_particles->spans[index];
++		bool last = index + 1 == p_particles->spans.size();
++		double delta = step;
++		if (carried + span.seconds < step) {
++			if (!last || p_particles->fixed_fps > 0) {
++				carried += span.seconds;
++				index++;
++				continue;
++			}
++			delta = carried + span.seconds; // Without a fixed rate the rest is a step of its own.
++		}
++		if (left <= window && steps >= min_steps && OS::get_singleton()->get_ticks_usec() >= p_until_usec) {
++			done = false;
++			break;
++		}
++		span.seconds -= delta - carried;
++		carried = 0.0;
++
++		p_particles->emitting = span.emitting && !p_particles->settling_ended;
++		bool was_emitting = p_particles->emitting;
++		if (left > window) {
++			_particles_advance_clock(p_particles, delta);
++			p_particles->frame_counter++;
++			p_particles->clear = true; // Whatever was processed before is over.
++		} else {
++			_particles_process(p_particles, delta);
++			steps++;
++		}
++		p_particles->settling_clock = true;
++		p_particles->settling_ended = p_particles->settling_ended || (was_emitting && !p_particles->emitting);
++		left -= delta;
++		if (delta < step) {
++			index++;
++		}
++	}
++
++	p_particles->frame_remainder = carried;
++	if (!done) {
++		p_particles->emitting = emitting;
++		LocalVector<Particles::Span> rest;
++		for (; index < p_particles->spans.size(); index++) {
++			rest.push_back(p_particles->spans[index]);
++		}
++		p_particles->spans = rest;
++		return false;
++	}
++	p_particles->emitting = emitting && !p_particles->settling_ended;
++	_particles_forget_settling(p_particles);
++	return true;
++}
++
++// Does one step of processing particles by reading from back_process_buffer and writing to front_process_buffer.
++void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta) {
++	GLES3::TextureStorage *texture_storage = GLES3::TextureStorage::get_singleton();
++	GLES3::MaterialStorage *material_storage = GLES3::MaterialStorage::get_singleton();
++
++	double previous_phase = _particles_advance_clock(p_particles, p_delta);
++
++	//update current frame
++	ParticlesFrameParams frame_params;
+ 
+-	p_particles->phase = new_phase;
++	frame_params.emitting = p_particles->emitting;
++	frame_params.system_phase = p_particles->phase;
++	frame_params.prev_system_phase = previous_phase;
+ 
+ 	frame_params.time = RSG::rasterizer->get_total_time();
+ 	frame_params.delta = p_delta;
+@@ -747,31 +921,15 @@
+ 	}
+ 
+ 	// Get shader and set shader uniforms;
+-	ParticleProcessMaterialData *m = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(p_particles->process_material, RSE::SHADER_PARTICLES));
+-	if (!m) {
+-		m = static_cast<ParticleProcessMaterialData *>(material_storage->material_get_data(particles_shader.default_material, RSE::SHADER_PARTICLES));
+-	}
+-
+-	ERR_FAIL_NULL(m);
+-
+ 	ParticlesShaderGLES3::ShaderVariant variant = ParticlesShaderGLES3::MODE_DEFAULT;
++	RID version;
++	uint64_t specialization = 0;
++	ParticleProcessMaterialData *m = _particles_get_process_shader(p_particles, version, specialization);
++	ERR_FAIL_NULL(m);
+ 
+-	uint32_t specialization = 0;
+-	for (uint32_t i = 0; i < PARTICLES_MAX_USERDATAS; i++) {
+-		if (m->shader_data->userdatas_used[i]) {
+-			specialization |= ParticlesShaderGLES3::USERDATA1_USED << i;
+-		}
+-	}
+-
+-	if (p_particles->mode == RSE::ParticlesMode::PARTICLES_MODE_3D) {
+-		specialization |= ParticlesShaderGLES3::MODE_3D;
+-	}
+-
+-	RID version = particles_shader.default_shader_version;
+ 	if (m->shader_data->version.is_valid() && m->shader_data->valid) {
+ 		// Bind material uniform buffer and textures.
+ 		m->bind_uniforms();
+-		version = m->shader_data->version;
+ 	}
+ 
+ 	bool success = material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, specialization);
+@@ -1047,6 +1205,8 @@
+ 	glActiveTexture(GL_TEXTURE0 + GLES3::Config::get_singleton()->max_texture_image_units - 2);
+ 	glBindTexture(GL_TEXTURE_2D, GLES3::MaterialStorage::get_singleton()->global_shader_parameters_get_texture());
+ 
++	const uint64_t settle_until_usec = OS::get_singleton()->get_ticks_usec() + 4000; // For all emitters of a frame.
++
+ 	while (particle_update_list.first()) {
+ 		// Use transform feedback to process particles.
+ 
+@@ -1064,6 +1224,7 @@
+ 			particles->clear = true;
+ 			particles->restart_request = false;
+ 			particles->frame_remainder = 0.0;
++			_particles_forget_settling(particles);
+ 		}
+ 
+ 		if (particles->inactive && !particles->emitting) {
+@@ -1078,6 +1239,7 @@
+ 				particles->phase = 0;
+ 				particles->prev_phase = 0;
+ 				particles->clear = true;
++				_particles_forget_settling(particles);
+ 			}
+ 			particles->inactive = false;
+ 			particles->inactive_time = 0;
+@@ -1089,6 +1251,17 @@
+ 			}
+ 		}
+ 
++		bool settled = false;
++		if (ShaderGLES3::has_worker()) {
++			bool ready = !_particles_wait_for_shaders(particles);
++			if (_particles_record(particles, ready)) {
++				if (!ready || !_particles_settle(particles, settle_until_usec)) {
++					continue;
++				}
++				settled = true;
++			}
++		}
++
+ 		// Copy the instance buffer that was last used into the last_frame buffer.
+ 		// sort_buffer should now be 2 frames out of date.
+ 		if (particles->draw_order == RSE::PARTICLES_DRAW_ORDER_VIEW_DEPTH || particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME) {
+@@ -1161,7 +1334,9 @@
+ 
+ 		double time_scale = MAX(particles->speed_scale, 0.0);
+ 
+-		if (fixed_fps > 0) {
++		if (settled) {
++			// This frame was part of it.
++		} else if (fixed_fps > 0) {
+ 			double frame_time = 1.0 / fixed_fps;
+ 			double delta = RSG::rasterizer->get_frame_delta_time();
+ 			if (delta > 0.1) { //avoid recursive stalls if fps goes below 10
+@@ -1267,6 +1442,13 @@
+ 	return &particles->dependency;
+ }
+ 
++// Whether this emitter has nothing to show yet. One that was drawn before keeps its last picture while it settles.
++bool ParticlesStorage::particles_is_waiting(RID p_particles) const {
++	const Particles *particles = particles_owner.get_or_null(p_particles);
++	ERR_FAIL_NULL_V(particles, false);
++	return particles->settling && particles->settling_hidden;
++}
++
+ bool ParticlesStorage::particles_is_inactive(RID p_particles) const {
+ 	const Particles *particles = particles_owner.get_or_null(p_particles);
+ 	ERR_FAIL_NULL_V(particles, false);
+--- a/drivers/gles3/storage/particles_storage.h
++++ b/drivers/gles3/storage/particles_storage.h
+@@ -42,6 +42,8 @@
+ 
+ namespace GLES3 {
+ 
++struct ParticleProcessMaterialData;
++
+ enum ParticlesUniformLocation {
+ 	PARTICLES_FRAME_UNIFORM_LOCATION,
+ 	PARTICLES_MATERIAL_UNIFORM_LOCATION,
+@@ -237,6 +239,17 @@
+ 
+ 		bool clear = true;
+ 
++		// While settling, the emitter's time is recorded and then processed over several frames, see _particles_settle().
++		struct Span {
++			double seconds = 0.0;
++			bool emitting = false;
++		};
++		LocalVector<Span> spans; // Oldest first.
++		bool settling = false;
++		bool settling_hidden = false; // Nothing of it was drawn before.
++		bool settling_clock = false; // Its clock has started.
++		bool settling_ended = false; // A one-shot has ended its emission.
++
+ 		Transform3D emission_transform;
+ 		Vector3 emitter_velocity;
+ 		float interp_to_end = 0.0;
+@@ -254,6 +267,12 @@
+ 		}
+ 	};
+ 
++	ParticleProcessMaterialData *_particles_get_process_shader(const Particles *p_particles, RID &r_version, uint64_t &r_specialization) const;
++	bool _particles_wait_for_shaders(Particles *p_particles);
++	static void _particles_forget_settling(Particles *p_particles);
++	static double _particles_advance_clock(Particles *p_particles, double p_delta);
++	bool _particles_record(Particles *p_particles, bool p_ready);
++	bool _particles_settle(Particles *p_particles, uint64_t p_until_usec);
+ 	void _particles_process(Particles *p_particles, double p_delta);
+ 	void _particles_free_data(Particles *particles);
+ 	void _particles_update_buffers(Particles *particles);
+@@ -381,6 +400,7 @@
+ 
+ 	virtual void update_particles() override;
+ 	virtual bool particles_is_inactive(RID p_particles) const override;
++	bool particles_is_waiting(RID p_particles) const;
+ 
+ 	_FORCE_INLINE_ RSE::ParticlesMode particles_get_mode(RID p_particles) {
+ 		Particles *particles = particles_owner.get_or_null(p_particles);
+--- a/servers/rendering/renderer_canvas_render.h
++++ b/servers/rendering/renderer_canvas_render.h
+@@ -546,6 +546,9 @@
+ 
+ 	virtual bool free(RID p_rid) = 0;
+ 	virtual void update() = 0;
++	// Set for a picture that is not drawn again from the start: no canvas shader may be left out while it is
++	// compiled. Particles are processed before any viewport is drawn and can still be missing.
++	virtual void set_complete_draws(bool p_complete) {}
+ 
+ 	virtual void set_debug_redraw(bool p_enabled, double p_time, const Color &p_color) = 0;
+ 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source) = 0;
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -406,6 +406,8 @@
+ 
+ 	Color bgcolor = p_viewport->transparent_bg ? Color(0, 0, 0, 0) : RSG::texture_storage->get_default_clear_color();
+ 
++	RSG::canvas_render->set_complete_draws(p_viewport->update_mode == RSE::VIEWPORT_UPDATE_ONCE || p_viewport->clear_mode != RSE::VIEWPORT_CLEAR_ALWAYS);
++
+ 	if (p_viewport->clear_mode != RSE::VIEWPORT_CLEAR_NEVER) {
+ 		RSG::texture_storage->render_target_request_clear(p_viewport->render_target, bgcolor);
+ 		if (p_viewport->clear_mode == RSE::VIEWPORT_CLEAR_ONLY_NEXT_FRAME) {
+@@ -927,6 +929,7 @@
+ 
+ 				// and draw viewport
+ 				_draw_viewport(vp);
++				RSG::canvas_render->set_complete_draws(false);
+ 
+ 				// commit our eyes
+ 				Vector<RenderingServerTypes::BlitToScreen> blits = xr_interface->post_draw_viewport(vp->render_target, vp->viewport_to_screen_rect);
+@@ -954,6 +957,7 @@
+ 
+ 			// render standard mono camera
+ 			_draw_viewport(vp);
++			RSG::canvas_render->set_complete_draws(false);
+ 
+ 			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
+ 				//copy to screen if set as such
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2410,6 +2410,9 @@
+ 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_compatibility/driver.macos", PROPERTY_HINT_ENUM, "opengl3,opengl3_angle"), "opengl3");
+ 
+ 		GLOBAL_DEF_RST("rendering/gl_compatibility/nvidia_disable_threaded_optimization", true);
++		GLOBAL_DEF_RST("rendering/gl_compatibility/background_shader_compilation/enabled", false);
++		GLOBAL_DEF_RST("rendering/gl_compatibility/background_shader_compilation/log", false);
++		GLOBAL_DEF_RST("rendering/gl_compatibility/background_shader_compilation/test_delay_msec", 0);
+ 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_angle", true);
+ 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_native", true);
+ 		GLOBAL_DEF_RST("rendering/gl_compatibility/fallback_to_gles", true);

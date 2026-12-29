@@ -1,0 +1,16 @@
+config_version=5
+
+[application]
+config/name="Background shader test"
+run/main_scene="res://main.tscn"
+run/max_fps=60
+
+[display]
+window/size/viewport_width=640
+window/size/viewport_height=360
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+gl_compatibility/driver.linuxbsd="opengl3_es"
+gl_compatibility/background_shader_compilation/enabled=true
+gl_compatibility/background_shader_compilation/log=true

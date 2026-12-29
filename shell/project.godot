@@ -22,6 +22,7 @@ renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="gl_compatibility"
 renderer/rendering_method.windows="forward_plus"
 rendering_device/driver.windows="vulkan"
+gl_compatibility/background_shader_compilation/enabled=true
 textures/vram_compression/import_etc2_astc=true
 textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.08, 0.08, 0.08, 1)
