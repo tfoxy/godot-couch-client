@@ -453,7 +453,11 @@ func run() -> void:
 	check(attempt.controls.held.has("left"), "touch captured")
 	var previous := root.size
 	root.size = Vector2i(360, 640) if previous.x > previous.y else Vector2i(640, 360)
-	await process_frame
+	# The engine may report a resize some frames later.
+	for frame in 60:
+		await process_frame
+		if attempt.controls.held.is_empty():
+			break
 	await RenderingServer.frame_post_draw
 	check(attempt.controls.held.is_empty() and attempt.revision == 5, "rotation balances touch without changing revision")
 	touch.pressed = false
