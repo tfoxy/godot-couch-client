@@ -123,6 +123,7 @@ impl Reading {
 pub(crate) fn spawn(
     system: Arc<dyn System>,
     target: Target,
+    host: String,
     work: Work,
     done: impl FnOnce(Option<Report>, &'static str) + Send + 'static,
 ) -> std::io::Result<Option<Reading>> {
@@ -131,11 +132,14 @@ pub(crate) fn spawn(
     let thread = thread::Builder::new()
         .name("couch-host-firewall".into())
         .spawn(move || {
-            let outcome = catch_unwind(AssertUnwindSafe(|| match work {
-                Work::Read => (Some(read(&*system, &target, &cancelled)), ""),
-                Work::Fix => {
-                    let outcome = change(&*system, &target);
-                    (outcome.report, outcome.result)
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let index = system.network(&host).map(|(_, index)| index);
+                match work {
+                    Work::Read => (Some(read(&*system, &target, index, &cancelled)), ""),
+                    Work::Fix => {
+                        let outcome = change(&*system, &target, index);
+                        (outcome.report, outcome.result)
+                    }
                 }
             }));
             // A panic must not leave the host busy for good.

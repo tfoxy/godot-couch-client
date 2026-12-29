@@ -56,6 +56,7 @@ pub(crate) fn adapter(name: &str, address: &str) -> Adapter {
         gateway: true,
         virtual_: Virtual::No,
         prefix: 24,
+        index: None,
     }
 }
 

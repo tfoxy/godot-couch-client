@@ -1,10 +1,12 @@
-use std::num::NonZeroU16;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::atomic::AtomicBool;
 
 use serde_json::{json, Value};
 
 use super::change::{apply, names, plan, Own, Plan};
 use super::*;
+
+const INDEX: NonZeroU32 = NonZeroU32::new(19).unwrap();
 
 fn verdict(facts: &str, target: &Target) -> Verdict {
     report(facts, target).verdict
@@ -266,12 +268,12 @@ fn a_path_and_a_name_go_into_a_script_as_data() {
     ] {
         let target = Target::new(text, port, text);
         for build in [script::query, script::fix] {
-            let script = build(&target);
+            let script = build(&target, INDEX);
             assert_eq!(decoded(&script, "$path"), target.path(), "{text}");
             assert_eq!(decoded(&script, "$title"), target.title(), "{text}");
             assert_eq!(
                 without_values(&script),
-                without_values(&build(&plain)),
+                without_values(&build(&plain, INDEX)),
                 "{text}"
             );
         }
@@ -279,16 +281,16 @@ fn a_path_and_a_name_go_into_a_script_as_data() {
 }
 
 #[test]
-fn a_script_has_the_path_it_was_asked_about_and_the_port_as_a_number() {
+fn a_script_has_the_path_it_was_asked_about_and_the_port_and_index_as_numbers() {
     let port = NonZeroU16::new(65535).unwrap();
     let target = Target::new("C:/Games/game.exe", port, "a\u{0}b\r\nc|d\u{7f}");
-    let script = script::fix(&target);
+    let script = script::fix(&target, INDEX);
     assert_eq!(decoded(&script, "$path"), r"C:\Games\game.exe");
     assert_eq!(decoded(&script, "$title"), "abcd");
     assert!(script.contains("\n$port = 65535\n"));
     let own = std::env::current_exe().unwrap();
     assert_ne!(decoded(&script, "$path"), own.to_str().unwrap());
-    for hole in ["@PATH@", "@PORT@", "@TITLE@"] {
+    for hole in ["@PATH@", "@PORT@", "@TITLE@", "@INDEX@"] {
         assert!(!script.contains(hole));
     }
     assert_eq!(
@@ -296,7 +298,9 @@ fn a_script_has_the_path_it_was_asked_about_and_the_port_as_a_number() {
         "é".repeat(64)
     );
     // The system's modules and programs alone, before anything that could load or run one.
-    for script in [script, script::query(&target)] {
+    for script in [script, script::query(&target, INDEX)] {
+        assert!(script.contains("\n$index = 19\n"));
+        assert!(script.contains("Get-NetConnectionProfile | Where-Object { $_.InterfaceIndex -eq $index } | ForEach-Object"));
         let lines: Vec<&str> = script.lines().skip(1).take(2).collect();
         let wanted = [
             r"$env:PSModulePath = $PSHOME + '\Modules'",
@@ -313,12 +317,16 @@ fn only_the_query_reads_display_names() {
         NonZeroU16::new(13337).unwrap(),
         "Game",
     );
-    assert!(script::query(&target)
+    assert!(script::query(&target, INDEX)
         .contains("displayName = [string]$rule.DisplayName -replace '(?s)^(.{256}).*', '$1'"));
-    let fix = script::fix(&target);
+    let fix = script::fix(&target, INDEX);
     assert!(!fix.contains("$rule.DisplayName"));
-    // FNV-1a over every byte of the elevated script before the query added display names.
-    let hash = fix.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+    // FNV-1a over the elevated script before the query added display names and the network filter.
+    let original = fix.replace("$index = 19\n", "").replace(
+        " | Where-Object { $_.InterfaceIndex -eq $index } | ForEach-Object { [string]$_.NetworkCategory }",
+        " | ForEach-Object { [string]$_.NetworkCategory }",
+    );
+    let hash = original.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
     assert_eq!(hash, 0x50036fe6c407d78c);
@@ -367,7 +375,7 @@ fn display_names_do_not_truncate_a_large_report() {
 
 #[test]
 fn the_pair_is_made_before_a_block_is_switched_off() {
-    let script = script::fix(&target(&fixtures()));
+    let script = script::fix(&target(&fixtures()), INDEX);
     let at = |cmdlet: &str| script.find(cmdlet).unwrap();
     assert!(at("New-NetFirewallRule") < at("Disable-NetFirewallRule"));
 }
@@ -412,10 +420,14 @@ fn no_prompt_while_a_users_variable_could_load_a_library() {
         "systemroot",
     ] {
         let system = Unasked(Some(vec!["Path".into(), name.into()]), Some(Vec::new()));
-        assert_eq!(change(&system, &target), refused, "{name}");
+        assert_eq!(change(&system, &target, Some(INDEX)), refused, "{name}");
     }
     let unreadable = Unasked(None, Some(Vec::new()));
-    assert_eq!(change(&unreadable, &target), refused, "unreadable");
+    assert_eq!(
+        change(&unreadable, &target, Some(INDEX)),
+        refused,
+        "unreadable"
+    );
     for name in [
         "CORE",
         "COR",
@@ -451,10 +463,14 @@ fn no_prompt_while_the_users_framework_key_could_load_a_library() {
         "installroot",
     ] {
         let system = Unasked(variables.clone(), Some(vec![name.into()]));
-        assert_eq!(change(&system, &target), refused, "{name}");
+        assert_eq!(change(&system, &target, Some(INDEX)), refused, "{name}");
     }
     let unreadable = Unasked(variables, None);
-    assert_eq!(change(&unreadable, &target), refused, "unreadable");
+    assert_eq!(
+        change(&unreadable, &target, Some(INDEX)),
+        refused,
+        "unreadable"
+    );
     for name in [
         "Enable64Bit",
         "DbgJITDebugLaunchSetting",
@@ -481,8 +497,11 @@ fn a_program_that_no_rule_can_name_is_neither_asked_about_nor_changed() {
     ] {
         let target = Target::new(&format!(r"C:\{folder}\game.exe"), port, "Game");
         let cancel = AtomicBool::new(false);
-        assert_eq!(read(&system, &target, &cancel), Report::UNKNOWN);
-        assert_eq!(change(&system, &target), unknown, "{folder}");
+        assert_eq!(
+            read(&system, &target, Some(INDEX), &cancel),
+            Report::UNKNOWN
+        );
+        assert_eq!(change(&system, &target, Some(INDEX)), unknown, "{folder}");
         // Not even with facts that would allow it.
         let mut facts = fixtures["cases"][0]["facts"].clone();
         for rule in facts["rules"].as_array_mut().unwrap() {
@@ -505,7 +524,7 @@ fn the_longest_elevated_command_line_is_short() {
     // UTF-16 units each.
     let path = format!("C:\\{}", "p".repeat(256));
     let target = Target::new(&path, port, &"\u{1F3AE}".repeat(64));
-    let line = script::command_line(&script::fix(&target));
+    let line = script::command_line(&script::fix(&target, INDEX));
     println!("elevated command line: {} characters", line.len());
     assert!(line.len() <= 10_000, "{} characters", line.len());
 }
@@ -515,7 +534,7 @@ fn the_longest_elevated_command_line_is_short() {
 fn a_shipped_script_has_no_double_quote_and_no_comment() {
     let fixtures = fixtures();
     let target = target(&fixtures);
-    for script in [script::query(&target), script::fix(&target)] {
+    for script in [script::query(&target, INDEX), script::fix(&target, INDEX)] {
         assert!(!script.contains('"'));
         assert!(script.is_ascii());
         assert!(script
@@ -594,7 +613,7 @@ fn the_result_comes_from_a_new_reading() {
             refuse: false,
             facts: Some(facts_of(verdict)),
         };
-        let outcome = change(&system, &target);
+        let outcome = change(&system, &target, Some(INDEX));
         assert_eq!(outcome.result, result, "{verdict}");
         assert_eq!(outcome.report.map(|r| r.verdict.name()), Some(verdict));
     }
@@ -602,7 +621,7 @@ fn the_result_comes_from_a_new_reading() {
         refuse: false,
         facts: None,
     };
-    assert_eq!(change(&unread, &target).result, "unknown");
+    assert_eq!(change(&unread, &target, Some(INDEX)).result, "unknown");
     // A refusal needs no reading.
     let refused = Fake {
         refuse: true,
@@ -612,5 +631,5 @@ fn the_result_comes_from_a_new_reading() {
         report: None,
         result: "refused",
     };
-    assert_eq!(change(&refused, &target), expected);
+    assert_eq!(change(&refused, &target, Some(INDEX)), expected);
 }

@@ -71,6 +71,7 @@ func _run() -> void:
 		"NUL escape in message type": REPLY.replace("couchcoop-host", r"couchcoop\u0000-host").to_utf8_buffer(),
 		"numeric message type": REPLY.replace('"t":"couchcoop-host"', '"t":1').to_utf8_buffer(),
 		"wrong version": REPLY.replace('"v":1', '"v":2').to_utf8_buffer(),
+		"missing version": REPLY.replace('"v":1,', "").to_utf8_buffer(),
 		"string version": REPLY.replace('"v":1', '"v":"1"').to_utf8_buffer(),
 		"decimal version": REPLY.replace('"v":1', '"v":1.0').to_utf8_buffer(),
 		"exponent version": REPLY.replace('"v":1', '"v":1e0').to_utf8_buffer(),
@@ -81,6 +82,7 @@ func _run() -> void:
 		"600-digit port": REPLY.replace('"port":13338', '"port":' + long_integer).to_utf8_buffer(),
 		"600-digit integer in an extra field": extra_integer.to_utf8_buffer(),
 		"empty host": REPLY.replace('"host":"lan-host"', '"host":""').to_utf8_buffer(),
+		"spaces-only host": _with_host("   "),
 		"path in host": _with_host("lan-host/path"),
 		"user info in host": _with_host("good@evil"),
 		"query in host": _with_host("lan-host?key=value"),
@@ -92,6 +94,7 @@ func _run() -> void:
 		"long url": REPLY.replace('"http://lan-host:13338/"', '"' + "x".repeat(513) + '"').to_utf8_buffer(),
 		"missing name": REPLY.replace(',"name":"Café"', "").to_utf8_buffer(),
 		"non-JSON bytes": "not JSON".to_utf8_buffer(),
+		"empty datagram": PackedByteArray(),
 		"trailing comma": (REPLY.trim_suffix("}") + ",}").to_utf8_buffer(),
 		"invalid UTF-8": REPLY.replace("Café", "BAD").to_utf8_buffer(),
 	}
@@ -181,6 +184,13 @@ func _receive_probe() -> bool:
 
 
 func _reply(bytes: PackedByteArray) -> bool:
+	if bytes.is_empty():
+		# PacketPeerUDP.put_packet sends nothing for an empty buffer.
+		var send_empty: String = "import socket, sys\n"
+		send_empty += "with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:\n"
+		send_empty += "    sender.sendto(b'', (sys.argv[1], int(sys.argv[2])))"
+		return OS.execute("python3", ["-c", send_empty, _responder.get_packet_ip(),
+			str(_responder.get_packet_port())]) == 0
 	return _responder.set_dest_address(_responder.get_packet_ip(), _responder.get_packet_port()) == OK \
 		and _responder.put_packet(bytes) == OK
 

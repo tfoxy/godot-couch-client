@@ -2,10 +2,11 @@
 //!
 //! A query script reports the firewall as facts in JSON, and [`report`] reads them. The change is
 //! a second script, run elevated after the Windows prompt, which makes its own reading and its own
-//! choice of rules: an elevated process takes nothing from its parent but the game's path, port
-//! and name. [`System`] runs both, so that the rules here can be checked without Windows.
+//! choice of rules: an elevated process takes nothing from its parent but the game's path, port,
+//! name and interface index. [`System`] runs both, so that the rules here can be checked without Windows.
 
-use std::num::NonZeroU16;
+use std::net::Ipv4Addr;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -150,6 +151,11 @@ pub trait System: Send + Sync {
         true
     }
 
+    /// Reads the offered address and its interface index when a request starts.
+    fn network(&self, host: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+        crate::address::players_network(&crate::os::adapters().ok()?, host)
+    }
+
     /// Runs a query script without elevation and gives the JSON it reports. Its process is ended
     /// after `limit`, or once `cancel` is set, and then there is nothing.
     fn query(&self, script: &str, limit: Duration, cancel: &AtomicBool) -> Option<String>;
@@ -179,12 +185,20 @@ pub trait System: Send + Sync {
 }
 
 /// A new reading of the firewall, never a kept one.
-pub fn read(system: &dyn System, target: &Target, cancel: &AtomicBool) -> Report {
+pub fn read(
+    system: &dyn System,
+    target: &Target,
+    index: Option<NonZeroU32>,
+    cancel: &AtomicBool,
+) -> Report {
+    let Some(index) = index else {
+        return Report::UNKNOWN;
+    };
     if !target.nameable() {
         return Report::UNKNOWN;
     }
     system
-        .query(&script::query(target), READ_LIMIT, cancel)
+        .query(&script::query(target, index), READ_LIMIT, cancel)
         .map_or(Report::UNKNOWN, |facts| report(&facts, target))
 }
 
@@ -216,11 +230,14 @@ fn unsafe_setting(name: &str) -> bool {
 }
 
 /// Asks to change the firewall. The result comes from a new reading, never from how the elevated
-/// process ended. No prompt is shown for a program that no rule can name, or while the user's
-/// variables or .NET Framework key could load a library into the elevated process or cannot be
-/// read.
-pub fn change(system: &dyn System, target: &Target) -> Outcome {
+/// process ended. No prompt is shown without an interface index, for a program that no rule can
+/// name, or while the user's variables or .NET Framework key could load a library into the
+/// elevated process or cannot be read.
+pub fn change(system: &dyn System, target: &Target, index: Option<NonZeroU32>) -> Outcome {
     let unasked = |report, result| Outcome { report, result };
+    let Some(index) = index else {
+        return unasked(Some(Report::UNKNOWN), "unknown");
+    };
     if !target.nameable() {
         return unasked(Some(Report::UNKNOWN), "unknown");
     }
@@ -232,12 +249,12 @@ pub fn change(system: &dyn System, target: &Target) -> Outcome {
     if !safe {
         return unasked(None, "unknown");
     }
-    match system.elevate(&script::fix(target), CHANGE_WAIT) {
+    match system.elevate(&script::fix(target, index), CHANGE_WAIT) {
         Prompt::Refused => return unasked(None, "refused"),
         Prompt::NotShown => return unasked(None, "unknown"),
         Prompt::Answered => {}
     }
-    let report = read(system, target, &AtomicBool::new(false));
+    let report = read(system, target, Some(index), &AtomicBool::new(false));
     Outcome {
         result: match report.verdict {
             Verdict::Allowed => "done",
@@ -413,7 +430,7 @@ fn objects(value: &Value) -> Option<Vec<&Value>> {
 
 /// What a query reports, as the reading takes it. The profiles are bits.
 struct Facts {
-    /// The profiles of the networks this PC is on.
+    /// The profile of the selected network, as given by the query.
     active: u8,
     /// The profiles whose firewall is on.
     on: u8,

@@ -1,9 +1,13 @@
-//! The PowerShell scripts: constants, into which the game's path, port and name go as data.
+//! The PowerShell scripts: constants, into which the game's path, port, name and the players'
+//! interface index go as data.
 //!
 //! A text goes in as Base64 of its UTF-16 inside one single-quoted literal, which no text can
-//! end, and the port as a number. A script goes to `powershell.exe` as the text of `-Command`,
-//! inside one pair of double quotes and so without any of its own: the command line of an
-//! elevated process is limited, and `-EncodedCommand` takes 8 characters for every 3.
+//! end, and the port and interface index as numbers. A script goes to `powershell.exe` as the
+//! text of `-Command`, inside one pair of double quotes and so without any of its own: the
+//! command line of an elevated process is limited, and `-EncodedCommand` takes 8 characters for
+//! every 3.
+
+use std::num::NonZeroU32;
 
 use super::Target;
 
@@ -14,11 +18,12 @@ const REPORT: &str = include_str!("report.ps1");
 const APPLY: &str = include_str!("apply.ps1");
 
 /// What every script starts with: the system's modules and programs only, and the game as
-/// `$path`, `$port` and `$title`.
-pub fn header(target: &Target) -> String {
+/// `$path`, `$port`, `$title` and the players' network as `$index`.
+pub fn header(target: &Target, index: NonZeroU32) -> String {
     compact(HEADER)
         .replace("@PATH@", &wide_base64(&target.path))
         .replace("@PORT@", &target.port.to_string())
+        .replace("@INDEX@", &index.to_string())
         .replace("@TITLE@", &wide_base64(&target.title))
 }
 
@@ -33,16 +38,28 @@ pub fn report() -> String {
 }
 
 /// Reports the facts of the firewall and changes nothing.
-pub fn query(target: &Target) -> String {
+pub fn query(target: &Target, index: NonZeroU32) -> String {
     let asked = "Write-Report (Get-Facts)";
     // In the elevated script this line stays a comment, removed by compact.
     let gather = GATHER.replace("# Query only: ", "");
-    [header(target), report(), compact(&gather), asked.into()].join("\n")
+    [
+        header(target, index),
+        report(),
+        compact(&gather),
+        asked.into(),
+    ]
+    .join("\n")
 }
 
 /// The change, which is run elevated.
-pub fn fix(target: &Target) -> String {
-    [header(target), compact(GATHER), rules(), compact(APPLY)].join("\n")
+pub fn fix(target: &Target, index: NonZeroU32) -> String {
+    [
+        header(target, index),
+        compact(GATHER),
+        rules(),
+        compact(APPLY),
+    ]
+    .join("\n")
 }
 
 /// A script without its comments, indentation and empty lines, which would only take room on the

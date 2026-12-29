@@ -52,6 +52,7 @@ pub(super) use read::read;
 mod read {
     use std::mem::{offset_of, size_of};
     use std::net::Ipv4Addr;
+    use std::num::NonZeroU32;
 
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -179,6 +180,7 @@ mod read {
                 gateway,
                 virtual_,
                 prefix: entry.OnLinkPrefixLength,
+                index: NonZeroU32::new(index),
             });
         }
     }

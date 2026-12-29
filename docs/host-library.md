@@ -131,6 +131,11 @@ adds 32 for a gateway, 16 for wired or 8 for Wi-Fi, 4 for an address outside 100
 and 172.17/16, 2 for a private one and 1 for one from DHCP. Equal scores keep the order in which
 the system lists the adapters.
 
+The firewall request uses this same order when choosing the players' network. The IPv4 address
+in `configure.host` wins if it is still in the offered list when the request starts. Otherwise the
+first offered address is used. The library keeps the Windows interface index of that adapter
+internally for the whole request.
+
 An adapter is virtual when the system says so (Windows: no hardware interface, no connector or no
 physical medium; Linux: no device behind the interface), or else when its description has the word
 `virtual`, `vpn`, `tunnel`, `loopback` or `tap`, or the text `host-only`. Linux and macOS have no
@@ -244,7 +249,7 @@ Every `firewall` object has all six members.
 | `result` | The result of the last [change](#change), or `""` before one or when a request starts |
 | `blocking` | Display names of the Block rules behind the verdict |
 | `allowed` | Network profiles where Allow rules cover both TCP and UDP |
-| `networks` | Network profiles the PC is on |
+| `networks` | The profile of the players' network, if known |
 
 The three lists come from the same reading as `verdict`. All three are empty before the first
 reading and whenever the verdict is `unknown`. A change to any list counts as a change to
@@ -253,8 +258,8 @@ reading and whenever the verdict is `unknown`. A change to any list counts as a 
 ## Firewall
 
 The library reads whether the Windows firewall lets players reach one program on one TCP and UDP
-port, and can change that after the Windows prompt. Other systems and other firewalls are not
-read: the verdict there is `unknown`, and nothing is started. Nothing is asked before the first
+port on the players' network, and can change that after the Windows prompt. Other systems and
+other firewalls are not read: the verdict there is `unknown`, and nothing is started. Nothing is asked before the first
 `configure`, or with `"firewall":false` in it.
 
 ### Reading
@@ -265,9 +270,13 @@ TCP, UDP or any; local port any, or a list or range with the game's port; remote
 the local subnet; and no further condition, such as an interface, a service or a user. A rule for
 the same file name in another folder never counts.
 
-An active profile is one of a network that the PC is on, with its firewall on. A profile whose
-firewall is off keeps nothing out, so it never counts against the game. The first verdict that
-applies wins:
+The library reads the connection profile of the adapter chosen as described in [Addresses](#addresses).
+An active profile is the profile of that network with its firewall on. Windows rules apply by
+profile (Domain, Private or Public), so other adapters of the same profile share the verdict and
+rules. Adapters of other profiles have no bearing on the verdict. A profile whose firewall is off
+keeps nothing out, so it never counts against the game. Without an offered address, a readable
+adapter list or a connection profile for the selected adapter, the verdict is `unknown`.
+The first verdict that applies wins:
 
 | Verdict | When |
 | --- | --- |
@@ -275,7 +284,7 @@ applies wins:
 | `managed` | On an active profile, policy ignores local rules, all incoming connections are blocked, or a policy rule that counts blocks the game |
 | `blocked` | On an active profile, a Block rule counts, for TCP or UDP |
 | `not_allowed` | On an active profile, TCP or UDP has no Allow rule that counts |
-| `allowed` | Otherwise, which includes a firewall that is off on every active profile |
+| `allowed` | Otherwise, which includes a firewall that is off on the players' network |
 
 `blocking` lists the rules that count on an active profile and caused `blocked`. For `managed`
 it lists only the policy Block rules that count on an active profile. Otherwise it is empty.
@@ -284,9 +293,10 @@ A missing or empty display name is skipped and has no effect on the verdict. The
 first four names in reading order, replaces each control character with a space and cuts each
 name after 128 characters.
 
-`allowed` and `networks` list each profile at most once, in the order `domain`, `private`, `public`.
-`allowed` includes every profile where rules that count allow both protocols, even if the PC is
-elsewhere or a Block rule takes precedence. `networks` includes profiles whose firewall is off.
+`allowed` lists each profile at most once, in the order `domain`, `private`, `public`. It includes
+every profile where rules that count allow both protocols, even if the PC is elsewhere or a Block
+rule takes precedence. `networks` holds the profile of the players' network, including when its
+firewall is off, or is empty when the verdict is `unknown`.
 
 The library adds no network name, program path or account name to these lists. A display name
 is text someone chose and can contain anything, including a personal path. A mod must check
@@ -306,9 +316,11 @@ only this, in this order:
    `CouchHost-Inbound-UDP-<id>`, shown as `<title> co-op (TCP)` and `(UDP)`. `<id>` is the first
    16 hex digits of the SHA-256 of the lower-case full path in UTF-8, so each installation has its
    own pair. Each allows its protocol inbound for that program, on any local port, from the local
-   subnet, on the active profiles and on those that the pair already covered.
-2. It disables the Block rules of this PC that count on an active profile. It deletes none of
-   them. A rule that also covers other profiles is disabled as a whole; Windows still refuses
+   subnet, on the active profile of the players' network and on those that the pair already
+   covered. A different profile on a VPN or virtual machine network adds no profile to the pair.
+   The rules apply to every adapter of each covered profile.
+2. It disables the Block rules of this PC that count on the active profile of the players' network.
+   It deletes none of them. A rule that also covers other profiles is disabled as a whole; Windows still refuses
    incoming connections there by default. A Block rule for single addresses or for another port
    is somebody's own choice and stays.
 
@@ -316,10 +328,11 @@ The new pair is made first: a Block wins over every Allow, so the pair lets noth
 Block stands, and a change that is cut short leaves the game blocked, not without its rules.
 
 When a rule under one of those two names belongs to another program or is not an Allow, or when
-a fact that the reading needs is missing or unheard of, nothing at all is changed.
+a fact that the reading needs is missing or unheard of, including the selected adapter's connection
+profile, nothing at all is changed.
 
 The result of a change comes from a new reading afterwards, never from how the elevated process
-ended:
+ended. The closing reading uses the same interface index as the elevated change:
 
 | Result | When |
 | --- | --- |
@@ -336,9 +349,9 @@ the system folder, with `-NoProfile -NonInteractive`. The script is a constant t
 `PSModulePath` to the system's module folder and `PATH` to PowerShell's own folder, since
 PowerShell would run a program in `PATH` that is named like a cmdlet instead of loading the
 cmdlet's module. It is the text of `-Command`, so no script file is written. The program's path
-and the title go into it as Base64 of UTF-16, each in one single-quoted literal, and the port as a
-number: no text becomes part of the script. The title in the rules is cut to 64 characters, without
-control characters and `|`.
+and the title go into it as Base64 of UTF-16, each in one single-quoted literal, and the port and
+interface index as numbers: no text becomes part of the script. The title in the rules is cut to
+64 characters, without control characters and `|`.
 
 The elevated start names the machine's own class of programs,
 `HKEY_LOCAL_MACHINE\Software\Classes\exefile`, for what `runas` starts, so that an entry in the
@@ -352,6 +365,7 @@ elevated process, so after 45 seconds it reads whatever the firewall says.
 
 The result is then `unknown`:
 
+- no offered address or interface index could be found, including when the adapters cannot be read;
 - no rule can name the program, as in [Reading](#reading);
 - the user's `Environment` or `Volatile Environment` key in the registry has a value whose name
   starts with `COR_`, `COMPLUS_` or `APPDOMAIN_MANAGER_`, or is `windir` or `SystemRoot`, or those
@@ -361,7 +375,7 @@ The result is then `unknown`:
   starts with `COR_`, or is `Version` or `InstallRoot`, or the key is there but cannot be read;
 - the machine's class of programs cannot be opened.
 
-The second and third are a partial defence. Windows PowerShell is a .NET program, and .NET loads a
+The checks of the user's registry are a partial defence. Windows PowerShell is a .NET program, and .NET loads a
 library that such a variable, or such a value of that key, names before the first line of any
 script, in the elevated process too, which gets the user's variables and key from the registry.
 `windir` and `SystemRoot` say where system libraries are looked for. Every elevated PowerShell on
@@ -381,11 +395,13 @@ One runs at a time: a request while `busy` is not `""` does nothing. Nor does `f
 elevated process of an earlier change still runs after its wait, as far as that process's handle
 tells: two changes at once could each remove a rule that the other has just made. A request that
 starts work empties `result`. A refused prompt keeps the previous verdict and its lists.
-Every reading queries the firewall again.
+Every request selects the players' network on its own thread when it starts. Every reading queries
+the firewall again.
 
-The reading and the result apply to one program and port. A `configure` that changes
-`executable` or `port`, or turns `firewall` off, clears the verdict, its lists and the result.
-Work already running cannot set them again.
+The reading and the result apply to one program, port and configured host. A `configure` that
+changes `executable`, `port` or `host`, or turns `firewall` off, clears the verdict, its lists and
+the result. Work already running cannot set them again. The library awaits another request from
+the mod.
 
 `stop` waits for neither: a reading or a change that runs still finishes and shows in the state.
 The last release ends the process of a running reading and joins its thread. When a process that
@@ -448,10 +464,13 @@ Windows:
 | Command | Does |
 | --- | --- |
 | `firewall-check self-test` | Runs the script's own choice of rules in Windows PowerShell on the recorded facts, and changes nothing |
-| `firewall-check read --program PATH --port N` | Prints the verdict for that program and port |
-| `firewall-check state --program PATH --port N` | Requests one reading, waits for it to finish and prints the `firewall` object of [state](#state) as one line of JSON |
-| `firewall-check fix --program PATH --port N` | Shows the Windows prompt, changes the firewall and prints the result |
+| `firewall-check read --program PATH --port N [--address IPv4]` | Prints the verdict for that program and port |
+| `firewall-check state --program PATH --port N [--address IPv4]` | Requests one reading, waits for it to finish and prints the `firewall` object of [state](#state) as one line of JSON |
+| `firewall-check fix --program PATH --port N [--address IPv4]` | Shows the Windows prompt, changes the firewall and prints the result |
 | `firewall-check serve --port N` | Is a game to ask about: it listens on TCP and UDP `N`, announces itself, and prints its own path, the owner of each socket, each connection and datagram, and each trouble message |
+
+`read`, `state` and `fix` use the address selection of [Addresses](#addresses), with `--address`
+as the configured host if supplied. They print the selected address and interface index to stderr.
 
 `cargo run --manifest-path host/Cargo.toml -p couch-host-core --example addresses` prints this
 PC's addresses, one line each in the form of a mod's start log. With

@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 use std::net::{IpAddr, Ipv4Addr};
+use std::num::NonZeroU32;
 
 use serde_json::{json, Map, Value};
 
@@ -53,6 +54,8 @@ pub(crate) struct Adapter {
     pub virtual_: Virtual,
     /// The leading bits of the address that name its subnet, or 0 when the system did not say.
     pub prefix: u8,
+    /// The Windows IPv4 interface index, when the system gives it.
+    pub index: Option<NonZeroU32>,
 }
 
 impl Adapter {
@@ -72,6 +75,7 @@ impl Adapter {
             virtual_: Virtual::parse(text("virtual")?)?,
             // Nothing that `rank` answers depends on it.
             prefix: 0,
+            index: None,
         })
     }
 
@@ -131,6 +135,18 @@ fn ranked(adapters: &[Adapter]) -> Vec<(&Adapter, Ipv4Addr)> {
         .collect();
     ranked.sort_by_key(|(adapter, address)| Reverse(adapter.score(*address)));
     ranked
+}
+
+/// The offered address that players are given, and its Windows interface index. The configured
+/// address wins when it is still offered; otherwise use the first address of `listing`.
+pub(crate) fn players_network(adapters: &[Adapter], host: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+    let offered = ranked(adapters);
+    let configured = host.parse::<Ipv4Addr>().ok();
+    let (adapter, address) = offered
+        .iter()
+        .find(|(_, address)| Some(*address) == configured)
+        .or_else(|| offered.first())?;
+    Some((*address, adapter.index?))
 }
 
 /// An adapter to announce on, at its best address.

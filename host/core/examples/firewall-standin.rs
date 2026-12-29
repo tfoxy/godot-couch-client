@@ -3,6 +3,8 @@
 
 #![cfg(unix)]
 
+use std::net::Ipv4Addr;
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +18,10 @@ static PROMPTS: AtomicU32 = AtomicU32::new(0);
 struct Waiting(i32);
 
 impl System for Waiting {
+    fn network(&self, _: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+        Some((Ipv4Addr::new(192, 168, 1, 5), NonZeroU32::new(7).unwrap()))
+    }
+
     fn query(&self, _: &str, _: Duration, _: &AtomicBool) -> Option<String> {
         None
     }

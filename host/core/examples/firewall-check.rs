@@ -1,25 +1,27 @@
 //! The library's firewall reading and change, by hand. Not shipped.
-//!   usage: firewall-check read|state|fix --program PATH --port N
+//!   usage: firewall-check read|state|fix --program PATH --port N [--address IPv4]
 //!          firewall-check serve --port N
 //!          firewall-check self-test
-//! `read`, `state` and `fix` ask about PATH and print JSON; `fix` shows the Windows prompt. `serve` is a
+//! `read`, `state` and `fix` ask about PATH and print JSON, with the selected address and index
+//! on stderr; `fix` shows the Windows prompt. `serve` is a
 //! game for them to be asked about: it listens on TCP and UDP N and announces itself through the
 //! library. `self-test` runs the shipped script's rule choice in Windows PowerShell on the
 //! recorded fixtures and changes nothing.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, UdpSocket};
-use std::num::NonZeroU16;
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::process::{exit, Command};
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use couch_host_core::firewall::{self, script, Native, Target};
+use couch_host_core::firewall::{self, script, Native, Prompt, System, Target};
 use couch_host_core::*;
 use serde_json::{json, Value};
 
-const USAGE: &str = "usage: firewall-check read|state|fix --program PATH --port N
+const USAGE: &str = "usage: firewall-check read|state|fix --program PATH --port N [--address IPv4]
        firewall-check serve --port N
        firewall-check self-test";
 
@@ -36,9 +38,9 @@ fn port_of(text: &str) -> Option<NonZeroU16> {
     text.parse().ok()
 }
 
-/// The values of `--program` and `--port`, as far as they are given.
-fn options(arguments: &[String]) -> (Option<String>, Option<NonZeroU16>) {
-    let (mut program, mut port) = (None, None);
+/// The values of `--program`, `--port` and `--address`, as far as they are given.
+fn options(arguments: &[String]) -> (Option<String>, Option<NonZeroU16>, Option<Ipv4Addr>) {
+    let (mut program, mut port, mut address) = (None, None, None);
     for pair in arguments.chunks(2) {
         match pair {
             [name, value] if name == "--program" => program = Some(value.clone()),
@@ -46,10 +48,14 @@ fn options(arguments: &[String]) -> (Option<String>, Option<NonZeroU16>) {
                 Some(value) => port = Some(value),
                 None => stop("a port is a number from 1 to 65535"),
             },
+            [name, value] if name == "--address" => match value.parse() {
+                Ok(value) => address = Some(value),
+                Err(_) => stop("an address is IPv4"),
+            },
             _ => stop("unknown or incomplete argument"),
         }
     }
-    (program, port)
+    (program, port, address)
 }
 
 fn main() {
@@ -57,28 +63,32 @@ fn main() {
     let Some((command, rest)) = arguments.split_first() else {
         stop("no command");
     };
-    let (program, port) = options(rest);
-    match (command.as_str(), program, port) {
-        ("read", Some(program), Some(port)) => {
+    let (program, port, address) = options(rest);
+    // A non-offered address makes the library choose the first offered one.
+    let host = address.unwrap_or(Ipv4Addr::LOCALHOST).to_string();
+    match (command.as_str(), program, port, address) {
+        ("read", Some(program), Some(port), _) => {
             let target = Target::new(&program, port, "firewall-check");
-            let verdict = firewall::read(&Native, &target, &AtomicBool::new(false)).verdict;
+            let index = ReportingNative.network(&host).map(|(_, index)| index);
+            let verdict = firewall::read(&Native, &target, index, &AtomicBool::new(false)).verdict;
             println!(
                 "{}",
                 json!({"program": target.path(), "port": target.port(), "verdict": verdict.name()})
             );
         }
-        ("state", Some(program), Some(port)) => state(&program, port.get()),
-        ("fix", Some(program), Some(port)) => {
+        ("state", Some(program), Some(port), _) => state(&program, port.get(), &host),
+        ("fix", Some(program), Some(port), _) => {
             let target = Target::new(&program, port, "firewall-check");
-            let outcome = firewall::change(&Native, &target);
+            let index = ReportingNative.network(&host).map(|(_, index)| index);
+            let outcome = firewall::change(&Native, &target, index);
             println!(
                 "{}",
                 json!({"program": target.path(), "port": target.port(), "result": outcome.result,
                     "verdict": outcome.report.map(|r| r.verdict.name())})
             );
         }
-        ("serve", None, Some(port)) => serve(port.get()),
-        ("self-test", None, None) => self_test(),
+        ("serve", None, Some(port), None) => serve(port.get()),
+        ("self-test", None, None, None) => self_test(),
         _ => stop("missing or surplus argument"),
     }
 }
@@ -142,9 +152,45 @@ fn poll(handle: u64) -> Value {
     }
 }
 
-fn state(program: &str, port: u16) {
+/// Reports the actual selection even when `state` asks through the C interface, on its thread.
+struct ReportingNative;
+
+impl System for ReportingNative {
+    fn supported(&self) -> bool {
+        Native.supported()
+    }
+
+    fn network(&self, host: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+        let selected = Native.network(host);
+        eprintln!(
+            "{}",
+            json!({"address": selected.map(|(address, _)| address.to_string()),
+            "index": selected.map(|(_, index)| index.get())})
+        );
+        selected
+    }
+
+    fn query(&self, script: &str, limit: Duration, cancel: &AtomicBool) -> Option<String> {
+        Native.query(script, limit, cancel)
+    }
+
+    fn elevate(&self, script: &str, wait: Duration) -> Prompt {
+        Native.elevate(script, wait)
+    }
+
+    fn user_environment(&self) -> Option<Vec<String>> {
+        Native.user_environment()
+    }
+
+    fn user_framework(&self) -> Option<Vec<String>> {
+        Native.user_framework()
+    }
+}
+
+fn state(program: &str, port: u16, host: &str) {
     let handle = acquire();
-    configure(handle, "127.0.0.1", program.as_ref(), port);
+    assert_eq!(use_firewall_system(handle, Arc::new(ReportingNative)), OK);
+    configure(handle, host, program.as_ref(), port);
     assert_eq!(call(handle, &json!({"firewall": "read"})), json!({}));
     loop {
         // Consume the start notification before checking busy. A finish after that check
@@ -283,7 +329,8 @@ fn self_test() {
     let title = fixtures["name"].as_str().unwrap_or_default();
     let port = port.ok().and_then(NonZeroU16::new).expect("a fixture port");
     let target = Target::new(path, port, title);
-    let shipped = [script::query(&target), script::fix(&target)];
+    let index = NonZeroU32::new(19).unwrap();
+    let shipped = [script::query(&target, index), script::fix(&target, index)];
     let cases = json!({"scripts": shipped, "cases": fixtures["cases"]});
 
     // A file, because all of it is too long for a command line. Nothing runs elevated.
@@ -295,7 +342,7 @@ fn self_test() {
     );
     let text = format!(
         "{}\n{}\n{}\n$cases = '{named}'\n{SELF_TEST}",
-        script::header(&target),
+        script::header(&target, index),
         script::report(),
         script::rules()
     );

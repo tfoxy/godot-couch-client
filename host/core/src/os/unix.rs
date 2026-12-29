@@ -123,6 +123,7 @@ pub(super) fn adapters(
                     gateway,
                     virtual_,
                     prefix,
+                    index: None,
                 }),
         );
     }

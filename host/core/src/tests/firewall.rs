@@ -1,11 +1,14 @@
 //! The firewall's requests, with a stand-in for Windows that the test holds and lets go.
 
+use std::net::Ipv4Addr;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
 
 use super::*;
+use crate::address::{self, Adapter};
 use crate::firewall::Prompt;
 
 #[derive(Default)]
@@ -23,6 +26,9 @@ struct World {
     facts: Option<String>,
     /// What was asked of the system, in order.
     asked: Vec<&'static str>,
+    adapters: Option<Vec<Adapter>>,
+    network_hosts: Vec<String>,
+    scripts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -34,7 +40,11 @@ struct Windows {
 impl Windows {
     fn with(facts: &str) -> Arc<Self> {
         let windows = Self::default();
-        windows.world().facts = self::facts(facts);
+        {
+            let mut world = windows.world();
+            world.facts = self::facts(facts);
+            world.adapters = Some(vec![adapter("192.168.1.5", 7), adapter("192.168.2.5", 19)]);
+        }
         Arc::new(windows)
     }
 
@@ -62,9 +72,26 @@ impl Windows {
     }
 }
 
+fn adapter(address: &str, index: u32) -> Adapter {
+    let mut adapter = Adapter::parse(&json!({"name": address, "type": "Ethernet", "up": true,
+        "loopback": false, "address": address, "origin": "Dhcp", "gateway": true,
+        "virtual": ""}))
+    .unwrap();
+    adapter.index = NonZeroU32::new(index);
+    adapter
+}
+
 impl System for Windows {
-    fn query(&self, _: &str, _: Duration, cancel: &AtomicBool) -> Option<String> {
+    fn network(&self, host: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+        assert_eq!(thread::current().name(), Some("couch-host-firewall"));
         let mut world = self.world();
+        world.network_hosts.push(host.to_owned());
+        address::players_network(world.adapters.as_ref()?, host)
+    }
+
+    fn query(&self, script: &str, _: Duration, cancel: &AtomicBool) -> Option<String> {
+        let mut world = self.world();
+        world.scripts.push(script.to_owned());
         world.asked.push("read");
         while world.hold_reading && !cancel.load(Ordering::SeqCst) {
             // Nothing notifies of a cancel.
@@ -79,8 +106,9 @@ impl System for Windows {
         facts.filter(|_| !cancel.load(Ordering::SeqCst))
     }
 
-    fn elevate(&self, _: &str, _: Duration) -> Prompt {
+    fn elevate(&self, script: &str, _: Duration) -> Prompt {
         let mut world = self.world();
+        world.scripts.push(script.to_owned());
         world.asked.push("prompt");
         while world.hold_prompt {
             world = self
@@ -159,7 +187,11 @@ fn settings() -> PathBuf {
 }
 
 fn configure(handle: u64, port: u16, name: &str, firewall: bool) {
-    let facts = json!({"name": name, "host": "192.168.1.5", "port": port,
+    configure_at(handle, "192.168.1.5", port, name, firewall);
+}
+
+fn configure_at(handle: u64, host: &str, port: u16, name: &str, firewall: bool) {
+    let facts = json!({"name": name, "host": host, "port": port,
         "executable": executable(), "settings_dir": settings(), "firewall": firewall});
     assert_eq!(call(handle, json!({ "configure": facts })), Ok(json!({})));
 }
@@ -268,6 +300,72 @@ fn a_different_display_name_alone_changes_the_firewall_state() {
     windows.world().facts = None;
     ask(handle, "read");
     assert_eq!(settled(handle), is("unknown", "", ""));
+    release(handle);
+}
+
+#[test]
+fn a_reading_and_a_change_use_the_players_network_index() {
+    let _turn = turn();
+    let windows = Windows::with("allowed");
+    let handle = host(&windows);
+    configure_at(handle, "192.168.2.5", 13337, "Game", true);
+    ask(handle, "read");
+    assert_eq!(settled(handle), is("allowed", "", ""));
+    windows.world().hold_prompt = true;
+    ask(handle, "fix");
+    windows.until_asked("prompt");
+    // The adapter changes while the prompt is up. Its closing reading must use the same index.
+    windows.world().adapters = Some(vec![adapter("192.168.2.5", 29)]);
+    windows.let_go();
+    assert_eq!(settled(handle), is("allowed", "", "done"));
+    {
+        let world = windows.world();
+        assert_eq!(world.network_hosts, ["192.168.2.5", "192.168.2.5"]);
+        assert_eq!(world.scripts.len(), 3);
+        for script in &world.scripts {
+            assert!(script.contains("\n$index = 19\n"));
+            assert!(script.contains(
+                "Get-NetConnectionProfile | Where-Object { $_.InterfaceIndex -eq $index }"
+            ));
+        }
+    }
+    ask(handle, "read");
+    assert_eq!(settled(handle), is("allowed", "", ""));
+    assert!(windows.world().scripts[3].contains("\n$index = 29\n"));
+    release(handle);
+}
+
+#[test]
+fn no_address_starts_no_reading_or_prompt() {
+    let _turn = turn();
+    let windows = Windows::with("allowed");
+    let handle = host(&windows);
+    for (adapters, work, result) in [
+        (None, "read", ""),
+        (None, "fix", "unknown"),
+        (Some(Vec::new()), "read", ""),
+        (Some(Vec::new()), "fix", "unknown"),
+    ] {
+        // Even a previously allowed reading is forgotten when no address can be found.
+        windows.world().adapters = Some(vec![adapter("192.168.1.5", 7)]);
+        ask(handle, "read");
+        assert_eq!(settled(handle), is("allowed", "", ""));
+        {
+            let mut world = windows.world();
+            world.adapters = adapters;
+            world.asked.clear();
+            world.scripts.clear();
+        }
+        ask(handle, work);
+        assert_eq!(settled(handle), is("unknown", "", result));
+        let expected = if work == "fix" {
+            vec!["pin"]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(windows.asked(), expected);
+        assert!(windows.world().scripts.is_empty());
+    }
     release(handle);
 }
 
@@ -487,7 +585,7 @@ fn nothing_is_asked_before_start_or_configure_or_against_the_mods_wish() {
 }
 
 #[test]
-fn a_reading_is_forgotten_with_its_program_and_port() {
+fn a_reading_is_forgotten_with_its_program_port_and_host() {
     let _turn = turn();
     let windows = Windows::with("allowed");
     let handle = host(&windows);
@@ -501,8 +599,39 @@ fn a_reading_is_forgotten_with_its_program_and_port() {
     assert_eq!(state(handle), is("unknown", "", ""));
     assert_eq!(poll(handle), Some(json!({"changed": ["firewall"]})));
 
+    // A host-only change also forgets the complete report and result.
+    ask(handle, "fix");
+    assert_eq!(settled(handle), is("allowed", "", "done"));
+    poll(handle);
+    configure_at(handle, "192.168.2.5", 13338, "Game", true);
+    assert_eq!(state(handle), is("unknown", "", ""));
+    assert_eq!(poll(handle), Some(json!({"changed": ["firewall"]})));
+    assert!(windows
+        .world()
+        .network_hosts
+        .iter()
+        .all(|host| host == "192.168.1.5"));
+
+    // A change that runs across a host-only change must also forget its result.
+    windows.world().hold_prompt = true;
+    windows.world().asked.clear();
+    ask(handle, "fix");
+    windows.until_asked("prompt");
+    configure_at(handle, "192.168.1.5", 13338, "Game", true);
+    windows.let_go();
+    assert_eq!(settled(handle), is("unknown", "", ""));
+
     // A reading that runs across such a change says nothing.
     windows.world().hold_reading = true;
+    windows.world().asked.clear();
+    ask(handle, "read");
+    windows.until_asked("read");
+    configure_at(handle, "192.168.2.5", 13338, "Game", true);
+    windows.let_go();
+    assert_eq!(settled(handle), is("unknown", "", ""));
+
+    windows.world().hold_reading = true;
+    windows.world().asked.clear();
     ask(handle, "read");
     windows.until_asked("read");
     configure(handle, 13337, "Game", false);
@@ -545,6 +674,10 @@ impl Slow {
 }
 
 impl System for Slow {
+    fn network(&self, _: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
+        Some((Ipv4Addr::new(192, 168, 1, 5), NonZeroU32::new(7).unwrap()))
+    }
+
     fn query(&self, _: &str, limit: Duration, _: &AtomicBool) -> Option<String> {
         self.wait(limit);
         None

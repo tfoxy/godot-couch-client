@@ -13,8 +13,51 @@ fn lan(name: &str, address: &str) -> Adapter {
         origin: "Dhcp".into(),
         gateway: true,
         prefix: 24,
+        index: NonZeroU32::new(7),
         virtual_: Virtual::No,
     }
+}
+
+#[test]
+fn the_players_network_uses_the_offered_configured_address_or_the_first_ranked_address() {
+    let mut wifi = lan("wifi", "192.168.1.5");
+    wifi.kind = "Wireless80211".into();
+    let mut vpn = lan("vpn", "100.64.0.1");
+    vpn.virtual_ = Virtual::Os;
+    vpn.index = NonZeroU32::new(19);
+    let mut wired = lan("wired", "10.0.0.5");
+    wired.index = NonZeroU32::new(42);
+    let wanted = |adapter: &Adapter| Some((adapter.eligible().unwrap(), adapter.index.unwrap()));
+    let adapters = [vpn.clone(), wifi.clone(), wired.clone()];
+    for host in ["192.168.1.5", "100.64.0.1", "10.0.0.5"] {
+        let adapter = adapters
+            .iter()
+            .find(|a| a.address.to_string() == host)
+            .unwrap();
+        assert_eq!(players_network(&adapters, host), wanted(adapter));
+    }
+    for host in ["192.168.1.99", "game.local", "::1", ""] {
+        assert_eq!(players_network(&adapters, host), wanted(&wired), "{host}");
+        assert_eq!(
+            players_network(&[vpn.clone(), wired.clone()], host),
+            wanted(&wired),
+            "{host}"
+        );
+    }
+    assert_eq!(
+        players_network(std::slice::from_ref(&wifi), "game.local"),
+        wanted(&wifi)
+    );
+    assert_eq!(players_network(&[], "192.168.1.5"), None);
+    wired.up = false;
+    assert_eq!(
+        players_network(&[wired.clone(), wifi.clone()], "10.0.0.5"),
+        wanted(&wifi)
+    );
+    assert_eq!(players_network(&[wired], "10.0.0.5"), None);
+    let mut no_index = wifi;
+    no_index.index = None;
+    assert_eq!(players_network(&[no_index, vpn], "game.local"), None);
 }
 
 fn scan_link_inputs() -> Vec<String> {

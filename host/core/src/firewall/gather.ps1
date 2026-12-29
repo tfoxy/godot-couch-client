@@ -46,7 +46,7 @@ function Get-Facts {
       allowLocalRules = [string]$_.AllowLocalFirewallRules
     }
   })
-  $networks = @(Get-NetConnectionProfile | ForEach-Object { [string]$_.NetworkCategory })
+  $networks = @(Get-NetConnectionProfile | Where-Object { $_.InterfaceIndex -eq $index } | ForEach-Object { [string]$_.NetworkCategory })
   $applications = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -All)
   $rules = @(foreach ($application in $applications) {
     if (Test-Same (Expand-Program $application.Program) $path) {

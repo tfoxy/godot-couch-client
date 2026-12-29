@@ -185,10 +185,11 @@ impl Host {
         Some(Target::new(facts.executable.to_str()?, port, &facts.title))
     }
 
-    /// The program and port of [`Host::target`].
-    fn asked_about(&self) -> Option<(String, u16)> {
+    /// The program, port and host address that a firewall request is about.
+    fn asked_about(&self) -> Option<(String, u16, String)> {
         let target = self.target()?;
-        Some((target.path().to_owned(), target.port()))
+        let host = self.facts.as_ref()?.host.clone();
+        Some((target.path().to_owned(), target.port(), host))
     }
 
     /// Reads or changes the firewall on a thread of its own. It does nothing while one runs.
@@ -196,9 +197,10 @@ impl Host {
         if self.running.is_none() {
             return E_REQUEST;
         }
-        let Some(target) = self.target() else {
+        let (Some(target), Some(facts)) = (self.target(), self.facts.as_ref()) else {
             return OK;
         };
+        let host = facts.host.clone();
         if !self.firewall.supported() || board().firewall.busy() {
             return OK;
         }
@@ -226,7 +228,7 @@ impl Host {
             board.firewall.end(work, subject, report, result);
             board.changed("firewall");
         };
-        match job::spawn(Arc::clone(&self.firewall), target, work, done) {
+        match job::spawn(Arc::clone(&self.firewall), target, host, work, done) {
             Ok(reading) => {
                 self.reading = reading;
                 OK
@@ -710,7 +712,7 @@ pub extern "C" fn couch_host_release(handle: u64) -> i32 {
     })
 }
 
-/// For `examples/firewall-standin`: the host of `handle` asks `system` about the firewall.
+/// For the firewall examples: the host of `handle` asks `system` about the firewall.
 #[doc(hidden)]
 pub fn use_firewall_system(handle: u64, system: Arc<dyn firewall::System>) -> i32 {
     with_host(handle, |host| {
