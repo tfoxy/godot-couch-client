@@ -21,7 +21,7 @@ type Effect =
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   status: (text: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget) => void,
-  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false) {
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
   let profile: SessionProfile | undefined
@@ -61,7 +61,10 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   function dispatch(event: object, bind?: (id: number) => void): void {
     if (done) return
     const { effects, error } = JSON.parse(session.call('session_event', JSON.stringify({ viewGeneration, event })))
-    if (error) return
+    if (error) {
+      if (streamIdentity && 'type' in event && event.type === 'submitted') dispatch({ type: 'disconnect' })
+      return
+    }
     for (const effect of effects as Effect[]) {
       switch (effect.type) {
         case 'send':
@@ -91,7 +94,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
               () => { playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
-              }, sharedScreen)
+              }, sharedScreen, streamIdentity)
             view.access(allowed)
           } catch {
             message = 'The host stream is unavailable. Check the seat relay and browser support.'
@@ -122,6 +125,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             break
           }
           downgraded = true
+          streamIdentity = false
           view?.fallback()
           profile?.dispose()
           profile = undefined

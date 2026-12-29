@@ -411,7 +411,7 @@ func _fetch(host: SessionHost) -> void:
 func _request(host: SessionHost, since_ms: int) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
-	var installed := ["stream", "profile", "movement", "dragContinuity"] if enabled else ["stream"]
+	var installed := ["stream", "profile", "movement", "dragContinuity", "streamIdentity"] if enabled else ["stream"]
 	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0" and not host.shaders_refused:
 		installed.append("hostShaders")
 	if WebTransport.asks(host.origin):

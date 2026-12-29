@@ -2,9 +2,11 @@ extends "res://shell/render_stream/receiver.gd"
 ## Embed the native receiver in the shell's session lifecycle.
 
 signal first_frame
+signal stream_submitted(stream_id: String)
 signal finished(code: int)
 
-var _first_submitted: bool = false
+var _first_submitted := false
+var _submitted_stream: String
 var _receiver_args: Dictionary[String, String]
 var _report_frame: Callable
 var _metrics_stream: String
@@ -94,9 +96,14 @@ func _debug_replay_record_count() -> int:
 
 func _send(message: Dictionary) -> Error:
 	var sent := super._send(message)
-	if not _first_submitted and message.get("type") == "ack" and message.get("stage") == "submitted":
-		_first_submitted = true
-		first_frame.emit()
+	if message.get("type") == "ack" and message.get("stage") == "submitted":
+		var stream_id: String = message["stream_id"]
+		if not _first_submitted or stream_id != _submitted_stream:
+			_submitted_stream = stream_id
+			if not _first_submitted:
+				_first_submitted = true
+				first_frame.emit()
+			stream_submitted.emit(stream_id)
 	return sent
 
 

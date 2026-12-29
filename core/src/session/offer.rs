@@ -184,13 +184,15 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
             result[name] = true.into();
         }
     }
-    if selected > 0
-        && installed.contains("dragContinuity")
-        && available[1]["features"]
-            .as_array()
-            .is_some_and(|features| features.iter().any(|f| f["id"] == "dragContinuity"))
-    {
-        result["dragContinuity"] = true.into();
+    for name in ["dragContinuity", "streamIdentity"] {
+        if selected > 0
+            && installed.contains(name)
+            && available[1]["features"]
+                .as_array()
+                .is_some_and(|features| features.iter().any(|f| f["id"] == name))
+        {
+            result[name] = true.into();
+        }
     }
     Ok((selected, result))
 }

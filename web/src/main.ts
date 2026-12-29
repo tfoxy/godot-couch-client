@@ -230,7 +230,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
     if (candidates && cannotConnect(host.origin)) return await explain(host.origin, attempt.signal)
     const core = await loadCore(wasmUrl)
     attempt.signal.throwIfAborted()
-    const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity'] : ['stream']
+    const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
     installed.push('hostShaders')
     if (supportsPrediction) installed.push('prediction')
     const tier = maximum ?? (supportsMovement && extras.checked ? (supportsPrediction && prediction.checked ? 'A' : 'B') : 'C')
@@ -284,7 +284,7 @@ async function check(reconnect?: JoinTarget, maximum?: Layer, origin = enteredAd
         selected = layer
         prediction.checked = false
         if (layer === 'C') extras.checked = false
-      })
+      }, offer.streamIdentity)
     current = connection
     const describe = () => {
       const labels = offer.available.slice(0, offer.selected === 'A' ? 3 : offer.selected === 'B' ? 2 : 1)

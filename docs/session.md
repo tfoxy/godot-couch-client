@@ -394,6 +394,20 @@ no such member and receives unextended records. A downgrade to B keeps
 the negotiation. When draining in-flight records after a downgrade to C
 use the negotiated shape without acting on the discarded records.
 
+### Optional stream identity
+
+A B feature `{"id":"streamIdentity","label":"Extra controls on a shared screen"}`
+lets the host associate a picture connection with this device. Include
+`streamIdentity` in `installed` when the shell supports it. If both sides
+support it and B or A is selected, `session_start` returns `streamIdentity:true`
+and the join carries `streamIdentity:true`. A downgrade to B retains the
+negotiation. A C join or fallback to C omits the extension.
+
+With this extension, every `submitted` event must include `streamId`, the
+32 lowercase hexadecimal digits of the receiver stream whose picture was
+submitted. A missing or malformed ID is `invalid_input`. Stream announcements
+alone never establish submission.
+
 ### Host shaders
 
 A host can let clients run the game's own shaders. It adds top-level
@@ -679,7 +693,7 @@ The server echoes it even before allocating an attempt ID.
 | --- | --- | --- |
 | `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
 | `receive` | `text` | Decode one raw host record below after join. |
-| `submitted` | `displayedRevision` | Report actual receiver submission for this stream with its exact presentation revision. |
+| `submitted` | `displayedRevision`, `streamId` with negotiated [stream identity](#optional-stream-identity) | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
 | `settings` | `values` | With seat and access, send `settings` with the same values. |
 | `audio` | `on` (boolean) | After a stream descriptor with [`audio`](#sound), send `audio` with `on`. Needs no access. |
@@ -726,7 +740,14 @@ and session settings at their respective boundaries.
 
 After both the first submission and attempt ID, in either order, emit one
 `send` of `firstFrame` with `attemptId`. A redraw or received packet cannot
-establish submission. The host deduplicates by connection and attempt.
+establish submission. With negotiated [stream identity](#optional-stream-identity),
+the receipt also includes `streamId`. If the receiver submits a picture from
+a different stream within that attempt, send another `firstFrame` with the
+new ID. Repeated submissions of the same stream need no receipt. If the attempt
+ID arrives late, report the latest submitted stream. After fallback to C, omit
+`streamId` from receipts. A host accepts an in-flight receipt that still has it.
+The host counts one receipt per connection and attempt and retains the latest
+reported stream ID.
 
 ### Host settings record
 

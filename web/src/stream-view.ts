@@ -23,7 +23,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   displayedRevision: number, dispatch: (event: object, bind?: (id: number) => void) => void,
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
   fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
-  sharedScreen: Ref<boolean> = ref(false), createReceiver = createRenderStreamClient) {
+  sharedScreen: Ref<boolean> = ref(false), streamIdentity = false, createReceiver = createRenderStreamClient) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -33,29 +33,62 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   canvas.tabIndex = -1
   const access = ref(false)
   let submitted = false
+  let presented = false
+  let streamId = ''
+  let scheduledStream: string | undefined
   let blocked = false
   let focused = document.hasFocus()
   let run = 0
   const observer: NonNullable<RenderStreamClientOptions['pacingObserver']> = {}
+  // The receiver takes just one extension. Observe its session announcement
+  // while keeping the movement grant and applied-picture callback intact.
+  const movement = profile?.receiver
+  if (streamIdentity && movement) {
+    const onSession = movement.onSession.bind(movement)
+    movement.onSession = session => {
+      streamId = session.streamId
+      onSession(session)
+    }
+  }
+  function submit(stream?: string) {
+    dispatch(streamIdentity ? { type: 'submitted', displayedRevision, streamId: stream }
+      : { type: 'submitted', displayedRevision })
+    if (signal.aborted || submitted) return
+    submitted = true
+    ready()
+    root.style.visibility = ''
+    refresh()
+  }
+  function observePresent() {
+    observer.onPresent = streamIdentity || run ? ({ tMs, seqs }) => {
+      if (streamIdentity && streamId !== scheduledStream && seqs.length) {
+        const drawnStream = streamId
+        scheduledStream = drawnStream
+        // Let the receiver finish the draw's accounting and presentation check.
+        queueMicrotask(() => {
+          if (!signal.aborted && presented) submit(drawnStream)
+        })
+      }
+      if (run) api.report_draw(run, Math.round(tMs * 1000))
+    } : undefined
+  }
+  observePresent()
   const client = createReceiver({
     ...options, canvas, pacingObserver: observer, staticShaders: !movingEffects.value,
-    extensions: profile ? [profile.receiver] : undefined,
+    extensions: movement ? [movement] : undefined,
     onStatus(status) {
       if (['failed', 'ended', 'reconnecting'].includes(status.kind))
         queueMicrotask(() => dispatch({ type: 'disconnect' }))
     },
     onPresentation(size) {
       if (signal.aborted) return
-      if (submitted || size.some((n, index) => n !== descriptor.presentation[index])) {
+      if (presented || size.some((n, index) => n !== descriptor.presentation[index])) {
+        presented = false
         queueMicrotask(() => dispatch({ type: 'disconnect' }))
         return
       }
-      submitted = true
-      dispatch({ type: 'submitted', displayedRevision })
-      if (signal.aborted) return
-      ready()
-      root.style.visibility = ''
-      refresh()
+      presented = true
+      if (!streamIdentity) submit()
     },
     onInputPresented(id, _seq, tap, present, basis) {
       if (run && run === id) api.reportTap(id, tap, present, basis)
@@ -86,7 +119,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       })
     adapter.addEventListener('metrics_changed', ({ detail }) => {
       run = detail
-      observer.onPresent = run ? ({ tMs }) => adapter.report_draw(run, Math.round(tMs * 1000)) : undefined
+      observePresent()
       if (descriptor.inputEcho) client.setInputEcho?.(run)
     })
     adapter.addEventListener('settings_changed', ({ detail: { live } }) => {
@@ -122,7 +155,10 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   return {
     dispose,
     fallback() {
-      if (!profile || signal.aborted) return
+      if (signal.aborted) return
+      streamIdentity = false
+      observePresent()
+      if (!profile) return
       app.unmount()
       profile = undefined
       blocked = false

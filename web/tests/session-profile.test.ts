@@ -1,6 +1,6 @@
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createRenderStreamClient, type RenderStreamClient } from '@scenewire/render-stream-client'
+import { createRenderStreamClient, type RenderStreamClient, type ExtensionSession } from '@scenewire/render-stream-client'
 import replay from '../../docs/vectors/session/replay.json'
 import { SessionHost } from '../src/session-host'
 import { loadProfile, SessionProfile } from '../src/session-profile'
@@ -83,7 +83,7 @@ afterEach(() => {
 })
 
 function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false,
-  { data = definition, minor, early }: { data?: string; minor?: number; early?: object } = {}) {
+  { data = definition, minor, early, streamIdentity = false }: { data?: string; minor?: number; early?: object; streamIdentity?: boolean } = {}) {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   const installed = ['stream', 'profile', 'movement']
@@ -92,6 +92,10 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   if (dragContinuity) {
     installed.push('dragContinuity')
     advertised.layers[1].features.push({ id: 'dragContinuity', label: 'Continuous drag' })
+  }
+  if (streamIdentity) {
+    installed.push('streamIdentity')
+    advertised.layers[1].features.push({ id: 'streamIdentity', label: 'Extra controls on a shared screen' })
   }
   const negotiated = JSON.parse(session.call('session_start', JSON.stringify({ offer: JSON.stringify(advertised), installed })))
   expect(negotiated.selected).toBe(layer === 'B' ? 'B' : 'A')
@@ -119,7 +123,8 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
   const changed = vi.fn()
   const closed = vi.fn()
-  const attempt = play(core, session, host, viewGeneration, 'top-center', vi.fn(), vi.fn(), closed, changed)
+  const ready = vi.fn()
+  const attempt = play(core, session, host, viewGeneration, 'top-center', vi.fn(), ready, closed, changed, undefined, negotiated.streamIdentity)
   cleanup = () => { attempt.leave(); session.free() }
   if (layer === 'A') profile.enablePrediction(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
   if (layer === 'missing') attempt.disablePrediction()
@@ -134,11 +139,11 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   if (early) socket.receive(early)
   const resourceBase = '/render-stream/' + 'a'.repeat(32)
   socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
-    protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', inputEcho: true, presentation: replay.fixture.presentation,
+    protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', inputEcho: !streamIdentity, presentation: replay.fixture.presentation,
   } })
   const options = vi.mocked(createRenderStreamClient).mock.lastCall![0]
   expect(options.extensions).toEqual([movement])
-  options.onPresentation!([1280, 720], 'view')
+  if (!streamIdentity) options.onPresentation!([1280, 720], 'view')
   const canvas = options.canvas
   canvas.setPointerCapture = vi.fn()
   canvas.hasPointerCapture = () => false
@@ -147,8 +152,69 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
       button: 0, pointerId, clientX: x, clientY: y }))
   }
   function inputs() { return socket.sent.filter(m => m.type === 'input').map(m => m.action) }
-  return { socket, changed, closed, touch, inputs, apply, clear, receiver, options, attempt, pick, profile, movement }
+  return { socket, changed, closed, touch, inputs, apply, clear, receiver, options, attempt, pick, profile, movement, ready }
 }
+
+it('receipts each drawn stream in one capture session with metrics and input echo off', async () => {
+  const { socket, options, ready, receiver, attempt } = start(undefined, 'B', false, { streamIdentity: true })
+  const receipts = () => socket.sent.filter(m => m.type === 'firstFrame')
+  const stream = (id: string): ExtensionSession => ({
+    sessionId: 'view', streamId: id, presentation: [1280, 720],
+    itemMeta: { fields: ['instance_id', 'mouse_filter'], groups: [], metaKeys: [] },
+    requestRedraw: vi.fn(), mouseFilter: vi.fn(), pickOrder: vi.fn(),
+  })
+  const first = 'a'.repeat(32)
+  const second = 'b'.repeat(32)
+  const extension = options.extensions![0]
+  const draw = (seq: number) => options.pacingObserver?.onPresent?.({ seqs: [seq], newestSeq: seq, tMs: seq })
+  expect(socket.sent[0]).toMatchObject({ layer: 'B', streamIdentity: true })
+  extension.onSession!(stream(first))
+  await Promise.resolve()
+  expect(receipts()).toEqual([])
+  expect(ready).not.toHaveBeenCalled()
+  options.onPresentation!([1280, 720], 'view')
+  draw(1)
+  await Promise.resolve()
+  expect(receipts()).toEqual([{ type: 'firstFrame', viewGeneration, attemptId: 'first', streamId: first }])
+  draw(2)
+  extension.onSession!(stream(second))
+  options.pacingObserver?.onPresent?.({ seqs: [], newestSeq: 0, tMs: 1 })
+  await Promise.resolve()
+  expect(receipts()).toHaveLength(1)
+  // Scenewire does not call onPresentation again for the same capture and size.
+  draw(1)
+  draw(2)
+  extension.onSession!(stream('c'.repeat(32)))
+  await Promise.resolve()
+  expect(receipts()).toEqual([
+    { type: 'firstFrame', viewGeneration, attemptId: 'first', streamId: first },
+    { type: 'firstFrame', viewGeneration, attemptId: 'first', streamId: second },
+  ])
+  expect(ready).toHaveBeenCalledOnce()
+  expect(receiver.nextTapEcho).not.toHaveBeenCalled()
+  attempt.fallback()
+  draw(1)
+  await Promise.resolve()
+  expect(receipts()).toHaveLength(2)
+  expect(options.pacingObserver?.onPresent).toBeUndefined()
+})
+
+it.each(['A'.repeat(32), ''])('closes on a drawn invalid stream ID (%j)', async streamId => {
+  const { socket, options, ready, closed } = start(undefined, 'B', false, { streamIdentity: true })
+  options.extensions![0].onSession!({
+    sessionId: 'view', streamId, presentation: [1280, 720],
+    itemMeta: { fields: ['instance_id', 'mouse_filter'], groups: [], metaKeys: [] },
+    requestRedraw: vi.fn(), mouseFilter: vi.fn(), pickOrder: vi.fn(),
+  })
+  await Promise.resolve()
+  expect(closed).not.toHaveBeenCalled()
+  options.onPresentation!([1280, 720], 'view')
+  options.pacingObserver?.onPresent?.({ seqs: [1], newestSeq: 1, tMs: 1 })
+  await Promise.resolve()
+  expect(socket.sent.filter(m => m.type === 'firstFrame')).toEqual([])
+  expect(ready).not.toHaveBeenCalled()
+  expect(closed).toHaveBeenCalledOnce()
+})
 
 it('uses the shared hold threshold, replays a drag without a new picture and releases only once', () => {
   const { socket, touch, inputs, apply, receiver, options } = start()

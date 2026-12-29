@@ -25,7 +25,8 @@ for name in list(os.environ):
             "DISPLAY", "WAYLAND_DISPLAY", "COUCHCOOP_SESSION_WEBTRANSPORT", "COUCHCLIENT_WEBTRANSPORT"):
         del os.environ[name]
 
-editor, directory, stream, fixture = sys.argv[1:]
+editor, directory, stream, fixture = sys.argv[1:5]
+identity_only = sys.argv[5:] == ["--identity-only"]
 out, rs = Path(directory), Path(stream)
 project = out / "project"
 cert, key = project / "test.crt", out / "test.key"
@@ -279,6 +280,17 @@ def free_port():
 
 
 signal.signal(signal.SIGALRM, timed_out)
+identity = out / "stream-identity"
+identity.mkdir()
+signal.alarm(40)
+try:
+    passed = play("1280x720", identity, ["stream-identity"], lambda *_: None)
+    print(f"B native stream identity checks={passed} joins=1 receipts=2", flush=True)
+finally:
+    signal.alarm(0)
+if identity_only:
+    key.unlink(missing_ok=True)
+    raise SystemExit(0)
 groups = [run_relay, functools.partial(run_transport, closed=False), functools.partial(run_transport, closed=True)]
 # Every port is held until all are chosen, so no two groups take the same one.
 reservations = [free_port() for _ in groups]

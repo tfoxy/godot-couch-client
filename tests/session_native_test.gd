@@ -7,6 +7,7 @@ const WebTransport = preload("res://shell/session/web_transport.gd")
 
 var entry: Entry
 var passed := 0
+var failed := false
 var folder: String
 var size_label: String
 var address: String
@@ -21,6 +22,137 @@ var settled_after := -1
 signal playing
 
 
+# Exercise the real receiver's submitted-ACK interception and the real attempt
+# with a stand-in capture connection. Keep outgoing control records in memory.
+class IdentityClient extends RsLiveClient:
+	func connect_descriptor(_descriptor: Dictionary) -> Error:
+		return OK
+
+	func send_ack(_id: String, _seq: int, _stage: String, _time: int) -> Error:
+		return OK
+
+
+class IdentityView extends "res://shell/render_stream/render_stream_view.gd":
+	func _init(args: Dictionary[String, String]) -> void:
+		super(args)
+		_client = IdentityClient.new()
+
+	func _ready() -> void:
+		pass
+
+	func _process(_delta: float) -> void:
+		pass
+
+	func _exit_tree() -> void:
+		pass
+
+	func announce(id: String) -> void:
+		_report.session_id = "same-capture"
+		_stream_id = id
+
+	func acknowledge(stage: String, sequence: int) -> void:
+		_send(RsLiveClient.ack(_stream_id, sequence, stage, Time.get_ticks_usec()))
+
+
+class IdentityHost extends "res://shell/session/host.gd":
+	func create_view(_connect_timeout_ms := 0) -> View:
+		var options: Dictionary[String, String] = {}
+		return IdentityView.new(options)
+
+
+class IdentityAttempt extends "res://shell/session/attempt.gd":
+	var wire: Array[Dictionary] = []
+
+	func _process(_delta: float) -> void:
+		pass
+
+	func _send(message: Dictionary) -> Error:
+		wire.append(message)
+		return OK
+
+	func receive(record: Dictionary) -> void:
+		record.viewGeneration = generation
+		event({"type": "receive", "text": JSON.stringify(record)})
+
+	func first_frames() -> Array[Dictionary]:
+		return wire.filter(func(message: Dictionary) -> bool: return message.type == "firstFrame")
+
+
+func identity() -> void:
+	# The standalone host offers only C; explicitly negotiate B on this isolated
+	# attempt and use the same revision and viewport for both streams.
+	var listener := TCPServer.new()
+	check(listener.listen(0, "127.0.0.1") == OK, "identity control listener")
+	var host := IdentityHost.new("http://127.0.0.1:%d" % listener.get_local_port())
+	var advertised := {"gameId": "fixture", "sessionVersion": 1, "streamVersions": [24],
+		"autoSeat": true, "hostLobby": false, "layers": [
+			{"layer": "C", "features": [{"id": "stream", "label": "Live view"}],
+				"fallback": "Required", "requires": ["stream"]},
+			{"layer": "B", "features": [{"id": "movement", "label": "Movement"},
+				{"id": "streamIdentity", "label": "Extra controls on a shared screen"}],
+				"fallback": "Live view only", "requires": ["movement"],
+				"schema": 1, "bytes": 1, "sha256": "a".repeat(64)}]}
+	var offer: Dictionary = host.core.call(&"call_value", "session_start", JSON.stringify({
+		"offer": JSON.stringify(advertised), "installed": ["stream", "movement", "streamIdentity"],
+		"preference": "B"}))
+	check(offer.get("streamIdentity", false) and offer.selected == "B", "identity negotiated B")
+	var attempt := IdentityAttempt.new()
+	root.add_child(attempt)
+	attempt.start(host, offer, "Alex")
+	attempt.event({"type": "join", "name": "Alex"})
+	check(attempt.wire[0].layer == "B" and attempt.wire[0].get("streamIdentity", false), "identity B join")
+	attempt.receive({"type": "attempt", "attemptId": "first"})
+	attempt.receive({"type": "seat", "seatId": "one"})
+	var base := "/render-stream/" + "a".repeat(32)
+	attempt.receive({"type": "stream", "presentationRevision": 7, "descriptor": {
+		"protocol": 24, "url": base + "/ws", "resourceBase": base,
+		"token": "fixture", "presentation": [1280, 720], "inputEcho": false}})
+	var view := attempt.view as IdentityView
+	check(view != null and view._echo_run == 0, "identity receiver without echo")
+	var pack_first_frames: Array[bool] = []
+	view.first_frame.connect(func() -> void: pack_first_frames.append(true))
+	var first := "a".repeat(32)
+	var second := "b".repeat(32)
+	view.announce(first)
+	view.acknowledge("applied", 1)
+	await process_frame
+	check(attempt.first_frames().is_empty() and not attempt.displayed, "announcement and apply do not receipt")
+	await RenderingServer.frame_post_draw
+	view.acknowledge("submitted", 1)
+	await process_frame
+	var expected := [{"type": "firstFrame", "viewGeneration": offer.viewGeneration,
+		"attemptId": "first", "streamId": first}]
+	check(attempt.first_frames() == expected and attempt.displayed, "first drawn stream ID")
+	if attempt._done:
+		attempt.free()
+		host.free()
+		listener.stop()
+		return
+	view.acknowledge("submitted", 2)
+	view.announce(second)
+	view.acknowledge("applied", 1)
+	await process_frame
+	check(attempt.first_frames() == expected, "second announcement does not receipt")
+	await RenderingServer.frame_post_draw
+	view.acknowledge("submitted", 1)
+	view.acknowledge("submitted", 2)
+	view.announce("c".repeat(32))
+	await process_frame
+	expected.append({"type": "firstFrame", "viewGeneration": offer.viewGeneration,
+		"attemptId": "first", "streamId": second})
+	check(attempt.first_frames() == expected and attempt.revision == 7
+		and attempt._viewport.size == Vector2i(1280, 720), "second drawn stream ID in the same attempt")
+	check(pack_first_frames.size() == 1, "pack first_frame listener called once without arguments")
+	attempt.event({"type": "fallback", "layer": "C"})
+	view.acknowledge("submitted", 1)
+	await process_frame
+	check(not attempt._done and attempt.first_frames() == expected, "identity omitted after fallback")
+	attempt.event({"type": "leave"})
+	attempt.free()
+	host.free()
+	listener.stop()
+
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -28,6 +160,7 @@ func _initialize() -> void:
 func check(ok: bool, label: String) -> void:
 	if not ok:
 		print("FAIL ", label)
+		failed = true
 		quit(1)
 		return
 	passed += 1
@@ -191,6 +324,12 @@ func pointer_checks() -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args[0] == "stream-identity":
+		await identity()
+		if not failed:
+			print("Native session passed ", passed)
+			quit()
+		return
 	address = args[0]
 	folder = args[1]
 	if args.size() > 2:

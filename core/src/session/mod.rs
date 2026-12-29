@@ -299,6 +299,7 @@ struct Attempt {
     joined: bool,
     draining_profile: bool,
     drag_continuity: bool,
+    stream_identity: bool,
     host_shaders: bool,
     extensions: Extensions,
     // The stream descriptor had `audio`: there is a track to ask the host for.
@@ -312,6 +313,7 @@ struct Attempt {
     returns_canceled: Option<bool>,
     attempt_id: Option<String>,
     displayed: Option<u32>,
+    displayed_stream: Option<String>,
     receipted: bool,
     sequence: u32,
     pending: BTreeSet<u32>,
@@ -339,6 +341,7 @@ impl Control {
             self.active = Some(Attempt {
                 selected,
                 drag_continuity: result["dragContinuity"] == true,
+                stream_identity: result["streamIdentity"] == true,
                 host_shaders: result["hostShaders"] == true,
                 extensions: Extensions {
                     web_transport: result["webTransport"] == true,
@@ -401,6 +404,10 @@ impl Attempt {
                 }
                 self.draining_profile = self.joined && TIERS[next] == "C";
                 self.selected = next;
+                if next == 0 {
+                    self.stream_identity = false;
+                    self.displayed_stream = None;
+                }
                 effects.push(json!({"type":"discardAbove","layer":TIERS[next]}));
                 if self.joined {
                     effects.push(send(
@@ -431,6 +438,9 @@ impl Attempt {
                 }
                 if self.drag_continuity && TIERS[self.selected] != "C" {
                     message["dragContinuity"] = true.into();
+                }
+                if self.stream_identity {
+                    message["streamIdentity"] = true.into();
                 }
                 if self.extensions.web_transport {
                     message["webTransport"] = true.into();
@@ -470,13 +480,28 @@ impl Attempt {
                 }
             }
             "submitted" => {
-                check(&["type", "displayedRevision"])?;
+                let stream = if self.stream_identity {
+                    check(&["type", "displayedRevision", "streamId"])?;
+                    Some(
+                        event["streamId"]
+                            .as_str()
+                            .filter(|id| lower_hex(id, 32))
+                            .ok_or("invalid_input")?,
+                    )
+                } else {
+                    check(&["type", "displayedRevision"])?;
+                    None
+                };
                 let expected = self.stream_revision.ok_or("wrong_phase")?;
                 let revision = number(&event["displayedRevision"]).ok_or("invalid_input")?;
                 if revision != expected {
                     return Err("stale_revision");
                 }
                 self.displayed = Some(revision);
+                if stream != self.displayed_stream.as_deref() {
+                    self.displayed_stream = stream.map(str::to_owned);
+                    self.receipted = false;
+                }
             }
             "input" => {
                 if event.get("inputEcho").is_some() {
@@ -544,9 +569,12 @@ impl Attempt {
         }
         if !self.receipted && self.displayed.is_some() {
             if let Some(id) = &self.attempt_id {
-                effects.push(send(
-                    json!({"type":"firstFrame","viewGeneration":generation,"attemptId":id}),
-                ));
+                let mut message =
+                    json!({"type":"firstFrame","viewGeneration":generation,"attemptId":id});
+                if let Some(stream) = &self.displayed_stream {
+                    message["streamId"] = stream.as_str().into();
+                }
+                effects.push(send(message));
                 self.receipted = true;
             }
         }

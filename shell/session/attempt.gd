@@ -53,6 +53,7 @@ var _relay_opening := false
 var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
 var _joined := false
+var _stream_identity := false
 var _name: String
 var _reason := ""
 var _started: int
@@ -89,6 +90,7 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	host = source
 	transport.note = WebTransport.remembered(host.origin)
 	generation = offer.viewGeneration
+	_stream_identity = offer.selected != "C" and offer.get("streamIdentity", false)
 	_name = player
 	sound.offered = offer.get("audio", false)
 	sound.asked.connect(func(on: bool) -> void: event({"type": "audio", "on": on}))
@@ -206,6 +208,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 					profile.stop_prediction()
 					prediction_disabled.emit()
 				elif effect.layer == "C":
+					_stream_identity = false
 					_drop_profile()
 					values.clear()
 					downgraded.emit()
@@ -302,7 +305,7 @@ func _start_view(direct := false) -> void:
 		return
 	if _viewport == null:
 		_add_picture()
-	view.first_frame.connect(_submitted.bind(revision), CONNECT_DEFERRED)
+	view.stream_submitted.connect(_submitted.bind(revision), CONNECT_DEFERRED)
 	view.finished.connect(_finished, CONNECT_DEFERRED)
 	_viewport.add_child(view)
 	_relay_opening = not direct
@@ -383,11 +386,14 @@ func _use_relay(outcome: String) -> void:
 	_start_view()
 
 
-func _submitted(bound_revision: int) -> void:
+func _submitted(stream_id: String, bound_revision: int) -> void:
 	if _done or DisplayServer.get_name() == "headless":
 		return
-	event({"type": "submitted", "displayedRevision": bound_revision})
-	if not _done:
+	var data := {"type": "submitted", "displayedRevision": bound_revision}
+	if _stream_identity:
+		data.streamId = stream_id
+	event(data)
+	if not _done and not displayed:
 		displayed = true
 		submitted.emit()
 
