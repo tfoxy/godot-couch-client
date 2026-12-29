@@ -206,7 +206,11 @@ def live_host(stub, logdir):
     """Scenewire's live host, with both carriers and the synthetic sound."""
     evidence = logdir / "evidence"
     evidence.mkdir()
-    command = [rs / "capture/build/rs_live_host", "--carriers=ws,wt",
+    # The demo's automatic start/stop pair can end before the receiver asks
+    # for the sample. Keep a looping voice active so the WAV is required.
+    commands = logdir / "audio-commands"
+    commands.write_text("start\n")
+    command = [rs / "capture/build/rs_live_host", "--carriers=ws,wt", f"--audio-commands={commands}",
                f"--net-module={rs / 'capture/build/librender_stream_net.so'}", "--audio-demo", "--benchmark=24", "--items=256",
                f"--token={VIEW_TOKEN}", f"--evidence-dir={evidence}", "--track-keepalive-ms=30000"]
     environment = dict(os.environ, GRC_LIVE_ALLOWED_ORIGINS=stub.origin)
