@@ -1575,3 +1575,27 @@ picture ring retains only matched, applied evidence for the gesture
 target and permits at most 64 unsent pictures. A refresh of the same
 transaction cannot record a second picture. Identity dictionaries each
 hold at most 4,096 entries per layout.
+
+## Shared screen checks
+
+After layer C, every `scripts/test-session.sh --through C|B|A` run checks
+multiple clients on one screen. Set `SESSION_PREDICTOR_WASM` and
+`SESSION_PREDICTOR_REPLAY` even for `--through C`. The mixed pair includes
+a native client on A and a browser on B.
+
+To run these checks alone, build the [session host](../shell/README.md#joint-session-suite)
+first and run `scripts/test-session-joint.sh`. It stages the clients once
+and queues four jobs. Pass one or more names to select a subset.
+
+- `pairs` checks each native and web pairing on the host view and a seat.
+- `events` checks drag release, settings, sound and reconnect. The remaining
+  receiver's longest picture gap may exceed its own calm gap by up to
+  100 ms. A failed gap comparison gets one repeat.
+- `six` checks six simultaneous streams and six taps on one seat.
+- `layers` checks B beside C and A beside B on a seat, including stream IDs
+  on the picture receipts.
+
+For a negative check, `--inject stop` freezes picture processing on the
+remaining receiver and should fail both reconnect comparisons.
+`--inject release` adds a release-all event to a copy of the host trace
+when the idle device leaves and should fail only the other device's drag.

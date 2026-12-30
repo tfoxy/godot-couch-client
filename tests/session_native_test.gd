@@ -546,7 +546,8 @@ func run() -> void:
 	await hosts.visibility_changed
 	await process_frame
 	check(hosts.visible and not entry._playing and entry._host == null and root.mode == original_mode, "denial preserves Hosts and window mode")
-	check(hosts._status.text.contains("relay is unavailable"), "denial message delivered")
+	check(hosts._status.text == "The picture could not be started. Try again. If it keeps happening, restart the game on the host.",
+		"denial message delivered")
 	check(receipts == [1, 2, 3, 1], "one actual receipt sent per attempt")
 	print("Native session passed ", passed)
 	quit()

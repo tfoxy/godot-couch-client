@@ -52,6 +52,12 @@ grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* 
 }
 require_http web 'C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0 packs=0'
 echo "Layer C passed on native and web over HTTPS and HTTP"
+SESSION_JOINT_WEB_DIST="$REPO/web/dist" run_session_check joint
+if [[ $(grep -c '^Joint session:' "$out/joint.log") != 1 ]] ||
+    ! grep -Fxq 'Joint session: pairs=6 events=5 six=1 layers=2' "$out/joint.log"; then
+  echo "Missing, incomplete or duplicate joint session evidence" >&2
+  exit 1
+fi
 if [[ $2 != C ]]; then
   if [[ $2 == A ]]; then
     export SESSION_REQUIRE_PREDICTION=1

@@ -126,9 +126,10 @@ network permission and that no requests reach the host in that attempt.
 
 Keep the host predictor enabled for B. The runner reads both raw offers on one port,
 requiring A over HTTPS and excluding A over HTTP. HTTP legs require zero predictor
-requests at the host. For the final HTTPS prediction checks, set `SESSION_PREDICTOR_WASM`
-and `SESSION_PREDICTOR_REPLAY` to the matching guest and replay JSON paths and run
-`scripts/test-session.sh --through A`.
+requests at the host. Every `--through` target runs the mixed-layer checks, so set
+`SESSION_PREDICTOR_WASM` and `SESSION_PREDICTOR_REPLAY` to the matching guest and
+replay JSON paths. Run `scripts/test-session.sh --through A` for the final HTTPS
+prediction checks.
 
 As a negative check, `scripts/test-session-web.sh --http-unbound` starts the host
 on loopback only and targets the private address with permission granted. Expect a

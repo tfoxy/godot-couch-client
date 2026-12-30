@@ -204,7 +204,7 @@ def exercise(folder, hub, clients, addresses, hosts, staying, visitor, events, i
     return streams, marks
 
 
-def capture(stack, folder, out, rs, *, cost=False):
+def start_capture(stack, folder, out, rs, *, cost=False, joint=False, sound=False):
     evidence = folder / "hub"
     evidence.mkdir(parents=True, exist_ok=True)
     template = Path.home() / ".cache/godot-render-stream/templates/4.5.1-stable/linux_release.x86_64"
@@ -215,16 +215,33 @@ def capture(stack, folder, out, rs, *, cost=False):
     command = [template, "--headless", "--max-fps", "30", "--path", out / "scene"]
     if cost:
         command += ["--", "--cost"]
+    options = {"GRC_LIVE_MAX_CONNECTIONS": "8" if cost else "4"}
+    if joint:
+        command += ["--", "--joint"]
+        options.update(GRC_LIVE_MAX_CONNECTIONS="64", GRC_LIVE_MAX_TRACKS="64",
+                       GRC_ITEM_META="instance_id,mouse_filter")
+    if sound:
+        options.update(GRC_LIVE_TRACKS="audio", GRC_AUDIO="sample",
+                       GRC_AUDIO_ABI_TABLE=str(rs / "calibration/abi/godot-4.5.1-audio-driver.json"))
     hub, ready, drain = stack.enter_context(launch(
         folder / "capture.log", command,
-        RS_FIXTURE_ARM="born", GRC_EXTENSION=str(rs / "capture/build/render_stream_capture.gdextension"),
+        RS_FIXTURE_ARM="late" if sound else "born",
+        GRC_EXTENSION=str(rs / "capture/build/render_stream_capture.gdextension"),
         GRC_CALIBRATION=str(rs / "calibration/godot-4.5.1-stable-linux-release.json"),
         GRC_MODE="standby", GRC_ADOPT="arm", GRC_EVIDENCE_DIR=str(evidence),
         GRC_UNKNOWN_ITEM="skip", GRC_TEXTURE_DECODE="engine", GRC_TEXTURE_WORKERS="2",
         GRC_HC_FORMATION="inline", GRC_STREAM_VERSION="24", GRC_ROOT_SIZE="presentation:1920x1080",
-        GRC_LIVE_ALLOWED_ORIGINS=allowed, GRC_LIVE_AUTH="token", GRC_LIVE_MAX_CONNECTIONS="8" if cost else "4",
+        GRC_LIVE_ALLOWED_ORIGINS=allowed, GRC_LIVE_AUTH="token", **options,
         GRC_LIVE_TAP_DIR=str(evidence), GRC_LIVE_LISTEN=f"127.0.0.1:{port}"))
     ready(r"^SHARED_READY$")
+    if sound:
+        audio = json.loads((evidence / "live-audio.json").read_text())
+        assert audio["godot"]["state"] == "sample", audio["godot"]
+    return hub, port, allowed, ready, drain
+
+
+def capture(stack, folder, out, rs, *, cost=False):
+    hub, port, allowed, _, drain = start_capture(stack, folder, out, rs, cost=cost)
     drain.start()
     return hub, port, allowed
 

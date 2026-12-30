@@ -196,7 +196,8 @@ async function verify(port, local) {
   assert.equal((await command('deny'))[1], '2')
   await join('Bea')
   await expect(button('Check host')).toBeVisible()
-  await expect(page.getByRole('status')).toContainText('relay')
+  await expect(page.getByRole('status')).toHaveText(
+    'The picture could not be started. Try again. If it keeps happening, restart the game on the host.')
   assert.equal((await command('allow'))[1], '2')
   const inputs = sent.filter(m => m.type === 'input')
   assert.deepEqual(inputs.filter(m => m.action.kind === 'button').map(m => [m.action.button, m.action.pressed]), [['left', true], ['left', false]])
