@@ -1,4 +1,4 @@
-use super::{exact, id, lower_hex, number, plain, wire, Object};
+use super::{exact, id, known_refusal_code, lower_hex, number, plain, wire, Object};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -93,7 +93,12 @@ fn switch<'a>(
     }
 }
 
-pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
+pub(super) enum Negotiated {
+    Ready(usize, Value),
+    Refused(Value),
+}
+
+pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     let installed = args.get("installed").and_then(ids).ok_or("invalid_input")?;
     let preference = match args.get("preference") {
         Some(value) => tier(value).ok_or("invalid_input")?,
@@ -129,6 +134,8 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     let host_shaders = switch(&offer, "hostShaders", tolerant, &mut fields)?;
     let web_transport = switch(&offer, "webTransport", tolerant, &mut fields)?;
     let audio = switch(&offer, "audio", tolerant, &mut fields)?;
+    let players = switch(&offer, "players", tolerant, &mut fields)?;
+    let aspect = switch(&offer, "aspect", tolerant, &mut fields)?;
     record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
@@ -143,6 +150,16 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
     let auto = offer["autoSeat"].as_bool().ok_or("invalid_offer")?;
     let lobby = offer["hostLobby"].as_bool().ok_or("invalid_offer")?;
     if !auto && !lobby {
+        if let Some(refusal) = offer.get("refusal") {
+            record(refusal, &["code", "text"], tolerant).ok_or("invalid_offer")?;
+            let code = refusal["code"].as_str().ok_or("invalid_offer")?;
+            let text = plain(&refusal["text"], 256).ok_or("invalid_offer")?;
+            let mut reply = json!({"error":"seat_unavailable", "text":text});
+            if known_refusal_code(code) {
+                reply["code"] = code.into();
+            }
+            return Ok(Negotiated::Refused(reply));
+        }
         return Err("seat_unavailable");
     }
     let layers = offer["layers"].as_array().ok_or("invalid_offer")?;
@@ -179,6 +196,8 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
         ("hostShaders", host_shaders),
         ("webTransport", web_transport),
         ("audio", audio),
+        ("players", players),
+        ("aspect", aspect),
     ] {
         if offered && installed.contains(name) {
             result[name] = true.into();
@@ -194,5 +213,5 @@ pub(super) fn negotiate(args: &Object) -> Result<(usize, Value), &'static str> {
             result[name] = true.into();
         }
     }
-    Ok((selected, result))
+    Ok(Negotiated::Ready(selected, result))
 }

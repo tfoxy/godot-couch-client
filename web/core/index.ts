@@ -3,7 +3,9 @@ import init, { call, Session, type InitInput } from './pkg/couch_client_core_was
 export type CoreSession = Session
 
 export interface Core {
+  // Stateless calls, including session_players, take and return JSON strings.
   call(method: string, input: string): string
+  // The session handle carries negotiated switches and all session effects.
   createSession(): CoreSession
 }
 

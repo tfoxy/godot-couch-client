@@ -4,6 +4,7 @@ mod gesture;
 pub mod guest;
 mod movement;
 mod offer;
+pub(crate) mod players;
 pub(crate) mod profile;
 mod wire;
 
@@ -26,6 +27,10 @@ fn number(v: &Value) -> Option<u32> {
     (n == (n as u32) as f64).then_some(n as u32)
 }
 
+fn aspect_ratio(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|n| (0.25..=5.0).contains(n))
+}
+
 fn plain(v: &Value, max: usize) -> Option<&str> {
     v.as_str().filter(|s| is_plain(s, max))
 }
@@ -42,6 +47,13 @@ fn identifier(s: &str) -> bool {
 
 fn id(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| identifier(s))
+}
+
+fn known_refusal_code(code: &str) -> bool {
+    matches!(
+        code,
+        "name-unknown" | "place-taken" | "access-off" | "picture-unsupported"
+    )
 }
 
 // A digest or a stream id of `len` hex digits, as the wire writes them.
@@ -148,6 +160,8 @@ fn action(v: &Value, selected: usize) -> Option<()> {
 struct Extensions {
     web_transport: bool,
     audio: bool,
+    players: bool,
+    aspect: bool,
 }
 
 // The host records this client knows, with the fields of each besides `type`
@@ -155,8 +169,11 @@ struct Extensions {
 fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static str]> {
     Some(match kind {
         "audio" if extensions.audio => &["state"],
-        "denied" | "progress" => &["text"],
+        "ending" if extensions.aspect => &["reason"],
+        "denied" => &["text", "code"],
+        "progress" => &["text"],
         "attempt" => &["attemptId"],
+        "seat" if extensions.players => &["seatId", "playerId"],
         "seat" => &["seatId"],
         "access" => &["allowed"],
         "stream" => &["descriptor", "presentationRevision"],
@@ -177,9 +194,9 @@ fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static 
 
 /// Drop what a later minor added to a known host record. A record of an unknown
 /// type is left as it is. Only a view with a negotiated minor calls this. A
-/// descriptor's `webTransport` and `audio` are such additions unless the view
-/// negotiated them, and so is the `audio` record. The profile handle reads
-/// neither, and passes the default.
+/// descriptor's `webTransport` and `audio`, a seat's `playerId`, and the
+/// `audio` and `ending` records are such additions unless the view negotiated
+/// them. The profile handle passes the default and routes the records to control.
 fn drop_extras(record: &mut Value, extensions: Extensions) {
     let kind = record["type"].as_str();
     let Some(fields) = kind.and_then(|kind| host_fields(kind, extensions)) else {
@@ -305,6 +322,8 @@ struct Attempt {
     extensions: Extensions,
     // The stream descriptor had `audio`: there is a track to ask the host for.
     audio_stream: bool,
+    // Last ratio sent to the host, including in the join.
+    last_aspect: Option<f64>,
     minor: Option<u32>,
     seated: bool,
     allowed: bool,
@@ -334,7 +353,10 @@ impl Control {
             if self.active.is_some() {
                 return Err("already_active");
             }
-            let (selected, mut result) = offer::negotiate(args)?;
+            let (selected, mut result) = match offer::negotiate(args)? {
+                offer::Negotiated::Ready(selected, result) => (selected, result),
+                offer::Negotiated::Refused(reply) => return Ok(reply),
+            };
             self.generation = self
                 .generation
                 .checked_add(1)
@@ -347,6 +369,8 @@ impl Control {
                 extensions: Extensions {
                     web_transport: result["webTransport"] == true,
                     audio: result["audio"] == true,
+                    players: result["players"] == true,
+                    aspect: result["aspect"] == true,
                 },
                 minor: number(&result["minor"]),
                 ..Attempt::default()
@@ -418,14 +442,30 @@ impl Attempt {
             }
             "join" => {
                 let seat = event.get("seatId");
+                let player = event.get("playerId");
+                let mut fields = vec!["type", "name"];
                 if let Some(value) = seat {
-                    check(&["type", "name", "seatId"])?;
-                    if TIERS[self.selected] == "C" || id(value).is_none() {
+                    fields.push("seatId");
+                    if TIERS[self.selected] == "C" || id(value).is_none() || player.is_some() {
                         return Err("invalid_input");
                     }
-                } else {
-                    check(&["type", "name"])?;
                 }
+                if let Some(value) = player {
+                    fields.push("playerId");
+                    if !self.extensions.players || id(value).is_none() {
+                        return Err("invalid_input");
+                    }
+                }
+                let aspect = if let Some(value) = event.get("aspect") {
+                    fields.push("aspect");
+                    if !self.extensions.aspect {
+                        return Err("invalid_input");
+                    }
+                    Some(aspect_ratio(value).ok_or("invalid_input")?)
+                } else {
+                    None
+                };
+                check(&fields)?;
                 if self.joined {
                     return Err("wrong_phase");
                 }
@@ -451,6 +491,13 @@ impl Attempt {
                 }
                 if let Some(value) = seat {
                     message["seatId"] = value.clone();
+                }
+                if let Some(value) = player {
+                    message["playerId"] = value.clone();
+                }
+                if let Some(value) = aspect {
+                    message["aspect"] = value.into();
+                    self.last_aspect = Some(value);
                 }
                 effects.push(send(message));
             }
@@ -566,6 +613,19 @@ impl Attempt {
                     json!({"type":"audio","viewGeneration":generation,"on":on}),
                 ));
             }
+            "aspect" => {
+                check(&["type", "aspect"])?;
+                let aspect = aspect_ratio(&event["aspect"]).ok_or("invalid_input")?;
+                if !self.extensions.aspect || self.stream_revision.is_none() {
+                    return Err("wrong_phase");
+                }
+                if self.last_aspect != Some(aspect) {
+                    self.last_aspect = Some(aspect);
+                    effects.push(send(
+                        json!({"type":"aspect","viewGeneration":generation,"aspect":aspect}),
+                    ));
+                }
+            }
             _ => return Err("invalid_input"),
         }
         if !self.receipted && self.displayed.is_some() {
@@ -593,13 +653,26 @@ impl Attempt {
         }
         let check = |field: &str| exact(m, &["type", "viewGeneration", field]).ok_or(bad);
         match m["type"].as_str().ok_or(bad)? {
-            "denied" | "progress" => {
+            "progress" => {
                 check("text")?;
                 plain(&m["text"], 256).ok_or(bad)?;
                 effects.push(m.clone());
-                if m["type"] == "denied" {
-                    return Err("denied");
+            }
+            "denied" => {
+                let text = plain(&m["text"], 256).ok_or(bad)?;
+                let mut effect = json!({"type":"denied","viewGeneration":generation,"text":text});
+                if self.minor.is_some() {
+                    if let Some(value) = m.get("code") {
+                        let code = value.as_str().ok_or(bad)?;
+                        if known_refusal_code(code) {
+                            effect["code"] = code.into();
+                        }
+                    }
+                } else {
+                    check("text")?;
                 }
+                effects.push(effect);
+                return Err("denied");
             }
             "attempt" => {
                 check("attemptId")?;
@@ -610,7 +683,12 @@ impl Attempt {
                 self.attempt_id = Some(id.to_owned());
             }
             "seat" if !self.seated => {
-                check("seatId")?;
+                if self.extensions.players {
+                    exact(m, &["type", "viewGeneration", "seatId", "playerId"]).ok_or(bad)?;
+                    id(&m["playerId"]).ok_or(bad)?;
+                } else {
+                    check("seatId")?;
+                }
                 id(&m["seatId"]).ok_or(bad)?;
                 self.seated = true;
                 effects.push(m.clone());
@@ -705,6 +783,15 @@ impl Attempt {
                     .then_some(())
                     .ok_or(bad)?;
                 effects.push(m.clone());
+            }
+            "ending" if self.extensions.aspect => {
+                check("reason")?;
+                let reason = m["reason"].as_str().ok_or(bad)?;
+                return Err(if reason == "presentation" {
+                    "presentation"
+                } else {
+                    "disconnected"
+                });
             }
             // A later minor's record type changes nothing. A known type gets
             // here only in a wrong phase, and still fails.

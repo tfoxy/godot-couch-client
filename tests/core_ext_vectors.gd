@@ -17,13 +17,14 @@ func _initialize() -> void:
 		var cases: Dictionary = _read_vectors("core/" + suite + ".json")
 		for name: String in cases:
 			_check("core/" + suite + "/" + name, _replay(cases[name]))
-	for suite: String in ["v1", "profile", "movement", "gestures", "guest-module", "guest-snapshot", "guest-batch"]:
+	for suite: String in ["v1", "players", "refused-offer", "refusals", "aspect", "profile", "movement", "gestures", "guest-module", "guest-snapshot", "guest-batch"]:
 		var sessions: Dictionary = _read_vectors("session/" + suite + ".json")
 		if sessions.is_empty():
 			_check("session/" + suite + " has cases", false)
 		for name: String in sessions:
 			_check("session/" + suite + "/" + name, not sessions[name].is_empty() and _replay(sessions[name]))
 	_validation_vectors()
+	_check("player list calls during a session (typed replies)", _check_player_list_calls())
 	_check("typed replies and stored JSON", _check_variants())
 	_check("independent sessions and malformed JSON", _check_sessions())
 	_check("1000 live sessions return to zero", _check_lifecycle())
@@ -68,11 +69,15 @@ func _json_equal(actual: Variant, expected: Variant) -> bool:
 	return actual == expected
 
 
-func _replay(calls: Array) -> bool:
+func _replay(calls: Array, typed: bool = false) -> bool:
 	var core: RefCounted = _new_core()
 	for index: int in calls.size():
 		var step: Dictionary = calls[index]
-		var actual: Variant = _call(core, step["method"], step["input"])
+		var actual: Variant
+		if typed:
+			actual = core.call(&"call_value", step["method"], JSON.stringify(step["input"], "", true, true))
+		else:
+			actual = _call(core, step["method"], step["input"])
 		_calls += 1
 		if not _json_equal(actual, step["expected"]):
 			printerr("call %d %s\n  expected: %s\n  actual:   %s" % [
@@ -80,6 +85,15 @@ func _replay(calls: Array) -> bool:
 				JSON.stringify(actual, "", true, true)])
 			return false
 	return true
+
+
+func _check_player_list_calls() -> bool:
+	var cases: Dictionary = _read_vectors("session/players.json")
+	var calls: Array = cases["return-by-player-id"].duplicate()
+	# Parse both a valid and a malformed snapshot on the same handle as the join.
+	calls.insert(1, cases["full-list"][0])
+	calls.insert(2, cases["bad-json"][0])
+	return _replay(calls, true)
 
 
 func _validation_vectors() -> void:

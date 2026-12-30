@@ -191,6 +191,42 @@ fn session_v1() {
 }
 
 #[test]
+fn session_players() {
+    replay(
+        "session/players",
+        include_str!("../../docs/vectors/session/players.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_refused_offer() {
+    replay(
+        "session/refused-offer",
+        include_str!("../../docs/vectors/session/refused-offer.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_refusals() {
+    replay(
+        "session/refusals",
+        include_str!("../../docs/vectors/session/refusals.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_aspect() {
+    replay(
+        "session/aspect",
+        include_str!("../../docs/vectors/session/aspect.json"),
+        true,
+    );
+}
+
+#[test]
 fn session_profile() {
     replay(
         "session/profile",

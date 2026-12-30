@@ -85,11 +85,19 @@ for (const file of coreFiles) {
   }
 }
 
-for (const suite of ['v1', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
+for (const suite of ['v1', 'players', 'refused-offer', 'refusals', 'aspect', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
   for (const [name, calls] of readVectors(`session/${suite}.json`)) {
     runCase(`session/${suite}/${name}`, () => replayCase(calls))
   }
 }
+
+runCase('player list calls during a session', () => {
+  const cases = Object.fromEntries(readVectors('session/players.json'))
+  const calls = [...cases['return-by-player-id']]
+  // Poll the snapshot through the free call while retaining the join handle.
+  calls.splice(1, 0, cases['full-list'][0], cases['bad-json'][0])
+  replayCase(calls)
+})
 
 function freeCall(method, input, ok) {
   return { target: 'free', method, input, expected: { ok } }

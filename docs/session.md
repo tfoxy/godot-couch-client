@@ -381,6 +381,124 @@ Players can still choose B or C when A is offered. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
 
+### Player selection
+
+A host that offers player selection adds top-level `players: true` to an offer
+with a [minor](#session-minor). A non-boolean value is `invalid_offer`. The
+shell includes `players` in `installed` if it supports this extension. When
+both sides support it, `session_start` returns `players:true` in every layer.
+The negotiation lasts through a downgrade. Without it the shell uses the
+existing join flow.
+
+GET `/client/session/players.json` from the same host with this negotiation.
+For example,
+
+```json
+{
+  "revision": 1,
+  "nameEntry": true,
+  "players": [
+    {"id": "player1", "name": "Alex", "host": true, "devices": 1, "joinable": true},
+    {"id": "player2", "name": "Sam", "icon": "/client/session/icons/player2.png",
+      "devices": 0, "joinable": false, "reason": "Waiting for access"}
+  ]
+}
+```
+
+The response is a snapshot, subject to the [encoding rules](#encoding-and-limits)
+with a size limit of 65,536 bytes including whitespace. `revision` is a
+counter and `nameEntry` is a boolean indicating whether a new name can get a
+place. `players` has zero to 64 entries. Each has a unique `id` with the ID
+rules above, a display string `name`, an integral `devices` in 0…64 and a
+boolean `joinable`. Optional `host` is a boolean and optional `reason` is a
+display string. Optional `icon` is a descriptor path under `/client/session/`
+with a nonempty suffix and no `..`, query, fragment, backslash or host,
+including after URL decoding. Escapes must decode to valid UTF-8 and cannot
+contain another escape. It names a PNG or WebP of at most 256 KiB. A missing
+icon or a failed icon fetch or decode leaves the icon out of the displayed row.
+
+Call the stateless `session_players` with `{text}` containing the original
+response. It returns `{ok:true, revision, nameEntry, players}` or
+`{error:"invalid_players", text}` with a display string explaining the error.
+A malformed list is refused in full. While the shell shows the list it asks
+for a fresh snapshot at most once per second.
+
+With negotiated `players` the `join` event and wire message may include
+`playerId` in C, B or A. It is an ID from the list or from the last seat of
+this session, and may never appear together with `seatId`. A join still
+requires a nonblank display string `name`. When nobody can be chosen, such as
+in the main menu or at a single player's screen, both clients ask for a name
+if none is stored. They do not invent a name or take it from the device.
+
+With this switch the host's `seat` includes `playerId`, including for a join
+by name alone or to the host's own screen. The ID names the place for as long
+as it belongs to that player in this session of the host. The core passes it
+through in the seat effect when negotiated. Keep it in memory for the way back
+after a lost connection. The shell first tries that ID. If the place has gone
+or belongs to another player, the host returns `denied` with code
+`place-taken`. The shell next joins by name alone, and if that is refused,
+returns to player selection. The rule for a manually chosen `seatId` in
+[choices and selections](#choices-and-selections) still applies.
+
+### Refusals
+
+An offer that refuses a join is an ordinary offer with `autoSeat:false` and
+`hostLobby:false`. With a negotiated [minor](#session-minor), the host may
+include `refusal: {"code":"access-off","text":"Access to the host screen is off."}`.
+Without the minor the offer has its previous shape. With a usable auto seat
+or host lobby, ignore `refusal` after checking the encoding rules.
+
+The refusal has a string `code` and a display string `text`. The codes are
+
+* `name-unknown` when no player matches the supplied name;
+* `place-taken` when the requested place has gone or belongs to someone else;
+* `access-off` when access to the host's screen is off;
+* `picture-unsupported` when the host cannot stream its picture.
+
+`session_start` returns `{"error":"seat_unavailable","code":code,"text":text}`
+for a refused offer with a known code, and only `error` and `text` if the code
+is an unknown string. With no `refusal` it returns the existing
+`{"error":"seat_unavailable"}`. A refusal does not start an attempt or advance
+the generation. A malformed refusal on an otherwise unavailable offer is
+`invalid_offer`. The [refused offer vectors](vectors/session/refused-offer.json)
+contain the complete offers and expected core responses for each code.
+
+With a negotiated minor, `denied` may include a `code` alongside `text`, using
+the same words. The core passes a known code and the text to the shell in the
+denied effect, and leaves an unknown code out. The effect is followed by the
+usual release and close with reason `denied`. The shell displays the text.
+Without the minor, the host sends the original `denied` record.
+
+### Picture shape
+
+A host that accepts a picture shape adds top-level `aspect: true` to an offer
+with a [minor](#session-minor). A non-boolean value is `invalid_offer`. The
+shell includes `aspect` in `installed` if it supports this extension. When
+both sides support it, `session_start` returns `aspect:true` in every layer.
+The negotiation lasts through a downgrade.
+
+With negotiated `aspect`, the `join` event and wire message may include an
+`aspect` number. It is the width divided by the height of the box in which the
+shell draws the picture, a finite number from 0.25 through 5. The shell includes
+the ratio in `join` whenever it knows the box, and otherwise sends it after the
+first `stream`. The host chooses the picture size and supplies it in the stream
+descriptor. The client never derives the host's size from the ratio.
+
+From the first `stream` record on, the shell may send another `aspect` event
+with the same numeric field, and the core sends
+`{type:"aspect",viewGeneration,aspect}` if the value differs from the last
+one sent in the attempt, including in `join`. This needs no control access.
+The shell waits for 400 ms of quiet after a change before sending it. During
+a cold launch the shell holds a pending change until that quiet period has
+passed and a stream has arrived. The core has no clock. It refuses an aspect
+event before `stream`, or without the negotiation.
+
+The host treats `aspect` as negotiated for an attempt once it has received a
+valid `aspect` from the client in that attempt, in `join` or in an `aspect`
+message. Until then it sends no `ending` record and closes control on a
+presentation change as it does for a client without the switch. The shell
+handles that close as a lost connection.
+
 ### Optional drag continuity
 
 A B feature with ID `dragContinuity` advertises support for handing an
@@ -623,7 +741,7 @@ instead of the plain path.
 With a negotiated minor, fields this version does not list are ignored and left
 out of what the shell receives:
 
-* in the offer, its layers and their feature entries;
+* in the offer, its refusal, layers and their feature entries;
 * in the profile and each of its entries: settings, their `deviceDefaults`,
   options, visibility rules, presets, actions, seats and gesture switches;
 * in host control records, including a stream descriptor, the `gestures` of a
@@ -633,8 +751,9 @@ out of what the shell receives:
   [drag continuity](#optional-drag-continuity).
 
 A host control record whose type is neither in the [host table](#control) nor
-`choices` or `objects`, or is `audio` in an attempt without negotiated
-[sound](#sound), is also ignored, without an effect or a change of state,
+`choices` or `objects`, is `audio` in an attempt without negotiated
+[sound](#sound), or is `ending` in an attempt without negotiated
+[aspect](#picture-shape), is also ignored, without an effect or a change of state,
 if it follows the encoding rules, is at most 16,384 bytes and carries the
 current `viewGeneration`. An older generation is `stale_generation` as for any
 record. A missing, later or non-numeric generation, or a missing or non-string
@@ -691,12 +810,13 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change, or `playerId` with negotiated [player selection](#player-selection) in any layer. With negotiated [aspect](#picture-shape) optionally include `aspect`. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision`, `streamId` with negotiated [stream identity](#optional-stream-identity) | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
 | `settings` | `values` | With seat and access, send `settings` with the same values. |
 | `audio` | `on` (boolean) | After a stream descriptor with [`audio`](#sound), send `audio` with `on`. Needs no access. |
+| `aspect` | `aspect` (number, 0.25…5) | With negotiated [aspect](#picture-shape) after `stream`, send a changed ratio. Needs no access. |
 | `fallback` | `layer` | Strict downgrade. Emit `{type:"discardAbove",layer}` to remove all higher state and stop its work. After join also send `fallback` with layer. |
 | `leave` | none | Send `leave` with no additional fields if joined, then finish with reason `left`. |
 | `disconnect` | none | Finish with reason `disconnected`. |
@@ -708,11 +828,12 @@ A replacement seat or stream requires a new attempt.
 | Host type | Additional fields | Handling |
 | --- | --- | --- |
 | `progress` | `text` (display string) | Show progress. |
-| `denied` | `text` (display string) | Report refusal and terminate with `denied`. |
+| `denied` | `text` (display string), optional `code` with a negotiated minor | Report [refusal](#refusals) and terminate with `denied`. |
 | `attempt` | `attemptId` (ID) | Retain internally. Repetition is harmless. A changed ID is invalid. |
-| `seat` | `seatId` (ID) | Assign once. Host owns routing. |
+| `seat` | `seatId` (ID), `playerId` (ID) with negotiated [player selection](#player-selection) | Assign once. Host owns routing. |
 | `access` | `allowed` (boolean) | Initially false. Revocation emits release before access, cancels pending requests and allows continued viewing. |
 | `stream` | `descriptor`, `presentationRevision` | Once after seat. Hand off to the shell's relay checks before receiver startup. |
+| `ending` | `reason` (string) | With negotiated [aspect](#picture-shape), terminate with `presentation` when the reason is `presentation`, or `disconnected` for an unknown reason. |
 | `settings` | `values`; see the [host settings record](#host-settings-record) | After seat, report host-effective values. |
 | `audio` | `state` (`on`, `off` or `unavailable`) | After a stream descriptor with [`audio`](#sound). The answer to an `audio` record, or `unavailable` unasked. |
 | `result` | `requestId`, `outcome`, `hostFrame` | Resolve one issued input. Outcome is `ok`, `refused` or `accessDenied`. Host frame is a counter, 4294967295 if unknown. Ignore duplicates and canceled results. |
@@ -722,9 +843,24 @@ lifetime of this attempt. It sends the revision from the same ready host view
 as the descriptor. Attach the generation and revision to that receiver's
 submission callback. Never infer a revision from dimensions or callback order.
 A host presentation change, including a resize or equal-size replacement,
-invalidates that stream. The host stops accepting input, closes control and
-the shell reconnects with a new generation. Local window resizing alone does
-not change the host revision.
+invalidates that stream. Local window resizing alone does not change the host
+revision. The host stops accepting input. Once the host has received a valid
+ratio in `join` or an `aspect` message for this attempt (see
+[picture shape](#picture-shape)), it sends
+`{"type":"ending","viewGeneration":n,"reason":"presentation"}` as an ordinary
+control message and waits up to 2 s for the client to close. A WebSocket close
+reason cannot carry this signal across all relays and clients. The core
+returns release and close effects with reason `presentation`. An unknown
+reason is a lost connection. Until the host receives a valid ratio for this
+attempt it sends no `ending` and closes control as before. Without `ending`,
+the shell handles link loss as a disconnection.
+
+The shell starts a fresh attempt immediately after `presentation` and keeps
+the last picture visible until the new one is drawn. It accepts no input in
+between. With negotiated [player selection](#player-selection), the way back
+for both a presentation change and a lost connection is first the same place,
+then by name, then the player list. A manually chosen `seatId` still follows
+the rule in [choices and selections](#choices-and-selections).
 
 Descriptor fields are `url` and `resourceBase` (relay paths), `token` (ID),
 `protocol:24` and `presentation:[width,height]` (each 1…99999). An optional boolean
@@ -884,7 +1020,8 @@ a new connection, no access, empty pending set and a fresh receipt latch.
 Local errors return `{error:code}` without effects. Start can report
 `invalid_offer`, `incompatible_version`, `invalid_base`, `seat_unavailable`,
 `already_active` or `generation_exhausted` (replace the handle after draining
-callbacks). Ignore `stale_generation` for inactive attempts, mismatched local
+callbacks). A [refused offer](#refusals) may also supply `code` and `text`.
+Ignore `stale_generation` for inactive attempts, mismatched local
 callbacks and older host views. A future host generation is invalid control.
 Event errors include `wrong_phase`, `stale_revision` and `access_required`.
 Malformed local arguments use the core's standard errors.
@@ -1454,7 +1591,8 @@ IDs. Send `{type:"prediction_start",presentation:[width,height]}` before
 the first picture sync. An earlier queued update retains its original
 arrival deadline. Access loss, invalidation and resize retire the current
 layout, as does a cancel with reason `suspended`. Start again with new
-dimensions if the presentation changes.
+dimensions from the new attempt's stream descriptor if the host presentation
+changes.
 
 In an A snapshot an ungrouped object with flags 0 or 1 supplies read-only
 drawing evidence. Resolve `pendingIds` together on the displayed picture.

@@ -62,6 +62,7 @@ pub fn call(method: &str, input: &str) -> String {
             Ok(json!({"ok": valid}))
         }
         "resolve" => Ok(SettingsSession::start(input)?.resolved()),
+        "session_players" => session::players::call(input),
         _ => Err("unknown_method"),
     })
 }

@@ -434,6 +434,19 @@ It returns `audio: true` on the same terms. Only then does it accept a stream
 descriptor's [`audio`](../docs/session.md#sound). After such a descriptor it also
 takes the shell's `audio` event and passes the host's `audio` record to the
 shell.
+It returns `players: true` on the same terms. Only then does it accept a
+`playerId` in a join event and pass the host's `playerId` in a seat effect.
+The stateless `session_players` call parses the original player list text.
+See [player selection](../docs/session.md#player-selection) for the fields,
+limits and reconnect flow.
+With a negotiated minor, a refused offer may return `text` and a known `code`
+with `error:"seat_unavailable"`. A host's `denied` effect may likewise include
+a code. See [refusals](../docs/session.md#refusals).
+It returns `aspect: true` when the offer and `installed` both advertise it.
+The join event may then include the box's aspect ratio, and an `aspect` event
+may update it after `stream`. The core drops repeated values. The host's
+`ending` record closes the negotiated attempt with reason `presentation` or
+`disconnected`. See [picture shape](../docs/session.md#picture-shape).
 
 ## Data profiles and movement
 
