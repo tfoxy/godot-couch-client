@@ -577,6 +577,14 @@ func commit() -> void:
 		_volume_row.commit()
 
 
+## Puts sliders with a number that was not applied back to the saved one.
+func drop_edits() -> void:
+	for key: String in _settings:
+		_settings[key].row.drop_edit()
+	if _volume_row != null:
+		_volume_row.drop_edit()
+
+
 ## The frame limit of a live view, with 0 for unknown.
 func refresh_rate(rate: int, allowed: bool) -> void:
 	if _frame_row != null:

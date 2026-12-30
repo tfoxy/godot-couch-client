@@ -5,6 +5,7 @@ import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue 
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
 import { shownSections } from './panel-pages'
+import type { PanelMemory } from './panel-place'
 import PresetRow from './PresetRow.vue'
 import { changesHost, groupInfo, namedSettings, presetKind, sentToHost, settingKind, type Kind } from './setting-kinds'
 import SettingRow from './SettingRow.vue'
@@ -19,7 +20,8 @@ const props = withDefaults(defineProps<{
   viewOnly?: boolean
   /** The host says that this player's settings also change a screen that others look at. */
   sharedScreen?: boolean
-}>(), { awake: undefined, movingEffects: undefined, viewOnly: false, sharedScreen: false })
+  memory?: PanelMemory
+}>(), { awake: undefined, movingEffects: undefined, viewOnly: false, sharedScreen: false, memory: undefined })
 const emit = defineEmits<{
   close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]; toggleMovingEffects: [on: boolean]
 }>()
@@ -63,7 +65,8 @@ const isWide = () => window.innerWidth > window.innerHeight
 const wide = ref(isWide())
 // One page holds every category while it fits; `paged` is one category at a time.
 const paged = ref(false)
-const onSession = ref(false)
+const left = props.memory?.left
+const onSession = ref(left?.tab === 'session' && !!slots.session)
 const category = ref<SettingGroup>(firstGroup.value)
 const current = computed(() => sections.value.find(section => section.group === category.value) ?? sections.value[0]!)
 
@@ -83,7 +86,7 @@ const pageKeys = computed(() => {
   const keys = page.flatMap(section => section.settings.map(setting => setting.key))
   return presets.value.length && page[0]!.group === firstGroup.value ? [PRESETS, ...keys] : keys
 })
-const picked = ref('')
+const picked = ref(left?.row ?? '')
 const selected = computed(() => pageKeys.value.includes(picked.value) ? picked.value : pageKeys.value[0]!)
 const HELP = 'settings-help'
 function describedby(key: string) { return selected.value === key ? HELP : undefined }
@@ -318,18 +321,40 @@ onMounted(async () => {
     observer.observe(list.value!)
   }
   await paginate()
+  const row = selected.value
   picked.value = ''
-  picked.value = selected.value
+  picked.value = row
   await nextTick()
-  const rows = panel.value?.querySelectorAll('.setting-group:not(.off) :is(.setting-row, .preset-row)') ?? []
-  const first = [...rows].map(controlIn).find(Boolean)
-  ;(first ?? resumeButton.value)?.focus({ preventScroll: true })
+  const scroll = left?.extent === extent() ? left.scroll : undefined
+  if (list.value && scroll !== undefined) list.value.scrollTop = scroll
+  ;(firstControl(scroll !== undefined) ?? resumeButton.value)?.focus({ preventScroll: true })
   // The focused control's help may be longer than what was measured.
   await nextTick()
   await paginate()
   checkHelp()
+  if (!left) return
+  await nextTick()
+  if (list.value && scroll !== undefined) list.value.scrollTop = scroll
+  else keepFocusInView()
 })
+
+// Where focus goes on opening: the selected row, or else the first that can be
+// used. With `inView`, only what the list shows, so that it need not move.
+function firstControl(inView: boolean): HTMLElement | undefined {
+  const page = onSession.value ? '.session-page button:not(.leave)'
+    : '.setting-group:not(.off) :is(.setting-row, .preset-row)'
+  const rows = [...panel.value?.querySelectorAll<HTMLElement>(page) ?? []]
+  if (left) rows.sort((a, b) => Number(b.matches('[data-selected]')) - Number(a.matches('[data-selected]')))
+  const bounds = list.value?.getBoundingClientRect()
+  return rows.filter(row => {
+    const { top, bottom } = row.getBoundingClientRect()
+    return !inView || !bounds || top >= bounds.top - 1 && bottom <= bounds.bottom + 1
+  }).map(row => onSession.value ? row.matches(':disabled') ? null : row : controlIn(row)).find(control => control !== null)
+}
+
 onBeforeUnmount(() => {
+  if (props.memory && list.value)
+    props.memory.left = { tab: tab.value, row: selected.value, scroll: list.value.scrollTop, extent: extent() }
   observer?.disconnect()
   window.removeEventListener('resize', resized)
   props.api.removeEventListener('settings_changed', refresh)

@@ -6,6 +6,7 @@ import { WasmCoreAdapter } from '../src/wasm-core'
 import { core } from './test-core'
 import { CloseWatcherDouble } from './close-watcher-double'
 import { fixturePack } from '../src/fixture-pack'
+import { panelMemory } from '../src/panel-place'
 
 let app: VueApp | undefined
 let host: HTMLElement
@@ -144,6 +145,52 @@ describe('settings panel', () => {
     expect(host.querySelector('.settings-panel')).toBeNull()
     expect(host.querySelector('.fixture-scene')).toBe(game)
     expect(document.activeElement).toBe(element('.settings-button'))
+  })
+
+  it('opens again where it was left, and measures nothing in between', async () => {
+    const more = Array.from({ length: 6 }, (_, index) => ({ key: `more_${index}`, type: 'bool' as const,
+      default: false, label: `More ${index}`, group: 'display' as const, applies: 'live' as const }))
+    await open({ ...fixturePack.manifest, settings: [...fixturePack.manifest.settings, ...more] })
+    await resize(100)
+    // Rows of 44 from the list's top, moved by its scroll.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const list = host.querySelector<HTMLElement>('.settings-scroll')
+      const rows = [...host.querySelectorAll('.setting-group:not(.off) :is(.setting-row, .preset-row)')]
+      const top = rows.includes(this) ? rows.indexOf(this) * 44 - (list?.scrollTop ?? 0) : 0
+      return new DOMRect(0, top, 0, this === list ? 100 : 44)
+    })
+    await click('[data-tab="display"]')
+    const rows = shownRows()
+    expect(rows.length).toBeGreaterThan(3)
+    setting(rows[2]!)!.querySelector<HTMLElement>('button, input')!.focus()
+    await settle()
+    element('.settings-scroll').scrollTop = 44
+    const metrics = vi.spyOn(api, 'unsubscribe_metrics')
+    await click('.panel-resume')
+    await settle()
+    expect(metrics).toHaveBeenCalled()
+    expect(host.querySelector('.settings-panel')).toBeNull()
+    await click('.settings-button')
+    await settle()
+    await settle()
+    expect([currentTab(), selectedRow(), element('.settings-scroll').scrollTop]).toEqual(['Display', rows[2], 44])
+    expect(setting(rows[2]!)!.contains(document.activeElement)).toBe(true)
+    // Scrolled away from the selected row, the list stays and the focus comes to it.
+    element('.settings-scroll').scrollTop = 0
+    await click('.panel-resume')
+    await click('.settings-button')
+    await settle()
+    await settle()
+    expect([currentTab(), selectedRow(), element('.settings-scroll').scrollTop]).toEqual(['Display', rows[0], 0])
+    vi.restoreAllMocks()
+  })
+
+  it('remembers the place for one host', () => {
+    const first = panelMemory('https://a.example')
+    first.left = { tab: 'sound', row: 'x', scroll: 1, extent: '' }
+    expect(panelMemory('https://a.example').left?.tab).toBe('sound')
+    expect(panelMemory('https://b.example').left).toBeUndefined()
+    expect(panelMemory('https://a.example').left).toBeUndefined()
   })
 
   it('has Close only as a sheet, and Escape closes', async () => {

@@ -4,6 +4,7 @@ import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
 import SessionControls from './SessionControls.vue'
 import type { SessionProfile } from './session-profile'
+import type { PanelMemory } from './panel-place'
 import SettingsPanel from './SettingsPanel.vue'
 import StatsPill from './StatsPill.vue'
 import StatsStrip from './StatsStrip.vue'
@@ -19,11 +20,14 @@ const props = defineProps<{
   picture?: readonly [number, number]
   /** Whether the host's shaders move; absent when the host sends none. */
   movingEffects?: Ref<boolean>
+  /** Where the settings were left; this view's own when absent. */
+  panelMemory?: PanelMemory
 }>()
 const viewOnly = computed(() => props.access?.value === false)
 const emit = defineEmits<{ blocked: [blocked: boolean] }>()
 const host = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
+const memory = props.panelMemory ?? {}
 const statsPillOn = ref(false)
 const healthOpen = ref(false)
 const pill = ref<InstanceType<typeof StatsPill> | null>(null)
@@ -100,7 +104,7 @@ async function closeSettings() {
       @toggle="toggleHealth" />
     <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
       @settings="openSettings" />
-    <SettingsPanel v-if="settingsOpen" :api="api" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
+    <SettingsPanel v-if="settingsOpen" :api="api" :memory="memory" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
       :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
       @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
       @toggle-moving-effects="setMovingEffects">

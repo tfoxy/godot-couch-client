@@ -797,6 +797,7 @@ func _drop_attempt() -> void:
 	_edge_finger = -1
 	_consumed.clear()
 	_panel.close()
+	_panel.unload()
 	_button.hide()
 	_playing = false
 	if _attempt != null:

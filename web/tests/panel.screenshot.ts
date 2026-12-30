@@ -165,6 +165,26 @@ async function expectReachable(page: Page) {
   expect(faults).toEqual([])
 }
 
+test('opens again on the tab, row and scroll it was left at', async ({ page }) => {
+  await openPanel(page)
+  const scroll = () => list(page).evaluate(element => element.scrollTop)
+  const place = () => page.evaluate(() => [document.querySelector('[role="tab"][aria-selected="true"]')?.id,
+    document.querySelector('[data-selected]')?.getAttribute('data-setting-key')])
+  await page.getByRole('tab').last().click()
+  await settled(page)
+  const rows = page.locator('.setting-group:not(.off) .setting-row')
+  await rows.last().locator('button:enabled, input:enabled').first().focus()
+  await list(page).evaluate(element => { element.scrollTop = element.scrollHeight })
+  await settled(page)
+  const before = [...await place(), await scroll()]
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(page.locator('.stats-strip')).toHaveCount(0)
+  await openSettings(page)
+  await settled(page)
+  expect([...await place(), await scroll()]).toEqual(before)
+  expect(await list(page).evaluate(element => element.contains(document.activeElement))).toBe(true)
+})
+
 test('panel layout and touch targets', async ({ page }, info) => {
   await openPanel(page)
   const panel = settingsPanel(page)

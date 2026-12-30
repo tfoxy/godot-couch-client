@@ -14,6 +14,7 @@ const Attempt = preload("attempt.gd")
 const Kinds = preload("setting_kinds.gd")
 const Fields = preload("profile_fields.gd")
 const Sound = preload("sound.gd")
+const Memory = preload("panel_memory.gd")
 const Dialog = preload("res://shell/ui/confirm_dialog.tscn")
 const Prompt = preload("res://shell/ui/confirm_dialog.gd")
 const DIRECTIONS := {
@@ -48,10 +49,13 @@ var _elapsed := 0.0
 var _portrait := false
 var _closing := false
 var _nav_group := ButtonGroup.new()
+var _memory: Memory
 
 
 func _ready() -> void:
 	add_child(confirmation)
+	_memory = Memory.new(%ProfileFields, %ProfileScroll)
+	add_child(_memory)
 	confirmation.confirmed.connect(_confirm)
 	confirmation.cancelled.connect(_cancelled)
 	%ProfileFields.leave = %Leave
@@ -311,15 +315,22 @@ func _host_allowed() -> bool:
 
 func open(attempt: Attempt) -> void:
 	_attempt = attempt
-	%HelpText.text = ""
-	%ProfileFields.build(attempt.profile, attempt.host != null
+	var kept := _memory.open(attempt, attempt.host != null
 			and (attempt.host.host_shaders or attempt.host.shaders_refused), Sound.can_play())
-	%ProfileScroll.scroll_vertical = 0
 	show()
 	refresh()
 	_fit()
-	show_page(%ProfileFields.first_page())
-	_focus_page()
+	%ProfileFields.show_page(_memory.page())
+	_sync_nav()
+	_show_help(%ProfileFields.selected)
+	if kept:
+		_return_to_place()
+	else:
+		%ProfileScroll.scroll_vertical = 0
+		_focus_page(%ProfileFields.selected)
+		# New rows have no places, and the list no length to scroll, before their first layout.
+		if _memory.has_place() and not get_tree().process_frame.is_connected(_return_to_place):
+			get_tree().process_frame.connect(_return_to_place, CONNECT_ONE_SHOT)
 	if is_instance_valid(attempt.image):
 		attempt.image.resized.connect(_place_picture, CONNECT_DEFERRED)
 	%Fps.text = "Measuring…"
@@ -335,14 +346,33 @@ func show_page(id: String) -> void:
 	_sync_nav()
 
 
-## The selected row's control, or Resume when the page has none that can be used.
+## The list as the player left it, with the focus on something in view.
+func _return_to_place() -> void:
+	if not visible:
+		return
+	if not _memory.knows_scroll(size):
+		_focus_page(%ProfileFields.selected)
+		_list_resized()
+		return
+	var target := _memory.target()
+	if target == null:
+		_focus_page()
+	else:
+		target.grab_focus()
+	_memory.scroll_back()
+
+
+## `first`, the page's first row that can be used, or Resume when it has none.
 ## Leave is never given the focus without being asked for.
-func _focus_page() -> void:
+func _focus_page(first: Fields.Row = null) -> void:
 	if %ProfileFields.page == Fields.SESSION:
 		var buttons: Array[Control] = %ProfileFields.session_targets()
 		(buttons[0] if not buttons.is_empty() else %Resume as Control).grab_focus()
 		return
-	for row: Fields.Row in %ProfileFields.page_rows():
+	var rows: Array[Fields.Row] = %ProfileFields.page_rows()
+	if first in rows:
+		rows.push_front(first)
+	for row: Fields.Row in rows:
 		var target := row.focus_target()
 		if target != null:
 			%ProfileFields.select(row)
@@ -704,13 +734,20 @@ func close() -> void:
 	_closing = true
 	%ProfileFields.commit()
 	_closing = false
+	%ProfileFields.drop_edits()
 	_restore_picture()
+	if _attempt != null:
+		_memory.close(size)
 	hide()
-	%ProfileFields.clear()
 	if _attempt != null:
 		_attempt.view._stop_frame_metrics()
 		_attempt = null
 	set_process(false)
+
+
+## Frees the rows of a session that is over.
+func unload() -> void:
+	_memory.unload()
 
 
 func _frame() -> void:

@@ -124,6 +124,7 @@ func open(attempt: OfflineAttempt) -> Fields:
 
 func done(attempt: OfflineAttempt) -> void:
 	panel.close()
+	panel._memory.forget()
 	if attempt.profile != null:
 		attempt.profile.shutdown()
 		attempt.profile.free()
@@ -151,6 +152,8 @@ func _run() -> void:
 		await long_list(window)
 	await size_change()
 	await sharp_text()
+	await kept_place()
+	await kept_edits()
 	await no_settings()
 	await moving_effects()
 	await shader_guard()
@@ -389,6 +392,123 @@ func sharp_text() -> void:
 		done(attempt)
 	check(is_equal_approx(game.get_oversampling(), 1.0), "the game's picture keeps its own text size")
 	game.free()
+
+
+## Opening again shows the page, row and scroll the player left, from the same rows for
+## a while and from new ones after that. Nothing is measured or updated in between.
+func kept_place() -> void:
+	for window: Vector2i in SIZES:
+		await resize(window)
+		var data := long_definitions()
+		for index: int in 20:
+			data.settings.append(setting("more_%d" % index, "bool", "display"))
+		var attempt := attempt_for(data)
+		attempt.host = Host.new("https://game.example")
+		var fields := await open(attempt)
+		var scroll: ScrollContainer = panel.get_node("%ProfileScroll")
+		panel.show_page("display")
+		await process_frame
+		await process_frame
+		var rows := fields.page_rows()
+		var last: Fields.Row = rows[-1]
+		last.focus_target().grab_focus()
+		await process_frame
+		var at := scroll.scroll_vertical
+		check(at > 0 and fields.selected == last, "%s scrolled to the last row: %d" % [window, at])
+		check(attempt.view._report_frame.is_valid() and panel.is_processing(), "%s measures while open" % window)
+		panel.close()
+		check(not attempt.view._report_frame.is_valid() and not panel.is_processing()
+				and not RenderingServer.frame_post_draw.is_connected(attempt.view._on_metrics_draw),
+				"%s measures nothing while closed" % window)
+		check(is_instance_valid(last) and last.is_inside_tree(), "%s keeps the rows" % window)
+		await process_frame
+		var again := await open(attempt)
+		check(again.page_rows() == rows and scroll.scroll_vertical == at and again.page == "display"
+				and again.selected == last and focus() == last.focus_target(),
+				"%s opens where it was, from the same rows: %s %d %d" % [window, again.page, scroll.scroll_vertical, at])
+		check(panel.get_node("%Fps").text == "Measuring…" and attempt.view._report_frame.is_valid(),
+				"%s measures anew" % window)
+		check(not panel.get_node("%HelpText").text.is_empty() and panel._current_tab().button_pressed, "%s help and tab" % window)
+		# Scrolled away from the selected row, as by touch: the list stays, the focus comes to it.
+		var middle := at / 2
+		scroll.scroll_vertical = middle
+		await process_frame
+		for unloaded: bool in [false, true]:
+			panel.close()
+			if unloaded:
+				var timer: Timer = panel._memory._timer
+				check(not timer.is_stopped() and is_equal_approx(timer.wait_time, 120), "%s frees the rows later" % window)
+				timer.timeout.emit()
+				check(fields.get_child_count() == 0 and panel._memory._built.is_empty(), "%s freed the rows" % window)
+			await process_frame
+			await open(attempt)
+			await process_frame
+			var list := scroll.get_global_rect().grow(panel.get_node("SafeArea").scale.y + 1)
+			check(fields.page == "display" and scroll.scroll_vertical == middle, "%s unloaded=%s keeps the scroll: %d %d" % [
+					window, unloaded, scroll.scroll_vertical, middle])
+			check(focus() != null and list.encloses(focus().get_global_rect()), "%s unloaded=%s focus in view: %s" % [
+					window, unloaded, focus()])
+			check(panel._memory._timer.is_stopped(), "%s nothing is freed while open" % window)
+		# A window that changed while the panel was closed keeps the page and the row in view.
+		(fields.page_rows()[-1] as Fields.Row).focus_target().grab_focus()
+		await process_frame
+		panel.close()
+		await resize(SIZES[(SIZES.find(window) + 1) % 3])
+		await open(attempt)
+		await process_frame
+		await process_frame
+		var shown := scroll.get_global_rect().grow(panel.get_node("SafeArea").scale.y + 1)
+		check(fields.page == "display" and fields.selected == fields.page_rows()[-1]
+				and shown.encloses(focus().get_global_rect()), "%s after a turn: %s %s" % [window, fields.page, focus()])
+		panel.show_page(Fields.SESSION)
+		panel.close()
+		await open(attempt)
+		check(fields.page == Fields.SESSION and focus() == panel.get_node("%Resume"),
+				"%s Session again, where no button can be used: %s" % [window, focus()])
+		attempt.profile.choices = {"revision": 1, "actions": ["go"], "seats": []}
+		panel.close()
+		await open(attempt)
+		check(fields.page == Fields.SESSION and focus() == fields._actions.go, "%s its button once it can: %s" % [window, focus()])
+		# The same host in a new session, as after a lost connection, then another host.
+		panel.close()
+		panel.unload()
+		var next := attempt_for(data)
+		next.host = Host.new("https://game.example")
+		await open(next)
+		check(fields.page == Fields.SESSION, "%s the same host opens where it was" % window)
+		panel.close()
+		var other := attempt_for(data)
+		other.host = Host.new("https://other.example")
+		await open(other)
+		check(fields.page == fields.first_page(), "%s another host starts at the first page" % window)
+		for ended: OfflineAttempt in [attempt, next, other]:
+			ended.host.free()
+			done(ended)
+
+
+## Kept rows show what changed while they were closed, and no edit that was dropped.
+func kept_edits() -> void:
+	await resize(SIZES[0])
+	var attempt := attempt_for(short_definitions())
+	var fields := await open(attempt)
+	var speed: Fields.Row = fields._settings.speed.row
+	var stats: Fields.Row = fields._settings.stats.row
+	speed._slider.drag_started.emit()
+	speed._slider.value = 5
+	panel.close()
+	check(not speed.pending and not speed._dragging, "closing ends a drag")
+	attempt.profile.change("change", {"patch": {"stats": true}}, false)
+	panel.refresh()
+	check(not (stats.control as Button).button_pressed, "a closed panel is not updated")
+	await open(attempt)
+	check(fields._settings.speed.row == speed and speed._slider.value == speed._saved
+			and speed._value_label.text == speed._format.call(speed._saved), "the number is the saved one again")
+	check((stats.control as Button).button_pressed, "opening shows what changed")
+	attempt.allowed = false
+	panel.close()
+	await open(attempt)
+	check(not speed._slider.editable and focus() != speed._slider, "opening shows that control was lost")
+	done(attempt)
 
 
 func size_change() -> void:

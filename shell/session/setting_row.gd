@@ -280,6 +280,18 @@ func commit() -> void:
 		changed.emit(_slider.value)
 
 
+## Ends an edit without applying it. A slider that is hidden during a drag never
+## reports the drag's end.
+func drop_edit() -> void:
+	if not pending and not _dragging:
+		return
+	_timer.stop()
+	pending = false
+	_dragging = false
+	_slider.set_value_no_signal(_saved)
+	_value_label.text = _format.call(_saved)
+
+
 ## Shows the saved value: a bool, the current choice's index (-1 for none), a
 ## list of current indices, or a slider tick. A number being edited is kept.
 ## `usable` limits the choices of an enabled row.

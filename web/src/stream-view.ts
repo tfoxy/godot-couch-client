@@ -9,6 +9,7 @@ import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
 import { movingEffects } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
+import { panelMemory } from './panel-place'
 
 const manifest: SettingsManifest = {
   settings: [
@@ -135,7 +136,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
     const app = createApp(App, { api: adapter, profile, anchor, access, sharedScreen, picture: descriptor.presentation,
-      movingEffects: host.hostShaders ? movingEffects : undefined,
+      movingEffects: host.hostShaders ? movingEffects : undefined, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
     root.querySelector('.pack-view')!.append(canvas)
