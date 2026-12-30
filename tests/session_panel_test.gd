@@ -150,6 +150,7 @@ func _run() -> void:
 		await short_list(window)
 		await long_list(window)
 	await size_change()
+	await sharp_text()
 	await no_settings()
 	await moving_effects()
 	await shader_guard()
@@ -370,6 +371,24 @@ func long_list(window: Vector2i) -> void:
 			return button.button_pressed)
 		check(pressed.size() == 1 and pressed[0].text == "Sound", "%s current page button" % window)
 	done(attempt)
+
+
+## Letters are rastered at the size they are shown, also after the window changed while
+## the panel was closed, and only the window that shows them is affected.
+func sharp_text() -> void:
+	var game := SubViewport.new()
+	root.add_child(game)
+	for window: Vector2i in SIZES:
+		panel.hide()
+		await resize(window)
+		var attempt := attempt_for(short_definitions())
+		await open(attempt)
+		var shown: float = panel.get_node("SafeArea").scale.y
+		check(shown > 1.5 and is_equal_approx(root.get_oversampling(), shown),
+				"%s text is rastered at %s, shown at %s" % [window, root.get_oversampling(), shown])
+		done(attempt)
+	check(is_equal_approx(game.get_oversampling(), 1.0), "the game's picture keeps its own text size")
+	game.free()
 
 
 func size_change() -> void:

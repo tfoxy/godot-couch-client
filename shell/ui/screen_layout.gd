@@ -5,6 +5,9 @@ static var _unsafe_characters: RegEx = RegEx.create_from_string(
 )
 
 
+## The least units a screen is laid out in, unless it asks for others.
+const PHONE := Vector2(440, 400)
+
 ## Tests set this to stand in for a display cutout; the app leaves it empty.
 static var safe_override := Rect2()
 
@@ -26,13 +29,23 @@ static func safe_rect(screen: Control) -> Rect2:
 	return available
 
 
-static func fit_phone(screen: Control, area: Control, layout_size: Vector2 = Vector2(440, 400),
+static func fit_phone(screen: Control, area: Control, layout_size: Vector2 = PHONE,
 		minimum_scale: float = 0.0) -> void:
 	var available: Rect2 = safe_rect(screen)
 	if not available.has_area():
 		return
+	_sharpen_text(screen, available.size)
 	var layout_scale: float = maxf(minimum_scale, minf(available.size.x / layout_size.x,
 		available.size.y / layout_size.y))
 	area.position = available.position
 	area.size = available.size / layout_scale
 	area.scale = Vector2.ONE * layout_scale
+
+
+## Draws letters at the pixels they cover. The engine otherwise rasters them at their
+## unscaled size and stretches the result, because it does not count a control's scale.
+## One value serves the window: `CanvasItem.oversampling_with_scale` keeps an old scale
+## in controls that were hidden while the window changed size. It does not depend on the
+## caller's layout, so that hidden screens cannot change it for the visible one.
+static func _sharpen_text(screen: Control, available: Vector2) -> void:
+	screen.get_viewport().oversampling_override = minf(available.x / PHONE.x, available.y / PHONE.y)
