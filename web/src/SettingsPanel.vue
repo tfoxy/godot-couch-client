@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, useSlots, watch } from 'vue'
 import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
 import type { IconName } from './icons'
@@ -11,6 +11,7 @@ import { changesHost, groupInfo, namedSettings, presetKind, sentToHost, settingK
 import SettingRow from './SettingRow.vue'
 import SettingsFeedback from './SettingsFeedback.vue'
 import { useSettingsEdit } from './use-settings-edit'
+import { whileShown } from './while-shown'
 
 const props = withDefaults(defineProps<{
   api: CoreAdapter; statsPillOn: boolean; awake?: boolean
@@ -65,7 +66,7 @@ const isWide = () => window.innerWidth > window.innerHeight
 const wide = ref(isWide())
 // One page holds every category while it fits; `paged` is one category at a time.
 const paged = ref(false)
-const left = props.memory?.left
+let left = props.memory?.left
 const onSession = ref(left?.tab === 'session' && !!slots.session)
 const category = ref<SettingGroup>(firstGroup.value)
 const current = computed(() => sections.value.find(section => section.group === category.value) ?? sections.value[0]!)
@@ -204,7 +205,10 @@ watch(() => props.viewOnly, async lost => {
 function close() {
   const active = document.activeElement
   if (active instanceof HTMLInputElement && panel.value?.contains(active)) active.blur()
-  if (!confirmation.value) emit('close')
+  if (confirmation.value) return
+  // The list has its scroll only while it is in the page.
+  leave()
+  emit('close')
 }
 onCloseRequest(close)
 
@@ -310,8 +314,21 @@ function keepFocusInView() {
 }
 
 let observer: ResizeObserver | undefined
-onMounted(async () => {
+let built = false
+
+function leave() {
+  if (props.memory && list.value?.isConnected)
+    props.memory.left = { tab: tab.value, row: selected.value, scroll: list.value.scrollTop, extent: extent() }
+}
+
+whileShown(async () => {
   window.addEventListener('resize', resized)
+  left = props.memory?.left
+  error.value = ''
+  focusedPreset.value = undefined
+  const kept = built && left?.extent === extent()
+  built = true
+  wide.value = isWide()
   measured = extent()
   if (typeof ResizeObserver !== 'undefined') {
     // A larger root text size resizes the list without resizing the window.
@@ -320,7 +337,8 @@ onMounted(async () => {
     }))
     observer.observe(list.value!)
   }
-  await paginate()
+  // Kept pages were decided at this size.
+  if (!kept) await paginate()
   const row = selected.value
   picked.value = ''
   picked.value = row
@@ -330,12 +348,17 @@ onMounted(async () => {
   ;(firstControl(scroll !== undefined) ?? resumeButton.value)?.focus({ preventScroll: true })
   // The focused control's help may be longer than what was measured.
   await nextTick()
-  await paginate()
+  if (!kept) await paginate()
   checkHelp()
   if (!left) return
   await nextTick()
   if (list.value && scroll !== undefined) list.value.scrollTop = scroll
   else keepFocusInView()
+  panel.value?.querySelector(`[data-tab="${tab.value}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}, () => {
+  leave()
+  observer?.disconnect()
+  window.removeEventListener('resize', resized)
 })
 
 // Where focus goes on opening: the selected row, or else the first that can be
@@ -353,10 +376,6 @@ function firstControl(inView: boolean): HTMLElement | undefined {
 }
 
 onBeforeUnmount(() => {
-  if (props.memory && list.value)
-    props.memory.left = { tab: tab.value, row: selected.value, scroll: list.value.scrollTop, extent: extent() }
-  observer?.disconnect()
-  window.removeEventListener('resize', resized)
   props.api.removeEventListener('settings_changed', refresh)
 })
 </script>

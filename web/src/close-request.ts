@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted } from 'vue'
+import { whileShown } from './while-shown'
 
 // Not in TypeScript's DOM types, and absent from some browsers.
 interface CloseWatcher extends EventTarget { destroy(): void }
@@ -23,6 +23,5 @@ export function onCloseRequest(close: () => void) {
       close()
     })
   }
-  onMounted(watch)
-  onBeforeUnmount(() => watcher?.destroy())
+  whileShown(watch, () => watcher?.destroy())
 }

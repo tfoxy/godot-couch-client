@@ -1,5 +1,6 @@
-import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { ref, shallowRef } from 'vue'
 import type { CoreAdapter, CoreListener, MetricsSnapshot } from './core-api'
+import { whileShown } from './while-shown'
 
 export function useMetrics(api: CoreAdapter) {
   const surface = ref<HTMLElement | null>(null)
@@ -8,11 +9,10 @@ export function useMetrics(api: CoreAdapter) {
   const changed: CoreListener<'metrics_changed'> = event => {
     if (event.detail === 0) snapshot.value = null
   }
-  onMounted(() => {
+  whileShown(() => {
     api.addEventListener('metrics_changed', changed)
     if (surface.value) subscription = api.subscribe_metrics(surface.value, value => { snapshot.value = value })
-  })
-  onBeforeUnmount(() => {
+  }, () => {
     api.removeEventListener('metrics_changed', changed)
     api.unsubscribe_metrics(subscription)
     snapshot.value = null

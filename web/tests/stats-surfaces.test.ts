@@ -93,6 +93,9 @@ describe('stats surfaces', () => {
     await click('.panel-resume')
     expect(host.querySelector('.stats-pill')).toBeNull()
     expect(api.metricsState).toEqual({ run: 0, buffers: 0, samples: 0, subscriptions: 0 })
+    // Only the timer that frees the closed panel is left.
+    expect(vi.getTimerCount()).toBe(1)
+    await advance(120_000)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -100,7 +103,8 @@ describe('stats surfaces', () => {
     await mount('bad-network')
     await openHealth()
     const run = api.metricsState.run
-    expect(vi.getTimerCount()).toBe(1)
+    // The readings' and the one that frees the closed panel.
+    expect(vi.getTimerCount()).toBe(2)
     expect(element('.health-card').textContent).toContain('Measuring…')
     await advance(750)
     expect(element('.health-card h2').textContent).toContain('Your network is the slow link.')

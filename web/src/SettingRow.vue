@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 import type { Setting, SettingValue } from './core-api'
 import { segmented } from './choice-rule'
 import ChoiceControl from './ChoiceControl.vue'
@@ -95,6 +95,8 @@ function leftRow(event: FocusEvent) {
   if (pause !== undefined && !row.contains(event.relatedTarget as Node | null)) commit(preview.value)
 }
 onBeforeUnmount(stopPause)
+// A kept panel opens again without an edit that its closing cut off.
+onDeactivated(abandon)
 
 function choose(value: string) {
   if (value !== props.value) emit('change', value)

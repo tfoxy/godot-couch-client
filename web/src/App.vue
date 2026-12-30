@@ -4,6 +4,7 @@ import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
 import SessionControls from './SessionControls.vue'
 import type { SessionProfile } from './session-profile'
+import { keptWhileClosed } from './kept-while-closed'
 import type { PanelMemory } from './panel-place'
 import SettingsPanel from './SettingsPanel.vue'
 import StatsPill from './StatsPill.vue'
@@ -27,6 +28,7 @@ const viewOnly = computed(() => props.access?.value === false)
 const emit = defineEmits<{ blocked: [blocked: boolean] }>()
 const host = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
+const settingsKept = keptWhileClosed(settingsOpen)
 const memory = props.panelMemory ?? {}
 const statsPillOn = ref(false)
 const healthOpen = ref(false)
@@ -104,19 +106,21 @@ async function closeSettings() {
       @toggle="toggleHealth" />
     <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
       @settings="openSettings" />
-    <SettingsPanel v-if="settingsOpen" :api="api" :memory="memory" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
-      :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
-      @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
-      @toggle-moving-effects="setMovingEffects">
-      <template #stats><StatsStrip :api="api" /></template>
-      <template v-if="profile || !pack" #session>
-        <SessionControls v-if="profile" :profile="profile" />
-        <template v-if="!pack">
-          <h3>Session</h3>
-          <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+    <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
+      <SettingsPanel v-if="settingsOpen" :api="api" :memory="memory" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
+        :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
+        @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
+        @toggle-moving-effects="setMovingEffects">
+        <template #stats><StatsStrip :api="api" /></template>
+        <template v-if="profile || !pack" #session>
+          <SessionControls v-if="profile" :profile="profile" />
+          <template v-if="!pack">
+            <h3>Session</h3>
+            <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+          </template>
         </template>
-      </template>
-    </SettingsPanel>
+      </SettingsPanel>
+    </KeepAlive>
   </main>
 </template>
 

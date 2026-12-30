@@ -185,6 +185,59 @@ describe('settings panel', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps its page for two minutes after closing, without measuring or taking Back', async () => {
+    vi.useFakeTimers()
+    CloseWatcherDouble.install()
+    await mount()
+    const subscribed = vi.spyOn(api, 'subscribe_metrics')
+    const ended = vi.spyOn(api, 'unsubscribe_metrics')
+    await click('.settings-button')
+    await settle()
+    const panel = element('.settings-panel')
+    expect([subscribed.mock.calls.length, ended.mock.calls.length]).toEqual([1, 0])
+    for (const [wait, same] of [[119_000, true], [120_000, false]] as const) {
+      await click('.panel-resume')
+      await settle()
+      expect(host.querySelector('.settings-panel')).toBeNull()
+      expect(subscribed.mock.calls.length).toBe(ended.mock.calls.length)
+      expect(CloseWatcherDouble.open).toHaveLength(0)
+      vi.advanceTimersByTime(wait)
+      await settle()
+      expect(subscribed.mock.calls.length).toBe(ended.mock.calls.length)
+      await click('.settings-button')
+      await settle()
+      expect(element('.settings-panel') === panel).toBe(same)
+      expect(subscribed.mock.calls.length).toBe(ended.mock.calls.length + 1)
+      expect(CloseWatcherDouble.open).toHaveLength(1)
+      // Time spent open does not count.
+      vi.advanceTimersByTime(300_000)
+      await settle()
+      expect(host.querySelector('.settings-panel')).not.toBeNull()
+    }
+    expect(CloseWatcherDouble.back()).toBe(true)
+    await settle()
+    expect(host.querySelector('.settings-panel')).toBeNull()
+  })
+
+  it('shows what changed while its page was kept, and no edit that closing cut off', async () => {
+    await open()
+    const slider = () => setting('refresh_rate')!.querySelector<HTMLInputElement>('input')!
+    const saved = slider().value
+    slider().dispatchEvent(new Event('pointerdown'))
+    slider().value = String(Number(saved) - 5)
+    slider().dispatchEvent(new Event('input'))
+    key(element('.settings-panel'), 'Escape')
+    await settle()
+    const rate = api.settings_state().saved.refresh_rate
+    api.apply_preset('smooth', true)
+    const next = api.settings_state().saved.refresh_rate
+    await click('.settings-button')
+    await settle()
+    expect(slider().value).toBe(String(next))
+    expect(preset('smooth')!.getAttribute('aria-pressed')).toBe('true')
+    expect([rate, next].every(value => value !== undefined)).toBe(true)
+  })
+
   it('remembers the place for one host', () => {
     const first = panelMemory('https://a.example')
     first.left = { tab: 'sound', row: 'x', scroll: 1, extent: '' }
