@@ -5,8 +5,8 @@ const HostOrigin = preload("res://shell/net/host_origin.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 const View = preload("res://shell/render_stream/render_stream_view.gd")
 const ROUTES := {"offer": "/client/session/offer.json", "profile": "/client/session/profile.json",
-	"predictor": "/client/session/predictor.wasm"}
-const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288}
+	"predictor": "/client/session/predictor.wasm", "players": "/client/session/players.json"}
+const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288, "players": 65536}
 # Asks a host for what session minor 1 adds. A host that predates minors ignores
 # the query and offers no minor.
 const MINOR_QUERY := "?minor=1"
@@ -87,10 +87,7 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes
-	var raw: String = bytes.get_string_from_ascii()
-	# Godot strips a leading UTF-8 BOM. Session v1 requires the original JSON text.
-	if bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or raw.length() != bytes.size() \
-			or JsonDocument._utf8.search(raw) == null:
+	if not _valid_text(bytes):
 		return {"error": "invalid_offer"}
 	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
 	var result: Dictionary = core.call(&"call_value", "session_start", JSON.stringify(input))
@@ -100,6 +97,31 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 		result["isOffer"] = document is Dictionary and document.has("sessionVersion")
 	host_shaders = result.get("hostShaders", false)
 	return result
+
+
+static func _valid_text(bytes: PackedByteArray) -> bool:
+	var raw: String = bytes.get_string_from_ascii()
+	# Godot strips a leading UTF-8 BOM. Session v1 requires the original JSON text.
+	return bytes.slice(0, 3) != PackedByteArray([239, 187, 191]) and raw.length() == bytes.size() \
+			and JsonDocument._utf8.search(raw) != null
+
+
+func players() -> Dictionary:
+	var response := await _read("players", LIMITS.players)
+	if response.has("error"):
+		return {"error": "unavailable", "text": "Could not load the player list."}
+	var bytes: PackedByteArray = response.bytes
+	if not _valid_text(bytes):
+		return {"error": "invalid_players", "text": "Invalid player list."}
+	return core.call(&"call_value", "session_players", JSON.stringify({"text": bytes.get_string_from_utf8()}))
+
+
+## Only paths from session_players reach here. As for offers, refuse all redirects.
+func player_icon(path: String) -> Dictionary:
+	var response := await _download(path, 256 * 1024)
+	if response.get("type") not in ["image/png", "image/webp"]:
+		return {}
+	return response
 
 
 ## `minor` is the negotiated session minor, or 0: a host that has one describes
@@ -129,13 +151,17 @@ static func matches(bytes: PackedByteArray, size: int, expected: String) -> bool
 func _read(kind: String, limit: int, query := "") -> Dictionary:
 	if origin.is_empty() or limit < 1 or limit > int(LIMITS[kind]):
 		return {"error": "invalid_request"}
+	return await _download(str(ROUTES[kind]) + query, limit, kind == "offer")
+
+
+func _download(path: String, limit: int, offer := false) -> Dictionary:
 	var http := HTTPRequest.new()
 	http.timeout = 15.0
 	http.max_redirects = 0
 	http.body_size_limit = limit
 	http.accept_gzip = false
 	add_child(http)
-	if http.request(origin + str(ROUTES[kind]) + query, ["Cache-Control: no-store"]) != OK:
+	if http.request(origin + path, ["Cache-Control: no-store"]) != OK:
 		http.queue_free()
 		return {"error": "unavailable"}
 	var reply: Array = await http.request_completed
@@ -146,8 +172,12 @@ func _read(kind: String, limit: int, query := "") -> Dictionary:
 		if reply[1] != 0:
 			failure.status = reply[1]
 		return failure
-	if kind == "offer" and reply[1] in [404, 410]:
+	if offer and reply[1] in [404, 410]:
 		return {"error": "legacy"}
 	if reply[1] != 200:
 		return {"error": "refused", "status": reply[1]}
-	return {"bytes": reply[3]}
+	var result := {"bytes": reply[3]}
+	for header: String in reply[2]:
+		if header.get_slice(":", 0).to_lower() == "content-type":
+			result.type = header.get_slice(":", 1).get_slice(";", 0).strip_edges().to_lower()
+	return result

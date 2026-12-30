@@ -243,27 +243,31 @@ func run() -> void:
 	if folder.get_file() != "1280x720":
 		entry._hosts.mobile_controls = true
 		entry._hosts.present("")
-	var layers := entry.get_node("%Layers") as Control
+	# An empty first list would immediately join with a saved name.
+	entry._hosts.settings.session_name = ""
+	entry._hosts.settings.auto_join = false
+	entry._hosts.settings.local_prediction = prediction
+	entry._hosts.refresh_settings()
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
-	await layers.visibility_changed
-	check(layers.visible, "optional features offered")
-	var host := record_host()
-	var recorder := host.core as Recorder
-	await process_frame
-	var prediction_button := entry.get_node("%JoinPrediction") as Button
-	var primary: Button = prediction_button if prediction_button.visible else entry.get_node("%JoinProfile")
-	check(primary.has_focus(), "highest supported layer has default focus")
+	var player := entry._selection.player
+	await player.focus_entered
+	check(entry._selection.visible and player.has_focus(), "name form offered with name field focused")
+	player.text = "Alex"
+	player.text_changed.emit(player.text)
+	var join := entry._selection.get_node("%Join") as Button
+	check(join.is_visible_in_tree() and not join.disabled, "Join enabled with a filled name")
 	if local:
 		check(entry._host.origin == address and entry._offer.selected == "B", "local profile offer")
-		check(entry.get_node("%LocalWarning").visible and not prediction_button.visible, "local warning without A")
-		check(primary.is_visible_in_tree() and not primary.disabled, "explicit profile Join")
+		check(entry._selection.get_node("%LocalWarning").visible, "local warning without A")
 	elif prediction or OS.get_environment("SESSION_REQUIRE_PREDICTION") == "1":
-		check(prediction_button.visible, "unforced A must be offered")
+		check(entry._offer.available.size() == 3, "unforced A must be offered")
 	await shot("offer")
-	var features := entry.get_node("%Features") as ScrollContainer
-	features.scroll_vertical = 10000
-	await shot("offer-scrolled")
+	# Keep the original host alive until the selection has fetched its list.
+	var host := record_host()
+	var recorder := host.core as Recorder
 	if prediction:
+		join.grab_focus()
+		check(join.has_focus(), "Join focused for ui_accept")
 		var accept := InputEventAction.new()
 		accept.action = &"ui_accept"
 		accept.pressed = true
@@ -274,7 +278,7 @@ func run() -> void:
 		if local:
 			print("MOVEMENT_BEFORE_JOIN")
 			check(OS.read_string_from_stdin() == "J", "host checked before Join")
-		entry.get_node("%JoinProfile").pressed.emit()
+		join.pressed.emit()
 	await entry.session_ready
 	var attempt := entry._attempt
 	await attempt.submitted
@@ -343,17 +347,18 @@ func run() -> void:
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(entry._panel.visible and attempt.view._report_frame.is_valid(), "settings open")
 	var panel := entry._panel
-	# The host's presets and two settings and this device's two sound rows fit one page.
 	var fields := panel.get_node("%ProfileFields")
-	check(Array(fields.pages()) == ["session", "settings"] and fields.page == "settings"
-		and panel.get_node("%Nav").get_node("Settings").button_pressed, "one settings page")
+	check("controls" in fields.pages() and "sound" in fields.pages() and "session" in fields.pages(),
+		"session and device settings are reachable")
 	var wide := root.size.x > root.size.y
 	check(panel.get_node("%Rail").visible == wide
 		and panel.get_node("%NavScroll").get_parent() == panel.get_node("%Rail" if wide else "%Main"),
 		"rail on a wide screen, tabs on a tall one")
+	panel.show_page("sound")
 	var rows: Array = fields.page_rows()
-	check(rows.size() == 5 and rows[3].title.text == "Sound" and rows[4].title.text == "Sound volume"
-		and not panel.get_node("%Leave").is_visible_in_tree(), "preset, two settings and sound, without Leave")
+	check(rows.size() == 2 and rows[0].title.text == "Sound" and rows[1].title.text == "Sound volume"
+		and not panel.get_node("%Leave").is_visible_in_tree(), "sound page without Leave")
+	panel.show_page("controls")
 	await shot("settings")
 	var scroll := panel.get_node("%ProfileScroll") as ScrollContainer
 	var last: Control = fields.page_rows()[-1]
@@ -363,6 +368,7 @@ func run() -> void:
 		"the last row scrolls into view")
 	await shot("settings-scrolled")
 	for key: String in CHANGES:
+		panel.show_page(fields.get("_settings")[key].row.group)
 		await change(panel, profile, recorder, key)
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(not entry._panel.visible and not attempt.view._report_frame.is_valid(), "settings close stops metrics")

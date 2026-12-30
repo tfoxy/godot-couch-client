@@ -6,8 +6,10 @@ signal settings_requested
 signal fullscreen_requested
 signal back_requested
 
+const WayBack = preload("res://shell/session/way_back.gd")
 const SessionHost = preload("res://shell/session/host.gd")
 const HostsScreen = preload("res://shell/ui/hosts_screen.gd")
+const PlayerSelection = preload("res://shell/session/player_selection.gd")
 const ConnectingView = preload("res://shell/ui/connecting_view.gd")
 const SavedHosts = preload("res://shell/net/saved_hosts.gd")
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
@@ -28,6 +30,7 @@ const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
+const INSTALL_ASPECT := false
 const SHADERS_REFUSED := "Game effects are off this time. The app closed while they were starting."
 
 var _attempt: Attempt
@@ -41,10 +44,14 @@ var _focused := true
 var _epoch := 0
 var _edge_finger := -1
 var _edge_start := Vector2.ZERO
-var _retrying := false
 var _host: SessionHost
 var _preference := ""
-var _local_join_confirmed := false
+## The name in use stays with a reconnect even if the player edits the next name.
+var _joining_as := ""
+var _player_id := ""
+var _selection_reason := ""
+var _choosing := false
+var _before_panel: Control
 var _selected_seat := ""
 var _offer := {}
 var _offered_generation := 0
@@ -76,13 +83,13 @@ var _host_ids: Dictionary[String, String] = {}
 ## True once the race has ended and its address was asked: the attempt stays with that one.
 var _settled := false
 var _race: AddressRace
+@onready var _way: WayBack = $WayBack
 @onready var _panel: SessionPanel = $Panel
 @onready var _button: Button = $Settings
 @onready var _hosts: HostsScreen = $HostsScreen
 @onready var _connecting: ConnectingView = $ConnectingView
 @onready var _help: ConnectionHelp = $ConnectionHelp
-var _gamepad := ConnectingView.Gamepad.new()
-var _primary: Button
+@onready var _selection: PlayerSelection = $PlayerSelection
 
 
 func _ready() -> void:
@@ -90,12 +97,11 @@ func _ready() -> void:
 	_settling.one_shot = true
 	_settling.timeout.connect(_guard.settled)
 	add_child(_settling)
-	%Layers.resized.connect(_fit_layers)
-	%JoinPrediction.pressed.connect(_choose.bind("A"))
-	%JoinProfile.pressed.connect(_choose.bind("B"))
-	%JoinStream.pressed.connect(_choose.bind("C"))
-	%CancelJoin.pressed.connect(_leave)
+	_selection.cancelled.connect(_leave)
+	_selection.join.connect(_join)
+	_selection.retry.connect(_retry_offer)
 	_hosts.layered = true
+	_hosts._scanner.handles_back = false
 	_hosts.settings = PlayerSettings.new()
 	_hosts.saved_hosts = SavedHosts.new(true)
 	announcements.now_ms = func() -> int: return check_services.now_ms()
@@ -121,11 +127,26 @@ func _ready() -> void:
 	%ConnectingWarning.minimum_size_changed.connect(_fit_notes)
 	%ConnectingWarning.visibility_changed.connect(_fit_notes)
 	_connecting.get_node("SafeArea").resized.connect(_fit_notes)
-	%Layers.visibility_changed.connect(_cover_connecting)
+	_selection.visibility_changed.connect(_cover_connecting)
 	_help.visibility_changed.connect(_cover_connecting)
-	%Features.resized.connect(_fit_features)
-	%List.resized.connect(_fit_features)
-	_style_layers()
+	%ConnectingWarning.add_theme_color_override("font_color", _connecting.get_theme_color("all_seats", "Couch"))
+	_panel.visibility_changed.connect(_cover_screens)
+	var parents: Array[Container] = [_hosts.get_node("%Header"), _hosts._scanner.get_node("SafeArea/Margin/Column/Buttons"),
+		_help.get_node("%RetryRow"), _selection.get_node("%Header")]
+	for view: ConnectingView in [_connecting, _way]:
+		var actions := HBoxContainer.new()
+		actions.alignment = BoxContainer.ALIGNMENT_CENTER
+		view.get_node("SafeArea/Margin/Center").add_child(actions)
+		view.get_node("%Cancel").reparent(actions, false)
+		parents.append(actions)
+	for parent: Container in parents:
+		var button := _button.duplicate(0) as Button
+		button.name = "Settings"
+		parent.add_child(button)
+		button.custom_minimum_size = Vector2.ONE * button.get_theme_constant("touch", "Couch")
+		button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		button.pressed.connect(_toggle_panel)
+		button.show()
 	if OS.has_feature("mobile"):
 		var timer := Timer.new()
 		timer.timeout.connect(_check_safe_area)
@@ -200,7 +221,8 @@ func _fit_notes() -> void:
 
 
 func _cover_connecting() -> void:
-	_connecting.cover(%Layers.visible or _help.visible)
+	_way.cover(_panel.visible)
+	_connecting.cover(_selection.visible or _help.visible or _panel.visible)
 
 
 ## A phone that turns from one landscape to the other keeps the window's size, and
@@ -213,6 +235,7 @@ func _check_safe_area() -> void:
 
 
 func return_to_hosts(reason: String) -> void:
+	_way._seat_retry.clear()
 	_end_connection()
 	_help.dismiss()
 	_hosts.present(reason)
@@ -223,13 +246,17 @@ func _end_connection() -> void:
 	_drop_race()
 	_drop_check()
 	_preference = ""
-	_local_join_confirmed = false
+	_joining_as = ""
+	_player_id = ""
+	_selection_reason = ""
+	_choosing = false
+	_selection.discard_draft()
 	_selected_seat = ""
 	_abandon_offer()
 	_drop_attempt()
 	_guard.session_over()
 	_suspended = false
-	_retrying = false
+	_way.finish()
 	if _previous_mode >= 0:
 		get_window().mode = _previous_mode
 		_previous_mode = -1
@@ -307,6 +334,8 @@ func _drop_check() -> void:
 
 
 func _still_trying(report: Dictionary) -> void:
+	if _way.active:
+		return
 	# A player on another network can act now, so the whole view does not wait for the
 	# attempt, which goes on behind it. A view that is open, after a return to the app,
 	# stays while the cause does.
@@ -371,6 +400,7 @@ func _connect_host(origin: String, host_name: String, listed: Array[String] = []
 	_host_ids = ids if not ids.is_empty() else _hosts.selected_ids
 	_settled = false
 	_may_report = true
+	_way.connecting(origin)
 	_help.dismiss()
 	_keep_on = DisplayServer.screen_is_kept_on()
 	_host_name = host_name
@@ -412,16 +442,20 @@ func _request(host: SessionHost, since_ms: int) -> void:
 	var epoch := _epoch
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity", "streamIdentity"] if enabled else ["stream"]
+	installed.append("players")
+	if INSTALL_ASPECT:
+		installed.append("aspect")
 	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0" and not host.shaders_refused:
 		installed.append("hostShaders")
 	if WebTransport.asks(host.origin):
 		installed.append("webTransport")
 	if Sound.can_play():
 		installed.append("audio")
-	var maximum := "B" if enabled and _preference != "C" else "C"
+	var preferred := _hosts.settings.preferred_layer() if _preference.is_empty() else _preference
+	var maximum := "B" if enabled and preferred != "C" else "C"
 	if host.is_secure() and enabled and OS.get_environment("COUCHCLIENT_SESSION_A") != "0":
 		installed.append("prediction")
-		if _preference.is_empty() or _preference == "A":
+		if preferred == "A":
 			maximum = "A"
 	_start_check(host, since_ms)
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
@@ -433,6 +467,15 @@ func _request(host: SessionHost, since_ms: int) -> void:
 		_drop_reports(host.origin)
 	if not offer.get("ok", false):
 		var message := ConnectionCheck.kept_message(offer)
+		if offer.get("error") == "seat_unavailable" and (offer.has("text") or _way.active):
+			_drop_check()
+			_help.dismiss()
+			_way.refused(offer.get("code", ""), offer.get("text", message))
+			return
+		if _way.active:
+			_drop_check()
+			_way.retry()
+			return
 		if message.is_empty():
 			_check.fail(offer)
 			# The probes may still run, but the attempt behind the help view has ended.
@@ -449,36 +492,44 @@ func _request(host: SessionHost, since_ms: int) -> void:
 	_drop_check()
 	_help.dismiss()
 	_hosts.saved_hosts.remember(host.origin, _host_name, _heard_id(host.origin, searched))
+	_way.offered()
 	_offer = offer
 	_offered_generation = offer.viewGeneration
-	var show_picker: bool = offer.selected != "C" and _preference.is_empty()
-	if not host.is_secure():
-		show_picker = not _local_join_confirmed
-	if show_picker:
-		%LocalWarning.visible = not host.is_secure()
-		%JoinPrediction.visible = offer.selected == "A"
-		%JoinProfile.visible = offer.selected != "C"
-		var lines := PackedStringArray()
-		# In the list, which scrolls: large text must not push the buttons away.
-		if host.shaders_refused:
-			lines.append(SHADERS_REFUSED)
-		var selectable: Array = offer.available.slice(0, {"C": 1, "B": 2, "A": 3}[offer.selected])
-		for layer: Dictionary in selectable:
-			lines.append({"C": "Live view", "B": "Extra controls", "A": "Prediction"}[layer.layer])
-			for feature: Dictionary in layer.features:
-				lines.append("  • " + Layout.display_text(feature.label))
-		for index in range(1, selectable.size()):
-			lines.append(Layout.display_text(selectable[index].fallback))
-		%List.text = "\n".join(lines)
-		%Features.scroll_vertical = 0
-		%Layers.show()
-		_fit_layers()
-		_primary = {"A": %JoinPrediction, "B": %JoinProfile, "C": %JoinStream}[offer.selected]
-		for button: Button in [%JoinPrediction, %JoinProfile, %JoinStream]:
-			button.theme_type_variation = &"CouchMainButton" if button == _primary else &""
-		_primary.grab_focus()
+	if _way.active or not _panel.visible:
+		_use_offer()
+
+
+func _use_offer() -> void:
+	var settings := _hosts.settings
+	var automatic := not _choosing and settings.auto_join and not settings.session_name.is_empty()
+	if not _joining_as.is_empty() or (_selection_reason.is_empty() and automatic):
+		_join(_player_id if _offer.get("players", false) else "")
 	else:
-		_choose(offer.selected)
+		_selection.present(settings, _host, _offer.get("players", false), _selection_reason, _choosing)
+		_choosing = true
+
+
+func _join(player_id: String) -> void:
+	if _suspended:
+		return
+	if _joining_as.is_empty():
+		_joining_as = _hosts.settings.session_name
+	if _joining_as.is_empty():
+		return
+	_selection_reason = ""
+	_choosing = false
+	_selection.discard_draft()
+	_player_id = player_id
+	if _offer.is_empty():
+		_retry_offer()
+	else:
+		_choose(_offer.selected)
+
+
+func _retry_offer() -> void:
+	_selection.hide()
+	_connecting.present(_host_name)
+	_fetch(_host)
 
 
 func _abandon_offer() -> void:
@@ -486,136 +537,17 @@ func _abandon_offer() -> void:
 		_profile.free()
 		_profile = null
 	_offer = {}
-	%Layers.hide()
+	_selection.hide()
 	if _offered_generation != 0 and is_instance_valid(_host):
 		_host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": _offered_generation, "event": {"type": "disconnect"}}))
 	_offered_generation = 0
 
 
-func _fit_layers() -> void:
-	if not %Layers.visible:
-		return
-	var area: Control = %Layers.get_node("SafeArea")
-	Layout.fit_phone(%Layers, area)
-	# A wide screen has the choices beside the text when both still fit, else below it.
-	var wide: bool = area.size.x > area.size.y
-	var margin := _layer_size("space_6" if wide else "space_4")
-	var gap := _layer_size("space_4")
-	var within := _layer_size("space_2")
-	var width: float = minf(_layer_size("hosts_width"), area.size.x - margin * 2)
-	var column: float = (width - gap) / 2
-	var needed: float = maxf(_about_height(column, within), _choices_height(within))
-	if not wide or %Choices.get_combined_minimum_size().x > column or needed > area.size.y - margin * 2:
-		wide = false
-		width = minf(_layer_size("panel_min"), area.size.x - margin * 2)
-		needed = _about_height(width, within) + gap + _choices_height(within)
-		if needed > area.size.y:
-			# Closer spacing, rather than an action or the warning off the screen.
-			gap = _layer_size("space_1")
-			within = gap
-			needed = _about_height(width, within) + gap + _choices_height(within)
-		if needed > area.size.y:
-			# A narrower side margin gives the text longer lines, so fewer of them.
-			margin = _layer_size("space_4")
-			width = minf(_layer_size("panel_min"), area.size.x - margin * 2)
-			needed = _about_height(width, within) + gap + _choices_height(within)
-	_space_layers(gap, within)
-	%Picker.vertical = not wide
-	# Larger text takes a taller box, so that the list keeps some lines. The margin
-	# gives way before the warning or an action leaves the screen.
-	var text_scale: float = float(%Picker.get_theme_default_font_size()) / _layer_size("text_m")
-	var height: float = maxf(minf(_layer_size("panel_min") * text_scale, area.size.y - margin * 2),
-		minf(needed, area.size.y))
-	var room := Vector2(width, height)
-	# Offsets rather than a size: wrapped text is very tall until it has a width, and a size
-	# set then would stay.
-	%Picker.set_begin((area.size - room) / 2)
-	%Picker.set_end((area.size + room) / 2)
-
-
-## The least height of the text side at a width: the whole title and warning, and a
-## touch height of the list.
-func _about_height(width: float, spacing: int) -> float:
-	var height: float = %Features.get_combined_minimum_size().y
-	for label: Label in [%About.get_node("Title"), %LocalWarning]:
-		if not label.visible:
-			continue
-		var font := label.get_theme_font("font")
-		var font_size := label.get_theme_font_size("font_size")
-		var text := font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, width, font_size).y
-		var lines := roundi(text / font.get_height(font_size))
-		height += ceilf(text + maxi(lines - 1, 0) * label.get_theme_constant("line_spacing")) + spacing
-	return height
-
-
-func _choices_height(spacing: int) -> float:
-	var height := -spacing
-	for button: Button in %Choices.get_children():
-		if button.visible:
-			height += ceili(button.get_combined_minimum_size().y) + spacing
-	return height
-
-
-func _space_layers(between: int, within: int) -> void:
-	%Picker.add_theme_constant_override("separation", between)
-	for box: BoxContainer in [%About, %Choices]:
-		box.add_theme_constant_override("separation", within)
-
-
-func _layer_size(value: String) -> int:
-	return %Layers.get_theme_constant(value, "Couch")
-
-
-func _style_layers() -> void:
-	%Layers.color = %Layers.get_theme_color("ground", "Couch")
-	for warning: Label in [%LocalWarning, %ConnectingWarning]:
-		warning.add_theme_color_override("font_color", %Layers.get_theme_color("all_seats", "Couch"))
-	_space_layers(_layer_size("space_4"), _layer_size("space_2"))
-	for control: Control in [%Features, %JoinPrediction, %JoinProfile, %JoinStream, %CancelJoin]:
-		control.custom_minimum_size.y = _layer_size("touch")
-
-
-## A list too long to show whole takes focus, so that up and down can read it.
-func _fit_features() -> void:
-	var features: ScrollContainer = %Features
-	var long: bool = %List.get_combined_minimum_size().y > features.size.y
-	var focused: bool = features.has_focus()
-	features.focus_mode = Control.FOCUS_ALL if long else Control.FOCUS_NONE
-	if focused and not long:
-		_primary.grab_focus()
-
-
-## Up and down scroll the focused list, and leave it from its ends.
-func _scroll_features(event: InputEvent) -> bool:
-	var features: ScrollContainer = %Features
-	if not features.has_focus():
-		return false
-	var bar := features.get_v_scroll_bar()
-	for move: StringName in [&"ui_up", &"ui_down"]:
-		if not event.is_action_pressed(move, true):
-			continue
-		var up: bool = move == &"ui_up"
-		if (up and bar.value <= 0) or (not up and bar.value >= bar.max_value - bar.page):
-			return false
-		# A tilted stick reports again and again, and scrolls once for each tilt.
-		if not event is InputEventJoypadMotion or Input.is_action_just_pressed_by_event(move, event):
-			features.scroll_vertical += _layer_size("row") * (-1 if up else 1)
-		get_viewport().set_input_as_handled()
-		return true
-	return false
-
-
 func _choose(layer: String) -> void:
-	if _offer.is_empty() or _suspended:
-		return
-	if not _host.is_secure():
-		if layer == "A" or (layer == "B" and _offer.selected == "C"):
-			return
-		_local_join_confirmed = true
 	var offer := _offer
 	_offer = {}
-	%Layers.hide()
+	_selection.hide()
 	var epoch := _epoch
 	var host := _host
 	_preference = layer
@@ -646,7 +578,8 @@ func _choose(layer: String) -> void:
 		if _profile != null:
 			_profile.free()
 			_profile = null
-		return_to_hosts("The selected seat is unavailable. Choose the host again.")
+		_offer = offer
+		_way.choose_again(Attempt.SEAT_UNAVAILABLE)
 		return
 	if _profile == null:
 		_preference = "C"
@@ -668,8 +601,7 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt = Attempt.new()
 	add_child(_attempt)
 	move_child(_attempt, 0)
-	_attempt.closed.connect(_closed)
-	_attempt.progress.connect(_connecting.report)
+	_way.watch(_attempt)
 	_attempt.submitted.connect(_submitted)
 	if host.host_shaders:
 		_attempt.opening.connect(_guard.starting.bind(host.origin))
@@ -679,13 +611,12 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.sound.changed.connect(_panel.refresh)
 	_attempt.sound.set_volume(_hosts.settings.sound_volume)
 	_attempt.sound.wish(_hosts.settings.sound and Sound.can_play())
-	_attempt.seat_selected.connect(_switch_seat)
 	host.static_shaders = not _hosts.settings.moving_effects
 	_attempt.downgraded.connect(_downgraded)
 	_attempt.prediction_disabled.connect(func(): _preference = "B")
 	var active := _profile
 	_profile = null
-	_attempt.start(host, offer, _hosts.settings.player_name, active, _selected_seat)
+	_attempt.start(host, offer, _joining_as, active, _selected_seat, _player_id)
 
 
 func _noted() -> void:
@@ -695,7 +626,8 @@ func _noted() -> void:
 
 func _downgraded() -> void:
 	_preference = "C"
-	_panel.close()
+	if _panel.close():
+		_way.change_layer()
 	_place_button()
 
 
@@ -722,18 +654,10 @@ func _set_sound_volume(percent: int) -> void:
 	_panel.refresh()
 
 
-func _switch_seat(id: String) -> void:
-	_selected_seat = id
-	_may_report = true
-	_epoch += 1
-	_drop_attempt()
-	_connecting.present(_host_name)
-	_retry(_host)
-
-
 func _submitted() -> void:
+	var layer_changed := _panel.close()
 	_playing = true
-	_retrying = false
+	_way.finish()
 	_connecting.hide()
 	if not OS.has_feature("mobile") and _previous_mode < 0:
 		_previous_mode = get_window().mode
@@ -742,16 +666,18 @@ func _submitted() -> void:
 	_place_button()
 	_guard.played()
 	_settling.start(ShaderGuard.SETTLE_SECONDS)
+	if layer_changed:
+		_way.change_layer()
 
 
 func _place_button() -> void:
-	if not _playing or not _hosts.get_node("%ShowSettings").button_pressed or _panel.visible:
+	if not (_playing or (_way.active and not _way.visible)) or _panel.visible or _panel.confirmation.visible:
 		_button.hide()
 		return
 	var area := Layout.safe_rect(_panel)
 	var factor := minf(area.size.x / 440, area.size.y / 400)
 	var touch: float = _button.get_theme_constant("touch", "Couch")
-	_button.size = _button.get_combined_minimum_size().max(Vector2(touch * 2, touch))
+	_button.size = _button.get_combined_minimum_size().max(Vector2(touch, touch))
 	_button.scale = Vector2.ONE * factor
 	var room := area.size - _button.size * factor
 	var x := 0.0 if _anchor.ends_with("left") else (0.5 if _anchor.ends_with("center") else 1.0)
@@ -763,15 +689,47 @@ func _change_rate(rate: int) -> void:
 	_attempt.event({"type": "settings", "values": {"refreshRate": rate}})
 
 
-func _toggle_panel() -> void:
-	if _panel.confirmation.dismiss():
+## The panel owns focus and input while open, including over the scanner.
+func _cover_screens() -> void:
+	if _playing:
 		return
-	if _panel.visible:
-		_panel.close()
-	elif _attempt != null:
-		_attempt.cancel_input()
+	# A pasted or scanned name must not take the player out of Settings.
+	_hosts.resolver.set_process(not _panel.visible)
+	_hosts._scanner.resolver.set_process(not _panel.visible)
+	for screen: Control in [_hosts, _hosts._scanner, _selection, _help]:
+		screen.set_process_input(not _panel.visible)
+		screen.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if _panel.visible \
+				else Control.FOCUS_BEHAVIOR_INHERITED
+	_cover_connecting()
+	if not _panel.visible:
+		if _hosts.visible:
+			_hosts.refresh_settings()
+		_selection.refresh_settings()
+		if is_instance_valid(_before_panel) and _before_panel.is_visible_in_tree() \
+				and _before_panel.focus_mode != Control.FOCUS_NONE:
+			_before_panel.grab_focus()
+		elif _selection.visible:
+			_selection.focus_default()
+		_before_panel = null
+
+
+func _toggle_panel() -> void:
+	if _panel.confirmation.visible:
+		_panel.confirmation.dismiss()
+	elif _panel.visible:
+		var layer_changed := _panel.close()
 		if _playing:
-			_panel.open(_attempt)
+			DisplayServer.screen_set_keep_on(_hosts.settings.keep_screen_on)
+		if layer_changed:
+			_way.change_layer()
+		elif not _offer.is_empty() and not _selection.visible:
+			_use_offer()
+	else:
+		if _attempt != null:
+			_attempt.cancel_input()
+		_before_panel = get_viewport().gui_get_focus_owner()
+		_panel.open(_attempt if _playing else null, _hosts.settings, _host != null and not _host.is_secure(),
+				_selection.settings_draft())
 	_place_button()
 
 
@@ -796,12 +754,15 @@ func _leave() -> void:
 func _drop_attempt() -> void:
 	_edge_finger = -1
 	_consumed.clear()
-	_panel.close()
+	# A disconnect can close Settings before the player does.
+	if _panel.close():
+		_preference = ""
 	_panel.unload()
 	_button.hide()
 	_playing = false
 	if _attempt != null:
-		_attempt.queue_free()
+		if _attempt != _way.retained:
+			_attempt.queue_free()
 		_attempt = null
 		if is_instance_valid(_host):
 			_warn(WebTransport.remembered(_host.origin))
@@ -810,35 +771,11 @@ func _drop_attempt() -> void:
 	DisplayServer.screen_set_keep_on(_keep_on)
 
 
-func _closed(reason: String, message: String) -> void:
-	var reconnect := _previous_mode >= 0 or _playing or _suspended
-	if not message.is_empty():
-		return_to_hosts(message)
-	elif _suspended:
-		_drop_attempt()
-	elif reason == "disconnected" and reconnect and not _retrying:
-		_drop_attempt()
-		_retrying = true
-		_connecting.present(_host_name)
-		_retry(_host)
-	elif reason == "left":
-		return_to_hosts("You left the session.")
-	elif reason in ["disconnected", "invalid_control", "overflow"]:
-		return_to_hosts("The session ended. Try connecting again.")
-	else:
-		return_to_hosts(reason)
-
-
-func _retry(host: SessionHost) -> void:
-	var epoch := _epoch
-	await get_tree().create_timer(0.5).timeout
-	if epoch == _epoch and is_instance_valid(host) and host == _host and not _suspended:
-		_fetch(host)
-
-
 func _input(event: InputEvent) -> void:
-	# The layer choice has no script of its own.
-	if _gamepad.take(%Layers, event, _leave, func() -> void: _primary.grab_focus()) or _scroll_features(event):
+	if _way.active and not _panel.visible and (event.is_action_pressed(&"ui_cancel") or
+			(event is InputEventJoypadButton and event.button_index == JOY_BUTTON_B and event.pressed)):
+		get_viewport().set_input_as_handled()
+		_leave()
 		return
 	if not _playing or not _focused or _suspended:
 		return
@@ -905,18 +842,21 @@ func _notification(what: int) -> void:
 			_focused = true
 		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 			_focused = false
-			_gamepad.presses.clear()
 			_edge_finger = -1
 			_consumed.clear()
 			if _attempt != null:
 				_attempt.cancel_input()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			# A gamepad can report its B as Back too, and one press does one thing.
-			if _panel.holds_back_button() or _gamepad.holds_back_button() \
+			if _panel.holds_back_button() or _selection.gamepad.holds_back_button() or _way.gamepad.holds_back_button() \
 					or _connecting.gamepad.holds_back_button() or _hosts.gamepad.holds_back_button() \
 					or _help.gamepad.holds_back_button():
 				return
-			if _help.visible:
+			if _panel.visible:
+				_toggle_panel()
+			elif _hosts._scanner.visible:
+				_hosts._scanner.cancel()
+			elif _help.visible:
 				return_to_hosts("")
 			elif _playing:
 				back_requested.emit()
@@ -934,22 +874,22 @@ func _notification(what: int) -> void:
 				return
 			_epoch += 1
 			_suspended = true
+			_way.pause()
 			_drop_race()
 			_drop_check()
 			_abandon_offer()
 			if _attempt != null:
 				_attempt.cancel_input()
 				_attempt.event({"type": "disconnect"})
-				if _suspended:
+				if _suspended and not _way.active:
 					_connecting.present(_host_name)
 		NOTIFICATION_APPLICATION_RESUMED:
 			_background = false
 			_listen()
 			if _suspended:
 				_suspended = false
-				_fetch(_host)
+				_way.resume()
 		NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE:
-			_fit_layers()
 			_place_button()
 
 

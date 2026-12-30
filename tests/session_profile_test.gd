@@ -458,6 +458,7 @@ func interrupted_seat() -> void:
 		"event": {"type": "join", "name": "Guest"}}))
 	var messages := []
 	pending.closed.connect(func(_reason: String, message: String): messages.append(message))
+	pending.seat_selected.connect(func(id: String): messages.append(id))
 	for access in [true, false]:
 		pending.event({"type": "receive", "text": JSON.stringify({"type": "access",
 			"viewGeneration": pending.generation, "allowed": access})})
@@ -468,7 +469,7 @@ func interrupted_seat() -> void:
 			pending._requested_seat = "02"
 	check(pending._seat_request == -1 and not pending.allowed, "access loss releases pending seat")
 	pending.event({"type": "disconnect"})
-	check(messages == [pending.INTERRUPTED_SEAT], "interrupted seat blocks automatic reconnect")
+	check(messages == ["02"], "interrupted seat requests only the chosen place")
 	pending.host.free()
 	pending.free()
 

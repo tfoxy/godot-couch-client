@@ -15,6 +15,7 @@ signal sound_volume_chosen(percent: int)
 signal row_selected(row: Row)
 signal page_changed
 
+const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
 const Schema = preload("res://shell/packs/settings_schema.gd")
 const Profile = preload("profile.gd")
@@ -39,6 +40,7 @@ var page := ""
 ## True while each group of settings has its own page.
 var categories := false
 var selected: Row
+var join_draft: PlayerSettings.JoinDraft
 ## The row whose change was last sent out through `edit`.
 var asked: Row
 
@@ -48,6 +50,7 @@ var _presets: Array[Dictionary] = []
 ## What each of them does now, without the unavailable settings.
 var _preset_values: Array[Dictionary] = []
 var _definitions: Array = []
+var _join_rows: Array[Row] = []
 var _frame_row: Row
 var _effects_row: Row
 var _sound_row: Row
@@ -71,6 +74,7 @@ func clear() -> void:
 	for child: Node in get_children():
 		remove_child(child)
 		child.queue_free()
+	_join_rows.clear()
 	_settings.clear()
 	_presets.clear()
 	_preset_values.clear()
@@ -98,8 +102,17 @@ func clear() -> void:
 ## Without a profile the only host setting is the frame limit of a live view.
 ## `effects` adds this device's own switch for the motion of the host's shaders,
 ## `sound` its switch and volume for the game's sound.
-func build(profile: Profile, effects := false, sound := false) -> void:
+func build(profile: Profile, effects := false, sound := false,
+		device: PlayerSettings = null, online := true) -> void:
 	clear()
+	if device != null:
+		_build_device(device)
+	if not online:
+		_build_moving_effects()
+		if sound:
+			_build_sound()
+		_arrange()
+		return
 	if profile == null:
 		_build_frame_limit()
 	else:
@@ -112,6 +125,58 @@ func build(profile: Profile, effects := false, sound := false) -> void:
 	# Leave is below this, so that it is not one more game button.
 	_session.append(_heading("Session", false))
 	_arrange()
+
+
+func _build_device(device: PlayerSettings) -> void:
+	var player := _device_row("Player name", "SessionName", "controls")
+	player.applies = "session"
+	player.add_name(PlayerSettings.SESSION_NAME_BYTES)
+	player.changed.connect(func(value: String) -> void:
+		if join_draft != null and value == join_draft.player_name:
+			return
+		device.save_session_name(value)
+		if join_draft != null:
+			join_draft.player_name = device.session_name
+		(player.control as LineEdit).text = device.session_name)
+	_join_rows.append(player)
+	var automatic := _device_switch("Join automatically next time", "AutoJoin")
+	automatic.changed.connect(func(on: bool) -> void:
+		device.save_auto_join(on)
+		if join_draft != null:
+			join_draft.auto_join = on)
+	var extra := _device_switch("Extra controls", "ExtraControls")
+	var prediction := _device_switch("Local prediction", "LocalPrediction")
+	extra.applies = "reconnect"
+	prediction.applies = "reconnect"
+	prediction.help = "Requires extra controls and HTTPS."
+	extra.changed.connect(func(on: bool) -> void:
+		device.save_extra_controls(on)
+		prediction.show_value(on and device.local_prediction, on))
+	prediction.changed.connect(device.save_local_prediction)
+	var keep := _device_switch("Keep screen on", "KeepScreenOn")
+	keep.group = "display"
+	keep.changed.connect(func(on: bool) -> void:
+		device.save_keep_screen_on(on)
+		keep.show_value(device.keep_screen_on, true))
+
+
+func _device_switch(text: String, node_name: String) -> Row:
+	var row := _device_row(text, node_name, "controls")
+	row.add_switch()
+	_join_rows.append(row)
+	return row
+
+
+## Kept rows need the latest device choices. A host update must leave an edit in progress alone.
+func refresh_device(device: PlayerSettings) -> void:
+	var field := $SessionName.control as LineEdit
+	var player := join_draft.player_name if join_draft != null else device.session_name
+	if not field.has_focus() and field.text != player:
+		field.text = player
+	$AutoJoin.show_value(join_draft.auto_join if join_draft != null else device.auto_join, true)
+	$ExtraControls.show_value(device.extra_controls, true)
+	$LocalPrediction.show_value(device.extra_controls and device.local_prediction, device.extra_controls)
+	$KeepScreenOn.show_value(device.keep_screen_on, true)
 
 
 func _build_session(data: Dictionary) -> void:
@@ -308,7 +373,7 @@ func _device_row(text: String, node_name: String, group: String) -> Row:
 
 ## The rows the shell adds for this device, in the order shown.
 func _device_rows() -> Array[Row]:
-	var rows: Array[Row] = []
+	var rows: Array[Row] = _join_rows.duplicate()
 	for row: Row in [_effects_row, _sound_row, _volume_row]:
 		if row != null:
 			rows.append(row)
@@ -423,7 +488,7 @@ func _is_shown(row: Row) -> bool:
 ## The shown rows of each group that has any, in the order the panel lists them.
 ## The preset row leads the first one, and the app's own sound the game's.
 func _groups() -> Dictionary:
-	var rows: Array[Row] = []
+	var rows: Array[Row] = _join_rows.duplicate()
 	if _frame_row != null:
 		rows.append(_frame_row)
 	for row: Row in [_sound_row, _volume_row]:
@@ -448,7 +513,7 @@ func _groups() -> Dictionary:
 
 
 func pages() -> PackedStringArray:
-	var result := PackedStringArray([SESSION])
+	var result := PackedStringArray() if _session.is_empty() else PackedStringArray([SESSION])
 	var groups := _groups()
 	if groups.is_empty():
 		return result
@@ -462,6 +527,8 @@ func pages() -> PackedStringArray:
 ## The page the panel opens on.
 func first_page() -> String:
 	var all := pages()
+	if _session.is_empty():
+		return "controls" if categories else SETTINGS
 	return all[1] if all.size() > 1 else SESSION
 
 

@@ -100,6 +100,12 @@ size_flags_horizontal = 3
 [node name="List" type="VBoxContainer" parent="SafeArea/Card/Main/ProfileScroll/ListMargin"]
 unique_name_in_owner = true
 
+[node name="LocalWarning" type="Label" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
+unique_name_in_owner = true
+visible = false
+autowrap_mode = 3
+text = "Unencrypted local connection. Prediction needs HTTPS."
+
 [node name="Transport" type="Label" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
 unique_name_in_owner = true
 visible = false

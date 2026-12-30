@@ -40,6 +40,8 @@ const FAILED := "The camera did not start. Enter the address instead."
 var camera := Camera.new()
 var resolver := Resolver.new()
 var gamepad := ConnectingView.Gamepad.new()
+## A shell with an overlay handles Back for the whole stack.
+var handles_back := true
 ## The camera and the decoder are both there.
 var available: bool:
 	get:
@@ -127,6 +129,8 @@ func _process(delta: float) -> void:
 
 ## Reads what the decoder found and gives it the next sample, called every frame.
 func advance(delta: float) -> void:
+	if not is_processing_input():
+		return
 	if not visible or _decoder == null:
 		return
 	_clock += delta
@@ -254,7 +258,7 @@ func _notification(what: int) -> void:
 	elif what in [NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN,
 			NOTIFICATION_APPLICATION_RESUMED]:
 		_resume()
-	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST and handles_back:
 		cancel()
 	elif is_node_ready() and what in [NOTIFICATION_WM_POSITION_CHANGED, NOTIFICATION_WM_DPI_CHANGE]:
 		_fit()

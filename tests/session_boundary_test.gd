@@ -93,8 +93,8 @@ func check_hosts(entry: Entry, local: String) -> void:
 	var warning := "Unencrypted local connection"
 	var before := screen.saved_hosts.list()
 	var secure_row := first_saved(screen._saved)
-	check(discovery.is_processing() and screen._nearby.is_visible_in_tree(), "layered discovery starts")
-	check("Prediction needs HTTPS" in screen._status.text, "transport hint")
+	check(discovery.is_processing() and not screen._nearby.is_visible_in_tree(), "layered discovery starts")
+	check(screen._status.text.is_empty() and screen._player_name.visible, "saved host without a name")
 	for address: String in ["game.local", "203.0.113.9", "192.168.01.5", "::1", "192.168.1.5"]:
 		var reply := JSON.stringify({"t": "couchcoop-host", "v": 1, "host": address, "port": 13337,
 			"name": "Nearby", "url": "https://other.example"})
@@ -108,7 +108,7 @@ func check_hosts(entry: Entry, local: String) -> void:
 		and has_line(secure_row, "Secure") and not has_line(secure_row, warning), "preserve saved HTTPS row")
 	discovery.host_lost.emit("http://game.local:13337")
 	discovery.host_lost.emit(origin)
-	check(screen._nearby_rows.is_empty() and screen.get_node("%NoNearby").visible, "lost and ignored hosts")
+	check(screen._nearby_rows.is_empty() and not screen._nearby.visible, "lost and ignored hosts")
 	screen._address.text = "game.local:13337"
 	screen._connect_address()
 	check("https://" in screen._status.text, "refusal explains HTTPS")
@@ -120,7 +120,7 @@ func check_hosts(entry: Entry, local: String) -> void:
 	var connecting := entry.get_node("%ConnectingWarning") as Label
 	check(entry._host.origin == local and connecting.is_visible_in_tree() and connecting.text == warning,
 		"selected HTTP host shows connecting warning")
-	await entry.get_node("%Layers").visibility_changed
+	await entry._selection.visibility_changed
 	check(entry._attempt == null, "discovered host waits for Join")
 	entry.return_to_hosts("")
 	await process_frame
@@ -193,7 +193,7 @@ func check_switches(screen: Entry.HostsScreen) -> void:
 	var scroll := screen.get_node("SafeArea/Margin/Body/Scroll") as ScrollContainer
 	var field := screen.get_node("%PlayerName") as LineEdit
 	var inset := field.get_theme_stylebox("normal")
-	for unique: String in ["KeepScreenOn", "ShowSettings"]:
+	for unique: String in ["AutoJoin"]:
 		var button := screen.get_node("%" + unique) as CheckButton
 		for on: bool in [false, true]:
 			for enabled: bool in [false, true]:
@@ -229,8 +229,8 @@ func check_switches(screen: Entry.HostsScreen) -> void:
 			check(button.button_pressed != was, "%s pressed at %d" % [unique, x])
 			button.button_pressed = was
 	# The state shows by the knob's side, and an off switch keeps its edge.
-	var off := (screen.get_node("%KeepScreenOn") as Control).get_theme_icon("unchecked").get_image()
-	var on := (screen.get_node("%KeepScreenOn") as Control).get_theme_icon("checked").get_image()
+	var off := (screen.get_node("%AutoJoin") as Control).get_theme_icon("unchecked").get_image()
+	var on := (screen.get_node("%AutoJoin") as Control).get_theme_icon("checked").get_image()
 	var left := Vector2i(off.get_height() / 2, off.get_height() / 2)
 	var right := Vector2i(off.get_width() - off.get_height() / 2, off.get_height() / 2)
 	for pixel: Array in [[off, left, "muted", "off knob"], [off, right, "ground", "off empty side"],
@@ -270,7 +270,7 @@ func check_layout(entry: Entry) -> void:
 			check(left.end.x <= right.position.x and absf(left.position.y - right.position.y) < 1,
 				"%s lists left of the form: %s %s" % [at, left, right])
 		else:
-			check(right.end.y <= left.position.y, "%s form above the lists: %s %s" % [at, right, left])
+			check(left.end.y <= right.position.y, "%s lists above the form: %s %s" % [at, right, left])
 		var body := screen.get_node("SafeArea/Margin/Body") as Control
 		check(body.size.x <= screen.get_theme_constant("hosts_width", "Couch") + 1, "%s width %s" % [at, body.size])
 		for row: Node in screen._saved.get_children():
@@ -318,7 +318,7 @@ func check_layout(entry: Entry) -> void:
 		forget.grab_focus()
 		forget.pressed.emit()
 		await settle()
-	check(screen.get_node("%Connect").has_focus() and screen.get_node("%NoSaved").visible,
+	check(screen.get_node("%Connect").has_focus() and not screen._saved.visible,
 		"the last Forget leaves the focus on Connect")
 	root.size = original
 	await settle()
@@ -372,7 +372,7 @@ func check_gamepad(entry: Entry) -> void:
 	tilt(-0.9)
 	check(first.has_focus(), "one tilt of the stick moves once: %s" % root.gui_get_focus_owner())
 	tilt(0.0)
-	# A nearby host is first; when it goes, its neighbour or the default has the focus.
+	# Saved hosts come first. A disappearing nearby host hands off its focus.
 	screen._add_nearby({"origin": "http://192.168.1.5:13337", "name": "Near"})
 	screen._add_nearby({"origin": "http://192.168.1.6:13337", "name": "Far"})
 	await settle()
@@ -380,7 +380,8 @@ func check_gamepad(entry: Entry) -> void:
 	await settle()
 	var near := screen._nearby_rows["http://192.168.1.5:13337"].get_child(0) as Button
 	var far := screen._nearby_rows["http://192.168.1.6:13337"].get_child(0) as Button
-	check(near.has_focus(), "opens on the first nearby host")
+	check(screen._saved.get_child(2).get_child(0).has_focus(), "opens on a saved host before nearby hosts")
+	near.grab_focus()
 	screen._remove_nearby("http://192.168.1.5:13337")
 	check(far.has_focus(), "a lost host hands focus to its neighbour: %s" % root.gui_get_focus_owner())
 	screen._remove_nearby("http://192.168.1.6:13337")
@@ -745,7 +746,7 @@ func check_narrow(entry: Entry) -> void:
 		var at := "narrow %dx%d large" % [window.x, window.y]
 		var form := (screen.get_node("%Form") as Control).get_global_rect()
 		var lists := (screen.get_node("%Lists") as Control).get_global_rect()
-		check(form.end.y <= lists.position.y, "%s form above the lists: %s %s" % [at, form, lists])
+		check(lists.end.y <= form.position.y, "%s lists above the form: %s %s" % [at, form, lists])
 		scroll.scroll_vertical = 0
 		await process_frame
 		check(misplaced(screen).is_empty(), "%s: %s" % [at, misplaced(screen)])
@@ -852,8 +853,8 @@ func check_hidden_focus(entry: Entry) -> void:
 	# Every other control on the screen waits the same way.
 	acted.clear()
 	var rows := screen._saved.find_children("*", "HBoxContainer", false, false)
-	var buttons: Array[Control] = [screen.get_node("%Connect"), screen.get_node("%KeepScreenOn"),
-		screen.get_node("%ShowSettings"), rows[0].get_child(0), rows[-1].get_child(0)]
+	var buttons: Array[Control] = [screen.get_node("%Connect"), screen.get_node("%AutoJoin"),
+		rows[0].get_child(0), rows[-1].get_child(0)]
 	for control: BaseButton in buttons:
 		control.pressed.connect(note)
 		for way: String in ["A", "Enter"]:
@@ -910,26 +911,29 @@ func check_hidden_focus(entry: Entry) -> void:
 	await settle()
 
 
-## Enter in Your name saves it and moves on, so Tab and the arrows still have a
+## Enter in Player name saves it and moves on, so Tab and the arrows still have a
 ## control to start from. The held Enter does nothing to that control.
 func check_name_submit(entry: Entry) -> void:
 	var screen := entry._hosts
 	var name_field := screen._player_name
-	var keep := screen.get_node("%KeepScreenOn") as CheckButton
+	var automatic := screen.get_node("%AutoJoin") as CheckButton
 	var original: Vector2i = root.size
-	var previous: String = screen.settings.player_name
+	var previous: String = screen.settings.session_name
+	screen.settings.save_session_name("Previous")
 	root.size = Vector2i(1280, 720)
 	screen.mobile_controls = false
 	screen.dismiss()
 	screen.present("")
 	await settle()
-	for step: int in 2:
+	for step: int in 6:
+		if name_field.has_focus():
+			break
 		accept("Tab", true)
 		accept("Tab", false)
 		await settle()
-	check(name_field.has_focus() and name_field.is_editing(), "Tab reaches Your name: %s" % root.gui_get_focus_owner())
+	check(name_field.has_focus() and name_field.is_editing(), "Tab reaches Player name: %s" % root.gui_get_focus_owner())
 	name_field.text = "Ann"
-	var was: bool = keep.button_pressed
+	var was: bool = automatic.button_pressed
 	accept("Enter", true)
 	await settle()
 	for repeat: int in 3:
@@ -937,15 +941,15 @@ func check_name_submit(entry: Entry) -> void:
 		await settle()
 	accept("Enter", false)
 	await settle()
-	check(keep.has_focus(), "Enter in Your name moves to the next control: %s" % root.gui_get_focus_owner())
-	check(screen.settings.player_name == "Ann" and keep.button_pressed == was,
-		"the name is saved and the held Enter leaves the switch: %s" % screen.settings.player_name)
+	check(automatic.has_focus(), "Enter in Player name moves to the next control: %s" % root.gui_get_focus_owner())
+	check(screen.settings.session_name == "Ann" and automatic.button_pressed == was,
+		"the name is saved and the held Enter leaves the switch: %s" % screen.settings.session_name)
 	accept("Tab", true)
 	accept("Tab", false)
 	await settle()
 	var focused := root.gui_get_focus_owner()
-	check(focused != null and focused != keep and screen.is_ancestor_of(focused), "Tab moves on: %s" % focused)
-	screen.settings.save_name(previous)
+	check(focused != null and focused != automatic and screen.is_ancestor_of(focused), "Tab moves on: %s" % focused)
+	screen.settings.save_session_name(previous)
 	root.size = original
 	await settle()
 

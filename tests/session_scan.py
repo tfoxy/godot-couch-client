@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when the session panel, the screens before a session or the layer choice writes a colour, font size, margin or minimum size
+"""Fails when the session panel, the screens before a session or player selection writes a colour, font size, margin or minimum size
 as a literal. Those come from the theme's `Couch` values.
 
 usage: session_scan.py [repository]
@@ -24,6 +24,10 @@ FILES = (
     "shell/ui/connecting_view.gd",
     "shell/ui/connecting_view.tscn",
     "shell/ui/switch_drawing.gd",
+    "shell/session/player_selection.gd",
+    "shell/session/player_rows.gd",
+    "shell/session/player_selection.tscn",
+    "shell/session/way_back.gd",
     "shell/session/entry.gd",
     "shell/session/entry.tscn",
 )

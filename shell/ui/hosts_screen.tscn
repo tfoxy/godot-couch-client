@@ -32,7 +32,13 @@ anchor_bottom = 1.0
 [node name="Body" type="VBoxContainer" parent="SafeArea/Margin"]
 layout_mode = 2
 
-[node name="Heading" type="Label" parent="SafeArea/Margin/Body"]
+[node name="Header" type="HBoxContainer" parent="SafeArea/Margin/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Heading" type="Label" parent="SafeArea/Margin/Body/Header"]
+size_flags_horizontal = 3
+vertical_alignment = 1
 layout_mode = 2
 theme_type_variation = &"CouchTitle"
 text = "Hosts"
@@ -68,13 +74,14 @@ layout_mode = 2
 [node name="Title" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual"]
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
-text = "Enter address"
+text = "Host address"
 
 [node name="Entry" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual"]
 layout_mode = 2
 
 [node name="Address" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual/Entry"]
 unique_name_in_owner = true
+accessibility_name = "Host address"
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "host or host:port"
@@ -92,17 +99,35 @@ auto_translate_mode = 2
 layout_mode = 2
 autowrap_mode = 3
 
+[node name="RetryHost" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "Try again"
+
 [node name="Player" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
+unique_name_in_owner = true
 layout_mode = 2
 
 [node name="Prompt" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player"]
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
-text = "Your name"
+text = "Player name"
 
-[node name="PlayerName" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player"]
+[node name="Identity" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player"]
 unique_name_in_owner = true
+
+[node name="PlayerName" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player/Identity"]
+unique_name_in_owner = true
+accessibility_name = "Player name"
 layout_mode = 2
+
+[node name="AutoJoin" type="CheckButton" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player/Identity"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+text = "Join automatically next time"
+autowrap_mode = 3
 
 [node name="Options" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
 layout_mode = 2
@@ -118,20 +143,6 @@ autowrap_mode = 3
 unique_name_in_owner = true
 layout_mode = 2
 text = "Packs"
-
-[node name="SessionHint" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-theme_type_variation = &"CouchMutedLabel"
-autowrap_mode = 3
-
-[node name="ShowSettings" type="CheckButton" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-text = "Show settings button during play"
-autowrap_mode = 3
 
 [node name="Lists" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
@@ -162,7 +173,7 @@ layout_mode = 2
 [node name="Title" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Lists/Saved"]
 layout_mode = 2
 theme_type_variation = &"CouchHeading"
-text = "Saved"
+text = "Saved hosts"
 autowrap_mode = 3
 
 [node name="NoSaved" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Lists/Saved"]

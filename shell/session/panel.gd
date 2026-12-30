@@ -34,6 +34,8 @@ const APPLIES := {
 }
 
 var confirmation := Dialog.instantiate()
+var _device: Fields.PlayerSettings
+var _layer_on_open := ""
 var _attempt: Attempt
 var _pending_edit := {}
 ## The control the open confirmation is about, and its row, if it has one.
@@ -100,6 +102,8 @@ func _style() -> void:
 	padding.content_margin_bottom = _size("space_2")
 	%SharedScreen.add_theme_stylebox_override("normal", padding)
 	%Transport.add_theme_stylebox_override("normal", padding)
+	%LocalWarning.add_theme_stylebox_override("normal", padding)
+	%LocalWarning.add_theme_color_override("font_color", get_theme_color("all_seats", "Couch"))
 	%Help/Row.add_theme_constant_override("separation", _size("space_2"))
 	%HelpIcon.custom_minimum_size = Vector2(_size("icon_small"), _size("icon_small"))
 	%HelpIcon.self_modulate = get_theme_color("muted", "Couch")
@@ -286,11 +290,11 @@ func _arrange_nav() -> void:
 
 ## Chooses between one settings page and a page for each group.
 func _decide() -> void:
-	if _attempt == null:
+	if _attempt == null and _device == null:
 		return
 	var height: float = %Main.size.y - %Header.get_combined_minimum_size().y \
 			- %Help.get_theme_stylebox("panel").get_minimum_size().y - _opening_help_height(%Main.size.x)
-	for line: Label in [%SharedScreen, %Transport, %Banner]:
+	for line: Label in [%SharedScreen, %Transport, %Banner, %LocalWarning]:
 		if line.visible:
 			height -= _line_height(line, %Main.size.x)
 	if _portrait:
@@ -313,13 +317,29 @@ func _host_allowed() -> bool:
 	return _attempt.allowed and _attempt._seat_request < 0
 
 
-func open(attempt: Attempt) -> void:
+func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false,
+		draft: Fields.PlayerSettings.JoinDraft = null) -> void:
 	_attempt = attempt
-	var kept := _memory.open(attempt, attempt.host != null
-			and (attempt.host.host_shaders or attempt.host.shaders_refused), Sound.can_play())
+	_device = device
+	_layer_on_open = device.preferred_layer() if device != null else ""
+	%LocalWarning.visible = local
+	%Resume.text = "Close" if attempt == null else "Resume"
+	%Resume.accessibility_name = %Resume.text
+	%Fps.visible = attempt != null
+	if attempt == null:
+		%HelpText.text = ""
+		%Access.text = "Settings"
+		%SharedScreen.hide()
+		%Banner.hide()
+		%Transport.hide()
+	var effects := attempt == null or (attempt.host != null
+			and (attempt.host.host_shaders or attempt.host.shaders_refused))
+	var kept := _memory.open(attempt, effects, Sound.can_play(), device)
+	%ProfileFields.join_draft = draft
 	show()
 	refresh()
 	_fit()
+	set_process(true)
 	%ProfileFields.show_page(_memory.page())
 	_sync_nav()
 	_show_help(%ProfileFields.selected)
@@ -331,13 +351,14 @@ func open(attempt: Attempt) -> void:
 		# New rows have no places, and the list no length to scroll, before their first layout.
 		if _memory.has_place() and not get_tree().process_frame.is_connected(_return_to_place):
 			get_tree().process_frame.connect(_return_to_place, CONNECT_ONE_SHOT)
+	if attempt == null:
+		return
 	if is_instance_valid(attempt.image):
 		attempt.image.resized.connect(_place_picture, CONNECT_DEFERRED)
 	%Fps.text = "Measuring…"
 	_frames = 0
 	_elapsed = 0
 	attempt.view._start_frame_metrics(_frame)
-	set_process(true)
 
 
 func show_page(id: String) -> void:
@@ -392,6 +413,11 @@ func _input(event: InputEvent) -> void:
 		_tilt(event)
 		return
 	if not listening:
+		return
+	# A name uses Space, Enter and the horizontal arrows for editing.
+	if event is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit \
+			and not Prompt.is_back(event) and not event.is_action_pressed("ui_up", true) \
+			and not event.is_action_pressed("ui_down", true):
 		return
 	var shoulder: int = 0
 	if event is InputEventJoypadButton and event.pressed:
@@ -487,7 +513,9 @@ func _accept() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused == null or not is_ancestor_of(focused):
 		return
-	if focused is BaseButton:
+	if focused is LineEdit:
+		(focused as LineEdit).edit()
+	elif focused is BaseButton:
 		Prompt.press(focused)
 	elif focused is HSlider and _row_of(focused) != null:
 		_row_of(focused).commit()
@@ -724,11 +752,21 @@ func _restore_picture() -> void:
 	_move_picture(0)
 
 
-func close() -> void:
+## Return whether the player changed the layer, even when the session
+## closes the panel. An unchanged preference keeps a runtime downgrade.
+func close() -> bool:
+	# Escape can ask about leaving while the panel itself is closed.
 	_asker = null
+	_asker_row = null
 	_presses.stop_repeating()
 	confirmation.hide()
 	_reset_confirmation()
+	if not visible:
+		return false
+	# Text fields save on focus exit. Hiding the panel refreshes the screen below.
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is LineEdit and is_ancestor_of(focused):
+		focused.release_focus()
 	# A number still waiting on a slider is applied; one that needs the dialog is
 	# dropped, as no dialog can open now.
 	_closing = true
@@ -736,13 +774,16 @@ func close() -> void:
 	_closing = false
 	%ProfileFields.drop_edits()
 	_restore_picture()
-	if _attempt != null:
-		_memory.close(size)
+	_memory.close(size)
 	hide()
+	%ProfileFields.join_draft = null
+	var layer_changed := _device != null and _layer_on_open != _device.preferred_layer()
+	_device = null
 	if _attempt != null:
 		_attempt.view._stop_frame_metrics()
 		_attempt = null
 	set_process(false)
+	return layer_changed
 
 
 ## Frees the rows of a session that is over.
@@ -763,6 +804,8 @@ func _process(delta: float) -> void:
 		_presses.stop_repeating()
 	elif way != Vector2i.ZERO:
 		_move(way)
+	if _attempt == null:
+		return
 	_elapsed += delta
 	if _elapsed >= 1:
 		%Fps.text = "%d FPS" % roundi(_frames / _elapsed)
@@ -771,7 +814,13 @@ func _process(delta: float) -> void:
 
 
 func refresh() -> void:
+	if _device != null:
+		%ProfileFields.refresh_device(_device)
 	if _attempt == null:
+		if _device != null:
+			%ProfileFields.refresh_moving_effects(_device.moving_effects)
+			%ProfileFields.refresh_sound(_device.sound, _device.sound_volume, "")
+			_sync_nav()
 		return
 	var allowed := _host_allowed()
 	var focused := get_viewport().gui_get_focus_owner()

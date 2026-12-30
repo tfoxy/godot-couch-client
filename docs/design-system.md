@@ -156,8 +156,17 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 
 - Wide screens: the panel is on the right, clear of the display cutout.
 - Tall screens: a sheet covers 78% of the height, and the game picture moves up so that it stays visible.
-- Native layer choice: two columns only when both fit at the current text size; the whole warning, the Join buttons
-  and Cancel stay on screen together, and only the feature list scrolls.
+- On Hosts and player selection, label the field **Player name**. Leave `space-2` from the field to
+  the visible **Join automatically next time** switch, then `space-4` to **Join** or at least
+  `space-4` to **Saved hosts**. Keep the full tap area by extending it farther below the switch
+  than above it, without overlapping the field or the next control.
+- Start player selection at the top of the safe area. Put **Unencrypted local connection** `space-2`
+  to the right of **Choose a player**, before Settings. Let the warning wrap in its own column
+  and grow the header only when the text needs more room.
+- Place **Cancel** `space-4` below **Join**. If there are players, put **Players** in the
+  **Saved hosts** heading style at least `space-6` below **Cancel**. Leave `space-4` between rows.
+  Without a name form, put **Cancel** below the last player with twice the row gap, followed by
+  the automatic join switch. Keyboard and gamepad focus follow the visible order.
 - Settings that fit on one page share it, under headings. Categories are for longer lists.
 - The one-page decision counts every shown row and group heading at the list's width, against the height left by the
   header, help strip, banner and, on tall screens, tabs and Resume.
@@ -165,8 +174,8 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - When a size change removes the tab that has focus, the current page's tab takes it.
 - Game buttons, seat and Leave are never mixed with settings.
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
-- Hosts: the list and the form are side by side on wide screens; the form is above the list on tall ones, and on
-  wide ones too small for two columns at the current text size.
+- On the app's Hosts screen, the name and saved hosts sit beside the address form when two columns
+  fit on a wide screen, and above it otherwise. Nearby hosts follow the form.
 - Web failed check: below the hosts form, the cause as a title, the two addresses in two columns with the differing
   number bold in `warn`, then what to do, as a list when there is more than one check, and **Copy report**. **Check
   host** reads **Try again**. **Open the game's page** is the main button where the browser blocks the host.

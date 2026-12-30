@@ -2,7 +2,7 @@
 
 The native shell lists nearby hosts while the hosts screen is visible. It finds them with its
 probes and, on Android and Linux, by their [announcements](#announcements). Select a nearby or saved
-host, or use **Enter address**. Use **Forget** to remove a saved entry.
+host, or use **Host address**. Use **Forget** to remove a saved entry.
 
 ## Layered sessions
 
@@ -13,10 +13,11 @@ addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16
 An explicit `http://` defaults to port 80. All other addresses need `https://`, which defaults
 to port 443. Put brackets around an IPv6 address.
 
-The client waits for the player to select a host before requesting its offer. HTTP rows are
-marked **Unencrypted local connection**. The player must press **Join** even for live view
-alone. Extra controls are available over HTTP, and prediction requires HTTPS. A failed HTTPS
-connection never switches to HTTP.
+Selecting a nearby or saved host, scanning its code or pressing **Connect** requests its offer.
+HTTP rows are marked **Unencrypted local connection**. The app repeats the warning while
+connecting and in Settings, including when [automatic join](../shell/README.md#choose-a-player)
+skips player selection. Extra controls are available over HTTP, and prediction requires HTTPS.
+A failed HTTPS connection never switches to HTTP.
 
 ## When a host does not answer
 

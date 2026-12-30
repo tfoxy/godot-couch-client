@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://shell/session/entry.gd" id="1"]
 [ext_resource type="PackedScene" path="res://shell/ui/hosts_screen.tscn" id="2"]
@@ -6,6 +6,11 @@
 [ext_resource type="PackedScene" path="res://shell/session/panel.tscn" id="4"]
 [ext_resource type="Theme" path="res://shell/ui/theme.tres" id="couch_theme"]
 [ext_resource type="PackedScene" path="res://shell/ui/connection_help.tscn" id="5"]
+
+[ext_resource type="PackedScene" path="res://shell/session/player_selection.tscn" id="6"]
+[ext_resource type="Texture2D" path="res://shell/ui/icons/settings.svg" id="7"]
+
+[ext_resource type="Script" path="res://shell/session/way_back.gd" id="8"]
 
 [node name="SessionShell" type="Node"]
 script = ExtResource("1")
@@ -31,87 +36,28 @@ text = "Unencrypted local connection"
 [node name="ConnectionHelp" parent="." instance=ExtResource("5")]
 visible = false
 
+[node name="PlayerSelection" parent="." instance=ExtResource("6")]
+visible = false
+
+[node name="WayBack" parent="." instance=ExtResource("3")]
+visible = false
+script = ExtResource("8")
+
+[node name="Notice" type="Label" parent="WayBack/SafeArea/Margin/Center"]
+visible = false
+horizontal_alignment = 1
+autowrap_mode = 3
+
 [node name="Settings" type="Button" parent="."]
 visible = false
 theme = ExtResource("couch_theme")
-text = "Settings"
+icon = ExtResource("7")
+icon_alignment = 1
+tooltip_text = "Settings"
 accessibility_name = "Settings"
 
 [node name="Panel" parent="." instance=ExtResource("4")]
 visible = false
 
-[node name="Layers" type="ColorRect" parent="."]
-unique_name_in_owner = true
-visible = false
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme = ExtResource("couch_theme")
-
-[node name="SafeArea" type="Control" parent="Layers"]
-
-[node name="Picker" type="BoxContainer" parent="Layers/SafeArea"]
-unique_name_in_owner = true
-
-[node name="About" type="VBoxContainer" parent="Layers/SafeArea/Picker"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-
-[node name="Title" type="Label" parent="Layers/SafeArea/Picker/About"]
-layout_mode = 2
-theme_type_variation = &"CouchTitle"
-text = "Choose how to play"
-autowrap_mode = 3
-
-[node name="LocalWarning" type="Label" parent="Layers/SafeArea/Picker/About"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-text = "Unencrypted local connection
-Prediction needs HTTPS."
-autowrap_mode = 3
-
-[node name="Features" type="ScrollContainer" parent="Layers/SafeArea/Picker/About"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-follow_focus = true
-draw_focus_border = true
-
-[node name="List" type="Label" parent="Layers/SafeArea/Picker/About/Features"]
-unique_name_in_owner = true
-auto_translate_mode = 2
-layout_mode = 2
-size_flags_horizontal = 3
-autowrap_mode = 3
-
-[node name="Choices" type="VBoxContainer" parent="Layers/SafeArea/Picker"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-alignment = 1
-
-[node name="JoinPrediction" type="Button" parent="Layers/SafeArea/Picker/Choices"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-text = "Join with prediction"
-
-[node name="JoinProfile" type="Button" parent="Layers/SafeArea/Picker/Choices"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Join with extra controls"
-
-[node name="JoinStream" type="Button" parent="Layers/SafeArea/Picker/Choices"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Join with live view only"
-
-[node name="CancelJoin" type="Button" parent="Layers/SafeArea/Picker/Choices"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Cancel"
-
 [editable path="ConnectingView"]
+[editable path="WayBack"]

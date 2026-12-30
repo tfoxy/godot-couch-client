@@ -172,6 +172,8 @@ func setup(lock: FakeLock = null) -> void:
 	fake = Fake.new()
 	entry.check_services = fake
 	root.add_child(entry)
+	entry._hosts.settings.session_name = "Alex"
+	entry._hosts.settings.auto_join = false
 
 
 ## What `_connect_host` does, with an attempt the test holds.
@@ -397,8 +399,9 @@ func repeat(action: Key) -> void:
 ## A stick or a direction key held on the view stays the view's until it is let go.
 func check_running_held() -> void:
 	for away: bool in [false, true]:
-		# A secure host with only the live view joins without a layer choice.
+		# A saved name with automatic join skips the form.
 		open_running("https://192.168.0.2:8443")
+		entry._hosts.settings.auto_join = true
 		await settle()
 		var help := entry._help
 		tilt(0.84)
@@ -408,7 +411,7 @@ func check_running_held() -> void:
 			notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_OUT)
 			notification(MainLoop.NOTIFICATION_APPLICATION_FOCUS_IN)
 		host.answer(offer())
-		check(not help.visible and not (entry.get_node("%Layers") as Control).visible, "and the join is direct")
+		check(not help.visible and not entry._selection.visible, "and the join is direct")
 		# What the session does once it has a picture.
 		var played := Played.new()
 		entry.add_child(played)
@@ -441,15 +444,15 @@ func check_running_held() -> void:
 			"a held %s repeats on the view: %s then %s" % [name, first, second])
 		host.answer(offer())
 		await settle()
-		var join := entry.get_node("%JoinStream") as Button
-		check(join.has_focus(), "the layer choice follows (%s)" % name)
+		var join := entry._selection.get_node("%Join") as Button
+		check(join.has_focus(), "the name form follows (%s)" % name)
 		repeat(action)
 		check(join.has_focus(), "a held %s does not move it: %s" % [name, root.gui_get_focus_owner()])
 		key(action, false)
 		check(join.has_focus(), "nor its release (%s)" % name)
 		join.grab_focus()
 		tap(action)
-		check((entry.get_node("%CancelJoin") as Button).has_focus(), "a new %s does" % name)
+		check((entry._selection.get_node("%Cancel") as Button).has_focus(), "a new %s does" % name)
 		finish()
 
 
@@ -561,7 +564,7 @@ func check_running_success() -> void:
 	var shown := entry._help.visible
 	var running := entry._check
 	host.answer(offer())
-	check(shown and not entry._help.visible and (entry.get_node("%Layers") as Control).visible and entry._host == host
+	check(shown and not entry._help.visible and entry._selection.visible and entry._host == host
 		and entry._check == null and running != null and running.is_queued_for_deletion()
 		and entry._hosts.saved_hosts.list().any(func(saved: Dictionary) -> bool: return saved.origin == LOCAL),
 		"success at 4 s closes the view and goes on")
@@ -604,14 +607,14 @@ func check_running_presses() -> void:
 			check((help.get_node("%Evidence") as Control).visible if input == "pad" else button.is_pressed(),
 				"the press is on the view (%s)" % label)
 			var picked: Array[String] = []
-			for unique: String in ["%JoinStream", "%CancelJoin"]:
-				(entry.get_node(unique) as Button).pressed.connect(func() -> void: picked.append(unique))
+			for unique: String in ["%Join", "%Cancel"]:
+				(entry._selection.get_node(unique) as Button).pressed.connect(func() -> void: picked.append(unique))
 			if next == "success":
 				host.answer(offer())
 				await settle()
-				check((entry.get_node("%Layers") as Control).visible and not help.visible,
-					"the layer choice follows (%s)" % label)
-				spot = (entry.get_node("%JoinStream") as Button).get_global_rect().get_center()
+				check(entry._selection.visible and not help.visible,
+					"the name form follows (%s)" % label)
+				spot = (entry._selection.get_node("%Join") as Button).get_global_rect().get_center()
 			elif next == "a cause for the connecting view":
 				at(6000, 200000)
 				await settle()
@@ -638,7 +641,7 @@ func check_running_presses() -> void:
 			await settle()
 			if next == "success":
 				check(picked.is_empty() and entry._host == host and entry._offered_generation == 1
-					and (entry.get_node("%Layers") as Control).visible and not entry._hosts.visible,
+					and entry._selection.visible and not entry._hosts.visible,
 					"the release does nothing (%s): %s" % [label, picked])
 			elif next == "a cause for the connecting view":
 				check(entry._connecting.visible and not help.visible and entry._host == host and not entry._hosts.visible,
@@ -720,7 +723,7 @@ func check_running_again() -> void:
 		and old_check.is_queued_for_deletion() and entry._connecting.visible and not entry._help.visible,
 		"Try again drops the old attempt")
 	old.answer(offer())
-	check(entry._host == new and not (entry.get_node("%Layers") as Control).visible,
+	check(entry._host == new and not entry._selection.visible,
 		"whose reply changes nothing")
 	var taken: Array[StreamPeerTCP] = []
 	var deadline := Time.get_ticks_msec() + 2000
@@ -776,7 +779,7 @@ func check_running_back() -> void:
 		old.answer(offer())
 		at(20000)
 		await settle()
-		check(entry._hosts.visible and not entry._help.visible and not (entry.get_node("%Layers") as Control).visible
+		check(entry._hosts.visible and not entry._help.visible and not entry._selection.visible
 			and session_hosts() == 0 and checks() == 0 and fake.nets.size() == 1,
 			"%s: a late reply changes nothing" % way)
 		finish()
@@ -803,7 +806,7 @@ func check_running_return() -> void:
 		# The request from before the background ends late, either way.
 		host.answer(offer() if next == "another cause" else {"error": "refused", "status": 503}, 0)
 		check(help.visible and code() == "other_network" and not still().is_empty() and entry._host == host
-			and entry._check != null and not (entry.get_node("%Layers") as Control).visible,
+			and entry._check != null and not entry._selection.visible,
 			"its reply changes nothing (%s): '%s'" % [next, code()])
 		at(1000, 200000)
 		check(fake.nets.size() == 2 and not fake.nets[1].cancelled, "with a check of its own (%s)" % next)
@@ -811,7 +814,7 @@ func check_running_return() -> void:
 		match next:
 			"success":
 				host.answer(offer())
-				check(not help.visible and (entry.get_node("%Layers") as Control).visible and entry._host == host
+				check(not help.visible and entry._selection.visible and entry._host == host
 					and entry._check == null, "success after the return goes on")
 			"the same cause", "the same cause, in a subnet":
 				# Inside a subnet of this device the word comes at 6 s, not at 3 s.
@@ -1604,7 +1607,7 @@ func check_trouble_evidence() -> void:
 	# A seat that the player chooses is.
 	attempt_at(game)
 	host.answer(offer())
-	entry._switch_seat("2")
+	entry._way.switch_seat("2")
 	var deadline := Time.get_ticks_msec() + 2000
 	while host.requests.size() < 2 and Time.get_ticks_msec() < deadline:
 		await process_frame
@@ -2153,7 +2156,7 @@ func check_wifi_page() -> void:
 	var action := help.get_node("%Action") as Button
 	var retry := help.get_node("%Retry") as Button
 	check(action.visible and action.text == "Open Wi-Fi settings" and action.has_focus()
-		and action.get_index() < retry.get_index(), "the Wi-Fi button comes first: %s" % action.text)
+		and action.get_global_rect().end.y <= retry.get_global_rect().position.y, "the Wi-Fi button comes first: %s" % action.text)
 	for what: int in [Node.NOTIFICATION_APPLICATION_RESUMED, Node.NOTIFICATION_APPLICATION_FOCUS_IN]:
 		action.grab_focus()
 		help.notification(what)

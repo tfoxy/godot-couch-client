@@ -13,13 +13,14 @@ var size_label: String
 var address: String
 var results := []
 var receipts := []
-var denying := false
+var expected_status := "You left the session."
 ## "wt" or "wt-closed" for a run against a host that offers WebTransport, else "".
 var carrier := ""
 var udp_port := 0
 var opened_at := 0
 var settled_after := -1
 signal playing
+signal submissions_drained
 
 
 # Exercise the real receiver's submitted-ACK interception and the real attempt
@@ -78,6 +79,13 @@ class IdentityAttempt extends "res://shell/session/attempt.gd":
 		return wire.filter(func(message: Dictionary) -> bool: return message.type == "firstFrame")
 
 
+## The attempt handles stream_submitted with CONNECT_DEFERRED. A process
+## frame can begin before the queue drains after frame_post_draw.
+func drain_submissions() -> void:
+	submissions_drained.emit.call_deferred()
+	await submissions_drained
+
+
 func identity() -> void:
 	# The standalone host offers only C; explicitly negotiate B on this isolated
 	# attempt and use the same revision and viewport for both streams.
@@ -115,11 +123,11 @@ func identity() -> void:
 	var second := "b".repeat(32)
 	view.announce(first)
 	view.acknowledge("applied", 1)
-	await process_frame
+	await drain_submissions()
 	check(attempt.first_frames().is_empty() and not attempt.displayed, "announcement and apply do not receipt")
 	await RenderingServer.frame_post_draw
 	view.acknowledge("submitted", 1)
-	await process_frame
+	await drain_submissions()
 	var expected := [{"type": "firstFrame", "viewGeneration": offer.viewGeneration,
 		"attemptId": "first", "streamId": first}]
 	check(attempt.first_frames() == expected and attempt.displayed, "first drawn stream ID")
@@ -131,13 +139,13 @@ func identity() -> void:
 	view.acknowledge("submitted", 2)
 	view.announce(second)
 	view.acknowledge("applied", 1)
-	await process_frame
+	await drain_submissions()
 	check(attempt.first_frames() == expected, "second announcement does not receipt")
 	await RenderingServer.frame_post_draw
 	view.acknowledge("submitted", 1)
 	view.acknowledge("submitted", 2)
 	view.announce("c".repeat(32))
-	await process_frame
+	await drain_submissions()
 	expected.append({"type": "firstFrame", "viewGeneration": offer.viewGeneration,
 		"attemptId": "first", "streamId": second})
 	check(attempt.first_frames() == expected and attempt.revision == 7
@@ -145,7 +153,7 @@ func identity() -> void:
 	check(pack_first_frames.size() == 1, "pack first_frame listener called once without arguments")
 	attempt.event({"type": "fallback", "layer": "C"})
 	view.acknowledge("submitted", 1)
-	await process_frame
+	await drain_submissions()
 	check(not attempt._done and attempt.first_frames() == expected, "identity omitted after fallback")
 	attempt.event({"type": "leave"})
 	attempt.free()
@@ -198,21 +206,41 @@ func shortcut(code: Key) -> void:
 func confirm_local() -> void:
 	if not address.begins_with("http://"):
 		return
-	var layers := entry.get_node("%Layers") as Control
-	await layers.visibility_changed
+	var selection := entry._selection
+	await selection.player.focus_entered
+	selection.player.text = "Alex"
+	selection.player.text_changed.emit(selection.player.text)
 	await process_frame
-	var join := entry.get_node("%JoinStream") as Button
-	check(layers.visible and join.is_visible_in_tree() and not join.disabled, "explicit local Join")
-	check(entry.get_node("%LocalWarning").visible, "unencrypted warning")
-	check(not entry.get_node("%JoinPrediction").visible and not entry.get_node("%JoinProfile").visible,
-		"live view only")
+	var join := selection.get_node("%Join") as Button
+	check(selection.visible and join.is_visible_in_tree() and not join.disabled, "explicit local Join")
+	check(selection.get_node("%LocalWarning").visible, "unencrypted warning")
+	check(entry._offer.selected == "C", "live view only")
 	print("fixture before_join")
 	check(OS.read_string_from_stdin() == "J", "host checked before Join")
 	join.pressed.emit()
 
 
+func check_refusal(mode: Window.Mode) -> void:
+	var selection := entry._selection
+	var retry := selection.get_node("%Retry") as Button
+	await entry.session_ready
+	check(not selection.get_node("%Join").is_visible_in_tree(), "saved name skips Join")
+	var closed: Array = await entry._attempt.closed
+	check(closed[0] == "denied", "host refused the join")
+	check(retry.is_visible_in_tree() and retry.text == "Try again" and not retry.disabled,
+		"picture refusal offers retry")
+	check(not selection.get_node("%Join").is_visible_in_tree() and entry._attempt == null
+		and not entry._playing and root.mode == mode, "no Join, attempt or mode change on refusal")
+	var message := selection.get_node("%Message") as Label
+	check(message.is_visible_in_tree() and message.text == "The picture could not be started. Try again. If it keeps happening, restart the game on the host.",
+		"denial message delivered")
+
+
 ## Goes to one of the panel's pages by its button, then expects a control there.
 func open_page(panel: Control, page: String, control: String) -> void:
+	# A tall panel can show every setting on a single page.
+	if page == "Performance" and not panel.get_node("%ProfileFields").categories:
+		page = "Settings"
 	panel.get_node("%Nav").get_node(page).pressed.emit()
 	check(panel.get_node(control).is_visible_in_tree(), "%s page shows %s" % [page, control])
 
@@ -284,7 +312,7 @@ func run_transport() -> void:
 	check(root.get_texture().get_image().get_pixel(640, 360) != Color.BLACK, "picture drawn")
 	shortcut(KEY_S)
 	var panel := entry._panel
-	open_page(panel, "Settings", "%Transport")
+	open_page(panel, "Performance", "%Transport")
 	check(panel.get_node("%Transport").text == expected_note(), "note in the settings panel")
 	await shot("settings")
 	panel.get_node("%Resume").pressed.emit()
@@ -292,6 +320,41 @@ func run_transport() -> void:
 	# Time for the network thread to send the close before this process ends.
 	await create_timer(0.5).timeout
 	check(receipts == [1], "one receipt for the view")
+
+
+## Follow the topmost stream texture from the last live frame through the first
+## replacement frame. The host transcript independently checks the injected key.
+func replace_picture() -> void:
+	var old := entry._attempt
+	var samples := 0
+	var frozen := 0
+	print("fixture replace")
+	while true:
+		await RenderingServer.frame_post_draw
+		var current := entry._attempt
+		var shown := entry._way.retained if entry._way.active else current
+		if not is_instance_valid(shown) or not shown.image.is_visible_in_tree() or entry._connecting.visible:
+			check(false, "missing picture on replacement frame %d" % samples)
+			return
+		var frame := shown.image.texture.get_image()
+		var screen := root.get_texture().get_image()
+		if frame == null or frame.is_empty() or frame.get_pixelv(frame.get_size() / 2).v == 0 \
+				or screen.get_pixelv(screen.get_size() / 2).v == 0:
+			check(false, "empty picture on replacement frame %d" % samples)
+			return
+		samples += 1
+		if entry._way.active:
+			frozen += 1
+			if shown != old or not old._done or old.allowed or entry._playing \
+					or (current != null and current.get_index() >= old.get_index()):
+				check(false, "old receiver must be silent and in front until submission")
+				return
+			key(KEY_P)
+			key(KEY_P, false)
+		elif current != old:
+			break
+	check(frozen > 0 and not is_instance_valid(old) and entry._playing and entry._attempt.displayed,
+		"replacement sampled %d frames, %d frozen, old receiver freed" % [samples, frozen])
 
 
 func pointer_checks() -> void:
@@ -347,6 +410,10 @@ func run() -> void:
 	root.add_child(entry)
 	entry.session_ready.connect(on_offer)
 	var hosts := entry._hosts
+	hosts.settings.auto_join = not address.begins_with("http://")
+	# A saved name with an empty list skips the explicit Join, even on HTTP.
+	hosts.settings.session_name = "Alex" if hosts.settings.auto_join else ""
+	hosts.refresh_settings()
 	if not carrier.is_empty():
 		await run_transport()
 		print("Native session passed ", passed)
@@ -376,19 +443,16 @@ func run() -> void:
 	var attempt := entry._attempt
 	check(attempt.generation == 1 and attempt.revision == 5 and attempt.allowed, "first revision")
 	check(root.mode == Window.MODE_FULLSCREEN, "default fullscreen")
-	check(not entry._button.visible and not entry._panel.visible, "hidden controls")
+	check(entry._button.visible and not entry._panel.visible, "settings available during play")
 	check(attempt.view.parameters_only != attempt.host.host_shaders and attempt.view.reject_resource_redirects,
 			"receiver follows the negotiated shaders")
 	print("Host shaders ", attempt.host.host_shaders)
 	await shot("play")
-	hosts.get_node("%ShowSettings").button_pressed = true
-	entry._place_button()
-	check(entry._button.visible, "opt-in access without Back")
 	entry._button.pressed.emit()
 	check(entry._panel.visible, "settings button opens panel")
+	check(entry._panel.get_node("%LocalWarning").visible == address.begins_with("http://"),
+		"the settings show an unencrypted connection")
 	entry._panel.get_node("%Resume").pressed.emit()
-	hosts.get_node("%ShowSettings").button_pressed = false
-	entry._place_button()
 	key(KEY_CTRL)
 	key(KEY_SHIFT)
 	key(KEY_ALT)
@@ -409,7 +473,7 @@ func run() -> void:
 	check(panel.confirmation.visible, "Leave asks")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	check(not panel.confirmation.visible and panel.visible, "Back dismisses dialog first")
-	open_page(panel, "Settings", "%Rate30")
+	open_page(panel, "Performance", "%Rate30")
 	panel.get_node("%Rate30").pressed.emit()
 	check(not panel.confirmation.visible, "the frame limit applies without a question")
 	await attempt.settings_changed
@@ -500,8 +564,7 @@ func run() -> void:
 	check(panel.visible and attempt.controls.held.is_empty(), "edge swipe opens settings without game input")
 	panel.get_node("%Resume").pressed.emit()
 	hosts.edge_settings = false
-	print("fixture replace")
-	await playing
+	await replace_picture()
 	check(entry._attempt.generation == 2 and entry._attempt.revision == 6, "replacement revision")
 	check(root.mode == Window.MODE_WINDOWED, "mode retained on replacement")
 	await create_timer(0.3).timeout
@@ -531,6 +594,8 @@ func run() -> void:
 	await process_frame
 	print("fixture grant")
 	await create_timer(0.3).timeout
+	if address.begins_with("http://"):
+		hosts._player_name.clear()
 	hosts._saved.get_child(-1).get_child(0).pressed.emit()
 	await confirm_local()
 	await playing
@@ -538,21 +603,21 @@ func run() -> void:
 	await create_timer(0.3).timeout
 	entry._leave()
 	await process_frame
-	denying = true
 	print("fixture deny")
-	await create_timer(0.25).timeout
+	check(OS.read_string_from_stdin() == "D", "host set to deny joins")
 	hosts._saved.get_child(-1).get_child(0).pressed.emit()
-	await confirm_local()
-	await hosts.visibility_changed
+	await check_refusal(original_mode)
+	print("fixture allow")
+	check(OS.read_string_from_stdin() == "A", "host allows joins again")
+	expected_status = ""
+	entry._selection.get_node("%Cancel").pressed.emit()
 	await process_frame
-	check(hosts.visible and not entry._playing and entry._host == null and root.mode == original_mode, "denial preserves Hosts and window mode")
-	check(hosts._status.text == "The picture could not be started. Try again. If it keeps happening, restart the game on the host.",
-		"denial message delivered")
+	check(hosts.visible and entry._host == null and root.mode == original_mode, "Cancel returns to Hosts")
 	check(receipts == [1, 2, 3, 1], "one actual receipt sent per attempt")
 	print("Native session passed ", passed)
 	quit()
 
 
 func _returned() -> void:
-	if not denying and entry._hosts.visible and entry._hosts._status.text != "You left the session.":
+	if entry._hosts.visible and entry._hosts._status.text != expected_status:
 		check(false, entry._hosts._status.text)

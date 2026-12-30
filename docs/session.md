@@ -375,9 +375,9 @@ Seat mode is `auto` or `lobby`. Available contains the supported prefix of
 layer objects. Selected is the highest available layer within preference.
 Fetch only selected extras in dependency order. C makes no artifact requests.
 On failure discard the failed layer and dependents using the fallback event.
-A preference change starts a new attempt. Without a prior choice, the native
-picker focuses the highest compatible layer and the web picker preselects it.
-Players can still choose B or C when A is offered. Automatic reconnect and seat
+A preference change starts a new attempt. The native app uses the selected
+layer directly. In Settings, turning off **Local prediction** caps the layer
+at B and turning off **Extra controls** caps it at C. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
 
@@ -434,11 +434,12 @@ With this switch the host's `seat` includes `playerId`, including for a join
 by name alone or to the host's own screen. The ID names the place for as long
 as it belongs to that player in this session of the host. The core passes it
 through in the seat effect when negotiated. Keep it in memory for the way back
-after a lost connection. The shell first tries that ID. If the place has gone
-or belongs to another player, the host returns `denied` with code
-`place-taken`. The shell next joins by name alone, and if that is refused,
-returns to player selection. The rule for a manually chosen `seatId` in
-[choices and selections](#choices-and-selections) still applies.
+after a lost connection. The shell first tries that ID. Devices may share a
+player's screen, even when another device has joined since the list was read.
+If a picked row disappears during a refresh, join by the name on that row
+alone. In a lobby a name may get a new seat. Once play has started, a name
+that matches nobody returns the client to player selection with the host's
+`name-unknown` text.
 
 ### Refusals
 
@@ -451,7 +452,7 @@ or host lobby, ignore `refusal` after checking the encoding rules.
 The refusal has a string `code` and a display string `text`. The codes are
 
 * `name-unknown` when no player matches the supplied name;
-* `place-taken` when the requested place has gone or belongs to someone else;
+* `place-taken` for compatibility with hosts that refuse a changed place;
 * `access-off` when access to the host's screen is off;
 * `picture-unsupported` when the host cannot stream its picture.
 
@@ -466,8 +467,17 @@ contain the complete offers and expected core responses for each code.
 With a negotiated minor, `denied` may include a `code` alongside `text`, using
 the same words. The core passes a known code and the text to the shell in the
 denied effect, and leaves an unknown code out. The effect is followed by the
-usual release and close with reason `denied`. The shell displays the text.
+usual release and close with reason `denied`. The shell displays the text
+except for `place-taken`.
 Without the minor, the host sends the original `denied` record.
+
+Clients never show `place-taken` or its text, whether received in an offer or
+in `denied`. For a join with `playerId`, immediately try once more by name
+alone, using the picked row's name or the name used to join before the loss.
+If a join by name gets `place-taken`, return to player selection even with
+automatic join enabled or an empty list. For a manually chosen `seatId`,
+return to player selection with a neutral seat unavailable message and never
+retry by name. See [choices and selections](#choices-and-selections).
 
 ### Picture shape
 

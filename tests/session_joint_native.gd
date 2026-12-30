@@ -12,23 +12,26 @@ func _command(command: String) -> void:
 	var parts := command.split(" ")
 	if command.begins_with("join "):
 		layer = parts[1]
-		entry._hosts.settings.player_name = "Alex"
+		entry._hosts.settings.session_name = ""
+		entry._hosts.settings.auto_join = false
+		entry._hosts.settings.extra_controls = layer != "C"
+		entry._hosts.settings.local_prediction = layer == "A"
 		entry._hosts.settings.sound = parts.has("sound")
 		if entry._hosts.settings.sound:
 			output.buffer_length = 2.0
 			AudioServer.add_bus_effect(0, output)
 		entry._connect_host(OS.get_cmdline_user_args()[0], "Joint session")
-		var layers := entry.get_node("%Layers") as Control
-		await layers.visibility_changed
+		var player := entry._selection.player
+		await player.focus_entered
+		player.text = "Alex"
+		player.text_changed.emit(player.text)
 		await process_frame
 		if parts.has("stored"):
 			Choices.remember(entry._offer.gameId, {RATE: 45}, [RATE])
-		var path: String = {"C": "%JoinStream", "B": "%JoinProfile", "A": "%JoinPrediction"}[layer]
-		var button := entry.get_node(path) as Button
-		if not button.is_visible_in_tree():
+		if entry._offer.selected != layer:
 			_fail("Layer %s unavailable" % layer)
 			return
-		button.pressed.emit()
+		entry._selection.get_node("%Join").pressed.emit()
 	elif parts[0] in ["tap", "down", "move"]:
 		var point := Vector2(parts[1].to_int(), parts[2].to_int())
 		if parts[0] == "move":

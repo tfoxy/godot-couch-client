@@ -154,6 +154,7 @@ func _run() -> void:
 	await sharp_text()
 	await kept_place()
 	await kept_edits()
+	await device_rows()
 	await no_settings()
 	await moving_effects()
 	await shader_guard()
@@ -508,6 +509,101 @@ func kept_edits() -> void:
 	panel.close()
 	await open(attempt)
 	check(not speed._slider.editable and focus() != speed._slider, "opening shows that control was lost")
+	done(attempt)
+
+
+## A session keeps its own place even if the device panel used the list in between.
+func device_rows() -> void:
+	await resize(SIZES[0])
+	var device := Fields.PlayerSettings.new()
+	device.session_name = "Alex"
+	device.auto_join = false
+	device.extra_controls = true
+	device.local_prediction = true
+	device.keep_screen_on = true
+	var data := long_definitions()
+	for index: int in 12:
+		data.settings.append(setting("more_%d" % index, "bool", "display"))
+	var attempt := attempt_for(data)
+	attempt.host = Host.new("https://game.example")
+	var fields := panel.get_node("%ProfileFields") as Fields
+	var scroll := panel.get_node("%ProfileScroll") as ScrollContainer
+	panel.open(attempt, device)
+	panel.show_page("controls")
+	await process_frame
+	var player := fields.get_node("SessionName") as Fields.Row
+	var name_field := player.control as LineEdit
+	name_field.grab_focus()
+	name_field.text = "Editing"
+	panel.refresh()
+	check(name_field.text == "Editing", "a host update leaves the draft name alone")
+	panel.close()
+	device.session_name = "Sam"
+	device.auto_join = true
+	device.extra_controls = false
+	device.keep_screen_on = false
+	panel.open(attempt, device)
+	await process_frame
+	check(fields.get_node("SessionName") == player and name_field.text == "Sam"
+			and player.title.text == "Player name", "a kept row shows the current player name")
+	check(fields.get_node("AutoJoin").control.button_pressed and not fields.get_node("KeepScreenOn").control.button_pressed,
+			"kept switches show the current device choices")
+	check(not fields.get_node("ExtraControls").control.button_pressed
+			and fields.get_node("LocalPrediction").control.disabled, "the current layer sets prediction availability")
+	panel.show_page("display")
+	await process_frame
+	await process_frame
+	var last: Fields.Row = fields.page_rows()[-1]
+	last.focus_target().grab_focus()
+	await process_frame
+	var at := scroll.scroll_vertical
+	var key := NodePath(last.name)
+	check(at > 0 and fields.selected == last, "the session has a scrolled selection")
+	panel.close()
+	panel.open(null, device)
+	await process_frame
+	check(fields._settings.is_empty() and Fields.SESSION not in fields.pages() and not fields.has_node(key)
+			and fields.page == fields.first_page(), "device settings show no session rows or tabs")
+	check(not attempt.view._report_frame.is_valid() and panel._memory._timer.is_stopped(),
+			"device settings have no session readings or pending row expiry")
+	for window: Vector2i in [SIZES[0], SIZES[1]]:
+		if window == SIZES[1]:
+			# Make even the short device list scroll.
+			panel.theme = THEME.duplicate()
+			panel.theme.set_constant("row", "Couch", 200)
+		await resize(window)
+		panel.show_page("display")
+		await process_frame
+		await process_frame
+		var device_last: Fields.Row = fields.page_rows()[-1]
+		device_last.focus_target().grab_focus()
+		scroll.ensure_control_visible(device_last)
+		await process_frame
+		var row := NodePath(device_last.name)
+		var position := scroll.scroll_vertical
+		if window == SIZES[1]:
+			check(position > 0, "a scrolled device page")
+		for reopening: int in 2:
+			panel.close()
+			if reopening == 1:
+				panel.unload()
+			panel.open(null, device)
+			await process_frame
+			await process_frame
+			await process_frame
+			check(fields.page == "display" and fields.selected == fields.get_node(row)
+					and focus() == fields.selected.focus_target() and scroll.scroll_vertical == position,
+					"%s device reopening %d restores Display, %s and scroll %d" % [window, reopening, row, position])
+	panel.close()
+	panel.theme = THEME
+	await resize(SIZES[0])
+	panel.open(attempt, device)
+	await process_frame
+	await process_frame
+	await process_frame
+	check(fields.page == "display" and scroll.scroll_vertical == at and fields.selected == fields.get_node(key)
+			and focus() == fields.selected.focus_target(), "the session returns to its section, row and scroll")
+	attempt.host.free()
 	done(attempt)
 
 
@@ -1566,12 +1662,12 @@ func portrait_picture() -> void:
 		"system Back": func() -> void: entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST),
 		"Escape": func() -> void: key(KEY_ESCAPE),
 		"a downgrade": func() -> void: entry._downgraded(),
-		"a seat change": func() -> void: entry._switch_seat("02"),
-		"a disconnect": func() -> void: entry._closed("disconnected", ""),
+		"a seat change": func() -> void: entry._way.switch_seat("02"),
+		"a disconnect": func() -> void: entry._way.closed("disconnected", ""),
 		"Leave": func() -> void:
 			panel.ask_leave()
 			panel.confirmation.get_ok_button().pressed.emit()
-			entry._closed("left", ""),
+			entry._way.closed("left", ""),
 	}
 	for way: String in ways:
 		var attempt := attempt_for(short_definitions())
@@ -1604,7 +1700,7 @@ func portrait_picture() -> void:
 				"%s: input meets an unmoved picture" % way)
 		entry._attempt = null
 		entry._playing = false
-		entry._retrying = false
+		entry._way.finish()
 		image.free()
 		attempt.profile.shutdown()
 		attempt.profile.free()
@@ -1649,8 +1745,6 @@ func portrait_picture() -> void:
 	attempt.view.free()
 	attempt.free()
 	panel = own
-	# A seat change and a disconnect each leave a reconnect timer running.
-	await wait(0.6)
 	entry.queue_free()
 	await process_frame
 

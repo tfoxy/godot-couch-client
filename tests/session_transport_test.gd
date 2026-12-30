@@ -299,10 +299,11 @@ func join(origin: String, layer := "B", offers := true) -> void:
 
 
 func choose(layer: String) -> void:
+	entry._hosts.settings.session_name = "Alex"
+	entry._hosts.settings.auto_join = true
+	entry._hosts.settings.extra_controls = layer != "C"
+	entry._hosts.settings.local_prediction = layer == "A"
 	await entry._fetch(host)
-	if entry.get_node("%Layers").visible:
-		var unique: String = {"A": "%JoinPrediction", "B": "%JoinProfile", "C": "%JoinStream"}[layer]
-		(entry.get_node(unique) as Button).pressed.emit()
 	var joins := server.sent("join").size()
 	await until(func() -> bool: return server.sent("join").size() > joins, "join of " + host.origin)
 	server.send({"type": "seat", "seatId": "01"})

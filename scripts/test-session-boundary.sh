@@ -6,7 +6,7 @@ bash "$REPO/scripts/lib/ensure-core.sh" ext
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
 python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
-cp "$REPO/tests/"{announce_test,connection_test,session_boundary_test,session_movement_native,session_panel_test,session_picker_test,session_profile_test,session_sound_test,session_transport_test,theme_test}.gd \
+cp "$REPO/tests/"{announce_test,connection_test,session_boundary_test,session_movement_native,session_panel_test,session_settings_test,session_picker_test,session_players_test,session_recovery_test,session_profile_test,session_sound_test,session_transport_test,theme_test}.gd \
   "$REPO/design/"{tokens,icons}.json "$REPO/docs/vectors/net/"{announce,verdicts}.json "$dir/project/"
 editor="$("$REPO/scripts/lib/godot-editor.sh")"
 export XDG_DATA_HOME="$dir/data"
@@ -31,7 +31,7 @@ if [[ ${1:-} != --picker-only ]]; then
   grep -Eq '^Session boundary: [1-9][0-9]* passed, 0 failed' "$dir/result.log"
   if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/result.log"; then exit 1; fi
 fi
-for script in shell/session/entry.gd shell/net/announcements.gd shell/net/multicast_lock.gd shell/net/connection_check.gd shell/net/discovery.gd shell/net/host_messages.gd shell/net/trouble_report.gd shell/ui/connection_help.gd announce_test.gd connection_test.gd session_movement_native.gd session_picker_test.gd session_panel_test.gd session_sound_test.gd session_transport_test.gd theme_test.gd; do
+for script in shell/storage/player_settings.gd shell/session/{host,attempt,way_back,player_rows,player_selection,panel,profile_fields,setting_row}.gd session_settings_test.gd shell/session/entry.gd shell/net/announcements.gd shell/net/multicast_lock.gd shell/net/connection_check.gd shell/net/discovery.gd shell/net/host_messages.gd shell/net/trouble_report.gd shell/ui/connection_help.gd announce_test.gd connection_test.gd session_movement_native.gd session_picker_test.gd session_players_test.gd session_recovery_test.gd session_panel_test.gd session_sound_test.gd session_transport_test.gd theme_test.gd; do
   timeout 40 "$editor" --headless --path "$dir/project" --check-only --script "res://$script" \
     >>"$dir/check-only.log" 2>&1 || { cat "$dir/check-only.log"; exit 1; }
 done
@@ -51,10 +51,20 @@ timeout 40 "$editor" --headless --path "$dir/project" --script res://connection_
   2>&1 | tee "$dir/connection.log"
 grep -Eq '^Connection check: [1-9][0-9]* passed, 0 failed' "$dir/connection.log"
 if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/connection.log"; then exit 1; fi
+XDG_DATA_HOME="$dir/settings-data" timeout 40 "$editor" --headless --path "$dir/project" --script res://session_settings_test.gd \
+  2>&1 | tee "$dir/settings.log"
+grep -Eq '^Session settings: [1-9][0-9]* passed, 0 failed' "$dir/settings.log"
+if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/settings.log"; then exit 1; fi
 timeout 40 "$editor" --headless --path "$dir/project" --script res://session_picker_test.gd \
   2>&1 | tee "$dir/picker.log"
 grep -Eq '^Native session picker: [1-9][0-9]* passed, 0 failed' "$dir/picker.log"
-if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/check-only.log" "$dir/picker.log"; then exit 1; fi
+XDG_DATA_HOME="$dir/players-data" timeout 60 "$editor" --headless --path "$dir/project" --script res://session_players_test.gd \
+  2>&1 | tee "$dir/players.log"
+grep -Eq '^Session players: [1-9][0-9]* passed, 0 failed' "$dir/players.log"
+XDG_DATA_HOME="$dir/recovery-data" timeout 60 "$editor" --headless --path "$dir/project" --script res://session_recovery_test.gd \
+  2>&1 | tee "$dir/recovery.log"
+grep -Eq '^Session recovery: [1-9][0-9]* passed, 0 failed' "$dir/recovery.log"
+if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/check-only.log" "$dir/picker.log" "$dir/players.log" "$dir/recovery.log"; then exit 1; fi
 if [[ ${1:-} != --picker-only ]]; then
   # Installed last, as in a build: the suites above run without the adapter library.
   mkdir -p "$dir/project/ext/build"

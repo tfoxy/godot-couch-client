@@ -30,6 +30,9 @@ func _commands() -> void:
 func _command(command: String) -> void:
 	match command:
 		"join":
+			entry._hosts.settings.session_name = "Alex"
+			entry._hosts.settings.auto_join = true
+			entry._hosts.settings.extra_controls = false
 			entry._connect_host(OS.get_cmdline_user_args()[0], "Shared capture")
 		"mark":
 			print("SHARED_MARK ", Time.get_ticks_usec())

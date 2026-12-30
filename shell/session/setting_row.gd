@@ -167,6 +167,19 @@ func height_for(width: float) -> float:
 			+ style.get_minimum_size().y
 
 
+func add_name(limit: int) -> void:
+	_type = "name"
+	var field := LineEdit.new()
+	field.accessibility_name = title.text
+	field.max_length = limit
+	field.focus_entered.connect(picked.emit)
+	field.focus_exited.connect(func() -> void: changed.emit(field.text))
+	field.text_submitted.connect(func(text: String) -> void:
+		changed.emit(text)
+		field.unedit())
+	_set_control(field)
+
+
 func add_switch() -> void:
 	_type = "switch"
 	var button := _button("", &"")
@@ -377,7 +390,7 @@ func focus_target() -> Control:
 	match _type:
 		"slider":
 			return _slider
-		"switch":
+		"switch", "name":
 			return control
 	for button: Button in _buttons:
 		if button.button_pressed and not button.disabled:
@@ -410,6 +423,8 @@ func _size_controls() -> void:
 				HORIZONTAL_ALIGNMENT_LEFT, -1, custom.get_theme_font_size("font_size")).x) \
 				+ get_theme_constant("space_2", "Couch")
 	match _type:
+		"name":
+			control.custom_minimum_size.y = touch
 		"switch":
 			control.custom_minimum_size = Vector2(maxf(touch, get_theme_constant("switch_width", "Couch")
 					+ get_theme_constant("space_2", "Couch")), touch)
@@ -450,6 +465,9 @@ func _widest_number() -> float:
 ## Keeps a control with names inside the row. Worked out from the font, so that
 ## it does not depend on how the control was laid out before.
 func _fit_control(width: float) -> void:
+	if _type == "name":
+		control.custom_minimum_size.x = width
+		return
 	var box := control as BoxContainer
 	if box == null:
 		return

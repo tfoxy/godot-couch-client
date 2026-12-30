@@ -143,10 +143,11 @@ func join(layer := "C", offered := true, address := HTTPS) -> void:
 
 
 func choose(layer: String) -> void:
+	entry._hosts.settings.session_name = "Alex"
+	entry._hosts.settings.auto_join = true
+	entry._hosts.settings.extra_controls = layer != "C"
+	entry._hosts.settings.local_prediction = layer == "A"
 	await entry._fetch(host)
-	if entry.get_node("%Layers").visible:
-		var unique: String = {"A": "%JoinPrediction", "B": "%JoinProfile", "C": "%JoinStream"}[layer]
-		(entry.get_node(unique) as Button).pressed.emit()
 	var joins := server.sent("join").size()
 	await until(func() -> bool: return server.sent("join").size() > joins, "join")
 	server.send({"type": "seat", "seatId": "01"})
@@ -293,6 +294,25 @@ func off_at_first() -> void:
 		check(line().is_empty(), "%s: no line: %s" % [at, line()])
 		entry._panel.close()
 		await leave()
+
+
+func kept_sound_rows() -> void:
+	fresh()
+	await join()
+	await stream()
+	entry._panel.open(entry._attempt, entry._hosts.settings)
+	var toggle := switch()
+	var volume_control := slider()
+	entry._panel.close()
+	entry._set_sound_volume(45)
+	entry._set_sound(true)
+	await sent([true], "sound enabled with settings closed")
+	await answer("on")
+	entry._panel.open(entry._attempt, entry._hosts.settings)
+	check(switch() == toggle and slider() == volume_control and quietly_on(45),
+			"kept sound rows show the new switch and volume")
+	entry._panel.close()
+	await leave()
 
 
 ## On asks the host, plays on its answer, closes before off is sent and is remembered.
@@ -942,6 +962,7 @@ func run() -> void:
 	check(Sound._has_web_socket(), "also over a WebSocket")
 	settings_files()
 	await off_at_first()
+	await kept_sound_rows()
 	await on_and_remembered()
 	await reasons()
 	await relayed()

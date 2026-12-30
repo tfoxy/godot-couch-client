@@ -1,7 +1,7 @@
 extends Node
 ## What the settings panel keeps while it is closed. The rows stay for a short time,
 ## so that opening it again does not build them, and then are freed. The page, the
-## selected row and the scroll stay for as long as the player uses the same host.
+## selected row and the scroll stay separately for this device and the current host.
 
 const Fields = preload("profile_fields.gd")
 const Attempt = preload("attempt.gd")
@@ -14,6 +14,8 @@ var _timer := Timer.new()
 ## What the rows were built for; empty while there are none.
 var _built: Array = []
 var _origin := ""
+var _host_place := {}
+var _device_place := {}
 var _place := {}
 
 
@@ -26,18 +28,22 @@ func _init(fields: Fields, scroll: ScrollContainer) -> void:
 	add_child(_timer)
 
 
-## True when the rows are still those for this session. Otherwise builds them.
-func open(attempt: Attempt, effects: bool, sound: bool) -> bool:
+## True when the rows still match this session or the device alone. Otherwise builds them.
+func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSettings) -> bool:
 	_timer.stop()
-	var origin := attempt.host.origin if attempt.host != null else ""
-	if origin != _origin:
-		_origin = origin
-		_place = {}
-	var wanted := [attempt.get_instance_id(),
-		attempt.profile.get_instance_id() if attempt.profile != null else 0, effects, sound]
+	_place = _device_place if attempt == null else _host_place
+	if attempt != null:
+		var origin := attempt.host.origin if attempt.host != null else ""
+		if origin != _origin:
+			_origin = origin
+			_host_place.clear()
+	var profile := attempt.profile if attempt != null else null
+	var wanted := [attempt.get_instance_id() if attempt != null else 0,
+		profile.get_instance_id() if profile != null else 0, effects, sound,
+		device.get_instance_id() if device != null else 0]
 	if wanted == _built:
 		return true
-	_fields.build(attempt.profile, effects, sound)
+	_fields.build(profile, effects, sound, device, attempt != null)
 	_built = wanted
 	if not _place.is_empty() and _fields.has_node(_place.row):
 		_fields.select(_fields.get_node(_place.row))
@@ -58,8 +64,8 @@ func page() -> String:
 ## `window` is the panel's size: the scroll means nothing at another one.
 func close(window: Vector2) -> void:
 	var row := _fields.selected
-	_place = {"page": _fields.page, "row": NodePath(row.name) if row != null else ^"",
-		"scroll": _scroll.scroll_vertical, "window": window}
+	_place.assign({"page": _fields.page, "row": NodePath(row.name) if row != null else ^"",
+		"scroll": _scroll.scroll_vertical, "window": window})
 	_timer.start()
 
 
@@ -73,7 +79,8 @@ func unload() -> void:
 
 func forget() -> void:
 	unload()
-	_place = {}
+	_host_place.clear()
+	_device_place.clear()
 
 
 func has_place() -> bool:

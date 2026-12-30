@@ -5,7 +5,22 @@ const JsonDocument = preload("res://shell/net/json_document.gd")
 const PATH: String = "user://settings.json"
 const MAX_NAME_LENGTH: int = 32
 
+## Session display strings are limited in UTF-8 bytes. Packs keep their own name.
+const SESSION_NAME_BYTES := 256
+static var _controls := RegEx.create_from_string(r"[\x{0000}-\x{001f}\x{007f}-\x{009f}]")
+static var _edges := RegEx.create_from_string(r"^\p{Z}+|\p{Z}+$")
+
+## Unsubmitted selection shared with Settings. Only explicit edits there are saved.
+class JoinDraft:
+	var player_name: String
+	var auto_join: bool
+
+
 var player_name: String
+var session_name := ""
+var auto_join := false
+var extra_controls := true
+var local_prediction := true
 var keep_screen_on: bool = true
 ## Whether a host's shaders move.
 var moving_effects: bool = true
@@ -25,9 +40,17 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 	if file == null:
 		return
 	var data: Variant = JsonDocument.parse(file.get_buffer(file.get_length()))
+	file.close()
 	if data is Dictionary:
 		if data.get("player_name") is String:
 			player_name = normalize(data["player_name"])
+		if data.get("session_name") is String:
+			session_name = _session_text(data.session_name, false)
+		elif not data.has("session_name") and player_name != _default_name:
+			session_name = trim_session_name(player_name)
+		for key: String in ["auto_join", "extra_controls", "local_prediction"]:
+			if data.get(key) is bool:
+				set(key, data[key])
 		if data.get("keep_screen_on") is bool:
 			keep_screen_on = data["keep_screen_on"]
 		if data.get("moving_effects") is bool:
@@ -36,6 +59,55 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 			sound = data["sound"]
 		if data.get("sound_volume") is float or data.get("sound_volume") is int:
 			sound_volume = clampi(roundi(data["sound_volume"]), 0, 100)
+		# Record even an empty migration so a later change of model or pack name
+		# cannot turn the old default into a join name.
+		if not data.has("session_name") and data.get("player_name") is String:
+			_unwritten = true
+			_save({})
+
+
+static func trim_session_name(value: String) -> String:
+	return _session_text(value, true)
+
+
+## A listed name may include spaces a host uses for an exact match.
+static func _session_text(value: String, typed: bool) -> String:
+	var text := _controls.sub(value.left(SESSION_NAME_BYTES), "", true)
+	if typed:
+		text = _edges.sub(text, "", true)
+	var bytes := text.to_utf8_buffer()
+	if bytes.size() > SESSION_NAME_BYTES:
+		var end := SESSION_NAME_BYTES
+		while (bytes[end] & 0xc0) == 0x80:
+			end -= 1
+		text = bytes.slice(0, end).get_string_from_utf8()
+	var trimmed := _edges.sub(text, "", true)
+	return trimmed if typed or trimmed.is_empty() else text
+
+
+func save_listed_name(value: String) -> Error:
+	return _keep({"session_name": _session_text(value, false)})
+
+
+func save_session_name(value: String) -> Error:
+	# Hosts and Settings also save on focus loss, even without an edit.
+	return _keep({"session_name": value if value == session_name else trim_session_name(value)})
+
+
+func save_auto_join(on: bool) -> Error:
+	return _keep({"auto_join": on})
+
+
+func save_extra_controls(on: bool) -> Error:
+	return _keep({"extra_controls": on})
+
+
+func save_local_prediction(on: bool) -> Error:
+	return _keep({"local_prediction": on})
+
+
+func preferred_layer() -> String:
+	return ("A" if local_prediction else "B") if extra_controls else "C"
 
 
 func normalize(value: String) -> String:
@@ -76,7 +148,9 @@ func _keep(changes: Dictionary) -> Error:
 
 ## Writes the file with `changes`, and takes them up once it is written.
 func _save(changes: Dictionary) -> Error:
-	var values := {"player_name": player_name, "keep_screen_on": keep_screen_on,
+	var values := {"session_name": session_name, "auto_join": auto_join,
+		"extra_controls": extra_controls, "local_prediction": local_prediction,
+		"player_name": player_name, "keep_screen_on": keep_screen_on,
 		"moving_effects": moving_effects, "sound": sound, "sound_volume": sound_volume}
 	var unchanged := values.merged(changes, true) == values
 	if unchanged and not _unwritten:

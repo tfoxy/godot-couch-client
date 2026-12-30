@@ -28,7 +28,10 @@ var profile: Profile
 var _had_profile := false
 var _discarding := false
 var _seat := ""
-const INTERRUPTED_SEAT := "The seat change was interrupted. Choose the host again."
+var player_id := ""
+var refusal_code := ""
+const SEAT_UNAVAILABLE := "The selected seat is unavailable. Choose a player."
+var seat_failed := false
 var _seat_request := -1
 var _requested_seat := ""
 var _next_seat := ""
@@ -77,7 +80,9 @@ func _init() -> void:
 	add_child(sound)
 
 
-func start(source: Host, offer: Dictionary, player: String, active: Profile = null, seat := "") -> void:
+func start(source: Host, offer: Dictionary, player: String, active: Profile = null, seat := "",
+		requested_player := "") -> void:
+	player_id = requested_player if offer.get("players", false) else ""
 	_seat = seat
 	profile = active
 	if profile != null:
@@ -105,6 +110,8 @@ func _join_event() -> Dictionary:
 	var join := {"type": "join", "name": _name}
 	if not _seat.is_empty():
 		join.seatId = _seat
+	elif not player_id.is_empty():
+		join.playerId = player_id
 	return join
 
 
@@ -136,9 +143,6 @@ func _process(_delta: float) -> void:
 func event(data: Dictionary, token: int = 0) -> void:
 	if _done:
 		return
-	if data.type == "disconnect" and _seat_request >= 0 and _next_seat.is_empty():
-		# A lost seat result cannot be retried as automatic assignment.
-		_reason = INTERRUPTED_SEAT
 	var request := {"viewGeneration": generation, "event": data}
 	var reply: Dictionary = host.core.call(&"call_value", "session_event", JSON.stringify(request))
 	if reply.has("error"):
@@ -178,14 +182,20 @@ func event(data: Dictionary, token: int = 0) -> void:
 					_seat_request = -1
 					if effect.outcome == "ok":
 						_next_seat = _requested_seat
-						event({"type": "disconnect"})
-						return
-					settings_changed.emit()
+					else:
+						seat_failed = true
+						_reason = SEAT_UNAVAILABLE
+					event({"type": "disconnect"})
+					return
 			"progress":
 				if _descriptor.is_empty():
 					_deadline = _started + JOIN_MS
 				progress.emit(effect.text)
-			"denied": _reason = effect.text
+			"seat":
+				player_id = effect.get("playerId", "")
+			"denied":
+				_reason = effect.text
+				refusal_code = effect.get("code", "")
 			"access":
 				allowed = effect.allowed
 				if profile != null:
@@ -217,8 +227,9 @@ func event(data: Dictionary, token: int = 0) -> void:
 			"release":
 				# The host owns cleanup once access is revoked or control closes.
 				allowed = false
-				if _seat_request >= 0:
-					_reason = INTERRUPTED_SEAT
+				# A release can precede the close that interrupts a seat change.
+				if _seat_request >= 0 and not seat_failed:
+					_next_seat = _requested_seat
 				_seat_request = -1
 				if profile != null:
 					profile.access(false)
@@ -233,16 +244,19 @@ func event(data: Dictionary, token: int = 0) -> void:
 				set_process(false)
 				_peer.poll()
 				_peer.close()
-				if _next_seat.is_empty():
-					closed.emit(effect.reason, _reason)
-				else:
+				if not seat_failed and not _next_seat.is_empty() and effect.reason in ["disconnected", "presentation"]:
 					seat_selected.emit(_next_seat)
+				else:
+					closed.emit(effect.reason, _reason)
 
 
 ## Starts the stream's close before `leave` is sent and before control closes, since a
 ## host that forwards WebTransport may stop as soon as the session ends. The close is not
 ## waited for, so the hub may still keep the connection until it times out.
 func _close_stream() -> void:
+	# The last submitted texture must survive even if closing clears the receiver.
+	if displayed and _viewport != null:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	sound.stop()
 	if is_instance_valid(view):
 		view.set_process(false)
@@ -485,8 +499,10 @@ func fallback() -> void:
 		return
 	_discarding = true
 	cancel_input()
-	if not _seat.is_empty() or _seat_request >= 0:
-		_reason = "The selected seat is unavailable. Choose the host again."
+	if not _seat.is_empty() or _seat_request >= 0 or not _next_seat.is_empty():
+		seat_failed = true
+		_next_seat = ""
+		_reason = SEAT_UNAVAILABLE
 		event({"type": "disconnect"})
 		return
 	event({"type": "fallback", "layer": "C"})

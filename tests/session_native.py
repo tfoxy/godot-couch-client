@@ -120,14 +120,26 @@ def run(size, late, port, evidence, *, http=False):
         if http:
             probe_offers(listener, cert, profile=False)
             address = stack.enter_context(native_http(listener, profile=False))
-            joins = iter([0, 3, 4])  # Replacement and resume reuse the confirmed host.
+            joins = iter([0, 3])  # Replacement and resume reuse the confirmed host.
 
         previous = None
+        before_refusal = None
 
         def fixture_line(client, action):
-            nonlocal previous
+            nonlocal previous, before_refusal
             if action == "before_join":
                 before_join(host, read, client, next(joins))
+                return
+            if action in ("deny", "allow"):
+                host.stdin.write(action + "\n")
+                host.stdin.flush()
+                read(rf"^session {action} receipts=4 ")
+                if action == "deny":
+                    before_refusal = requests(host, read)
+                    if before_refusal["control"] != 4:
+                        raise RuntimeError(f"Unexpected requests before refusal: {before_refusal}")
+                client.stdin.write("D\n" if action == "deny" else "A\n")
+                client.stdin.flush()
                 return
             if action == "submitted":
                 if not late:
@@ -149,14 +161,16 @@ def run(size, late, port, evidence, *, http=False):
             host.stdin.flush()
 
         passed = play(size, logdir, [address, logdir], fixture_line)
-        if http:
-            counts = requests(host, read)
-            if (next(joins, None) is not None or counts["control"] != 5 or counts["offer"] < 7
-                    or counts["profile"] or counts["predictor"] or not counts["relay"]):
-                raise RuntimeError(f"Unexpected HTTP playback requests: {counts}")
+        counts = requests(host, read)
+        if (counts != dict(before_refusal, offer=before_refusal["offer"] + 1, control=5)
+                or counts["profile"] or counts["predictor"] or not counts["relay"]
+                or (http and (next(joins, None) is not None or counts["offer"] < 7))):
+            raise RuntimeError(f"Unexpected playback requests: {counts}")
         stop(host, log)
     transcript = (logdir / "host.log").read_text()
     check_key_edges(transcript.partition("session replace ")[0], "KeyC", [True, False])
+    if "KeyP" in transcript:
+        raise RuntimeError(f"Input crossed the replacement in {log.name}")
     resumed = transcript.partition("session receipt 3")[2].partition("session allow ")[0]
     check_key_edges(resumed, "KeyA", [True])
     receipts = re.findall(r"session receipt (\d+)", transcript)

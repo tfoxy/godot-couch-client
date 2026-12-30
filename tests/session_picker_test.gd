@@ -20,6 +20,8 @@ class FixtureHost extends "res://shell/session/host.gd":
 	const MINOR_PROFILE := '{"schema":1,"settings":[{"key":"freeze","type":"bool","label":"Freeze","default":false,"scope":"seat","group":"readability","applies":"live"}],"presets":[],"actions":[],"seats":[{"id":"02","label":"Second"}],"gestures":{"peek":true,"drag":true,"scroll":true}}'
 	# One fixed memory page and a step function that returns zero.
 	const MODULE := "0061736d0100000001060160017f017f03020100050401010101071102066d656d6f72790200047374657000000a0601040041000b"
+	signal answer
+	var waiting := false
 	var requests: Array[String] = []
 	var paths: Array[String] = []
 	var minor := 0
@@ -44,6 +46,8 @@ class FixtureHost extends "res://shell/session/host.gd":
 	func _read(kind: String, _limit: int, query := "") -> Dictionary:
 		requests.append(kind)
 		paths.append(kind + query)
+		if waiting:
+			await answer
 		if kind == missing:
 			return {"error": "unavailable"}
 		if kind == "profile":
@@ -89,7 +93,7 @@ func check(value: bool, label: String) -> void:
 
 
 func setup(with_prediction := true, missing := "", requirement := "prediction",
-		local_layer := "", remembered := "", minor := 0, refused := false) -> void:
+		local_layer := "", preferred := "A", minor := 0, automatic := false, player := "Alex") -> void:
 	joined.clear()
 	entry = Scene.instantiate() as Entry
 	entry.announcements.port = 0
@@ -102,22 +106,25 @@ func setup(with_prediction := true, missing := "", requirement := "prediction",
 	host = FixtureHost.new("https://fixture.example" if local_layer.is_empty() else "http://192.168.1.5:13337")
 	host.stream_only = local_layer == "C"
 	host.minor = minor
-	host.shaders_refused = refused
-	entry._preference = remembered
+	entry._hosts.dismiss()
+	entry._hosts.settings.session_name = player
+	entry._hosts.settings.auto_join = automatic
+	entry._hosts.settings.extra_controls = preferred != "C"
+	entry._hosts.settings.local_prediction = preferred == "A"
+	entry._connecting.present("Fixture")
 	host.port = listener.get_local_port()
 	host.with_prediction = with_prediction
 	host.requirement = requirement
 	host.missing = missing
 	entry.add_child(host)
 	entry._host = host
+	entry._warn("")
 	await entry._fetch(host)
 
 
 func choose(layer: String) -> void:
-	var name: String = {"A": "%JoinPrediction", "B": "%JoinProfile", "C": "%JoinStream"}[layer]
-	var button := entry.get_node(name) as Button
-	if button.is_visible_in_tree():
-		button.pressed.emit()
+	check(entry._selection.visible and entry._offer.selected == layer, "selected " + layer)
+	button_named("Join").pressed.emit()
 
 
 func expect_join(layer: String, requests: Array[String], label: String) -> void:
@@ -131,27 +138,26 @@ func reconnect() -> void:
 		return
 	# The stub transport stops before receiver submission.
 	entry._playing = true
-	entry._retrying = false
+	entry._way.finish()
 	entry._attempt.event({"type": "disconnect"})
-	await create_timer(0.6).timeout
+	await entry.session_ready
+	await process_frame
 
 
-func check_local(layer: String, remembered: String = "") -> void:
+func check_local(layer: String, preferred := "A") -> void:
 	# A host can describe prediction with requirements also met by a B client.
-	await setup(true, "", "movement", layer, remembered)
+	await setup(true, "", "movement", layer, preferred)
 	check(host.maximum == "B" and "prediction" not in host.capabilities, "HTTP capped at B without prediction")
 	check(host.requests == ["offer"] and joined.is_empty() and host.control_calls == 0,
 		"HTTP %s waits for Join" % layer)
-	check(entry.get_node("%Layers").visible and not entry.get_node("%JoinPrediction").visible
-		and "Local aiming" not in entry.get_node("%List").text, "HTTP hides prediction")
-	check(entry.get_node("%JoinProfile").visible == (layer == "B"), "HTTP only shows available layers")
-	var warning := entry.get_node_or_null("%LocalWarning") as Label
+	check(entry._selection.visible and entry._offer.selected == layer, "HTTP selects the best allowed layer")
+	var warning := entry._selection.get_node("%LocalWarning") as Label
 	check(warning != null and warning.is_visible_in_tree() and "Unencrypted local connection" in warning.text,
 		"HTTP warning before Join")
 	if entry._attempt == null:
 		entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 		entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
-		check(host.control_calls == 0 and entry.get_node("%Layers").visible, "resume still waits for Join")
+		check(host.control_calls == 0 and entry._selection.visible, "resume still waits for Join")
 		choose(layer)
 		var expected: Array[String] = ["offer", "offer"]
 		if layer == "B":
@@ -164,7 +170,7 @@ func check_local(layer: String, remembered: String = "") -> void:
 		expect_join(layer, expected, "HTTP reconnect")
 		check(host.control_calls == 2 and entry._host == host and host.origin == "http://192.168.1.5:13337",
 			"HTTP reconnect retains the chosen origin")
-		if layer == "B" and remembered.is_empty() and entry._attempt != null:
+		if layer == "B" and preferred == "A" and entry._attempt != null:
 			joined.clear()
 			entry._attempt._next_seat = "02"
 			entry._attempt.event({"type": "disconnect"})
@@ -187,7 +193,7 @@ func settle() -> void:
 
 
 func button_named(unique: String) -> Button:
-	return entry.get_node("%" + unique) as Button
+	return entry._selection.get_node("%" + unique) as Button
 
 
 func focus_owner() -> Control:
@@ -207,12 +213,8 @@ func tap(button: JoyButton) -> void:
 	pad(button, false)
 
 
-## The layer choice as a connection shows it: Hosts gone, Connecting under it.
-func setup_choice(local_layer := "", with_prediction := true, refused := false) -> void:
-	await setup(with_prediction, "", "prediction", local_layer, "", 0, refused)
-	entry._hosts.dismiss()
-	entry.get_node("%ConnectingWarning").visible = not host.is_secure()
-	entry._connecting.present("Fixture")
+func setup_choice(local_layer := "") -> void:
+	await setup(true, "", "prediction", local_layer)
 	await settle()
 
 
@@ -257,14 +259,6 @@ func check_apart(screen: Control, controls: Array[Control], at: String) -> void:
 				"%s %s clear of %s" % [at, shown[index].name, shown[other].name])
 
 
-func choice_controls() -> Array[Control]:
-	var controls: Array[Control] = [entry.get_node("%Picker/About/Title"), entry.get_node("%LocalWarning"),
-		entry.get_node("%Features")]
-	for unique: String in ["JoinPrediction", "JoinProfile", "JoinStream", "CancelJoin"]:
-		controls.append(button_named(unique))
-	return controls
-
-
 ## Every focus move from the choice's controls stays on the choice and reaches all of them.
 func check_reach(start: Control, expected: Array[Control], at: String) -> void:
 	var seen: Array[Control] = [start]
@@ -281,55 +275,23 @@ func check_reach(start: Control, expected: Array[Control], at: String) -> void:
 		check(control in seen, "%s focus reaches %s" % [at, control.name])
 
 
-func check_choice(local_layer: String, with_prediction: bool, primary: String, refused := false) -> void:
-	await setup_choice(local_layer, with_prediction, refused)
-	var layers := entry.get_node("%Layers") as Control
-	var original: Vector2i = root.size
-	var theme: Theme = layers.theme
-	check(entry.get_node("%Picker/About/Title").text == "Choose how to play", "choice title")
-	check(button_named("JoinPrediction").text == "Join with prediction"
-		and button_named("JoinProfile").text == "Join with extra controls"
-		and button_named("JoinStream").text == "Join with live view only"
-		and button_named("CancelJoin").text == "Cancel", "choice button texts")
-	var warning := entry.get_node("%LocalWarning") as Label
-	check(warning.visible != host.is_secure() and warning.text == WARNING + "\nPrediction needs HTTPS.",
-		"the warning shows for HTTP only")
-	check((entry.SHADERS_REFUSED in entry.get_node("%List").text) == refused
-		and ("hostShaders" in host.capabilities) != refused, "refused shaders are explained and not asked for")
-	if not host.is_secure():
-		check(warning.get_theme_color("font_color") == layers.get_theme_color("all_seats", "Couch"),
-			"amber warning")
-	var list := entry.get_node("%List") as Label
-	var described: String = list.text
-	for variant: Array in [[false, false], [true, false], [false, true], [true, true]]:
-		var large: bool = variant[0]
-		var cutout: bool = variant[1]
-		layers.theme = doubled(theme) if large else theme
-		list.text = described + ("\n• " + "W".repeat(200) + "\n• " + "客厅电脑".repeat(60) if cutout else "")
-		for window: Vector2i in WINDOWS:
-			root.size = window
+func check_choice() -> void:
+	var original := root.size
+	await setup_choice("B")
+	var screen := entry._selection
+	for window: Vector2i in WINDOWS:
+		root.size = window
+		for cutout: bool in [false, true]:
 			cut(window, cutout)
-			entry._fit_layers()
+			screen._fit()
 			await settle()
-			var at := "choice %s %s %dx%d%s%s" % [primary, local_layer, window.x, window.y,
-				" large" if large else "", " cutout" if cutout else ""]
-			check_cutout(layers, cutout, at)
-			check_apart(layers, choice_controls(), at)
-			# A tall screen has room for a short list, at any text size.
-			if window.x < window.y and not cutout:
-				check((entry.get_node("%Features") as Control).size.y >= list.get_combined_minimum_size().y,
-					"%s shows the whole list" % at)
-			for unique: String in ["JoinPrediction", "JoinProfile", "JoinStream", "CancelJoin"]:
-				var button := button_named(unique)
-				check((button.theme_type_variation == &"CouchMainButton") == (unique == primary),
-					"%s main button is %s, not %s" % [at, primary, unique])
-			check(button_named(primary).has_focus(), "%s recommended focus: %s" % [at, focus_owner()])
-			var expected: Array[Control] = []
-			for control: Control in choice_controls():
-				if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
-					expected.append(control)
-			check_reach(button_named(primary), expected, at)
-	layers.theme = theme
+			var controls: Array[Control] = [screen.get_node("%Header/Settings"), screen.player,
+				screen.automatic, button_named("Join"), button_named("Cancel")]
+			var at := "name form %s cutout=%s" % [window, cutout]
+			check_reach(button_named("Join"), controls, at)
+			controls.append(screen.get_node("%LocalWarning"))
+			check_cutout(screen, cutout, at)
+			check_apart(screen, controls, at)
 	Layout.safe_override = Rect2()
 	root.size = original
 	entry.free()
@@ -376,29 +338,28 @@ func check_connecting() -> void:
 func check_gamepad() -> void:
 	var original: Vector2i = root.size
 	root.size = Vector2i(1280, 720)
-	# A joins with the focused choice, and its release does nothing on Connecting.
+	# A joins once with the focused name. Releasing it never presses Cancel.
 	await setup_choice()
-	tap(JOY_BUTTON_DPAD_DOWN)
-	check(focus_owner() == button_named("JoinProfile"), "down moves to the next choice: %s" % focus_owner())
+	check(button_named("Join").has_focus(), "Join has the focus with a name")
 	pad(JOY_BUTTON_A, true)
 	await settle()
 	var cancel := entry._connecting.get_node("%Cancel") as Button
-	expect_join("B", ["offer", "profile"], "gamepad A")
+	expect_join("A", ["offer", "profile", "predictor"], "gamepad A")
 	check(cancel.has_focus(), "Connecting takes the focus after the choice")
 	pad(JOY_BUTTON_A, false)
 	await settle()
-	check(entry._host == host and joined == ["B"], "the release of A does not press Cancel")
+	check(entry._host == host and joined == ["A"], "the release of A does not press Cancel")
 	entry.free()
 
 	# B on the choice leaves, once.
 	await setup_choice()
 	pad(JOY_BUTTON_B, true)
-	check(entry._host == null and entry._hosts.visible and not entry.get_node("%Layers").visible,
+	check(entry._host == null and entry._hosts.visible and not entry._selection.visible,
 		"B leaves the choice")
-	check(entry._gamepad.holds_back_button(), "the held B is not a second Back")
+	check(entry._selection.gamepad.holds_back_button(), "the held B is not a second Back")
 	entry.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
 	pad(JOY_BUTTON_B, false)
-	check(not entry._gamepad.holds_back_button() and entry._hosts.visible and joined.is_empty(), "B released")
+	check(not entry._selection.gamepad.holds_back_button() and entry._hosts.visible and joined.is_empty(), "B released")
 	await process_frame
 	check(focus_owner() != null and entry._hosts.is_ancestor_of(focus_owner()), "Hosts has the focus: %s" % focus_owner())
 	entry.free()
@@ -420,50 +381,144 @@ func check_gamepad() -> void:
 	await setup_choice()
 	focus_owner().release_focus()
 	tap(JOY_BUTTON_A)
-	check(button_named("JoinPrediction").has_focus() and joined.is_empty(), "A first takes the focus")
+	check(button_named("Join").has_focus() and joined.is_empty(), "A first takes the focus")
 	focus_owner().release_focus()
 	tap(JOY_BUTTON_DPAD_DOWN)
-	check(button_named("JoinPrediction").has_focus(), "a direction first takes the focus")
+	check(button_named("Join").has_focus(), "a direction first takes the focus")
 	entry.free()
 
-	# A list too long to show is read with up and down.
-	await setup_choice()
-	var list := entry.get_node("%List") as Label
-	var features := entry.get_node("%Features") as ScrollContainer
-	check(features.focus_mode == Control.FOCUS_NONE, "a short list takes no focus")
-	list.text = "\n".join(range(60).map(func(line: int) -> String: return "Feature %d %s" % [line, "x".repeat(80)]))
-	await settle()
-	check(features.focus_mode == Control.FOCUS_ALL, "a long list takes focus")
-	for step: int in 4:
-		if features.has_focus():
-			break
-		tap(JOY_BUTTON_DPAD_UP if not features.has_focus() else JOY_BUTTON_DPAD_DOWN)
-	if not features.has_focus():
-		tap(JOY_BUTTON_DPAD_LEFT)
-	check(features.has_focus(), "the gamepad reaches the list: %s" % focus_owner())
-	tap(JOY_BUTTON_DPAD_DOWN)
-	var scrolled := features.scroll_vertical
-	check(scrolled > 0 and features.has_focus(), "down scrolls the list")
-	tap(JOY_BUTTON_DPAD_UP)
-	check(features.scroll_vertical < scrolled, "up scrolls back")
-	features.scroll_vertical = 1000000
-	await process_frame
-	tap(JOY_BUTTON_DPAD_DOWN)
-	tap(JOY_BUTTON_DPAD_RIGHT)
-	check(focus_owner() is Button and entry.get_node("%Layers").is_ancestor_of(focus_owner()),
-		"the gamepad leaves the list: %s" % focus_owner())
-	features.grab_focus()
-	list.text = "Live view"
-	await settle()
-	check(button_named("JoinPrediction").has_focus(), "a list that no longer scrolls gives the focus back")
-	entry.free()
 	root.size = original
+
+
+func check_automatic() -> void:
+	for local: String in ["", "B", "C"]:
+		await setup(true, "", "prediction", local, "A", 0, true, "Last player")
+		var expected := "A" if local.is_empty() else local
+		check(joined == [expected] and not entry._selection.visible and host.control_calls == 1,
+			"automatic join at " + expected)
+		check(entry._attempt._join_event().name == "Last player", "uses the saved name")
+		check(entry.get_node("%ConnectingWarning").visible == not local.is_empty(), "connecting warning")
+		entry.return_to_hosts("")
+		check(entry._hosts.visible and entry._host == null and host.control_calls == 1, "no automatic return")
+		entry.free()
+	await setup(true, "", "prediction", "", "A", 0, true, "")
+	var screen := entry._selection
+	check(joined.is_empty() and screen.visible and screen.player.text.is_empty()
+		and screen.player.has_focus() and button_named("Join").disabled, "never join with the device name")
+	screen.player.text_submitted.emit("")
+	check(joined.is_empty(), "blank submit ignored")
+	screen.player.text = "🐈".repeat(64)
+	screen.player.text_changed.emit(screen.player.text)
+	check(not button_named("Join").disabled, "a name enables Join")
+	screen.player.text_submitted.emit(screen.player.text)
+	check(joined == ["A"] and entry._attempt._join_event().name == "🐈".repeat(64), "full name on wire")
+	check(Entry.PlayerSettings.new().session_name == "🐈".repeat(64), "name saved for the next join")
+	entry.free()
+
+
+func row(name: String) -> Entry.SessionPanel.Fields.Row:
+	return entry._panel.get_node("%ProfileFields").get_node(name)
+
+
+func settings_button(screen: Control) -> Button:
+	return screen.find_child("Settings", true, false) as Button
+
+
+func check_device_settings() -> void:
+	await setup_choice("B")
+	var screen := entry._selection
+	screen.player.text = "New player"
+	var button := settings_button(screen)
+	button.grab_focus()
+	tap(JOY_BUTTON_A)
+	await settle()
+	var panel := entry._panel
+	check(panel.visible and panel.get_node("%LocalWarning").visible and not panel.get_node("%Leave").visible,
+		"selection opens local settings with the warning and no session")
+	check(not panel.get_node("%ProfileFields").has_node("Setting0"), "no host frame limit before play")
+	var player := row("SessionName").control as LineEdit
+	check(player.text == "New player", "the settings start with the edited name")
+	player.grab_focus()
+	player.edit()
+	player.text = "Renamed"
+	tap(JOY_BUTTON_DPAD_DOWN)
+	check(row("AutoJoin").control.has_focus(), "a direction leaves the field")
+	tap(JOY_BUTTON_A)
+	tap(JOY_BUTTON_B)
+	await settle()
+	check(screen.visible and button.has_focus() and screen.player.text == "Renamed"
+		and screen.automatic.button_pressed and joined.is_empty(), "closing settings restores selection and focus")
+	screen.player.text = "Edited on the join page"
+	button.pressed.emit()
+	await settle()
+	check((row("SessionName").control as LineEdit).text == "Edited on the join page",
+		"reopening settings reads the name edited on the join page")
+	panel.get_node("%Resume").pressed.emit()
+	entry.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(entry._hosts.visible and entry._hosts._player_name.text == "Renamed"
+		and entry._hosts._auto_join.button_pressed and joined.is_empty(), "Back keeps only edits made in Settings")
+	var header := entry._hosts.get_node("%Header/Settings") as Button
+	header.grab_focus()
+	tap(JOY_BUTTON_A)
+	await settle()
+	check(panel.visible and not panel.get_node("%LocalWarning").visible, "device settings from Hosts")
+	var extra := row("ExtraControls").control as Button
+	extra.grab_focus()
+	tap(JOY_BUTTON_A)
+	check((row("LocalPrediction").control as Button).disabled, "prediction needs extra controls")
+	entry.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	var saved := Entry.PlayerSettings.new()
+	check(header.has_focus() and saved.session_name == "Renamed" and saved.auto_join
+		and saved.preferred_layer() == "C", "Back saves the device choices and restores focus")
+	entry.free()
+
+
+func check_pending_settings() -> void:
+	for answer_first: bool in [false, true]:
+		await setup_choice()
+		entry._abandon_offer()
+		host.waiting = true
+		entry._fetch(host)
+		settings_button(entry._connecting).pressed.emit()
+		await settle()
+		var extra := row("ExtraControls").control as Button
+		extra.button_pressed = false
+		if answer_first:
+			host.waiting = false
+			host.answer.emit()
+			check(entry._panel.visible and not entry._selection.visible, "the offer waits for Settings")
+		if entry._panel.visible:
+			entry._panel.get_node("%Resume").pressed.emit()
+		if not answer_first:
+			host.waiting = false
+			host.answer.emit()
+		await settle()
+		check(entry._selection.visible and entry._offer.selected == "C" and host.control_calls == 0,
+			"pending offer respects the new layer, reply first %s" % answer_first)
+		entry.free()
+
+
+func check_live_layer() -> void:
+	await setup(true, "", "prediction", "", "A", 0, true)
+	# The fixture stops before submitting a picture. Give its panel a metrics source.
+	var view := Entry.SessionHost.View.new({} as Dictionary[String, String])
+	entry._attempt.view = view
+	entry._playing = true
+	entry._toggle_panel()
+	entry._panel.show_page("controls")
+	(row("LocalPrediction").control as Button).button_pressed = false
+	entry._panel.get_node("%Resume").pressed.emit()
+	await create_timer(0.6).timeout
+	check(joined == ["A", "B"] and host.control_calls == 2 and entry._attempt._join_event().name == "Alex",
+		"changing the layer during play starts one attempt with the original name")
+	view.free()
+	entry.free()
 
 
 ## Both requests ask for minor 1; only a host that offered one is asked for its profile.
 func check_minor() -> void:
 	for minor: int in [0, 1]:
-		await setup(true, "", "prediction", "", "", minor)
+		await setup(true, "", "prediction", "", "A", minor)
 		choose("A")
 		expect_join("A", ["offer", "profile", "predictor"], "minor %d" % minor)
 		var profile := "profile?minor=1" if minor > 0 else "profile"
@@ -482,12 +537,16 @@ func run() -> void:
 		return
 	OS.unset_environment("COUCHCLIENT_SESSION_A")
 	OS.unset_environment("COUCHCLIENT_SESSION_B")
+	await check_automatic()
+	await check_device_settings()
+	await check_pending_settings()
+	await check_live_layer()
 	await check_local("C")
 	await check_local("B")
 	await check_local("B", "B")
 	await check_minor()
 	await setup()
-	check(entry.get_node("%JoinPrediction").has_focus(), "A has default focus")
+	check(button_named("Join").has_focus(), "Join has default focus")
 	check(host.requests == ["offer"] and joined.is_empty(), "picker fetches only the offer")
 	choose("A")
 	expect_join("A", ["offer", "profile", "predictor"], "default")
@@ -503,14 +562,14 @@ func run() -> void:
 		expect_join("C", ["offer", "profile", "predictor", "offer", "profile", "offer"], "after C downgrade")
 	entry.free()
 
-	await setup()
+	await setup(true, "", "prediction", "", "B")
 	choose("B")
 	expect_join("B", ["offer", "profile"], "explicit B")
 	await reconnect()
 	expect_join("B", ["offer", "profile", "offer", "profile"], "explicit B reconnect")
 	entry.free()
 
-	await setup()
+	await setup(true, "", "prediction", "", "C")
 	choose("C")
 	expect_join("C", ["offer"], "explicit C")
 	await reconnect()
@@ -518,8 +577,6 @@ func run() -> void:
 	entry.free()
 
 	await setup(false)
-	check(entry.get_node("%JoinProfile").has_focus() and not entry.get_node("%JoinPrediction").visible,
-		"B-only host focuses B")
 	choose("B")
 	expect_join("B", ["offer", "profile"], "B-only host")
 	host.with_prediction = true
@@ -543,72 +600,31 @@ func run() -> void:
 
 	OS.set_environment("COUCHCLIENT_SESSION_A", "0")
 	await setup()
-	check(entry.get_node("%JoinProfile").has_focus() and not entry.get_node("%JoinPrediction").visible, "A=0 focuses B")
 	choose("B")
 	expect_join("B", ["offer", "profile"], "A=0")
 	entry.free()
 
 	await setup(true, "", "movement")
-	var description: String = entry.get_node("%List").text
-	check(entry.get_node("%JoinProfile").has_focus() and not entry.get_node("%JoinPrediction").visible,
-		"disabled predictor stays hidden with minimal requirements")
-	check("Prediction" not in description and "Local aiming" not in description
-		and "Extra controls only" not in description
-		and "Extra controls" in description, "only selectable layers are described")
+	check(host.maximum == "B" and "prediction" not in host.capabilities, "A disabled")
 	choose("B")
 	expect_join("B", ["offer", "profile"], "A=0 with minimal requirements")
 	entry.free()
 
 	OS.set_environment("COUCHCLIENT_SESSION_A", "1")
 	OS.set_environment("COUCHCLIENT_SESSION_B", "0")
-	await setup()
+	await setup(true, "", "prediction", "", "A", 0, true)
 	expect_join("C", ["offer"], "B=0 disables A")
-	check(not entry.get_node("%Layers").visible, "C-only client skips layer picker")
+	check(not entry._selection.visible, "C-only client skips layer picker")
 	entry.free()
 
 	OS.set_environment("COUCHCLIENT_SESSION_B", "1")
-	await check_choice("", true, "JoinPrediction")
-	await check_choice("", false, "JoinProfile")
-	await check_choice("B", true, "JoinProfile")
-	await check_choice("C", true, "JoinStream")
-	await check_choice("B", true, "JoinProfile", true)
-	await check_choice("", true, "JoinPrediction", true)
+	await check_choice()
 	await check_connecting()
 	await check_gamepad()
-	await check_choice_fit()
 	await check_keyboard()
-	await check_narrow_choice()
 	listener.stop()
 	print("Native session picker: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed else 0)
-
-
-## Large text in a short or narrow window keeps the whole warning and every action
-## on screen, and only the feature list scrolls.
-func check_choice_fit() -> void:
-	for choice: Array in [["B", false], ["C", false], ["", true]]:
-		await setup_choice(choice[0], choice[1])
-		var layers := entry.get_node("%Layers") as Control
-		var original: Vector2i = root.size
-		var theme: Theme = layers.theme
-		var list := entry.get_node("%List") as Label
-		list.text = "\n".join(range(30).map(func(line: int) -> String: return "• Feature %d" % line))
-		for large: bool in [false, true]:
-			layers.theme = doubled(theme) if large else theme
-			for fit: Array in [[Vector2i(1280, 720), Rect2(80, 0, 1120, 720)], [Vector2i(1024, 768), Rect2()],
-					[Vector2i(1280, 720), Rect2()]]:
-				root.size = fit[0]
-				Layout.safe_override = fit[1]
-				entry._fit_layers()
-				await settle()
-				var at := "choice fit %s %s %s%s" % [choice[0], fit[0], fit[1], " large" if large else ""]
-				check_cutout(layers, (fit[1] as Rect2).has_area(), at)
-				check_apart(layers, choice_controls(), at)
-				check((entry.get_node("%Features") as Control).size.y >= 44, "%s list height" % at)
-		layers.theme = theme
-		Layout.safe_override = Rect2()
-		root.size = original
-		entry.free()
 
 
 ## A real key event, as a keyboard sends it; a held key repeats with `echo`.
@@ -704,6 +720,10 @@ func check_keyboard() -> void:
 		joined.append(offer.selected)
 		if entry._attempt != null:
 			entry._attempt.set_process(false))
+	entry._hosts.settings.session_name = "Alex"
+	entry._hosts.settings.auto_join = false
+	entry._hosts.settings.extra_controls = true
+	entry._hosts.settings.local_prediction = true
 	host = FixtureHost.new("https://fixture.example")
 	host.port = listener.get_local_port()
 	entry.add_child(host)
@@ -713,11 +733,11 @@ func check_keyboard() -> void:
 	cancel = entry._connecting.get_node("%Cancel") as Button
 	await press_enter()
 	await entry._fetch(host)
-	var primary := button_named("JoinPrediction")
+	var primary := button_named("Join")
 	check(primary.has_focus(), "the choice takes the focus: %s" % focus_owner())
 	await hold_enter()
 	await release_enter()
-	check(joined.is_empty() and entry._host == host and entry.get_node("%Layers").visible,
+	check(joined.is_empty() and entry._host == host and entry._selection.visible,
 		"the held Enter joins nothing and cancels nothing")
 	# A new press joins once, and Connecting's Cancel waits for another.
 	await press_enter()
@@ -731,34 +751,11 @@ func check_keyboard() -> void:
 
 	# The choice's Cancel leaves once.
 	await setup_choice()
-	button_named("CancelJoin").grab_focus()
+	button_named("Cancel").grab_focus()
 	await press_enter()
 	await hold_enter()
 	await release_enter()
 	await hold_enter()
 	await release_enter()
 	check(entry._host == null and entry._hosts.visible and joined.is_empty(), "one Enter leaves the choice")
-	entry.free()
-
-
-## The stacked choice takes the narrower side margin before an action leaves the
-## screen: large text in an almost square window, or beside a wide cutout.
-func check_narrow_choice() -> void:
-	await setup_choice("B", false)
-	var layers := entry.get_node("%Layers") as Control
-	var original: Vector2i = root.size
-	var theme: Theme = layers.theme
-	layers.theme = doubled(theme)
-	for fit: Array in [[Vector2i(1000, 900), Rect2()], [Vector2i(1280, 720), Rect2(244, 0, 792, 720)]]:
-		root.size = fit[0]
-		Layout.safe_override = fit[1]
-		entry._fit_layers()
-		await settle()
-		var at := "narrow choice %s %s large" % [fit[0], fit[1]]
-		check_cutout(layers, (fit[1] as Rect2).has_area(), at)
-		check_apart(layers, choice_controls(), at)
-		check((entry.get_node("%Features") as Control).size.y >= 44, "%s list height" % at)
-	layers.theme = theme
-	Layout.safe_override = Rect2()
-	root.size = original
 	entry.free()

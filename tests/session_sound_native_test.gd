@@ -123,11 +123,10 @@ func run() -> void:
 	# A port of its own, so that no host on the network is heard.
 	entry.announcements.port = 0
 	root.add_child(entry)
+	entry._hosts.settings.session_name = "Alex"
+	entry._hosts.settings.auto_join = true
+	entry._hosts.refresh_settings()
 	entry._hosts._saved.get_child(-1).get_child(0).pressed.emit()
-	# Only an unencrypted host's join is confirmed first.
-	if not address.begins_with("https://"):
-		await until(func() -> bool: return entry.get_node("%Layers").visible, "the local join is offered")
-		entry.get_node("%JoinStream").pressed.emit()
 	await until(func() -> bool: return entry._playing, "playing")
 	var live := entry._attempt.view.live_client()
 	check(live.connect_outcome == "open" and live.use_web_transport == (mode == "wt"),
@@ -135,6 +134,7 @@ func run() -> void:
 	if mode == "https":
 		check(live.peer.get_requested_url().begins_with("wss://"), "the relay is over wss")
 	entry._toggle_panel()
+	entry._panel.show_page("sound")
 	await until(func() -> bool: return entry._panel.visible, "the panel opens")
 	await wait(0.3)
 	var switch: Button = row("Sound").control

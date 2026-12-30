@@ -153,6 +153,7 @@ func run() -> void:
 	await check_refused_name()
 	await check_denied()
 	await check_ways_out()
+	await check_panel()
 	await check_pause()
 	await check_address_box()
 	print("Scan screen: %d passed, %d failed" % [passed, failed])
@@ -794,6 +795,34 @@ func opened(screen: HostsScreen, scanner: ScanScreen, device: FixtureDevice) -> 
 	step(scanner, device)
 	step(scanner, device)
 	check(device.active, "open")
+
+
+func check_panel() -> void:
+	var entry := preload("res://shell/session/entry.tscn").instantiate()
+	entry.announcements.port = 0
+	var screen := entry.get_node("HostsScreen") as HostsScreen
+	screen._discovery.targets = []
+	var scanner := screen.get_node("ScanScreen") as ScanScreen
+	var device := FixtureDevice.new()
+	device.granted = true
+	device.list = CameraTest.FORMATS.duplicate(true)
+	scanner.camera.device = device
+	root.add_child(entry)
+	opened(screen, scanner, device)
+	var settings := scanner.find_child("Settings", true, false) as Button
+	settings.grab_focus()
+	root.push_input(joypad(JOY_BUTTON_A, true))
+	root.push_input(joypad(JOY_BUTTON_A, false))
+	var before := scanner._clock
+	step(scanner, device)
+	check(entry._panel.visible and scanner._clock == before and not scanner.resolver.is_processing(),
+		"settings stop scanning and name lookup")
+	entry.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(not entry._panel.visible and scanner.visible and settings.has_focus(),
+		"Back closes only the settings and gives the scanner focus")
+	entry.propagate_notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(closed(scanner, device) and screen.get_node("%ScanCode").has_focus(), "the next Back closes the scanner")
+	entry.free()
 
 
 func check_ways_out() -> void:

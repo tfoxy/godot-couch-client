@@ -91,17 +91,78 @@ The release workflow builds the same layered entry, from the Scenewire commit in
 
 ## Layered session entry
 
-Use a separate process for each client. Select a nearby or saved host to check its offer, or
-enter a private IPv4 address such as `192.168.1.5:13337`. Omitting the scheme selects HTTP
-and omitting the port as well selects 13337. For host names, public addresses and IPv6,
-enter an HTTPS address such as `https://game.example:13337`. HTTPS requires a trusted
-certificate. A failed HTTPS connection never switches to HTTP.
+Use a separate process for each client. On **Hosts**, fill in **Host address** and press
+**Connect**, pick a host under **On this network**, or use **Scan QR code** if the device has a camera.
+Picking a host or scanning its code starts the connection immediately. After the first valid
+offer, the host appears under **Saved hosts**. Once the app has a name or a saved host, you can edit
+**Player name** and **Join automatically next time** above the saved hosts.
 
-HTTP rows show **Unencrypted local connection**. Anyone on the network may be able to read
-or change traffic. Check the address before pressing **Join**, even for live view alone.
-HTTP supports live view and extra controls. The client only offers and downloads prediction
-over HTTPS. It saves HTTP and HTTPS addresses separately in `session-hosts.json`.
+For a private IPv4 address, `192.168.1.5` is short for `http://192.168.1.5:13337`.
+For host names, public addresses and IPv6, enter an HTTPS address such as
+`https://game.example:13337`. HTTPS requires a trusted certificate. A failed HTTPS
+connection never switches to HTTP.
+
+Check the address before connecting. Anyone on the network may be able to read or change
+HTTP traffic. **Unencrypted local connection** appears on HTTP rows, while connecting,
+beside the player selection title and in Settings. Automatic join continues through this
+warning. The app saves HTTP and HTTPS addresses separately in `session-hosts.json`.
 See [discovery and saved hosts](../docs/discovery.md) for the accepted addresses.
+
+### Choose a player
+
+Enter a name and press **Join**, or pick a player to share their screen. If their row
+disappears while you pick it or their place changes, the app tries their name once.
+**Host** marks the host's player. A count appears when two or more devices share a screen.
+A disabled row explains why that player is unavailable. The list updates once a second and
+keeps your draft name and focus. Your draft name and automatic join choice survive an
+unreadable list, a visit to Settings or a switch to another app. **Cancel** discards unsent
+edits from player selection and keeps changes you made in Settings.
+If a visible, focused player moves out of view, the list scrolls to follow.
+If you scroll away yourself, the first press of **A** or **Enter** brings the focused control
+back into view. Press again to activate it. If the list cannot be read, press **Try again**.
+
+**Cancel** sits just below **Join**, above the player list. When a host only allows listed
+players, **Cancel** follows the list, with **Join automatically next time** below it.
+Older hosts show just the name form. If a host supplies
+an empty list, the app uses your saved name or asks for one if you have none. The app remembers
+the name you enter or pick, up to 256 UTF-8 bytes. It trims spaces around a name you type
+and keeps a listed name exactly as the host supplied it, including spaces around it.
+On upgrade it copies a custom name from the legacy client once, leaving the field blank
+for the device default. The two clients then keep separate names.
+
+With **Join automatically next time** on and a name saved, the app joins by name as soon as
+the chosen host offers a session. **Cancel** or Android Back on player selection returns to
+**Hosts**. **Leave** also returns there. Automatic join waits for you to choose a host again.
+If the host does not recognize the name, the app shows the reason above player selection.
+
+### Settings and reconnecting
+
+Open Settings from any screen to change this device's join preferences, display or sound.
+Settings reopens at the same section, row and scroll position. The app remembers separate
+positions for device settings outside play and settings during play at the current host.
+The app uses the highest supported layer within your preferences. Turn off **Extra controls**
+for live view alone. **Local prediction** requires extra controls and HTTPS. If prediction
+fails, the app can continue with extra controls. If those fail, it uses live view. Changing
+the layer takes effect when Settings closes. If you already chose a player, the app reconnects
+with that choice, even while waiting for the first picture. If you were still choosing, you
+return to player selection. Turning on automatic join there applies to the next host you pick.
+
+If the connection drops, the last picture stays on screen and the app stops sending input.
+Any unanswered **Leave** question closes.
+After half a second it dims the picture and shows **Reconnecting…** and **Leave**. The app
+tries the same player first, then the name used to join. If neither works, choose a player
+again. If you picked a seat during play, the app requests only that seat and returns to
+player selection if it is unavailable. If the host reports that access is off, the app checks
+every two seconds and continues when access returns.
+
+After 30 seconds without an answer, **Try again** on **Hosts** retries the same host and keeps
+any seat you picked, even if you need to try again from connection help. Picking a host afresh
+clears that seat. The 30-second count pauses when the host reports progress or describes the
+stream. The app shows the host's progress and allows up to 120 seconds from the start of that
+attempt for the stream description, then 30 seconds for the first picture. If the connection
+drops again before that picture, the count resumes with the time left.
+
+### Connection help
 
 When a host does not answer, the client shows the likely cause and one next step. For a host on
 another network it does so about 3 s after the player chooses it, while the attempt goes on. See

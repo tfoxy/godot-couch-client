@@ -40,6 +40,21 @@ func apply(button: CheckButton) -> void:
 			button.add_theme_icon_override(icon + "_mirrored", drawing)
 
 
+## Keep the full tap area, with more of it below the switch than above.
+func apply_in_form(button: CheckButton, form: VBoxContainer) -> void:
+	apply(button)
+	var before := button.get_theme_constant("space_2", "Couch")
+	var after := button.get_theme_constant("space_4", "Couch")
+	# Godot centres the text within the style margins but the icon within the whole button.
+	for state: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var style := button.get_theme_stylebox(state).duplicate() as StyleBox
+		style.content_margin_top = before
+		style.content_margin_bottom = after
+		button.add_theme_stylebox_override(state, style)
+	button.add_theme_constant_override("check_v_offset", roundi((before - after) / 2.0))
+	form.add_theme_constant_override("separation", 0)
+
+
 ## A drawing of `size_units` with enough pixels to stay sharp when scaled up.
 static func raster(svg: String, size_units: Vector2) -> Texture2D:
 	var image := Image.new()
