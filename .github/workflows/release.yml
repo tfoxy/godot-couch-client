@@ -16,22 +16,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  # The app's own Godot build (engine/README.md). It compiles third-party source, so it runs in its own
+  # job, apart from the release key. A cached template skips the build; a tag can use the caches of main.
+  engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
     outputs:
-      version: ${{ steps.version.outputs.name }}
+      sha256: ${{ steps.template.outputs.sha256 }}
     env:
-      # Official non-mono Godot 4.8 Linux editor; matches the release's SHA512-SUMS.txt.
-      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
-      GODOT_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
-      # The NDK the Scenewire Android adapter build expects.
-      NDK_VERSION: 27.2.12479018
-      # The build-tools Godot 4.8 signs with.
-      BUILD_TOOLS_VERSION: 36.1.0
-      RUSTUP_TOOLCHAIN: stable
+      # The NDK that engine/build-android-template.sh expects.
+      ENGINE_NDK_VERSION: 29.0.14206865
     steps:
       # This repository uses the SHA-256 object format. No actions/checkout release (latest checked:
       # v7.0.1) has an object-format input, so a plain git clone fetches the exact commit instead.
@@ -49,6 +45,101 @@ jobs:
         if: github.event_name == 'push'
         working-directory: source
         run: scripts/changelog-section.sh "$GITHUB_REF_NAME" > /dev/null
+
+      - name: Compute the template key
+        id: key
+        working-directory: source
+        run: |
+          set -euo pipefail
+          key="$(engine/build-android-template.sh --print-key)"
+          [[ "$key" =~ ^[0-9a-f]{16}$ ]]
+          echo "key=$key" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the template
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/godot-couch-client/engine/templates/${{ steps.key.outputs.key }}
+          key: engine-android-${{ steps.key.outputs.key }}
+
+      # The build replaces a damaged template, but a saved cache entry never changes: someone has to delete it.
+      - name: Check the restored template
+        id: restored
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          set -euo pipefail
+          valid=false
+          if (cd "$HOME/.cache/godot-couch-client/engine/templates/$KEY" && sha256sum --check SHA256SUMS); then
+            valid=true
+          elif [[ "$CACHE_HIT" = true ]]; then
+            echo "::warning::The cache entry engine-android-$KEY is damaged. Delete it, or every run builds the engine."
+          fi
+          echo "valid=$valid" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Set up the engine's Android NDK
+        if: steps.restored.outputs.valid != 'true'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?no Android SDK on the runner}}"
+          jdk="${JAVA_HOME_17_X64:?no JDK 17 on the runner}"
+          clang="$sdk/ndk/$ENGINE_NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+          if [[ ! -x "$clang" ]]; then
+            # yes dies of SIGPIPE once sdkmanager exits; without pipefail the status is sdkmanager's.
+            ( set +o pipefail
+              yes | JAVA_HOME="$jdk" "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ENGINE_NDK_VERSION" > /dev/null )
+            [[ -x "$clang" ]] || { echo "NDK $ENGINE_NDK_VERSION install left no $clang" >&2; exit 1; }
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+
+      # With a valid template in the cache this only prints its path.
+      - name: Build the template
+        id: template
+        working-directory: source
+        run: |
+          set -euo pipefail
+          template="$(COUCHCLIENT_ENGINE_JOBS="$(nproc)" engine/build-android-template.sh | tail -n 1)"
+          echo "directory=${template%/*}" >> "$GITHUB_OUTPUT"
+          sha256="$(sha256sum "$template" | cut -d ' ' -f 1)"
+          echo "sha256=$sha256" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upload the template
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-template
+          path: ${{ steps.template.outputs.directory }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  build:
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+    env:
+      # Official non-mono Godot 4.8 Linux editor; matches the release's SHA512-SUMS.txt.
+      GODOT_URL: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+      GODOT_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
+      # The NDK the Scenewire Android adapter build expects.
+      NDK_VERSION: 27.2.12479018
+      # The build-tools Godot 4.8 signs with.
+      BUILD_TOOLS_VERSION: 36.1.0
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      # See the engine job: plain git, because actions/checkout cannot fetch a SHA-256 repository.
+      - name: Check out source without credentials
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" source
+          git -C source checkout --quiet --detach "$GITHUB_SHA"
+          test "$(git -C source rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Compute the version
         id: version
@@ -106,6 +197,26 @@ jobs:
             echo "JAVA_HOME=$jdk"
           } >> "$GITHUB_ENV"
 
+      - name: Download the engine template
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-template
+          path: engine-template/
+
+      # In place under its key, the APK build finds the template finished and compiles nothing.
+      - name: Install the engine template
+        env:
+          ENGINE_SHA256: ${{ needs.engine.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          key="$(source/engine/build-android-template.sh --print-key)"
+          directory="$HOME/.cache/godot-couch-client/engine/templates/$key"
+          mkdir -p "$directory"
+          mv engine-template/android_release.apk engine-template/SHA256SUMS "$directory/"
+          cd "$directory"
+          printf '%s  android_release.apk\n' "$ENGINE_SHA256" | sha256sum --check --strict -
+          sha256sum --check SHA256SUMS
+
       # The adapter builds run cargo offline and copy the toolchain's standard library notices.
       - name: Set up Rust
         timeout-minutes: 10
@@ -113,7 +224,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install stable --profile minimal --component rust-docs --target aarch64-linux-android
           cargo fetch --locked --manifest-path "$COUCHCLIENT_SCENEWIRE_ROOT/render-stream/rs-core-capi/Cargo.toml"
-          cargo fetch --locked --manifest-path core/gdext/Cargo.toml
+          cargo fetch --locked --manifest-path source/core/gdext/Cargo.toml
 
       # RS_QUIET_BUILD_WRAPPED skips Scenewire's machine-wide measurement lock: a runner builds alone.
       - name: Build the receiver adapters
@@ -128,6 +239,7 @@ jobs:
       # The shared client core, as the shell's own GDExtension. RIG_HEAVY_DISABLE skips the machine queue.
       - name: Build the client core extension
         timeout-minutes: 20
+        working-directory: source
         env:
           RIG_HEAVY_DISABLE: '1'
         run: |
@@ -164,9 +276,9 @@ jobs:
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          # Keep this release on the legacy entry until the published receiver supports
-          # parameter-only shaders, redirect rejection and local movement.
-          COUCHCLIENT_LAYERED: '0'
+          COUCHCLIENT_ENGINE: own
+          # The engine is never compiled beside the release key: a missing template fails the build.
+          COUCHCLIENT_ENGINE_CACHED_ONLY: '1'
           COUCHCLIENT_EXPECTED_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           COUCHCLIENT_VERSION_NAME: ${{ steps.version.outputs.name }}
           COUCHCLIENT_VERSION_CODE: ${{ steps.version.outputs.code }}

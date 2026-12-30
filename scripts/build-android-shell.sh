@@ -7,8 +7,8 @@
 #   COUCHCLIENT_VERSION_CODE   versionCode stamped into the staged preset (default 1).
 #   COUCHCLIENT_ANDROID_ARGS   Engine and user arguments to build into the APK, for a device check. Godot 4.7
 #                              and later ignore arguments that another app or adb passes at launch.
-#   COUCHCLIENT_ENGINE         "official" (default) exports with the official Godot template, "own" with the one
-#                              that engine/build-android-template.sh builds. Release builds only.
+#   COUCHCLIENT_ENGINE         "own" exports with the template that engine/build-android-template.sh builds, "official"
+#                              with the official Godot one. Default: own, and official for --debug, which has no own one.
 #   COUCHCLIENT_EXPECTED_CERT_SHA256
 #                              Release signer certificate SHA-256 the APK must carry. Required in CI.
 #   GODOT_ANDROID_KEYSTORE_RELEASE_PATH/_USER/_PASSWORD
@@ -24,6 +24,9 @@ case "${1:-}" in
   *) echo "usage: $0 [--debug]" >&2; exit 2 ;;
 esac
 [[ $# = 0 ]] || { echo "usage: $0 [--debug]" >&2; exit 2; }
+default_engine=own
+[[ "$mode" = release ]] || default_engine=official
+export COUCHCLIENT_ENGINE="${COUCHCLIENT_ENGINE:-$default_engine}"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 require_adapter librs_core_ext.so build-rs-core-ext.sh
 require_adapter android/arm64/librs_core_ext.so build-rs-core-ext-android.sh
@@ -36,7 +39,7 @@ CORE_BUILD="$REPO/shell/core_ext/build"
 # CI runners have no machine-wide admission queue and run one build per job: run directly there.
 if [[ "${COUCHCLIENT_HEAVY_WRAPPED:-}" != android-shell && "${CI:-}" != true ]]; then
   # The engine build queues for its own share, so it runs before this script takes one.
-  if [[ "${COUCHCLIENT_ENGINE:-official}" = own ]]; then "$REPO/engine/build-android-template.sh" > /dev/null; fi
+  if [[ "$COUCHCLIENT_ENGINE" = own && "$mode" = release ]]; then "$REPO/engine/build-android-template.sh" > /dev/null; fi
   COUCHCLIENT_HEAVY_WRAPPED=android-shell COUCHCLIENT_SCENEWIRE_ROOT="$SCENEWIRE" \
     exec "$REPO/scripts/heavy.sh" android-shell -- "$REPO/scripts/build-android-shell.sh" "${args[@]}"
 fi
@@ -68,7 +71,7 @@ if [[ -n "${COUCHCLIENT_ANDROID_ARGS:-}" && ( "${CI:-}" = true || -n "${GODOT_AN
 fi
 bash "$REPO/scripts/fetch-android-template.sh"
 template="${GRC_ANDROID_TEMPLATES:-$HOME/.local/share/godot/export_templates/4.8.stable}/android_$mode.apk"
-case "${COUCHCLIENT_ENGINE:-official}" in
+case "$COUCHCLIENT_ENGINE" in
   official) own_template='' ;;
   own)
     [[ "$mode" = release ]] || { echo 'COUCHCLIENT_ENGINE=own has no debug template' >&2; exit 1; }
@@ -281,7 +284,7 @@ with zipfile.ZipFile(template) as original, zipfile.ZipFile(apk) as exported:
 metadata = {
     'entry': 'legacy' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'layered',
     'launch_args': os.getenv('COUCHCLIENT_ANDROID_ARGS', ''),
-    'mode': sys.argv[4], 'template': str(template), 'engine': os.getenv('COUCHCLIENT_ENGINE') or 'official',
+    'mode': sys.argv[4], 'template': str(template), 'engine': os.environ['COUCHCLIENT_ENGINE'],
     'receiver_sources': json.loads(report.with_name('receiver-sources.json').read_text()),
     'template_sha256': hashlib.sha256(template.read_bytes()).hexdigest(),
     'apk_sha256': hashlib.sha256(apk.read_bytes()).hexdigest(),

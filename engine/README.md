@@ -1,6 +1,6 @@
 # The app's own Godot build
 
-The Android app can run on Godot 4.8 with the changes in `patches/`. Everything else in its export template is the official
+Release builds of the Android app run on Godot 4.8 with the changes in `patches/`. Everything else in its export template is the official
 release: `build-android-template.sh` replaces only the arm64 engine library. Windows keeps the official template.
 
 | Patch | What it changes |
@@ -10,8 +10,11 @@ release: `build-android-template.sh` replaces only the arm64 engine library. Win
 ```bash
 engine/build-android-template.sh                    # prints the template's path; needs Android NDK 29.0.14206865
 engine/test-engine.sh                               # builds a small Linux engine and tests the patches
-COUCHCLIENT_ENGINE=own scripts/build-android-shell.sh
+scripts/build-android-shell.sh                      # exports with it; COUCHCLIENT_ENGINE=official takes the official one
 ```
+
+The release workflow builds it in a job of its own and keeps the
+template in the workflow cache. A debug build uses the official debug template.
 
 Known limits, all only for an emitter that waited or that starts with a long pre-process:
 

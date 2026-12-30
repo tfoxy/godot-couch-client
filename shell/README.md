@@ -50,7 +50,10 @@ after the replay returns to the hosts screen. Pass `--bad-sha-only` for the head
 To serve the demo pack separately, run `scripts/serve-pack.py`.
 
 The APK carries a debug-stripped copy of the Android adapter. `build/build.json` records the digests
-of both copies, the version name and code, the package id and the signer certificate. The header of
+of both copies, the version name and code, the package id and the signer certificate.
+A release build runs on [the app's own Godot build](../engine/README.md): the first one compiles it, which
+needs Android NDK 29.0.14206865. Set `COUCHCLIENT_ENGINE=official` to export with the official template;
+`--debug` does so by default and has no other engine. The header of
 `scripts/build-android-shell.sh` lists the environment overrides: the editor binary, the version and
 the expected release certificate. Without the release keystore variables, a release build signs with
 the editor's debug keystore. Tagged releases are built in CI, as `docs/commit-and-release.md`
@@ -83,8 +86,8 @@ Layered builds do not generate, download or mount an executable demo pack. An ol
 may have left separately served files in `build/client-pack/`. Distribute only the prepared files.
 The Android variants share an application ID. They replace each other on installation.
 
-The release workflow explicitly builds the legacy entry while its published Scenewire dependency
-lacks session support. Local preparation neither changes that dependency nor publishes files.
+The release workflow builds the same layered entry, from the Scenewire commit in
+`release-dependencies.json`. Local preparation neither changes that dependency nor publishes files.
 
 ## Layered session entry
 
