@@ -1075,6 +1075,16 @@ The complete profile is at most 65,536 bytes. For example,
   word refuses nothing by itself: it
   [leaves the setting out](#session-minor). For a setting of a new `type`, the
   core checks only that `deviceDefaults` is an object.
+* One profile serves every screen of a host, as a client reads it before it
+  chooses a player. A setting whose start value differs between screens gives
+  the usual one as `default`; the settings record after the join says what
+  holds on this screen. A `default` alone never makes a client send a value.
+* The key `still_particles` is reserved for one meaning in every game: a `bool`
+  of scope `seat` that applies `live` and holds the particles which the game
+  computes on its CPU, to save work on the host. The host warms them and then
+  shows them without movement; particles that play once still end. Offering it
+  is optional. It is on from the start in a game without a window and off in
+  one with a window. It says nothing about effects that a device draws itself.
 * Signed packs (formats 2 and 3) and a profile read without a minor accept
   none of `seat`, `readability` and `deviceDefaults`.
 * Actions and seats each contain 0…32 definitions in display order with
