@@ -1,0 +1,392 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createRenderStreamClient, type RenderStreamClient } from '@scenewire/render-stream-client'
+import * as binding from '../core'
+import { createJoin } from '../src/join'
+import { SessionHost } from '../src/session-host'
+import { panelMemory } from '../src/panel-place'
+import * as choices from '../src/join/preferences'
+import { core, live_sessions } from './test-core'
+
+vi.mock('@scenewire/render-stream-client', async importOriginal => ({
+  ...await importOriginal<typeof import('@scenewire/render-stream-client')>(),
+  createRenderStreamClient: vi.fn(),
+}))
+
+const origin = 'https://fixture.example'
+const offer = {
+  sessionVersion: 1, minor: 1, players: true, aspect: true, gameId: 'fixture',
+  streamVersions: [24], autoSeat: true, hostLobby: false,
+  layers: [{ layer: 'C', fallback: 'Required', requires: ['stream'], features: [{ id: 'view', label: 'Live view' }] }],
+}
+const list = { revision: 1, nameEntry: true, players: [{ id: 'new', name: 'Alex', devices: 1, joinable: true }] }
+let response: object | undefined
+let offers: number
+const sockets: Control[] = []
+const receivers: { dispose: ReturnType<typeof vi.fn> }[] = []
+const control = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+const options = (index: number) => vi.mocked(createRenderStreamClient).mock.calls[index][0]
+
+class Control {
+  static OPEN = 1
+  readyState = Control.OPEN
+  onopen!: () => void
+  onclose!: () => void
+  onmessage!: (event: { data: string }) => void
+  sent: Record<string, unknown>[] = []
+  constructor() { sockets.push(this) }
+  send(raw: string) { this.sent.push(JSON.parse(raw)) }
+  close() { this.readyState = 3 }
+  receive(record: object) {
+    this.onmessage({ data: JSON.stringify({ viewGeneration: this.sent[0].viewGeneration, ...record }) })
+  }
+  stream(playerId = 'assigned') {
+    this.receive({ type: 'seat', seatId: 'one', playerId })
+    this.receive({ type: 'access', allowed: true })
+    const resourceBase = '/render-stream/' + 'a'.repeat(32)
+    this.receive({ type: 'stream', presentationRevision: 7, descriptor: {
+      protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360],
+    } })
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+  vi.stubGlobal('WebSocket', Control)
+  vi.spyOn(binding, 'loadCore').mockResolvedValue(core)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  sockets.length = receivers.length = offers = 0
+  response = offer
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/players.json')) return Response.json(list)
+    offers++
+    if (!response) throw new TypeError('Offline')
+    return Response.json(response)
+  })
+  vi.mocked(createRenderStreamClient).mockImplementation(() => {
+    const client = { connect() {}, dispose: vi.fn() }
+    receivers.push(client)
+    return client as unknown as RenderStreamClient
+  })
+  const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
+  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  document.querySelector<HTMLInputElement>('#address')!.value = origin
+  Object.assign(choices.preferences, { name: 'Alex', automatic: true, layer: 'C' })
+})
+
+afterEach(() => {
+  window.dispatchEvent(new Event('pagehide'))
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  expect(live_sessions()).toBe(0)
+})
+
+function open(index: number) {
+  expect(sockets).toHaveLength(index + 1)
+  const socket = sockets[index]
+  socket.onopen()
+  expect(socket.sent[0]).toMatchObject({ type: 'join', name: 'Alex' })
+  return socket
+}
+
+async function play() {
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  expect(first.sent[0]).not.toHaveProperty('playerId')
+  first.stream()
+  options(0).onPresentation!([640, 360], 'first')
+  return first
+}
+
+it.each(['lost control', 'host reload', 'presentation'])('keeps a picture and blocks input throughout %s', async reason => {
+  if (reason === 'presentation') vi.spyOn(choices, 'supportsAspect', 'get').mockReturnValue(true)
+  const first = await play()
+  const inputs = () => sockets.flatMap(socket => socket.sent.filter(message => message.type === 'input'))
+  const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX', bubbles: true }))
+  press()
+  expect(inputs()).toHaveLength(1)
+  let blank = 0
+  let frames = 0
+  const drawn = new Set([options(0).canvas])
+  function sample() {
+    frames++
+    if (![...drawn].some(canvas => canvas.isConnected && !canvas.closest('[hidden], [style*="visibility: hidden"]'))) blank++
+    press()
+    requestAnimationFrame(sample)
+  }
+  requestAnimationFrame(sample)
+  if (reason === 'presentation') first.receive({ type: 'ending', reason })
+  else if (reason === 'host reload') options(0).onStatus!({ kind: 'ended' })
+  else first.onclose()
+  await tick()
+  expect(first.readyState).toBe(3)
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  const next = open(1)
+  expect(next.sent[0]).toMatchObject({ playerId: 'assigned', viewGeneration: 2 })
+  next.stream('replacement')
+  const delay = reason === 'presentation' ? 2000 : 500
+  await tick(delay - 1)
+  expect(document.querySelector('.reconnect')!.textContent).toBe('')
+  expect(document.querySelector('.reconnect.dimmed')).toBeNull()
+  await tick(1)
+  expect(document.querySelector('.reconnect')!.textContent).toContain('Reconnecting…')
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  expect(inputs()).toHaveLength(1)
+  drawn.add(options(1).canvas)
+  options(1).onPresentation!([640, 360], 'next')
+  await tick(32)
+  expect(frames).toBeGreaterThan(30)
+  expect(blank).toBe(0)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(options(0).canvas.isConnected).toBe(false)
+  expect(document.querySelector('.reconnect')).toBeNull()
+  expect(inputs()).toHaveLength(2)
+  expect(next.sent.at(-1)).toMatchObject({ type: 'input' })
+  next.onclose()
+  await tick()
+  expect(open(2).sent[0]).toMatchObject({ playerId: 'replacement' })
+})
+
+it.each(['name-unknown', 'place-taken'])('tries the last name once before selection on %s', async code => {
+  const first = await play()
+  first.onclose()
+  await tick()
+  const second = open(1)
+  expect(second.sent[0]).toMatchObject({ playerId: 'assigned' })
+  second.receive({ type: 'denied', code: 'place-taken', text: 'Place taken.' })
+  await tick()
+  const third = open(2)
+  expect(third.sent[0]).not.toHaveProperty('playerId')
+  third.receive({ type: 'seat', seatId: 'one', playerId: 'reassigned' })
+  third.receive({ type: 'denied', code, text: 'Choose another player.' })
+  await tick(3000)
+  expect(sockets).toHaveLength(3)
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : 'Choose another player.')
+  expect(control('#players button').textContent).toBe('Alex')
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+})
+
+it('recovers by name when the host no longer offers player selection', async () => {
+  const first = await play()
+  response = { ...offer, players: false }
+  first.onclose()
+  await tick()
+  expect(open(1).sent[0]).not.toHaveProperty('playerId')
+})
+
+it('backs off on lost offers and failed sockets, then returns to the host after 30 seconds', async () => {
+  const first = await play()
+  response = undefined
+  first.onclose()
+  await tick()
+  expect(offers).toBe(2)
+  await tick(499)
+  expect(offers).toBe(2)
+  response = offer
+  await tick(1)
+  open(1).onclose()
+  for (const pause of [1000, 2000, 2000]) {
+    const before = offers
+    await tick(pause - 1)
+    expect(offers).toBe(before)
+    await tick(1)
+    expect(offers).toBe(before + 1)
+    if (offers < 6) open(sockets.length - 1).onclose()
+  }
+  const stalled = open(4)
+  await tick(24499)
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  await tick(1)
+  expect(stalled.readyState).toBe(3)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(document.querySelector('output')!.textContent).toMatch(/reconnect/i)
+  expect(control('#action button').textContent).toBe('Try again')
+  control('#action button').click()
+  await tick()
+  expect(open(5).sent[0]).toMatchObject({ playerId: 'assigned' })
+})
+
+it('waits for access to return and retries the same player without losing the picture', async () => {
+  const first = await play()
+  const refusal = { code: 'access-off', text: 'Access disabled.' }
+  first.onclose()
+  await tick()
+  open(1).receive({ type: 'denied', ...refusal })
+  response = { ...offer, autoSeat: false, refusal }
+  await tick(3999)
+  expect(offers).toBe(3)
+  expect(document.querySelector('.reconnect')?.textContent).toContain(refusal.text)
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  response = offer
+  await tick(1)
+  expect(open(2).sent[0]).toMatchObject({ playerId: 'assigned' })
+})
+
+it('keeps the access retry interval across a failed offer with a retained picture', async () => {
+  const first = await play()
+  const refusal = { code: 'access-off', text: 'Access disabled.' }
+  response = { ...offer, autoSeat: false, refusal }
+  first.onclose()
+  await tick()
+  response = undefined
+  await tick(2000)
+  response = offer
+  await tick(1999)
+  expect(offers).toBe(3)
+  expect(document.querySelector('.reconnect')?.textContent).toContain(refusal.text)
+  await tick(1)
+  expect(open(1).sent[0]).toMatchObject({ playerId: 'assigned' })
+})
+
+it.each(['retry delay', 'pending picture'])('can leave during a %s without another automatic join', async phase => {
+  const first = await play()
+  if (phase === 'retry delay') response = undefined
+  first.onclose()
+  await tick()
+  if (phase === 'pending picture') {
+    open(1).stream()
+    await tick(500)
+    control('.reconnect .leave').click()
+  } else {
+    control('.reconnect .settings-button').click()
+    await tick()
+    expect(document.querySelector('#settings-panel')).not.toBeNull()
+    expect(document.querySelector('.stats-strip, .connection-warning')).toBeNull()
+    control('.panel-resume').click()
+    await tick()
+    expect(document.activeElement).toBe(control('.reconnect .settings-button'))
+    control('.reconnect .settings-button').click()
+    await tick()
+    control('#settings-panel .leave').click()
+  }
+  await tick(31000)
+  expect(offers).toBe(2)
+  expect(document.querySelector('.reconnect')).toBeNull()
+  expect(document.querySelector('output')!.textContent).toBe('Left session.')
+  expect(receivers.every(client => client.dispose.mock.calls.length === 1)).toBe(true)
+})
+
+it('changes layer while playing and keeps the assigned player and picture until the new draw', async () => {
+  const first = await play()
+  choices.preferences.name = 'New name'
+  choices.preferences.layer = 'B'
+  await tick()
+  expect(first.sent.at(-1)).toMatchObject({ type: 'leave' })
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  const next = open(1)
+  expect(next.sent[0]).toMatchObject({ playerId: 'assigned' })
+  next.stream()
+  options(1).onPresentation!([640, 360], 'second')
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+})
+
+it('shows progress over the held picture and gives a dropped attempt a fresh silence deadline', async () => {
+  const first = await play()
+  first.onclose()
+  await tick(25000)
+  const next = open(1)
+  next.receive({ type: 'progress', text: 'Preparing the picture.' })
+  await tick(10000)
+  expect(document.querySelector('.reconnect strong')?.textContent).toBe('Preparing the picture.')
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  next.onclose()
+  response = undefined
+  await tick(29999)
+  expect(document.querySelector('.reconnect strong')?.textContent).toBe('Reconnecting…')
+  await tick(1)
+  expect(control('#action button').textContent).toBe('Try again')
+})
+
+it('limits repeated progress to 120 seconds from control start', async () => {
+  const first = await play()
+  first.onclose()
+  await tick()
+  const next = open(1)
+  next.receive({ type: 'progress', text: 'Starting.' })
+  await tick(500)
+  expect(document.querySelector('.reconnect strong')?.textContent).toBe('Starting.')
+  await tick(90000)
+  next.receive({ type: 'progress', text: 'Still starting.' })
+  await tick(29499)
+  expect(next.readyState).toBe(Control.OPEN)
+  await tick(1)
+  expect(next.readyState).toBe(3)
+  await tick(500)
+  expect(open(2).sent[0]).toMatchObject({ playerId: 'assigned' })
+})
+
+it('gives a late stream 30 seconds for its first picture, then starts a fresh silence deadline', async () => {
+  const first = await play()
+  first.onclose()
+  await tick(29000)
+  const next = open(1)
+  next.stream()
+  await tick(29999)
+  expect(next.readyState).toBe(Control.OPEN)
+  await tick(1)
+  expect(next.readyState).toBe(3)
+  expect(receivers[1].dispose).toHaveBeenCalledOnce()
+  response = undefined
+  await tick(29999)
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  await tick(1)
+  expect(control('#action button').textContent).toBe('Try again')
+})
+
+it('uses the changed layer when the socket drops before the settings close', async () => {
+  const start = vi.spyOn(SessionHost.prototype, 'start')
+  const first = await play()
+  control('.shell .settings-button').click()
+  await tick()
+  control('[data-setting-key="shell:join-extra"] [role=switch]').click()
+  first.onclose()
+  await tick()
+  expect(start.mock.calls.map(call => call[3])).toEqual(['C', 'B'])
+  expect(open(1).sent[0]).toMatchObject({ playerId: 'assigned' })
+})
+
+it('keeps the host settings place separate when the device panel opens between sessions', async () => {
+  const memory = panelMemory(origin)
+  const place = { tab: 'controls', row: 'shell:join-automatic', scroll: 10, extent: '400x300' }
+  memory.left = { ...place }
+  const join = createJoin(document.querySelector('form')!)
+  join.openSettings()
+  await tick()
+  control('[data-tab=controls]').click()
+  await tick()
+  control('#settings-panel input[type=text]').focus()
+  control('.panel-resume').click()
+  await tick()
+  expect(panelMemory(origin).left).toEqual(place)
+})
+
+it('ends an unanswered initial join 30 seconds after starting control', async () => {
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  await tick(29999)
+  expect(first.readyState).toBe(Control.OPEN)
+  await tick(1)
+  expect(first.readyState).toBe(3)
+  expect(control('#action button').textContent).toBe('Connect')
+})
+
+it('replaces the progress deadline with a full picture deadline and clears it on drawing', async () => {
+  const first = await play()
+  first.onclose()
+  await tick()
+  const next = open(1)
+  next.receive({ type: 'progress', text: 'Starting.' })
+  await tick(119000)
+  next.stream()
+  await tick(29999)
+  expect(next.readyState).toBe(Control.OPEN)
+  options(1).onPresentation!([640, 360], 'next')
+  await tick(30000)
+  expect(next.readyState).toBe(Control.OPEN)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(receivers[1].dispose).not.toHaveBeenCalled()
+})

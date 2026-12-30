@@ -1,6 +1,6 @@
 import { MessageChannel } from 'node:worker_threads'
 import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
-import { appUpdates } from '../src/app-update'
+import { appUpdates } from '../src/address/app-update'
 
 class Worker extends EventTarget {
   state: ServiceWorkerState = 'installed'

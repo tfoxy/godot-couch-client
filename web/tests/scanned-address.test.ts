@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import links from '../../docs/vectors/session/links.json'
 import scans from '../../docs/vectors/session/scan-links.json'
-import { scannedAddress, type ScannedAddress } from '../src/scanned-address'
+import { scannedAddress, type ScannedAddress } from '../src/address/scanned-address'
 
 interface Scan {
   input?: string

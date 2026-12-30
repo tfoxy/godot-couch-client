@@ -11,9 +11,14 @@ html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 button, select, input { font: inherit; }
 button { cursor: pointer; color: inherit; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: var(--size-focus); }
+/* A gamepad can follow a tap, when focus-visible still expects a pointer. */
+body.pad-focus :is(button, input, select, [tabindex]):focus { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 .shell, .pack-view { position: absolute; inset: 0; }
 
-/* Hosts. A tall screen has the form above the saved hosts and scrolls as one page. */
+/* The last picture stays under the controls until the new stream draws. */
+.entry:has(.reconnect) { position: relative; z-index: 1; }
+#hosts[hidden] { display: none; }
+/* Hosts. A tall screen scrolls as one page. */
 .entry {
   /* The layouts below go by the room inside the safe areas, counted in text sizes. */
   container-type: size;
@@ -29,11 +34,18 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
   --hosts-form: calc((var(--size-hosts-width) - var(--size-space-6)) * 4 / 9);
   width: min(100%, var(--hosts-form)); margin-inline: auto; display: flex; flex-direction: column; gap: var(--size-space-2);
 }
-/* The fields are items of the page itself, so that Join can stay pinned over the whole of it. */
+/* In one column the fields scroll with the rest of the page. */
 .hosts-form { display: contents; }
-.hosts-saved:has(#saved-hosts[hidden]) { display: none; }
-#hosts h1 { margin: 0 0 var(--size-space-1); font-size: var(--size-text-xl); overflow-wrap: anywhere; }
-.hosts-form > label:not(.extra-controls) { margin-bottom: calc(-1 * var(--size-space-1)); color: var(--color-muted); font-size: var(--size-text-s); }
+.hosts-saved:has(#saved-hosts[hidden]):not(:has(#identity:not([hidden]))) { display: none; }
+#hosts header { display: flex; justify-content: space-between; gap: var(--size-space-2); align-items: center; }
+#hosts .entry-gear, .scanner .entry-gear { display: grid; place-items: center; width: var(--size-touch); height: var(--size-touch);
+  padding: 0; flex: none; border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); background: var(--color-raised); }
+.entry-gear svg { width: var(--size-space-6); fill: none; stroke: currentColor; stroke-width: var(--size-icon-stroke); stroke-linecap: round; }
+.scanner .entry-gear { position: absolute; top: max(var(--size-space-3), env(safe-area-inset-top)); right: max(var(--size-space-3), env(safe-area-inset-right)); }
+#identity:not([hidden]) { display: flex; flex-direction: column; gap: var(--size-space-1); }
+#hosts h1 { margin: 0; font-size: var(--size-text-xl); overflow-wrap: anywhere; }
+.hosts-form > label { margin-bottom: calc(-1 * var(--size-space-1)); }
+.hosts-form > label, #identity > label[for] { color: var(--color-muted); font-size: var(--size-text-s); }
 #hosts input, #hosts button { min-width: 0; min-height: var(--size-touch); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); }
 #hosts input { padding: var(--size-space-2) var(--size-space-3); background: var(--color-surface); color: var(--color-text); font-size: var(--size-text-l); }
 #hosts input:disabled { color: var(--color-muted); }
@@ -43,6 +55,19 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 #hosts input:focus-visible, #hosts button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 #hosts h1:focus-visible, #saved-hosts legend:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 #action { display: grid; gap: var(--size-space-2); }
+#action:has(button[hidden]), #hosts.offered output:empty { display: none; }
+#players:empty { display: none; }
+#players-title { margin: calc(var(--size-space-6) - var(--size-space-2)) 0 0; }
+.cancel-selection { margin-top: calc(var(--size-space-4) - var(--size-space-2)); }
+#players + .cancel-selection { margin-top: calc(2 * var(--size-space-4) - var(--size-space-2)); }
+#players { display: grid; gap: var(--size-space-4); overflow-anchor: none; }
+#players button { display: flex; flex-wrap: wrap; gap: var(--size-space-2); align-items: center; text-align: left; }
+#players img { width: var(--size-space-6); height: var(--size-space-6); object-fit: contain; }
+.player-name { flex: auto; font-size: var(--size-text-l); }
+.player-detail { color: var(--color-accent); font-size: var(--size-text-s); }
+.player-detail:empty { display: none; }
+:disabled .player-detail, .join-notice { color: var(--color-warn); }
+.join-notice { overflow-wrap: anywhere; }
 /* One main button at a time: Scan where there is a camera, then Join, or the game's own page. */
 #hosts #action button, #hosts #scan, #hosts #open-game { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); font-weight: 650; }
 #hosts #action button:disabled, #hosts #scan:disabled { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-muted); }
@@ -51,9 +76,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 #hosts.offered #scan:not(:disabled), #hosts.blocked #scan:not(:disabled) { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-text); font-weight: normal; }
 #hosts.can-scan:not(.offered) #action button:focus-visible, #hosts.blocked #action button:focus-visible,
 #hosts.offered #scan:focus-visible, #hosts.blocked #scan:focus-visible { outline-color: var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
-#unencrypted { color: var(--color-warn); font-size: var(--size-text-m); overflow-wrap: anywhere; }
-/* Scrolling must never leave Join in view without its warning. */
-#action:has(#unencrypted:not([hidden])) { position: sticky; top: 0; bottom: 0; z-index: 1; padding-block: var(--size-space-2); background: var(--color-ground); }
+#unencrypted, .connection-warning { color: var(--color-warn); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+#unencrypted { margin-right: auto; line-height: 1.5; }
+#hosts.offered h1 { flex: 0 0 auto; max-width: 50%; }
+@media (orientation: portrait) {
+  #unencrypted { font-size: var(--size-text-s); }
+}
 #hosts output { color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 /* A failed check: the cause, the two addresses to compare, and what to do. */
 #hosts output > * { display: block; margin-top: var(--size-space-2); }
@@ -67,13 +95,18 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 /* Its buttons are spaced as the form's other controls are. */
 #other-addresses:not([hidden]) { display: contents; }
 #update-message { margin: 0; color: var(--color-muted); font-size: var(--size-text-m); overflow-wrap: anywhere; }
-.extra-controls { display: flex; align-items: center; gap: var(--size-space-2); min-height: var(--size-touch); padding-inline: var(--size-space-2); border-radius: var(--size-radius-s); font-size: var(--size-text-m); cursor: pointer; }
-.extra-controls input { flex: none; width: var(--size-icon); height: var(--size-icon); margin: 0; accent-color: var(--color-accent); }
+.automatic { display: flex; align-items: center; gap: var(--size-space-2); min-height: var(--size-touch); padding-inline: var(--size-space-2); border-radius: var(--size-radius-s); font-size: var(--size-text-m); cursor: pointer; }
+/* Put both visible gaps inside the touch target, with more room below the checkbox. */
+#identity .automatic { padding-inline-start: 0; padding-block: var(--size-space-2) var(--size-space-4); margin-top: calc(-1 * var(--size-space-1)); }
+#identity:not([hidden]) + #action { margin-top: calc(-1 * var(--size-space-2)); }
+.automatic input { flex: none; width: var(--size-icon); height: var(--size-icon); margin: 0; accent-color: var(--color-accent); }
 /* The whole line is the target, so it takes the focus mark of its box. */
-.extra-controls:has(input:focus-visible) { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
-#hosts .extra-controls input:focus-visible { outline: 0; }
+.automatic:has(input:focus-visible), .pad-focus .automatic:focus-within { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
+#hosts .automatic input:focus { outline: 0; }
 #saved-hosts { min-width: 0; padding: 0; margin: 0; border: 0; }
-#saved-hosts legend { padding: 0; color: var(--color-accent); font-size: var(--size-text-s); font-weight: 650; }
+/* The tap target already contributes space-4. */
+#identity:not([hidden]) + #saved-hosts { margin-top: calc(var(--size-space-6) - var(--size-space-4)); }
+#players-title, #saved-hosts legend { padding: 0; color: var(--color-accent); font-size: var(--size-text-s); font-weight: 650; }
 #saved-hosts ul { padding: 0; margin: var(--size-space-1) 0 0; list-style: none; }
 #saved-hosts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--size-space-2); min-height: var(--size-host-row); border-bottom: var(--size-hairline) solid var(--color-line); }
 #hosts #saved-hosts button { border: 0; background: transparent; }
@@ -91,8 +124,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
 }
 /*
  * A wide screen has the saved hosts and the form side by side, and each side scrolls on its own.
- * A short one, or one with large text, has no room for that beside the pinned Join block, and
- * scrolls as one page like a tall one.
+ * A short one, or one with large text, scrolls as one page like a tall one.
  */
 @container (orientation: landscape) and (min-width: 22em) and (min-height: 10em) {
   #hosts {
@@ -100,24 +132,17 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
     grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); grid-template-rows: auto minmax(0, 1fr);
     column-gap: var(--size-space-6);
   }
-  #hosts h1 { grid-column: 1 / -1; }
+  #hosts header { grid-column: 1 / -1; }
   .hosts-saved { grid-area: 2 / 1; min-height: 0; overflow: auto; }
   .hosts-form { grid-area: 2 / 2; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--size-space-2); }
   .hosts-form > * { flex: none; }
-  #hosts:has(#saved-hosts[hidden]) { grid-template-columns: minmax(0, var(--hosts-form)); justify-content: center; }
-  #hosts:has(#saved-hosts[hidden]) .hosts-form { grid-column: 1; }
+  #hosts:has(#saved-hosts[hidden]):not(:has(.hosts-saved #identity:not([hidden]))) { grid-template-columns: minmax(0, var(--hosts-form)); justify-content: center; }
+  #hosts:has(#saved-hosts[hidden]):not(:has(.hosts-saved #identity:not([hidden]))) .hosts-form { grid-column: 1; }
 }
-/* Where height is short for the text, Join goes beside its warning, so that the pinned block leaves room. */
-@container (max-height: 15em) {
-  #action { display: flex; flex-wrap: wrap; align-items: center; }
-  #unencrypted { flex: 999 1 60%; }
-  #action button { flex: 1 0 auto; }
-}
-/* A narrow screen that is also short wraps the warning: smaller and unpadded, the block leaves the controls room. */
-@container (max-height: 15em) and (max-width: 12em) {
-  #unencrypted { font-size: var(--size-text-s); }
-  #action:has(#unencrypted:not([hidden])) { padding-block: 0; }
-}
+/* Player selection has one scroll area for the header, name, rows and Cancel. */
+#hosts.offered:not([hidden]) { display: flex; height: auto; width: min(100%, var(--size-text-l) * 45); }
+.offered .hosts-form { display: contents; overflow: visible; }
+.offered :is(.hosts-saved, #scan, label[for=address], #address, #other-addresses) { display: none; }
 @media (max-height: 450px) {
   .entry {
     --entry-top: max(var(--size-space-3), env(safe-area-inset-top));
@@ -138,6 +163,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: var(-
   padding: max(var(--size-space-3), env(safe-area-inset-top)) max(var(--size-space-3), env(safe-area-inset-right))
     max(var(--size-space-3), env(safe-area-inset-bottom)) max(var(--size-space-3), env(safe-area-inset-left)); }
 .scan-hint, .scan-notice { margin: 0; max-width: var(--size-hosts-width); padding: var(--size-space-2) var(--size-space-3); border-radius: var(--size-radius-m); background: var(--color-surface); text-align: center; overflow-wrap: anywhere; }
+.scan-hint { margin-inline: calc(var(--size-touch) + var(--size-space-2)); }
 .scan-notice:empty { display: none; }
 .scan-outline { position: relative; flex: 1; align-self: stretch; min-height: 0; }
 .scan-guide { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke: var(--color-accent); stroke-width: var(--size-focus); }

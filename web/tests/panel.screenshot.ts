@@ -65,7 +65,9 @@ async function openSession(page: Page, query = '', large = false) {
 }
 
 async function expectTouchTargets(within: Locator) {
-  for (const target of await within.locator('button, input').all()) {
+  // A checkbox and its text form a single target on the whole label.
+  const targets = within.locator('button, input:not(label > [type=checkbox]), label:has(> [type=checkbox])')
+  for (const target of await targets.all()) {
     if (!await target.isVisible()) continue
     const box = (await target.boundingBox())!
     expect(box.width, await target.evaluate(element => element.outerHTML)).toBeGreaterThanOrEqual(43.9)
@@ -240,11 +242,26 @@ test('the long list shows its rows, with the stats and categories on screen', as
   expect(await layoutFaults(page)).toEqual([])
   await capture(page, info, 'long-list')
   await expectReachable(page)
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(page.locator('[data-group=controls] .setting-label').evaluateAll(nodes =>
+    nodes.slice(0, 4).map(node => node.textContent))).resolves.toEqual([
+      'Player name', 'Join automatically next time', 'Extra controls', 'Local prediction',
+    ])
+  await page.getByLabel('Player name').fill('Alex')
+  await expect(page.locator('.panel-help')).toHaveText('This device. Takes effect next session.')
+  await capture(page, info, 'playing-settings')
+  await expect(page.getByLabel('Join automatically next time')).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Extra controls' })).toBeChecked()
+  await expect(page.getByLabel('Local prediction')).toBeChecked()
+  await expectTouchTargets(settingsPanel(page))
+  expect(await layoutFaults(page)).toEqual([])
+  await expectReachable(page)
 })
 
-test('the short list is one page', async ({ page }, info) => {
+test('the short list fits on one page except on the landscape phone', async ({ page }, info) => {
   await openSession(page, '=live')
-  expect(await tabNames(page)).toEqual(['Session', 'Settings'])
+  expect(await tabNames(page)).toEqual(info.project.name === 'phone-landscape'
+    ? ['Session', 'Performance', 'Display', 'Controls'] : ['Session', 'Settings'])
   expect(await list(page).evaluate(scroll => scroll.scrollHeight <= scroll.clientHeight)).toBe(true)
   await expectTouchTargets(settingsPanel(page))
   expect(await layoutFaults(page)).toEqual([])
@@ -523,7 +540,7 @@ test('turning the screen keeps focus on a category tab', async ({ page }, info) 
     await expect.poll(focused).toBe(ids.includes(before) ? before : await current())
     seen.add(ids.join())
   }
-  expect([...seen].sort()).toEqual(['session,performance,display', 'session,settings'])
+  expect([...seen].sort()).toEqual(['session,performance,display,controls', 'session,settings'])
 })
 
 /** The focused element, and whether a focus ring is drawn on it or on its segment. */
@@ -859,4 +876,44 @@ test('a short picture is centred in the band above the sheet', async ({ page }) 
   test.skip(height < width, 'only a tall screen has a sheet')
   await page.setViewportSize({ width, height: 1200 })
   await pictureUnderSettings(page, 31)
+})
+
+test('reconnecting keeps the drawn picture under the controls', async ({ page }, info) => {
+  await safeArea(page)
+  await page.goto(`${origin}/fixture.html?session=live&reconnect`)
+  const status = page.getByRole('status')
+  await expect(status).toHaveText('Reconnecting…')
+  // The last picture can have its own text directly behind the message.
+  expect(await status.evaluate(node => getComputedStyle(node).backgroundColor)).toMatch(/^rgb\(/)
+  await expect(page.locator('[inert] canvas.stream')).toBeVisible()
+  const leave = page.getByRole('button', { name: 'Leave', exact: true })
+  await expect(leave).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
+  await capture(page, info, 'join-reconnecting')
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  await gear.click()
+  await expect(settingsPanel(page)).toHaveId('settings-panel')
+  expect(await tabNames(page)).toEqual(['Display', 'Controls'])
+  await page.keyboard.press('Escape')
+  await expect(gear).toBeFocused()
+  await leave.click()
+  await expect(page.locator('canvas.stream')).toHaveCount(0)
+})
+
+test('Controls settings reopen at the last row and scroll', async ({ page }) => {
+  await openSession(page)
+  await page.addStyleTag({ content: '.settings-scroll { max-height: 140px }' })
+  const controls = page.getByRole('tab', { name: 'Controls' })
+  await controls.click()
+  const row = settingsPanel(page).getByLabel('Local prediction')
+  await row.focus()
+  const before = await list(page).evaluate(element => {
+    return element.scrollTop
+  })
+  expect(before).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await openSettings(page)
+  await expect(controls).toHaveAttribute('aria-selected', 'true')
+  await expect(row).toBeFocused()
+  expect(await list(page).evaluate(element => element.scrollTop)).toBe(before)
 })

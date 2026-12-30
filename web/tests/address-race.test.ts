@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { raceAddresses } from '../src/address-race'
+import { raceAddresses } from '../src/address/address-race'
 import { core, live_sessions } from './test-core'
 
 const front = 'http://192.168.1.5:13337'

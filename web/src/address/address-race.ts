@@ -1,5 +1,5 @@
-import type { Core } from '../core'
-import { isLoopback, lateGrantLimit, promptLimit, SessionHost, undecidedAccess } from './session-host'
+import type { Core } from '../../core'
+import { isLoopback, lateGrantLimit, promptLimit, SessionHost, undecidedAccess } from '../session-host'
 
 const frontMs = 300
 const limitMs = 2000

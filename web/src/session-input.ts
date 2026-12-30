@@ -1,5 +1,6 @@
 import type { RenderStreamClient } from '@scenewire/render-stream-client'
 import type { SessionProfile } from './session-profile'
+import { gameButton, standardPad } from './menu-gamepad'
 
 type Point = { x: number; y: number }
 type Mark = { pointer?: 'touch' }
@@ -86,16 +87,10 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     // Existing input frames drive optional work, independently of metrics.
     if (profile?.predicting) profile.predictionFrame()
     if (!enabled) return
-    let device: Gamepad | null | undefined
-    try {
-      device = navigator.getGamepads?.().find(item => item?.mapping === 'standard')
-    } catch {
-      // An embedding document can disable gamepads through Permissions Policy.
-      device = null
-    }
+    const device = standardPad()
     for (const [index, input] of controls.entries()) {
       if (!input) continue
-      const pressed = !!device?.buttons[index]?.pressed
+      const pressed = gameButton(index, !!device?.buttons[index]?.pressed)
       if (pressed === pad.has(input)) continue
       if (pressed) pad.add(input)
       else pad.delete(input)

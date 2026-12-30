@@ -160,10 +160,10 @@ test('reads the photographed code, checks the host and leaves Join to the player
   expect((await recorded(page)).requests).toBe(0)
   expect(loaded.filter(path => /scan-worker|qr_decoder/.test(path))).toEqual([])
   await scanButton(page).click()
-  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   await expect(page.getByLabel('Host address')).toHaveValue('http://192.168.0.1')
   await expectClosed(page, ['ended'])
-  await expect(scanButton(page)).toBeFocused()
+  await expect(page.getByLabel('Player name')).toBeFocused()
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
   await expect(page.getByText('Unencrypted local connection')).toBeVisible()
   expect(requests).toEqual(['http://192.168.0.1/client/session/offer.json?minor=1'])
@@ -254,7 +254,7 @@ test('offers no scanning without a camera', async () => {
   const page = await open({ prepare: context => context.addInitScript(() => {
     navigator.mediaDevices.enumerateDevices = async () => []
   }) })
-  await expect(page.getByRole('button', { name: 'Check host' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible()
   await page.waitForLoadState('networkidle')
   await expect(scanButton(page)).toBeHidden()
 })
@@ -284,7 +284,7 @@ test('shows the picture while the decoder loads, and reads once it has', async (
   expect(requests).toEqual([])
   await capture(page, 'camera')
   late.release()
-  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   await expectClosed(page, ['ended'])
 })
 
@@ -383,7 +383,7 @@ test('reads a code without waiting for its own address', async () => {
   }) })
   await hostAt(page, 'http://192.168.0.1')
   await scanButton(page).click()
-  await expect(page.getByRole('status')).toHaveText('Live view', { timeout: 10_000 })
+  await expect(page.locator('h1')).toHaveText('Choose a player', { timeout: 10_000 })
   await expectClosed(page, ['ended'])
 })
 
@@ -467,7 +467,7 @@ test('offers the other addresses after a failed race and tries each pressed addr
   // A typed address is not the code\u2019s, even when it names the same host.
   await page.getByLabel('Host address').fill('192.168.1.5')
   await expect(tryButtons(page)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(retry(page)).toBeVisible()
   await expect(tryButtons(page)).toHaveCount(0)
   expect(requests.slice(manual + 4)).toEqual([front])
@@ -476,7 +476,7 @@ test('offers the other addresses after a failed race and tries each pressed addr
 // Only a test of the race's speed sets a tight limit: a busy machine starts pages slowly.
 async function expectOffer(page: Page, host: string, timeout = 10_000) {
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible({ timeout })
-  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   await expect(page.getByLabel('Host address')).toHaveValue(gameAt(host))
   await expect(page.locator('#saved-hosts .host-address')).toHaveText([gameAt(host)])
   await expect(tryButtons(page)).toHaveCount(0)
@@ -592,14 +592,14 @@ test('Try again races again after no offer', async () => {
   expectRace(requests.slice(before), second)
 })
 
-test('Check host races again after the front replied without a valid offer', async () => {
+test('Connect races again after the front replied without a valid offer', async () => {
   const up: string[] = []
   const { page, requests } = await openUnreachable({ up, wrong: front })
   await scanButton(page).click()
   await expect(page.getByRole('status')).toHaveText('The host offer is invalid or incompatible.')
   const before = requests.length
   up.push(second)
-  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expectOffer(page, second)
   expectRace(requests.slice(before), second)
 })
@@ -625,7 +625,7 @@ test('editing during a race aborts every probe and drops the list', async () => 
   await address.fill('10.0.0.7')
   expect(await page.evaluate(() => sessionStorage.aborted)).toBe('4')
   release()
-  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(retry(page)).toBeVisible()
   await expect(address).toHaveValue('10.0.0.7')
   await expect(tryButtons(page)).toHaveCount(0)
@@ -647,8 +647,37 @@ test('offers no other address where the browser blocks unencrypted hosts', async
   await expect(page.getByRole('status')).toHaveText('This browser can\u2019t connect from here')
   await expect(tryButtons(page)).toHaveCount(0)
   expect(requests).toEqual([])
-  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(retry(page)).toBeVisible()
   await expect(tryButtons(page)).toHaveCount(0)
   expect(requests).toEqual([])
+})
+
+test('settings can be opened from the scanner and release the camera', async () => {
+  const page = await open()
+  await startScan(page)
+  await scanner(page).getByRole('button', { name: 'Settings' }).click()
+  await expectClosed(page, ['ended'])
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(scanButton(page)).toBeFocused()
+})
+
+test('a scanned host joins automatically with the saved name', async () => {
+  const joins: object[] = []
+  const page = await open({ frame: photoFrame(), prepare: async context => {
+    await context.addInitScript(() => {
+      localStorage.setItem('couch-client.join', JSON.stringify({ name: 'Alex', automatic: true, layer: 'A' }))
+    })
+    await context.routeWebSocket('ws://192.168.0.1/client/session/control', socket => {
+      socket.onMessage(raw => joins.push(JSON.parse(String(raw))))
+    })
+  } })
+  const requests = await hostAt(page, 'http://192.168.0.1')
+  await scanButton(page).click()
+  await expect(page.getByRole('status')).toHaveText('Joining…')
+  await expect.poll(() => joins).toEqual([expect.objectContaining({ type: 'join', name: 'Alex', layer: 'C' })])
+  await expectClosed(page, ['ended'])
+  await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+  expect(requests).toHaveLength(1)
 })

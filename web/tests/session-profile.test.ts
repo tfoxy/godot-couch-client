@@ -321,7 +321,7 @@ it('sends a seat edit as one record without asking, and shows the value the host
   const panel = await openSeatPanel()
   const { element, toggle, on, rate, asked, records, answer } = panel
   expect([...document.querySelectorAll('.setting-group h3')].map(heading => heading.textContent))
-    .toEqual(['Performance', 'Display', 'Readability'])
+    .toEqual(['Performance', 'Display', 'Readability', 'Controls'])
   expect(element('[data-setting-key="stream_freeze_spines"] .kind-mark')).toBeNull()
   toggle('stream_freeze_spines').focus()
   await nextTick()
@@ -527,7 +527,7 @@ it('preserves the accepted seat and player when reconnecting without falling bac
   expect(socket.sent.some(m => m.type === 'fallback')).toBe(false)
 })
 
-it('stops when the connection drops before a seat result, even after access revocation', async () => {
+it('retries the exact seat when the connection drops before a seat result, even after access revocation', async () => {
   const { socket, closed, changed, inputs } = start()
   socket.receive({ type: 'choices', seats: ['01'], actions: [], revision: 1 })
   document.querySelector<HTMLButtonElement>('[aria-label=Settings]')!.click()
@@ -536,9 +536,18 @@ it('stops when the connection drops before a seat result, even after access revo
   expect(inputs().at(-1)).toMatchObject({ kind: 'seat', id: '01' })
   socket.receive({ type: 'access', allowed: false })
   socket.onclose()
-  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', expect.stringMatching(/Seat change interrupted/), undefined)
+  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', '', { name: 'Alex', seatId: '01' })
   expect(changed).not.toHaveBeenCalled()
   expect(socket.sent.some(m => m.type === 'fallback')).toBe(false)
+})
+
+it('ends a refused seat switch without trying another seat', () => {
+  const { socket, profile, closed, changed } = start()
+  socket.receive({ type: 'choices', seats: ['01'], actions: [], revision: 1 })
+  profile.select('seat', '01')
+  socket.receive({ type: 'result', requestId: 1, outcome: 'refused', hostFrame: frame })
+  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', 'The host declined the requested seat.', undefined)
+  expect(changed).not.toHaveBeenCalled()
 })
 
 it('never substitutes automatic assignment when an explicitly chosen seat loses B support', () => {

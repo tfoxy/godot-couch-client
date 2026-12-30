@@ -1,7 +1,7 @@
 // What the scanner makes of a read code. Wording and timing follow the native scanner
 // (`shell/ui/scan_screen.gd`); change the two together.
 import { scannedAddress } from './scanned-address'
-import { sessionOrigin } from './session-host'
+import { sessionOrigin } from '../session-host'
 
 export interface Warning { title: string; advice: string }
 /** `others` are the other addresses that the code lists for the same game. */

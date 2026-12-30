@@ -163,7 +163,7 @@ async function verifyRollout(browser, tls) {
     await expect(page).toHaveURL(origin + '/')
     await expect(page.getByLabel('Host address')).toHaveValue(host)
     await expect(page.getByLabel('Host address')).toBeEditable()
-    await expect(page.getByRole('button', { name: 'Check host', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^(Check host|Connect)$/ })).toBeVisible()
     assert.equal(await page.getByRole('status').textContent(), '')
     assert.equal(await page.locator('script[type=module]').getAttribute('src'), site.entry)
     assert.deepEqual(await response.body(), site.files.get('/index.html').body)
@@ -219,8 +219,8 @@ async function verifyRollout(browser, tls) {
     console.log('Old tab: loaded all five receiver files after upgrade without a service worker')
 
     const expectedHostTraffic = []
-    assert.deepEqual(hostTraffic, expectedHostTraffic, 'Saved links contacted the host before Check host')
-    for (const [location, check] of [[host + redirectPath, 'Check host'], [target + redirectPath, 'Try again']]) {
+    assert.deepEqual(hostTraffic, expectedHostTraffic, 'Saved links contacted the host before connecting')
+    for (const [location, check] of [[host + redirectPath, 'Connect'], [target + redirectPath, 'Try again']]) {
       redirectTo = location
       servedRedirect = undefined
       const requests = []
@@ -249,7 +249,7 @@ async function verifyRollout(browser, tls) {
     activate(oldSite)
     redirectTo = undefined
     const rolledBack = await openSavedLink(oldSite, etag(newSite), 200)
-    await rolledBack.getByRole('button', { name: 'Check host', exact: true }).click()
+    await rolledBack.getByRole('button', { name: /^(Check host|Connect)$/ }).click()
     await expect(rolledBack.getByRole('status')).toHaveText('Live view')
     await expect(rolledBack.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
     expectedHostTraffic.push('GET ' + oldOfferPath)

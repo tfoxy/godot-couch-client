@@ -2,6 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { receiverVersion } from '../receiver-version'
+// @ts-expect-error The distribution runner's header reader has no types.
+import { siteHeaders } from './site-headers.mjs'
 
 let server: PreviewServer
 let origin: string
@@ -37,8 +39,8 @@ test('dedicated entry requests the offer without loading the host application', 
   }, version)
   expect(files).toEqual([true, true, true, true, true])
   await page.getByLabel('Host address').fill('https://host.example')
-  await page.getByRole('button', { name: 'Check host' }).click()
-  await expect(page.getByRole('status')).toHaveText('Live view')
+  await page.getByRole('button', { name: 'Connect' }).click()
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   expect(requests).toEqual(['https://host.example/client/session/offer.json?minor=1'])
   await page.screenshot({ path: fileURLToPath(new URL('../../artifacts/web/entry-' + info.project.name + '.png', import.meta.url)) })
 })
@@ -60,9 +62,10 @@ test('submits bare local addresses with and without a port', async ({ page }, in
   const join = page.getByRole('button', { name: 'Join', exact: true })
   const warning = page.getByText('Unencrypted local connection')
   for (const address of ['192.168.1.5', '192.168.1.5:13338']) {
+    if (await join.isVisible()) await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByLabel('Host address').fill(address)
     await expect(warning).toBeHidden()
-    await page.getByRole('button', { name: 'Check host' }).click()
+    await page.getByRole('button', { name: 'Connect' }).click()
     await expect(join).toBeVisible()
     await expect(warning).toBeVisible()
   }
@@ -73,6 +76,17 @@ test('submits bare local addresses with and without a port', async ({ page }, in
   const entry = page.locator('.entry')
   await entry.evaluate(element => { element.scrollTop = 0 })
   await expect(warning).toBeInViewport({ ratio: 1 })
+  const title = (await page.locator('h1').boundingBox())!
+  const note = (await warning.boundingBox())!
+  const gear = (await page.locator('#hosts .entry-gear').boundingBox())!
+  expect(note.x).toBeGreaterThan(title.x + title.width)
+  expect(note.x + note.width).toBeLessThan(gear.x)
+  expect(note.y + note.height / 2).toBeCloseTo(gear.y + gear.height / 2)
+  expect(title.y + title.height / 2).toBeCloseTo(gear.y + gear.height / 2)
+  expect(note.height).toBeLessThanOrEqual(44)
+  const line = await warning.evaluate(node => parseFloat(getComputedStyle(node).lineHeight))
+  expect(note.height).toBeCloseTo(line * (info.project.name === 'phone-portrait' ? 2 : 1), 0)
+  expect(await warning.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true)
   await expect(join).toBeInViewport({ ratio: 1 })
   await capture('')
   if (await entry.evaluate(element => element.scrollHeight > element.clientHeight)) {
@@ -81,79 +95,22 @@ test('submits bare local addresses with and without a port', async ({ page }, in
   }
 })
 
-test('keeps the unencrypted warning beside Join at every scroll position', async ({ page }) => {
-  await page.route('http://192.168.1.5:13337/**', route => route.fulfill({
-    headers: { 'Access-Control-Allow-Origin': origin }, json: {
-      gameId: 'example', sessionVersion: 1, streamVersions: [24], autoSeat: true, hostLobby: false,
-      layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] }],
-    },
-  }))
-  await page.addInitScript(() => localStorage.setItem('couch-client.saved-hosts', JSON.stringify(
-    Array.from({ length: 20 }, (_, i) => ({ origin: 'https://host' + i + '.example', lastUse: i })))))
-  await page.goto(origin)
-  await page.getByLabel('Host address').fill('192.168.1.5')
-  await page.getByLabel('Player name').fill('Alex')
-  const check = page.getByRole('button', { name: 'Check host' })
-  // A tall screen scrolls as one page. A wide one scrolls the form's own side, which takes little height.
-  const wide = page.viewportSize()!.width > page.viewportSize()!.height
-  if (wide) await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 })
-  const scroller = page.locator(wide ? '.hosts-form' : '.entry')
-  if (wide) await scroller.evaluate(element => { element.scrollTop = element.scrollHeight })
-  else {
-    await check.evaluate(button => {
-      button.closest('.entry')!.scrollTop += button.getBoundingClientRect().top - 4
-    })
-    expect((await check.boundingBox())!.y).toBeCloseTo(4, 0)
-  }
-  // A DOM click avoids Playwright moving the button into view first.
-  await check.evaluate(button => (button as HTMLButtonElement).click())
-  const join = page.getByRole('button', { name: 'Join', exact: true })
+test('a host without players gets a single scrolling name page', async ({ page }) => {
+  await page.setViewportSize({ width: 889, height: 240 })
+  await openHosts(page, { saved: 20 })
+  await checkHost(page)
+  await expect(page.locator('h1')).toHaveText('Choose a player')
+  await expect(page.locator('#saved-hosts')).toBeHidden()
+  await expect(page.getByLabel('Host address')).toBeHidden()
+  await expect(page.locator('#players')).toHaveCount(0)
+  await scrollToTop(page)
   const warning = page.getByText('Unencrypted local connection')
-  await expect(join).toBeInViewport({ ratio: 1 })
   await expect(warning).toBeInViewport({ ratio: 1 })
-  expect(await scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
-  for (const part of [0, 0.25, 0.5, 0.75, 1]) {
-    await scroller.evaluate((element, part) => {
-      element.scrollTop = part * (element.scrollHeight - element.clientHeight)
-    }, part)
-    await expect(join).toBeInViewport({ ratio: 1 })
-    await expect(warning).toBeInViewport({ ratio: 1 })
-  }
-})
-
-test('keeps keyboard focus clear of the pinned Join block', async ({ page }) => {
-  await page.route('http://192.168.1.5:13337/**', route => route.fulfill({
-    headers: { 'Access-Control-Allow-Origin': origin }, json: {
-      gameId: 'example', sessionVersion: 1, streamVersions: [24], autoSeat: true, hostLobby: false,
-      layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] }],
-    },
-  }))
-  await page.addInitScript(() => localStorage.setItem('couch-client.saved-hosts', JSON.stringify(
-    Array.from({ length: 20 }, (_, i) => ({ origin: 'https://host' + i + '.example', lastUse: i })))))
-  await page.goto(origin)
-  await page.getByLabel('Host address').fill('192.168.1.5')
-  await page.getByLabel('Host address').press('Enter')
-  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
-  // Names the focused control when it is off the screen or under the pinned block.
-  const covered = () => page.evaluate(() => {
-    const target = document.activeElement!
-    if (!target.closest('#hosts') || target.closest('#action')) return null
-    const box = target.getBoundingClientRect()
-    const cover = document.querySelector('#action')!.getBoundingClientRect()
-    const hidden = box.top < 0 || box.bottom > innerHeight ||
-      (box.bottom > cover.top && box.top < cover.bottom && box.right > cover.left && box.left < cover.right)
-    return hidden ? target.outerHTML : null
-  })
-  const found: string[] = []
-  await page.getByLabel('Host address').focus()
-  for (const key of ['Tab', 'Shift+Tab']) {
-    for (let press = 0; press < 44; press++) {
-      await page.keyboard.press(key)
-      const name = await covered()
-      if (name) found.push(key + ' ' + name)
-    }
-  }
-  expect(found).toEqual([])
+  await expect(page.locator('.cancel-selection')).not.toBeInViewport()
+  await page.locator('.cancel-selection').focus()
+  await expect(warning).not.toBeInViewport()
+  await expect(page.locator('.cancel-selection')).toBeInViewport({ ratio: 1 })
+  await expectKeyboardReach(page)
 })
 
 // The Hosts page at its limits: 0, 3 and 20 saved hosts, 200% text, inside the safe areas.
@@ -201,19 +158,12 @@ async function openHosts(page: Page, { saved, large = false, status = 'Live view
   await settled(page)
 }
 
-/** Checks the local host by keyboard, which shows Join, its warning and a layer choice. */
+/** Checks the local host by keyboard, which shows Join, its warning and automatic join. */
 async function checkHost(page: Page) {
-  await page.getByLabel('Player name').fill('Alex')
   await page.getByLabel('Host address').fill('192.168.1.5')
   await page.getByLabel('Host address').press('Enter')
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
-  // The offline update needs a second release, so it is shown by hand.
-  await page.evaluate(() => {
-    document.querySelector<HTMLElement>('#update')!.hidden = false
-    const message = document.querySelector<HTMLElement>('#update-message')!
-    message.hidden = false
-    message.textContent = 'Close the other Couch Client windows and try again.'
-  })
+  await page.getByLabel('Player name').fill('Alex')
   await settled(page)
 }
 
@@ -228,18 +178,17 @@ async function hostsFaults(page: Page) {
   await scrollToTop(page)
   return page.evaluate(insets => {
     const form = document.querySelector<HTMLElement>('#hosts')!
-    const action = form.querySelector<HTMLElement>('#action')!
     const faults: string[] = []
     const shown = (element: Element) => element.checkVisibility({ visibilityProperty: true })
     const name = (element: Element) => `${element.tagName.toLowerCase()} "` +
       `${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 40)}"`
-    for (const target of form.querySelectorAll('input:not([type="checkbox"]), button, .extra-controls')) {
+    for (const target of form.querySelectorAll('input:not([type="checkbox"]), button, .automatic')) {
       const box = target.getBoundingClientRect()
       if (shown(target) && (box.width < 43.9 || box.height < 43.9))
         faults.push(`small target: ${name(target)} ${box.width}x${box.height}`)
     }
     for (const row of form.querySelectorAll('#saved-hosts li'))
-      if (row.getBoundingClientRect().height < 51.9) faults.push(`low row: ${name(row)}`)
+      if (shown(row) && row.getBoundingClientRect().height < 51.9) faults.push(`low row: ${name(row)}`)
 
     const walker = document.createTreeWalker(form, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -260,8 +209,6 @@ async function hostsFaults(page: Page) {
       if (getComputedStyle(box).display !== 'contents' && box.scrollWidth > box.clientWidth + 1)
         faults.push(`scrolls sideways: ${box.className} by ${box.scrollWidth - box.clientWidth}`)
 
-    // The pinned block covers what scrolls under it on purpose, so the layout is compared unpinned.
-    action.style.position = 'static'
     const parts = [...form.querySelectorAll('h1, legend, label, input, button, strong, output, p, li')].filter(shown)
     parts.forEach((first, index) => {
       for (const second of parts.slice(index + 1)) {
@@ -272,7 +219,6 @@ async function hostsFaults(page: Page) {
           faults.push(`overlap: ${name(first)} and ${name(second)}`)
       }
     })
-    action.style.position = ''
     return faults
   }, insets)
 }
@@ -283,7 +229,7 @@ function focusFaults(page: Page) {
     const target = document.activeElement as HTMLElement
     if (!target.closest('#hosts')) return [`focus left the page: ${target.tagName}`]
     const what = `${target.tagName} "${(target.getAttribute('aria-label') ?? target.textContent ?? '').slice(0, 40)}" ${target.id}`
-    const marked = target.closest<HTMLElement>('.extra-controls') ?? target
+    const marked = target.closest<HTMLElement>('.automatic') ?? target
     const style = getComputedStyle(marked)
     const faults: string[] = []
     if (style.outlineStyle === 'none' || parseFloat(style.outlineWidth) < 2) faults.push(`no focus ring: ${what}`)
@@ -330,24 +276,6 @@ async function expectKeyboardReach(page: Page, faultsOf = focusFaults) {
   expect(faults).toEqual([])
 }
 
-/** Join and its warning stay whole and uncovered wherever the page is scrolled. */
-async function expectWarningBesideJoin(page: Page) {
-  const scroller = page.locator(await scrolls(page))
-  for (const part of [0, 0.25, 0.5, 0.75, 1]) {
-    await scroller.evaluate((element, part) => {
-      element.scrollTop = part * (element.scrollHeight - element.clientHeight)
-    }, part)
-    const faults = await page.evaluate(insets => [...document.querySelectorAll('#action > *')].filter(element => {
-      const box = element.getBoundingClientRect()
-      return box.top < insets.top - 1 || box.bottom > innerHeight - insets.bottom + 1 ||
-        !element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 6)) ||
-        !element.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 6))
-    }).map(element => element.textContent), insets)
-    expect(faults, 'scrolled to ' + part).toEqual([])
-  }
-  await scroller.evaluate(element => { element.scrollTop = 0 })
-}
-
 for (const saved of [0, 3, 20]) {
   for (const large of [false, true]) {
     const text = large ? 200 : 100
@@ -356,66 +284,50 @@ for (const saved of [0, 3, 20]) {
       await expect(page.locator('#saved-hosts li')).toHaveCount(saved)
       expect(await hostsFaults(page)).toEqual([])
       await expectKeyboardReach(page)
-      await checkHost(page)
-      expect(await hostsFaults(page)).toEqual([])
-      await expectKeyboardReach(page)
-      await expectWarningBesideJoin(page)
       await scrollToTop(page)
       await page.screenshot({ path: fileURLToPath(new URL(
         `../../artifacts/web/hosts-${saved}${large ? '-text-200' : ''}-${info.project.name}.png`, import.meta.url)) })
+      await checkHost(page)
+      expect(await hostsFaults(page)).toEqual([])
+      await expectKeyboardReach(page)
     })
   }
 }
 
 test('a long address and a long status text wrap inside the page', async ({ page }, info) => {
   await openHosts(page, { saved: 3, large: true, status: longStatus })
-  await checkHost(page)
   await page.getByLabel('Host address').evaluate((input, value) => { (input as HTMLInputElement).value = value }, longHost)
-  await expect(page.getByRole('status')).toContainText(longStatus)
+  await page.getByRole('status').evaluate((output, text) => { output.textContent = text }, longStatus)
   expect(await hostsFaults(page)).toEqual([])
   await expectKeyboardReach(page)
-  await expectWarningBesideJoin(page)
   await page.getByRole('status').scrollIntoViewIfNeeded()
   await page.screenshot({ path: fileURLToPath(new URL(
     `../../artifacts/web/hosts-long-${info.project.name}.png`, import.meta.url)) })
 })
 
-// Choosing a saved host takes the offer off the page above the list, with no scroll or new focus.
-test('choosing a saved address by keyboard keeps it in view as the offer goes', async ({ page }) => {
-  await openHosts(page, { saved: 20, large: true, status: longStatus })
+test('a keyboard pick returns focus to the saved host after the list is rebuilt', async ({ page }) => {
+  await openHosts(page, { saved: 20, large: true })
   const first = page.locator('.host-choose').first()
   for (const size of [page.viewportSize()!, { width: 568, height: 320 }]) {
     await page.setViewportSize(size)
-    await checkHost(page)
-    // With no update offered, less of the page follows the list to hold the row in place.
-    await page.evaluate(() => {
-      document.querySelector<HTMLElement>('#update')!.hidden = true
-      document.querySelector<HTMLElement>('#update-message')!.hidden = true
-    })
-    await page.getByLabel('Host address').focus()
-    for (let press = 0; press < 6 && !await first.evaluate(row => row === document.activeElement); press++)
-      await page.keyboard.press('Tab')
-    await expect(first).toBeFocused()
+    await first.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('button', { name: 'Check host' })).toBeVisible()
-    await settled(page)
+    await expect(page.getByLabel('Player name')).toBeFocused()
+    await page.keyboard.press('Escape')
     await expect(first).toBeFocused()
     expect(await focusFaults(page), `${size.width}x${size.height}`).toEqual([])
   }
 })
 
-// A short screen with large text has little more height than the pinned block. A row that wraps to
-// more lines than what is left cannot show whole, so no saved address is a long one.
 for (const size of [{ width: 889, height: 200 }, { width: 568, height: 320 }]) {
   test(`${size.width}x${size.height} at 200% text keeps the warning, Join and the focused control apart`, async ({ page }, info) => {
     await page.setViewportSize(size)
     await openHosts(page, { saved: 20, large: true, long: false })
     await checkHost(page)
     expect(await hostsFaults(page)).toEqual([])
-    await expectWarningBesideJoin(page)
     await expectKeyboardReach(page)
     await scrollToTop(page)
-    await page.locator('.extra-controls input').focus()
+    await page.locator('.automatic input').focus()
     await settled(page)
     expect(await focusFaults(page)).toEqual([])
     await page.screenshot({ path: fileURLToPath(new URL(
@@ -424,15 +336,15 @@ for (const size of [{ width: 889, height: 200 }, { width: 568, height: 320 }]) {
 }
 
 /**
- * As focusFaults, for a screen where a wrapped line can be taller than what the pinned block leaves.
+ * As focusFaults, for a screen where a wrapped line can be taller than what the safe area allows.
  * Such a line cannot show whole, so the control itself must: its box, or the middle of its row.
  */
 async function narrowFocusFaults(page: Page) {
   const tall = await page.evaluate(insets => {
     const target = document.activeElement as HTMLElement
     if (target.matches('input:not([type="checkbox"]), .host-forget') || target.closest('#action')) return false
-    const marked = target.closest<HTMLElement>('.extra-controls') ?? target
-    const room = innerHeight - insets.top - insets.bottom - document.querySelector('#action')!.getBoundingClientRect().height
+    const marked = target.closest<HTMLElement>('.automatic') ?? target
+    const room = innerHeight - insets.top - insets.bottom
     return marked.getBoundingClientRect().height > room
   }, insets)
   if (!tall) return focusFaults(page)
@@ -449,16 +361,12 @@ test('375x200 at 200% text leaves each focused control in sight beside Join and 
   await page.setViewportSize({ width: 375, height: 200 })
   await openHosts(page, { saved: 3, large: true, long: false })
   await checkHost(page)
-  await expectWarningBesideJoin(page)
-  // The address field keeps focus from the check, and focusing it again would not bring it into view.
   await scrollToTop(page)
   await expectKeyboardReach(page, narrowFocusFaults)
   await scrollToTop(page)
-  await page.locator('.extra-controls input').focus()
+  await page.locator('.automatic input').focus()
   await settled(page)
   expect(await narrowFocusFaults(page)).toEqual([])
-  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeInViewport({ ratio: 1 })
-  await expect(page.getByText('Unencrypted local connection')).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: fileURLToPath(new URL(
     `../../artifacts/web/hosts-short-375x200-${info.project.name}.png`, import.meta.url)) })
   // Narrower, the checkbox's line is more than twice what is left, so showing part of it can miss the box.
@@ -466,13 +374,13 @@ test('375x200 at 200% text leaves each focused control in sight beside Join and 
   await scrollToTop(page)
   await page.locator('#player').focus()
   await page.keyboard.press('Tab')
-  await expect(page.locator('.extra-controls input')).toBeFocused()
+  await expect(page.locator('.automatic input')).toBeFocused()
   expect(await narrowFocusFaults(page)).toEqual([])
 })
 
-// An offer adds controls above Join and pins it, with no scroll, resize or new focus to follow it.
-for (const [scheme, from] of [['http', 'Player name'], ['https', 'Check host']] as const) {
-  test(`an offer over ${scheme} keeps the focused ${from} control clear`, async ({ page }) => {
+// Both paths into selection put the name field in reach.
+for (const [scheme, from] of [['http', 'Player name'], ['https', 'Connect']] as const) {
+  test(`an offer over ${scheme} moves focus from ${from} to the name field`, async ({ page }) => {
     await openHosts(page, { saved: 3, large: true })
     if (scheme === 'https') await page.route('https://host.example/**', route => route.fulfill({
       headers: { 'Access-Control-Allow-Origin': origin }, json: {
@@ -486,23 +394,23 @@ for (const [scheme, from] of [['http', 'Player name'], ['https', 'Check host']] 
     }))
     await page.getByLabel('Host address').fill(scheme === 'http' ? '192.168.1.5' : 'https://host.example')
     await page.getByLabel('Player name').fill('Alex')
-    if (from === 'Check host') await page.keyboard.press('Tab')
+    if (from === 'Connect') await page.locator('#action button').focus()
     const focused = from === 'Player name' ? page.locator('#player') : page.locator('#action button')
     await expect(focused).toBeFocused()
     await page.keyboard.press('Enter')
-    await expect(page.locator('.extra-controls')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
     await settled(page)
-    await expect(focused).toBeFocused()
+    await expect(page.locator('#player')).toBeFocused()
     expect(await focusFaults(page)).toEqual([])
   })
 }
 
-test('toggling the layer checkbox by keyboard leaves focus on it once the host is checked again', async ({ page }) => {
+test('toggling automatic join leaves keyboard focus on it and waits for the next host pick', async ({ page }) => {
   await openHosts(page, { saved: 20, large: true })
   await checkHost(page)
-  const box = page.locator('.extra-controls input')
+  const box = page.locator('.automatic input')
   await box.focus()
-  for (const checked of [false, true]) {
+  for (const checked of [true, false]) {
     await page.keyboard.press('Space')
     await expect(box).toBeChecked({ checked })
     await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
@@ -512,31 +420,19 @@ test('toggling the layer checkbox by keyboard leaves focus on it once the host i
   }
 })
 
-// Controls that the pinned Join block can come to lie over.
-const underJoin = (page: Page) => [
+const selectionControls = (page: Page) => [
   page.locator('#player'),
-  page.locator('.extra-controls input'),
-  page.locator('#update'),
-  page.locator('.host-choose').nth(0),
-  page.locator('.host-choose').nth(9),
-  page.locator('.host-forget').nth(19),
+  page.locator('.automatic input'),
+  page.locator('#action button'),
+  page.locator('.cancel-selection'),
 ]
 
-test('a new text size keeps the focused control clear of the pinned Join block', async ({ page }) => {
+test('a new text size keeps the focused player control in view', async ({ page }) => {
   await openHosts(page, { saved: 20 })
   await checkHost(page)
   const faults: string[] = []
-  for (const control of underJoin(page)) {
+  for (const control of selectionControls(page)) {
     await control.focus()
-    // As close under the block as scrolling can bring it, so that a taller block would cover it.
-    await control.evaluate(element => {
-      let box = element.parentElement!
-      while (box.parentElement && !(box.scrollHeight > box.clientHeight && getComputedStyle(box).overflowY === 'auto'))
-        box = box.parentElement
-      const action = document.querySelector('#action')!.getBoundingClientRect()
-      const own = element.getBoundingClientRect()
-      if (own.left < action.right && own.right > action.left) box.scrollTop += own.top - action.bottom - 2
-    })
     const style = await page.addStyleTag({ content: largeText })
     await settled(page)
     await expect(control).toBeFocused()
@@ -554,7 +450,7 @@ for (const large of [false, true]) {
     await checkHost(page)
     const { width, height } = page.viewportSize()!
     const faults: string[] = []
-    for (const control of underJoin(page)) {
+    for (const control of selectionControls(page)) {
       await control.focus()
       for (const size of [{ width: height, height: width }, { width, height }]) {
         await page.setViewportSize(size)
@@ -569,7 +465,6 @@ for (const large of [false, true]) {
 
 test('Forget by keyboard moves focus to a heading, never to another Forget button', async ({ page }) => {
   await openHosts(page, { saved: 20 })
-  await checkHost(page)
   const rows = page.locator('#saved-hosts li')
   const heading = page.locator('#saved-hosts legend')
   await page.locator('.host-forget').nth(17).focus()
@@ -591,5 +486,513 @@ test('Forget by keyboard moves focus to a heading, never to another Forget butto
   }
   expect(await focusFaults(page)).toEqual([])
   await page.keyboard.press('Tab')
-  await expect(page.getByLabel('Host address')).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeFocused()
+})
+
+async function captureJoin(page: Page, state: string) {
+  const name = `join-${state}-${test.info().project.name}.png`
+  const image = await page.screenshot({ path: fileURLToPath(new URL('../../artifacts/web/' + name, import.meta.url)) })
+  const viewport = page.viewportSize()!
+  const scale = test.info().project.use.deviceScaleFactor ?? 1
+  expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([
+    Math.round(viewport.width * scale), Math.round(viewport.height * scale),
+  ])
+}
+
+test('device settings work before a host and persist on the later screen', async ({ page }) => {
+  const capture = (state: string) => captureJoin(page, state)
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const panel = page.getByRole('dialog', { name: 'Settings' })
+  await page.goto(origin)
+  await expect(page.getByLabel('Player name')).toBeHidden()
+  await expect(page.getByLabel('Join automatically next time')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible()
+  await capture('first')
+  await settings.focus()
+  await page.keyboard.press('Enter')
+  await expect(panel).toBeVisible()
+  await expect(page.locator('dialog.entry-settings')).toHaveCount(0)
+  await expect(panel).toHaveId('settings-panel')
+  await expect(panel.locator('.tab-name')).toHaveText(['Display', 'Controls'])
+  await expect(panel.locator('.stats-strip, .connection-warning')).toHaveCount(0)
+  await expect(panel.getByRole('switch', { name: 'Show stats pill' })).toBeFocused()
+  await expect(panel.locator('.panel-help')).toHaveText('This device. Takes effect next session.')
+  for (const name of ['Moving effects', 'Keep screen on', 'Show stats pill'])
+    await panel.getByRole('switch', { name }).click()
+  await panel.getByRole('tab', { name: 'Controls' }).click()
+  await expect(panel.locator('[data-group=controls] .setting-label')).toHaveText([
+    'Player name', 'Join automatically next time', 'Extra controls', 'Local prediction',
+  ])
+  await expect(panel.getByRole('switch', { name: 'Local prediction' })).toBeChecked()
+  await expect(panel.getByRole('switch', { name: 'Extra controls' })).toBeChecked()
+  await panel.getByLabel('Player name').fill('Alex')
+  await panel.getByRole('switch', { name: 'Join automatically next time' }).click()
+  await panel.getByRole('switch', { name: 'Extra controls' }).click()
+  await expect(panel.getByRole('switch', { name: 'Local prediction' })).toBeDisabled()
+  await panel.getByLabel('Player name').focus()
+  await expect(panel.locator('.panel-help')).toHaveText('This device. Takes effect next session.')
+  await capture('settings')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeFocused()
+  await expect(page.locator('#player')).toHaveValue('Alex')
+  await expect(page.locator('#automatic')).toBeChecked()
+  await page.evaluate(saved => localStorage.setItem('couch-client.saved-hosts', JSON.stringify(saved)),
+    [localHost, 'https://host.example'].map((origin, lastUse) => ({ origin, lastUse })))
+  await page.reload()
+  await expect(page.getByLabel('Player name')).toHaveValue('Alex')
+  await expect(page.getByLabel('Join automatically next time')).toBeChecked()
+  await expect(page.locator('.host-choose')).toHaveCount(2)
+  await capture('later')
+  await settings.click()
+  await expect(panel.getByLabel('Moving effects')).not.toBeChecked()
+  await expect(panel.getByLabel('Keep screen on')).toBeChecked()
+  await expect(panel.getByLabel('Show stats pill')).toBeChecked()
+  await panel.getByRole('tab', { name: 'Controls' }).click()
+  await expect(panel.getByRole('switch', { name: 'Extra controls' })).not.toBeChecked()
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(settings).toBeFocused()
+  await expect(panel).toBeHidden()
+})
+
+test('settings show the local warning and recheck a changed layer without automatically joining', async ({ page }) => {
+  await openHosts(page, { saved: 3 })
+  await checkHost(page)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(panel.getByText('Unencrypted local connection')).toBeVisible()
+  await panel.getByRole('tab', { name: 'Controls' }).click()
+  await panel.getByRole('switch', { name: 'Join automatically next time' }).click()
+  const extra = panel.getByLabel('Extra controls')
+  await extra.focus()
+  await Promise.all([page.waitForResponse(localHost + '/client/session/offer.json?minor=1'), page.keyboard.press('Space')])
+  await expect(extra).toBeFocused()
+  await expect(extra).not.toBeChecked()
+  // A close request outside the panel takes the same path as Android Back.
+  await extra.evaluate(el => (el as HTMLElement).blur())
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(page.locator('#hosts .entry-gear')).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
+  await expect(page.locator('output')).toBeEmpty()
+})
+
+function pressPad(page: Page, index: number) {
+  return page.evaluate(async index => {
+    const buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: i === index }))
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [{ mapping: 'standard', buttons }] })
+    window.dispatchEvent(new Event('gamepadconnected'))
+    await new Promise(requestAnimationFrame)
+    buttons[index].pressed = false
+    await new Promise(requestAnimationFrame)
+  }, index)
+}
+
+test('a standard gamepad reaches the host and device settings controls', async ({ page }) => {
+  await page.goto(origin)
+  const press = (index: number) => pressPad(page, index)
+  const gear = page.getByRole('button', { name: 'Settings', exact: true })
+  await press(13)
+  await expect(gear).toBeFocused()
+  await press(0)
+  const panel = page.getByRole('dialog', { name: 'Settings' })
+  await expect(panel.getByLabel('Show stats pill')).toBeFocused()
+  await press(5)
+  await expect(panel.getByRole('tab', { name: 'Controls' })).toBeFocused()
+  await press(13)
+  await expect(panel.getByLabel('Player name')).toBeFocused()
+  await press(13)
+  await press(0)
+  await expect(panel.getByLabel('Join automatically next time')).toBeChecked()
+  await press(13)
+  await press(14)
+  await expect(panel.getByLabel('Extra controls')).not.toBeChecked()
+  await press(13)
+  await expect(panel.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+  await press(1)
+  await expect(gear).toBeFocused()
+  await press(12)
+  await expect(page.getByRole('button', { name: 'Connect' })).toBeFocused()
+})
+
+async function expectNameSpacing(page: Page) {
+  const { gap, touch, below, indent, offered, fits } = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    const check = box('#automatic')
+    const label = box('.automatic')
+    const offered = !!document.querySelector('#hosts.offered')
+    const next = box(offered ? '#action button' : '#saved-hosts legend')
+    return {
+      offered,
+      indent: check.left - box('#player').left,
+      gap: check.top - box('#player').bottom,
+      touch: label.height,
+      fits: label.top >= box('#player').bottom && label.bottom <= next.top,
+      below: next.top - check.bottom,
+    }
+  })
+  console.log('visible gaps in CSS px', offered ? 'selection' : 'hosts', { gap, below, indent })
+  expect.soft(indent).toBe(0)
+  expect.soft(gap).toBe(8)
+  expect(fits).toBe(true)
+  expect(touch).toBeGreaterThanOrEqual(44)
+  if (offered) expect.soft(below).toBe(16)
+  else expect.soft(below).toBeGreaterThanOrEqual(24)
+}
+
+test('a changing player list keeps text, focus and scroll until a gamepad picks a player', async ({ page }, info) => {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets })
+  const headers = { 'Access-Control-Allow-Origin': origin }
+  // Exercise icon decoding with the installed site's content policy.
+  const policy = siteHeaders(new URL('../deploy/_headers', import.meta.url))
+  await page.route(origin + '/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: { ...response.headers(), ...policy } })
+  })
+  let joined!: (message: object) => void
+  const request = new Promise<object>(resolve => { joined = resolve })
+  const icon = '/client/session/icons/test.png'
+  let revision = 1
+  let icons = 0
+  await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
+    socket.onMessage(raw => joined(JSON.parse(raw.toString())))
+  })
+  await page.route(localHost + '/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === icon) {
+      icons++
+      return route.fulfill({ headers, path: fileURLToPath(new URL('../public/icons/icon-192.png', import.meta.url)) })
+    }
+    if (path === icon + '.broken') return route.fulfill({ headers, body: Buffer.from('89504e470d0a1a0a', 'hex') })
+    if (path === '/client/session/players.json') {
+      const players = Array.from({ length: 64 }, (_, i) => ({
+        id: 'p' + i, name: i === 2 ? 'N'.repeat(64) : 'Player ' + i,
+        host: i === 0, devices: i === 30 ? revision : 0,
+        joinable: i !== 31, reason: i === 31 ? 'Away' : undefined,
+        icon: i === 0 ? icon : i === 1 ? icon + '.broken' : undefined,
+      }))
+      return route.fulfill({ headers, json: { revision, players, nameEntry: true } })
+    }
+    return route.fulfill({ headers, json: {
+      gameId: 'example', sessionVersion: 1, minor: 1, players: true, streamVersions: [24], autoSeat: true, hostLobby: false,
+      layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] }],
+    } })
+  })
+  await page.addInitScript(() => {
+    localStorage.setItem('couch-client.join', JSON.stringify({ name: 'Alex' }))
+    localStorage.setItem('couch-client.saved-hosts', JSON.stringify([{ origin: 'https://host.example', lastUse: 1 }]))
+  })
+  const capture = (state: string) => page.screenshot({ path: fileURLToPath(new URL(
+    '../../artifacts/web/spacing-' + state + '-' + info.project.name + '.png', import.meta.url)) })
+  await page.goto(origin)
+  await expect(page.locator('#player')).toHaveValue('Alex')
+  await expectNameSpacing(page)
+  await capture('hosts')
+  await page.getByLabel('Host address').fill(localHost)
+  await page.keyboard.press('Enter')
+  const rows = page.getByRole('group', { name: 'Players' }).getByRole('button')
+  await expect(rows).toHaveCount(64)
+  await expect(rows.first().locator('img')).toBeVisible()
+  await rows.first().evaluate(row => row.scrollIntoView({ block: 'nearest' }))
+  await expect(rows.first()).toBeInViewport({ ratio: 0.99 })
+  await expectNameSpacing(page)
+  await expect(page.getByRole('heading', { name: 'Players' })).toBeVisible()
+  const spacing = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    return {
+      cancel: box('.cancel-selection').top - box('#action button').bottom,
+      title: box('#players-title').top - box('.cancel-selection').bottom,
+      rows: box('#players button:nth-child(2)').top - box('#players button').bottom,
+    }
+  })
+  console.log('selection gaps in CSS px', spacing)
+  expect(spacing.cancel).toBe(16)
+  expect(spacing.title).toBeGreaterThanOrEqual(24)
+  expect(spacing.rows).toBeGreaterThanOrEqual(16)
+  await capture('players')
+  await page.locator('#player').fill('Not finished ')
+  await rows.nth(29).focus()
+  await page.keyboard.press('Tab')
+  await expect(rows.nth(30)).toBeFocused()
+  await settled(page)
+  const container = page.locator(await scrolls(page))
+  const offset = () => container.evaluate(e => e.scrollTop)
+  const before = await offset()
+  expect(before).toBeGreaterThan(0)
+  revision++
+  await expect(rows.nth(30)).toContainText('2 devices')
+  await expect(rows.nth(30)).toBeFocused()
+  await expect(page.locator('#player')).toHaveValue('Not finished ')
+  await expect(page.locator('#players img')).toHaveCount(1)
+  expect(icons).toBe(1)
+  expect(await offset()).toBe(before)
+  expect(await focusFaults(page)).toEqual([])
+  await pressPad(page, 13)
+  await expect(rows.nth(32)).toBeFocused()
+  expect(await focusFaults(page)).toEqual([])
+  await pressPad(page, 0)
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
+  expect(await request).toMatchObject({ name: 'Player 32', playerId: 'p32' })
+})
+
+async function openPicker(page: Page, count: number, nameEntry: boolean, saved = true) {
+  await openHosts(page, { saved: 3, long: false })
+  const headers = { 'Access-Control-Allow-Origin': origin }
+  const players = Array.from({ length: count }, (_, index) => ({
+    id: String(index), name: index === 3 ? 'N'.repeat(64) : ['Alex', 'Sam', 'Pat'][index] ?? 'Player ' + (index + 1),
+    icon: index === 0 ? '/client/session/icons/alex.png' : undefined,
+    host: !index, devices: index ? 0 : 2, joinable: index !== 2, reason: index === 2 ? 'Waiting for access' : undefined,
+  }))
+  await page.route(localHost + '/client/session/icons/alex.png', route => route.fulfill({
+    headers, path: fileURLToPath(new URL('../public/icons/icon-192.png', import.meta.url)),
+  }))
+  await page.route(localHost + '/client/session/offer.json*', route => route.fulfill({ headers, json: {
+    gameId: 'example', sessionVersion: 1, minor: 1, players: true, streamVersions: [24], autoSeat: true, hostLobby: false,
+    layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] }],
+  } }))
+  let requests = 0
+  await page.route(localHost + '/client/session/players.json', route => {
+    requests++
+    return route.fulfill({ headers, json: { players, revision: 1, nameEntry } })
+  })
+  if (saved) await page.locator('.host-choose').first().click()
+  else {
+    await page.getByLabel('Host address').fill(localHost)
+    await page.keyboard.press('Enter')
+  }
+  await expect(page.locator('#players button')).toHaveCount(count)
+  await expect(page.locator('#players img')).toBeVisible()
+  return () => requests
+}
+
+test('player page replaces Hosts and omits the layer description', async ({ page }) => {
+  await openPicker(page, 8, true)
+  await expect(page.locator('h1')).toHaveText('Choose a player')
+  await expect(page.locator('#saved-hosts')).toBeHidden()
+  await expect(page.getByLabel('Host address')).toBeHidden()
+  await expect(page.getByText('Live view', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
+})
+
+for (const method of ['Cancel', 'Back', 'Escape']) {
+  test('player page returns focus and stops list requests on ' + method, async ({ page }) => {
+    const saved = method !== 'Escape'
+    await page.clock.install()
+    const requests = await openPicker(page, 1, false, saved)
+    // Hold the next refresh open. Returning must abort the fetch as well as
+    // stopping the timer, even on a host that never answers.
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/players.json')) return fetch(url, init)
+        window.fetch = fetch
+        return new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener('abort', () => {
+            sessionStorage.setItem('stopped', 'yes')
+            reject(init!.signal!.reason)
+          })
+        })
+      }
+    })
+    await page.clock.fastForward(1500)
+    if (method === 'Back') await page.goBack()
+    else if (method === 'Escape') await page.keyboard.press('Escape')
+    else await page.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 2000 })
+    await expect(page.locator('h1')).toHaveText('Hosts')
+    await expect(saved ? page.locator('.host-choose').first() : page.locator('#address')).toBeFocused()
+    await expect(page.locator('#players')).toHaveCount(0)
+    expect(await page.evaluate(() => sessionStorage.getItem('stopped'))).toBe('yes')
+    const stopped = requests()
+    await page.clock.fastForward(1500)
+    expect(requests()).toBe(stopped)
+  })
+}
+
+for (const count of [1, 8, 64]) {
+  test(`choosing among ${count} players on one scrolling page`, async ({ page }) => {
+    const nameEntry = count !== 8
+    await openPicker(page, count, nameEntry)
+    const rows = page.locator('#players button')
+    const cancel = page.locator('.cancel-selection')
+    await expect(rows.first()).toContainText('Host · 2 devices')
+    await expect(page.locator('#player')).toBeVisible({ visible: nameEntry })
+    await expect(page.locator('#players-title')).toBeVisible({ visible: nameEntry })
+    await expect(page.locator('#automatic')).toBeVisible()
+    if (nameEntry) {
+      await page.locator('#player').fill('Charlie')
+      await expectNameSpacing(page)
+    }
+    await page.locator('.entry').evaluate(element => { element.scrollTop = 0 })
+    expect(await page.locator('.entry').evaluate(box => box.scrollWidth <= box.clientWidth)).toBe(true)
+    await captureJoin(page, 'players-' + count)
+    if (count > 1) {
+      await expect(rows.nth(1).locator('img')).toHaveCount(0)
+      await expect(rows.nth(2)).toBeDisabled()
+      await expect(rows.nth(2)).toContainText('Waiting for access')
+      await expect(rows.nth(3)).toHaveText('N'.repeat(64))
+      await rows.nth(2).evaluate(row => row.scrollIntoView({ block: 'center' }))
+      await expect(rows.nth(3)).toBeInViewport({ ratio: 1 })
+      if (count === 64) await captureJoin(page, 'players-long')
+    }
+    if (!nameEntry) {
+      const spacing = await page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+        const last = box('#players button:last-child')
+        return {
+          rows: last.top - box('#players button:nth-last-child(2)').bottom,
+          cancel: box('.cancel-selection').top - last.bottom,
+          automatic: box('.automatic').top - box('.cancel-selection').bottom,
+        }
+      })
+      console.log('list gaps in CSS px', spacing)
+      expect(spacing.rows).toBeGreaterThanOrEqual(16)
+      expect(Math.abs(spacing.cancel - 2 * spacing.rows)).toBeLessThanOrEqual(1)
+      expect(spacing.automatic).toBeGreaterThanOrEqual(0)
+      await page.locator('.entry').evaluate(element => { element.scrollTop = element.scrollHeight })
+      await captureJoin(page, 'players-end')
+    }
+    const order = nameEntry ? [...selectionControls(page), rows.first()] : [rows.last(), cancel, page.locator('#automatic')]
+    for (const advance of [() => page.keyboard.press('Tab'), () => pressPad(page, 13)]) {
+      await order[0].focus()
+      for (const control of order.slice(1)) {
+        await advance()
+        await expect(control).toBeFocused()
+        await expect(control).toBeInViewport({ ratio: 1 })
+      }
+    }
+  })
+}
+
+test('an occupied player is retried once by name without displaying place-taken', async ({ page }) => {
+  const joins: { playerId?: string; name: string }[] = []
+  await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
+    socket.onMessage(raw => {
+      const message = JSON.parse(raw.toString())
+      if (message.type !== 'join') return
+      joins.push(message)
+      socket.send(JSON.stringify({ type: 'denied', viewGeneration: message.viewGeneration,
+        code: 'place-taken', text: 'That place is taken.' }))
+    })
+  })
+  await openPicker(page, 1, true)
+  await page.locator('#players button').click()
+  await expect(page.locator('#players button')).toBeVisible()
+  expect(joins).toHaveLength(2)
+  expect(joins[0]).toMatchObject({ name: 'Alex', playerId: '0' })
+  expect(joins[1]).toMatchObject({ name: 'Alex' })
+  expect(joins[1]).not.toHaveProperty('playerId')
+  await expect(page.locator('.join-notice')).toHaveCount(0)
+  await expect(page.getByText('That place is taken.')).toHaveCount(0)
+})
+
+for (const [code, text] of [
+  ['name-unknown', 'No player has that name. Choose another player.'],
+  ['access-off', 'Access to the host screen is off.'],
+  ['picture-unsupported', 'The host cannot stream this picture.'],
+  ['other', 'The host is unavailable.'],
+]) {
+  test('joining shows the host refusal for ' + code, async ({ page }) => {
+    await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
+      socket.onMessage(raw => {
+        const { viewGeneration } = JSON.parse(raw.toString())
+        socket.send(JSON.stringify({ type: 'denied', viewGeneration, code, text }))
+      })
+    })
+    await openPicker(page, 1, true)
+    if (code === 'name-unknown') {
+      await page.getByLabel('Player name').fill('Charlie')
+      await page.getByRole('button', { name: 'Join', exact: true }).click()
+    } else await page.locator('#players button').click()
+    const select = code === 'name-unknown'
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+    await expect(page.locator('h1')).toHaveText(select ? 'Choose a player' : 'Hosts')
+    if (select) await expect(page.locator('#players img')).toBeVisible()
+    if (code === 'picture-unsupported') await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+    await page.getByText(text, { exact: true }).scrollIntoViewIfNeeded()
+    await captureJoin(page, code)
+  })
+}
+
+test('an unreadable list offers a retry on the player page', async ({ page }) => {
+  await page.clock.install()
+  await openPicker(page, 1, true)
+  await page.route(localHost + '/client/session/players.json', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': origin }, body: 'unreadable',
+  }))
+  await page.clock.fastForward(1500)
+  await expect(page.getByRole('status')).toHaveText('Invalid player list.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  await captureJoin(page, 'players-error')
+})
+
+for (const key of ['Enter', 'gamepad']) {
+  test('reordered players stay visible and require a separate reveal before ' + key, async ({ page }) => {
+    let joined!: (message: object) => void
+    const request = new Promise<object>(resolve => { joined = resolve })
+    await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
+      socket.onMessage(raw => joined(JSON.parse(raw.toString())))
+    })
+    await openPicker(page, 64, true)
+    const rows = page.locator('#players button')
+    await rows.first().focus()
+    await page.keyboard.press('Tab')
+    const sam = rows.filter({ hasText: 'Sam' })
+    await expect(sam).toBeFocused()
+    await expect(sam).toBeInViewport({ ratio: 1 })
+    const players = Array.from({ length: 64 }, (_, index) => ({
+      id: String(index), name: index === 1 ? 'Sam' : 'Player ' + index, devices: 0, joinable: true,
+    }))
+    let revision = 2
+    await page.route(localHost + '/client/session/players.json', route => route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': origin }, json: { players, revision, nameEntry: true },
+    }))
+    // Move the other rows ahead of Sam without detaching Sam's button.
+    players.push(...players.splice(1, 1))
+    await expect(rows.last()).toHaveText('Sam')
+    await expect(sam).toBeFocused()
+    expect(await focusFaults(page)).toEqual([])
+
+    // The player then scrolls away. A subsequent reorder must respect that scroll.
+    const entry = page.locator('.entry')
+    const offset = await entry.evaluate(element => {
+      element.scrollTop = element.scrollHeight / 2
+      return element.scrollTop
+    })
+    players.splice(1, 0, players.pop()!)
+    revision++
+    await expect(rows.nth(1)).toHaveText('Sam')
+    await expect(sam).toBeFocused()
+    expect(await entry.evaluate(element => element.scrollTop)).toBe(offset)
+    await expect(sam).not.toBeInViewport()
+    const press = () => key === 'Enter' ? page.keyboard.press(key) : pressPad(page, 0)
+    await press()
+    await expect(sam).toBeFocused()
+    expect(await focusFaults(page)).toEqual([])
+    await expect(rows).toHaveCount(64)
+    await press()
+    expect(await request).toMatchObject({ name: 'Sam', playerId: '1' })
+  })
+}
+
+test('device settings reopen at the last row and scroll', async ({ page }) => {
+  await page.goto(origin)
+  const panel = page.getByRole('dialog', { name: 'Settings' })
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  await settings.click()
+  await page.addStyleTag({ content: '.settings-scroll { max-height: 140px }' })
+  await panel.getByRole('tab', { name: 'Controls' }).click()
+  const row = panel.getByLabel('Local prediction')
+  await row.focus()
+  const scroll = panel.locator('.settings-scroll')
+  const before = await scroll.evaluate(element => {
+    element.scrollTop = element.scrollHeight
+    return element.scrollTop
+  })
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await settings.click()
+  await expect(row).toBeFocused()
+  expect(before).toBeGreaterThan(0)
+  expect(await scroll.evaluate(element => element.scrollTop)).toBe(before)
 })

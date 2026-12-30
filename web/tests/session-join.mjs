@@ -94,7 +94,7 @@ async function withoutPermission(host, address) {
   const page = await sessionPage(browser, origin, false)
   await page.goto(origin)
   await page.getByLabel('Host address').fill(address)
-  await page.getByRole('button', { name: 'Check host', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('The game may be out of reach')
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeHidden()
   await page.context().close()
@@ -131,34 +131,36 @@ async function verify(port, local) {
   })
   await page.goto(origin)
   const button = name => page.getByRole('button', { name, exact: true })
-  const gear = button('Settings')
-  async function join(name) {
-    await page.getByLabel('Player name').fill(name)
+  const gear = page.locator('.shell .settings-button')
+  const offerUrl = address + '/client/session/offer.json?minor=1'
+  const playersUrl = address + '/client/session/players.json'
+  async function connect() {
     await page.getByLabel('Host address').fill(address)
     const failedOffer = unbound && page.waitForEvent('requestfailed', {
-      predicate: request => request.url() === address + '/client/session/offer.json?minor=1', timeout: 6000,
+      predicate: request => request.url() === offerUrl, timeout: 6000,
     })
-    await button('Check host').click()
+    await button('Connect').click()
     if (unbound) {
       assert.equal((await failedOffer).failure().errorText, 'net::ERR_CONNECTION_REFUSED')
       await expect(page.getByRole('status')).toContainText('The game may be out of reach')
       await expect(button('Join')).toBeHidden()
       assert.deepEqual(await counts(host), { offer: 0, profile: 0, predictor: 0, control: 0, relay: 0 })
-      throw Error('Check host failed before Join: HTTP fixture is not listening on the private interface')
+      throw Error('Connect failed before Join: HTTP fixture is not listening on the private interface')
     }
-    await expect(button('Join')).toBeVisible({ timeout: 6000 })
-    if (local) {
-      await expect(page.getByText('Unencrypted local connection')).toBeVisible()
-      await expect(page.getByLabel('Use local prediction')).toHaveCount(0)
-    }
-    await button('Join').click()
   }
   async function command(text) {
     const line = host.wait(new RegExp('^session ' + text + ' receipts=(\\d+)'))
     host.command(text)
     return line
   }
-  await join('Alex')
+  await connect()
+  await expect(button('Join')).toBeVisible({ timeout: 6000 })
+  if (local) {
+    await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+    await expect(page.getByLabel('Local prediction')).toHaveCount(0)
+  }
+  await page.getByLabel('Player name').fill('Alex')
+  await button('Join').click()
   await expect(gear).toBeVisible({ timeout: 20000 })
   const first = host.wait(/^session receipt 1$/)
   assert.equal((await command('attempt'))[1], '0')
@@ -171,6 +173,7 @@ async function verify(port, local) {
     assert.equal(box.x + box.width / 2, width / 2)
     await page.screenshot({ path: prefix + width + '.png', mask })
     await gear.click()
+    if (local) await expect(page.getByRole('dialog').getByText('Unencrypted local connection')).toBeVisible()
     for (const key of ['network', 'game'])
       await expect(page.locator('[data-metric="' + key + '"]')).toContainText('Unavailable')
     await page.screenshot({ path: prefix + 'settings-' + width + '.png', mask })
@@ -183,9 +186,37 @@ async function verify(port, local) {
   await expect(page.locator('.stats-strip [data-metric="fps"]')).toContainText(/\d+/, { timeout: 8000 })
   await button('Resume').click()
   await expect(() => checkGesture(sent, received)).toPass({ timeout: 5000 })
+  // Observe the browser's paint opportunities, including the gap between
+  // control connections. Exercise keyboard input while the old canvas remains.
+  const monitor = await page.evaluateHandle(() => {
+    const old = document.querySelector('canvas.stream')
+    const counts = { blank: 0, recovering: 0 }
+    let frame
+    function sample() {
+      const visible = [...document.querySelectorAll('canvas.stream')].filter(canvas =>
+        canvas.width && canvas.height && canvas.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+      if (!visible.length) counts.blank++
+      if (document.querySelector('.reconnect')) {
+        counts.recovering++
+        if (visible.length && !visible.includes(old)) counts.blank++
+        for (const type of ['keydown', 'keyup'])
+          document.body.dispatchEvent(new KeyboardEvent(type, { code: 'KeyX', bubbles: true }))
+      }
+      frame = requestAnimationFrame(sample)
+    }
+    sample()
+    return () => { cancelAnimationFrame(frame); return counts }
+  })
   const next = host.wait(/^session receipt 2$/)
   await command('replace')
   await next
+  const frames = await monitor.evaluate(stop => new Promise(resolve => requestAnimationFrame(() => resolve(stop()))))
+  await monitor.dispose()
+  const during = sent.filter(m => m.type === 'input' && m.action.key === 'KeyX')
+  console.log('Replacement frames', frames, 'probe inputs sent', during.length)
+  assert(frames.recovering > 0)
+  assert.equal(frames.blank, 0)
+  assert.equal(during.length, 0)
   await expect(gear).toBeVisible()
   await gear.click()
   const release = host.wait(/^session release 2$/)
@@ -193,12 +224,17 @@ async function verify(port, local) {
   await button('Leave session').click()
   await release
   await expect(page.getByRole('status')).toHaveText('Left session.')
+  // With an empty first list the saved name goes straight to the control socket.
   assert.equal((await command('deny'))[1], '2')
-  await join('Bea')
-  await expect(button('Check host')).toBeVisible()
+  const before = await counts(host)
+  await connect()
   await expect(page.getByRole('status')).toHaveText(
     'The picture could not be started. Try again. If it keeps happening, restart the game on the host.')
+  await expect(button('Try again')).toBeVisible()
+  await expect(button('Join')).toBeHidden()
+  assert.deepEqual(received.filter(m => m.type === 'denied').map(m => m.code), ['picture-unsupported'])
   assert.equal((await command('allow'))[1], '2')
+  assert.deepEqual(await counts(host), { ...before, offer: before.offer + 1, control: before.control + 1 })
   const inputs = sent.filter(m => m.type === 'input')
   assert.deepEqual(inputs.filter(m => m.action.kind === 'button').map(m => [m.action.button, m.action.pressed]), [['left', true], ['left', false]])
   assert.deepEqual(inputs.filter(m => m.action.kind === 'key').map(m => [m.action.key, m.action.pressed]), [['KeyA', true], ['KeyA', false]])
@@ -206,7 +242,7 @@ async function verify(port, local) {
   assert(sent.some(m => m.type === 'settings' && m.values.refreshRate === 59))
   assert.deepEqual(sent.filter(m => m.type === 'firstFrame').map(m => m.viewGeneration), [1, 2])
   assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.viewGeneration), [1, 2, 3])
-  assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.name), ['Alex', 'Alex', 'Bea'])
+  assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.name), ['Alex', 'Alex', 'Alex'])
   if (local) assert.equal(localErrors, 0, 'Browser page errors')
   else assert.deepEqual(errors, [])
   // The installed receiver creates its resource worker from a client-origin Blob.
@@ -214,7 +250,7 @@ async function verify(port, local) {
   const relay = address + '/render-stream/'
   assert(remote.some(([url]) => url.startsWith(relay)))
   for (const [url, type] of remote) {
-    assert(url === address + '/client/session/offer.json?minor=1' || url.startsWith(relay), 'Unexpected host request')
+    assert(url === offerUrl || url === playersUrl || url.startsWith(relay), 'Unexpected host request')
     assert.equal(type, 'fetch')
   }
   assert(sockets.every(url => url.startsWith(address.replace(/^http/, 'ws') + '/')))

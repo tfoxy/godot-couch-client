@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appNote, checkFailure, reportText, type Facts } from '../src/check-failure'
+import { appNote, checkFailure, reportText, type Facts } from '../src/address/check-failure'
 
 const facts = (changes: Partial<Facts> = {}): Facts =>
   ({ origin: 'http://192.168.1.5:13337', own: [], blocked: false, denied: false, undecided: false, ...changes })

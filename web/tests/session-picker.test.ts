@@ -29,6 +29,8 @@ const layers = [
 const offerPath = '/client/session/offer.json'
 // The whole address the offer is asked at; the response fixture matches on the path.
 const offerRequest = offerPath + '?minor=1'
+const playersPath = '/client/session/players.json'
+let snapshot: object | string
 const profilePath = '/client/session/profile.json'
 const predictorPath = '/client/session/predictor.wasm'
 const savedHostsKey = 'couch-client.saved-hosts'
@@ -60,8 +62,15 @@ let offeredLayers: typeof layers
 let offerExtra: object
 let missing: string
 const button = () => document.querySelector<HTMLButtonElement>('#action button')!
-const extra = () => document.querySelector<HTMLInputElement>('.extra-controls input')!
-const prediction = () => [...document.querySelectorAll<HTMLInputElement>('.extra-controls input')].at(1)
+const setting = (name: string) => [...document.querySelectorAll('#settings-panel .setting-row')]
+  .find(row => row.querySelector('.setting-label')?.textContent === name)?.querySelector<HTMLButtonElement>('[role=switch]')
+const extra = () => setting('Extra controls')!
+const prediction = () => setting('Local prediction')
+async function openSettings() {
+  document.querySelector<HTMLButtonElement>('#hosts .entry-gear')!.click()
+  await vi.waitFor(() => expect(document.querySelector('#settings-panel')).not.toBeNull())
+  document.querySelector<HTMLButtonElement>('[data-tab=controls]')!.click()
+}
 
 beforeEach(() => {
   vi.resetModules()
@@ -82,6 +91,7 @@ beforeEach(() => {
     const path = new URL(url).pathname
     requests.push(path)
     if (path === missing) return new Response(null, { status: 404 })
+    if (path === playersPath) return new Response(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot))
     if (path === profilePath) return new Response(profile)
     if (path === predictorPath) return new Response(predictor.slice().buffer)
     expect(path).toBe(offerPath)
@@ -93,16 +103,16 @@ beforeEach(() => {
   vi.mocked(streamView).mockImplementation((...args) => {
     args[5]({ type: 'submitted', displayedRevision: args[4] })
     args[6]()
-    return { access: vi.fn(), settings: vi.fn(), reload: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
+    return { hold: vi.fn(), access: vi.fn(), settings: vi.fn(), reload: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
   })
   const html = readFileSync(join(import.meta.dirname, '../index.html'), 'utf8')
   document.body.replaceChildren(...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('main, dialog'))
   document.querySelector<HTMLInputElement>('#address')!.value = origin
-  document.querySelector<HTMLInputElement>('#player')!.value = 'Alex'
 })
 
 afterEach(() => {
   window.dispatchEvent(new Event('pagehide'))
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   expect(liveSessions()).toBe(0)
@@ -110,11 +120,13 @@ afterEach(() => {
 
 async function checkHost() {
   await import('../src/main')
+  player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
   button().click()
   await vi.waitFor(() => expect(button().textContent).toBe('Join'))
 }
 
-async function choose(input: HTMLInputElement) {
+async function choose(input: HTMLButtonElement) {
   const count = requests.length
   input.click()
   await vi.waitFor(() => {
@@ -138,22 +150,24 @@ async function socketAt(index: number, layer: string, generation = index + 1, de
 
 it('preselects A and reconnects at each runtime downgrade', async () => {
   await checkHost()
-  expect(extra().checked).toBe(true)
-  expect(prediction()?.checked).toBe(true)
+  expect(document.querySelector('#hosts .setting-row')).toBeNull()
+  await openSettings()
+  expect(extra().getAttribute('aria-checked')).toBe('true')
+  expect(prediction()!.getAttribute('aria-checked')).toBe('true')
+  document.querySelector<HTMLButtonElement>('.panel-resume')!.click()
   expect(requests).toEqual([offerPath])
   button().click()
   const first = await socketAt(0, 'A')
   expect(requests).toEqual([offerPath, profilePath, predictorPath])
   vi.mocked(streamView).mock.lastCall![10]()
   expect(first.sent.at(-1)).toMatchObject({ type: 'fallback', layer: 'B' })
-  expect(extra().checked).toBe(true)
-  expect(prediction()?.checked).toBe(false)
+  expect((await import('../src/join/preferences')).preferences.layer).toBe('A')
   first.onclose()
   const second = await socketAt(1, 'B')
   expect(requests.slice(3)).toEqual([offerPath, profilePath])
   vi.mocked(streamView).mock.lastCall![9]()
   expect(second.sent.at(-1)).toMatchObject({ type: 'fallback', layer: 'C' })
-  expect(document.querySelectorAll('.extra-controls')).toHaveLength(0)
+  expect(document.querySelector('#hosts .setting-row')).toBeNull()
   second.onclose()
   await socketAt(2, 'C')
   expect(requests.slice(5)).toEqual([offerPath])
@@ -193,6 +207,7 @@ it('never asks a host for sound and drops what it sends of it', async () => {
 
 it.each(['B', 'C'])('respects explicit %s against A during the join and reconnect', async layer => {
   await checkHost()
+  await openSettings()
   await choose(layer === 'B' ? prediction()! : extra())
   expect(requests).toEqual([offerPath, offerPath])
   button().click()
@@ -205,15 +220,13 @@ it.each(['B', 'C'])('respects explicit %s against A during the join and reconnec
 it.each(['B', 'C'])('keeps a %s-only offer when reconnect gains A', async layer => {
   offered = layer === 'B' ? 2 : 1
   await checkHost()
-  if (layer === 'B') expect(extra().checked).toBe(true)
-  else expect(extra()).toBeNull()
-  expect(prediction()).toBeUndefined()
+  expect(document.querySelectorAll('#hosts input[type=checkbox]')).toHaveLength(1)
   button().click()
   const first = await socketAt(0, layer)
   offered = 3
   first.onclose()
   await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
-  expect(document.querySelectorAll('.extra-controls')).toHaveLength(0)
+  expect(document.querySelector('#hosts .setting-row')).toBeNull()
   await socketAt(1, layer)
   expect(requests).toEqual(layer === 'B' ? [offerPath, profilePath, offerPath, profilePath] : [offerPath, offerPath])
 })
@@ -241,8 +254,9 @@ it.each([
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_A', a)
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_B', b)
   await checkHost()
+  await openSettings()
   expect(prediction()).toBeUndefined()
-  expect(document.querySelectorAll('.extra-controls')).toHaveLength(layer === 'B' ? 1 : 0)
+  expect(Boolean(extra())).toBe(layer === 'B')
   button().click()
   await socketAt(0, layer)
   expect(requests).toEqual(expected)
@@ -253,7 +267,6 @@ it.each(['prediction', 'movement'])('joins B without prediction on HTTP when A r
   const address = document.querySelector<HTMLInputElement>('#address')!
   address.value = local
   await checkHost()
-  expect(prediction()).toBeUndefined()
   expect(document.querySelector('output')!.textContent).not.toContain('Prediction')
   const warning = document.querySelector<HTMLElement>('#unencrypted')!
   expect(warning.hidden).toBe(false)
@@ -292,13 +305,13 @@ it('pins HTTP seat changes and reconnects to the checked address', async () => {
   expect(requests).toEqual([offerPath, profilePath, offerPath, profilePath, offerPath, profilePath])
 })
 
-it('explains a synchronous local WebSocket failure and returns to Check host', async () => {
+it('explains a synchronous local WebSocket failure and returns to Connect', async () => {
   document.querySelector<HTMLInputElement>('#address')!.value = local
   await checkHost()
   vi.stubGlobal('WebSocket', class { constructor() { throw new DOMException('Unavailable', 'SecurityError') } })
   button().click()
   await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/local network access.*HTTPS/))
-  expect(button().textContent).toBe('Check host')
+  expect(button().textContent).toBe('Connect')
   expect(requests).toEqual([offerPath, profilePath])
 })
 
@@ -331,9 +344,10 @@ it('offers Try again and Copy report after a failed check, until the address cha
   const address = document.querySelector<HTMLInputElement>('#address')!
   const copy = () => document.querySelector<HTMLButtonElement>('#copy-report')!
   const status = () => document.querySelector('output')!.textContent
-  document.querySelector<HTMLInputElement>('#player')!.value = 'Alex'
   address.value = local
   await import('../src/main')
+  player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
   expect(copy().hidden).toBe(true)
   button().click()
   await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
@@ -348,7 +362,7 @@ it('offers Try again and Copy report after a failed check, until the address cha
   await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
   expect(copy().textContent).toBe('Copy report')
   address.dispatchEvent(new Event('input'))
-  expect([button().textContent, status(), copy().hidden]).toEqual(['Check host', '', true])
+  expect([button().textContent, status(), copy().hidden]).toEqual(['Connect', '', true])
 })
 
 it('keeps the words of a host that answered with something else', async () => {
@@ -372,7 +386,7 @@ async function readAddresses(address: string) {
     }
     close() {}
   })
-  const { ownAddresses, readOwnAddresses } = await import('../src/own-address')
+  const { ownAddresses, readOwnAddresses } = await import('../src/address/own-address')
   readOwnAddresses()
   expect(await ownAddresses()).toEqual([address])
 }
@@ -401,7 +415,7 @@ it.each([
       expect(document.querySelector('output')!.textContent).toBe(message)
     })
   } finally { vi.useRealTimers() }
-  expect(button().textContent).toBe('Check host')
+  expect(button().textContent).toBe('Connect')
   expect(document.querySelector('.failure-compare')).toBeNull()
   expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(true)
 })
@@ -461,8 +475,9 @@ it('keeps HTTP and HTTPS saved separately and clears the warning when switching 
   document.querySelector<HTMLButtonElement>('#saved-hosts li:last-child button')!.click()
   expect(document.querySelector<HTMLElement>('#unencrypted')!.hidden).toBe(true)
   expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(secure)
-  expect(requests).toEqual([offerPath])
-  document.querySelector<HTMLButtonElement>('#saved-hosts li:first-child button:last-child')!.click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(requests).toEqual([offerPath, offerPath])
+  document.querySelector<HTMLButtonElement>('#saved-hosts li:last-child button:last-child')!.click()
   expect(savedOrigins()).toEqual([secure])
 })
 
@@ -517,7 +532,7 @@ it('does not remember an invalid offer', async () => {
   expect(savedOrigins()).toEqual([])
 })
 
-it('chooses a saved address without contacting it and forgets it persistently', async () => {
+it('connects to a saved address at once and forgets it persistently', async () => {
   const saved = { origin: 'https://second.example', lastUse: 1 }
   localStorage.setItem(savedHostsKey, JSON.stringify([saved]))
   await checkHost()
@@ -525,15 +540,14 @@ it('chooses a saved address without contacting it and forgets it persistently', 
   expect(rows).toHaveLength(2)
   rows[1].querySelector('button')!.click()
   expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe(saved.origin)
-  expect(button().textContent).toBe('Check host')
-  expect(document.querySelector('output')?.textContent).toBe('')
-  expect(requests).toEqual([offerPath])
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(requests).toEqual([offerPath, offerPath])
   expect(Control.sockets).toHaveLength(0)
-  expect(JSON.parse(localStorage.getItem(savedHostsKey)!)[1]).toEqual(saved)
-  rows[1].querySelector<HTMLButtonElement>('button:last-child')!.click()
+  expect(savedOrigins()).toEqual([saved.origin, origin])
+  document.querySelector<HTMLButtonElement>('.host-forget')!.click()
   expect(savedOrigins()).toEqual([origin])
   expect(JSON.parse(localStorage.getItem(savedHostsKey)!)).toEqual([{ origin, lastUse: expect.any(Number) }])
-  expect(requests).toEqual([offerPath])
+  expect(requests).toEqual([offerPath, offerPath])
   expect(Control.sockets).toHaveLength(0)
 })
 
@@ -553,26 +567,30 @@ it('moves focus to a heading when a host is forgotten', async () => {
 it.each([
   ['extra controls', () => extra()],
   ['prediction', () => prediction()!],
-])('keeps focus on the %s checkbox through the check it starts', async (_, choice) => {
+])('keeps focus on the %s switch through the check it starts', async (_, choice) => {
   await checkHost()
+  await openSettings()
   choice().focus()
   await choose(choice())
   expect(document.activeElement).toBe(choice())
 })
 
-it('moves focus to the form button when a toggled checkbox does not come back', async () => {
+it('keeps settings focused when the new offer is invalid', async () => {
   await checkHost()
+  await openSettings()
   extra().focus()
   offered = 0
   extra().click()
   await vi.waitFor(() => expect(document.querySelector('output')!.textContent).toMatch(/invalid or incompatible/))
-  await vi.waitFor(() => expect(document.activeElement).toBe(button()))
+  expect(document.activeElement).toBe(extra())
 })
 
-it('leaves focus where the player moved it during the check a checkbox started', async () => {
+it('leaves focus where the player moved it during the check a switch started', async () => {
   await checkHost()
+  await openSettings()
   extra().focus()
   extra().click()
+  document.querySelector<HTMLButtonElement>('.panel-resume')!.click()
   const name = document.querySelector<HTMLInputElement>('#player')!
   name.focus()
   await vi.waitFor(() => expect(button().textContent).toBe('Join'))
@@ -680,7 +698,7 @@ it('keeps a refused link in the box and explains it like a refused address', asy
   await vi.waitFor(() => expect(document.querySelector('output')!.textContent)
     .toBe('Enter an HTTPS address or a private IPv4 address.'))
   expect(address.value).toBe(link)
-  expect(button().textContent).toBe('Check host')
+  expect(button().textContent).toBe('Connect')
   expect(requests).toEqual([])
 })
 
@@ -689,7 +707,7 @@ it('discards the previous offer when a new QR link opens in the same tab', async
   location.hash = '#host=https://second.example'
   window.dispatchEvent(new Event('hashchange'))
   expect(document.querySelector<HTMLInputElement>('#address')!.value).toBe('https://second.example')
-  expect(button().textContent).toBe('Check host')
+  expect(button().textContent).toBe('Connect')
   expect(location.hash).toBe('')
   expect(requests).toEqual([offerPath])
   expect(Control.sockets).toHaveLength(0)
@@ -725,7 +743,7 @@ function stubCamera() {
 }
 
 // Joins, then drops the connection with the reconnect's offer held until released.
-async function holdReconnect() {
+async function holdReconnect(timed = false) {
   await checkHost()
   button().click()
   const first = await socketAt(0, 'A')
@@ -736,6 +754,7 @@ async function holdReconnect() {
     await held
     return served(...args)
   })
+  if (timed) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   first.onclose()
   expect(document.querySelector('output')!.textContent).toBe('Reconnecting…')
   return release
@@ -758,11 +777,14 @@ it('cannot open the scanner over a session that is reconnecting', async () => {
 
 it('offers scanning again when a reconnect fails', async () => {
   stubCamera()
-  const release = await holdReconnect()
+  const release = await holdReconnect(true)
   missing = offerPath
   release()
-  await vi.waitFor(() => expect(document.querySelector('output')!.textContent).not.toBe('Reconnecting…'))
-  expect(button().textContent).toBe('Check host')
+  await vi.advanceTimersByTimeAsync(29_999)
+  expect(scanButton().disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(statusText()).toContain('Could not reconnect')
+  expect(button().textContent).toBe('Try again')
   expect(scanButton().disabled).toBe(false)
 })
 
@@ -775,4 +797,616 @@ it('asks for no camera when the scanner\u2019s worker cannot be created', async 
   expect(scanner().open).toBe(true)
   expect(scanner().querySelector('.scan-notice')!.textContent).toBe('The scanner did not load. Enter the address instead.')
   expect(getUserMedia).not.toHaveBeenCalled()
+})
+
+it('joins and reconnects from an origin without the address page', async () => {
+  const form = document.querySelector<HTMLFormElement>('#hosts')!
+  const fields = form.querySelector('#identity')!
+  const header = form.querySelector('header')!
+  const action = form.querySelector('#action')!
+  const status = form.querySelector('output')!
+  form.replaceChildren(header, fields, action, status)
+  document.querySelector('#scanner')!.remove()
+  const { createJoin } = await import('../src/join')
+  await createJoin(form).start(origin)
+  expect(button().textContent).toBe('Join')
+  player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
+  await openSettings()
+  await choose(extra())
+  button().click()
+  const first = await socketAt(0, 'C', 2)
+  first.onclose()
+  const second = await socketAt(1, 'C', 3)
+  expect(second.url).toBe(first.url)
+  expect(requests).toEqual([offerPath, offerPath, offerPath])
+  expect(localStorage.getItem(savedHostsKey)).toBeNull()
+})
+const joinKey = 'couch-client.join'
+const player = () => document.querySelector<HTMLInputElement>('#player')!
+const automatic = () => document.querySelector<HTMLInputElement>('#automatic')!
+const saved = () => document.querySelector<HTMLButtonElement>('.host-choose')!
+const rememberLocal = () => localStorage.setItem(savedHostsKey, JSON.stringify([{ origin: local, lastUse: 1 }]))
+
+it('asks for a name only after Connect on first start, even with a host link', async () => {
+  location.hash = '#host=' + origin
+  await import('../src/main')
+  expect(player().closest('[hidden]')).not.toBeNull()
+  expect(button().textContent).toBe('Connect')
+  expect(requests).toEqual([])
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(player().closest('[hidden]')).toBeNull()
+  expect(player().value).toBe('')
+  expect(automatic().checked).toBe(false)
+  expect(Control.sockets).toHaveLength(0)
+})
+
+it('joins a picked saved host automatically with the edited name and keeps the HTTP warning', async () => {
+  rememberLocal()
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Bea', automatic: true, layer: 'A' }))
+  location.hash = '#host=' + origin
+  await import('../src/main')
+  expect(requests).toEqual([])
+  expect(player().value).toBe('Bea')
+  expect(automatic().checked).toBe(true)
+  player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
+  saved().click()
+  const first = await socketAt(0, 'B')
+  expect(document.querySelector<HTMLElement>('#unencrypted')!.hidden).toBe(false)
+  expect(JSON.parse(localStorage.getItem(joinKey)!)).toMatchObject({ name: 'Alex', automatic: true, layer: 'A' })
+  expect(first.url).toContain('192.168.1.5')
+  expect(Control.sockets).toHaveLength(1)
+})
+
+it.each(['{', '[]', 'null', 'false', ...['   ', 'Sam\nLee', '🦀'.repeat(65), '\ud800', 1]
+  .map(name => JSON.stringify({ name, automatic: true }))])('never joins with a broken saved name (%s)', async raw => {
+  localStorage.setItem(joinKey, raw)
+  await import('../src/main')
+  expect(player().value).toBe('')
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(Control.sockets).toHaveLength(0)
+  expect(document.querySelector('#identity')!.hasAttribute('hidden')).toBe(false)
+})
+
+it('shows a name on later starts without a saved host and ignores broken switches', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: 'true', layer: 'D' }))
+  await import('../src/main')
+  expect(player().closest('[hidden]')).toBeNull()
+  expect(automatic().checked).toBe(false)
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(Control.sockets).toHaveLength(0)
+  button().click()
+  await socketAt(0, 'A')
+})
+
+it('does not join again after leaving until the player picks a host', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true, layer: 'C' }))
+  await import('../src/main')
+  button().click()
+  const first = await socketAt(0, 'C')
+  const leave = vi.mocked(streamView).mock.lastCall![5]
+  leave({ type: 'leave' })
+  expect(first.sent.at(-1)).toMatchObject({ type: 'leave' })
+  expect(button().textContent).toBe('Connect')
+  expect(document.querySelector('output')!.textContent).toBe('Left session.')
+  expect(requests).toEqual([offerPath])
+  saved().click()
+  await socketAt(1, 'C')
+  expect(requests).toEqual([offerPath, offerPath])
+})
+
+it('changes layers in play through a new offer, keeping the current name and manual seat', async () => {
+  await checkHost()
+  button().click()
+  await socketAt(0, 'A')
+  vi.mocked(streamView).mock.lastCall![11]('two')
+  const second = await socketAt(1, 'A')
+  const { preferences } = await import('../src/join/preferences')
+  preferences.name = 'Bea'
+  preferences.layer = 'B'
+  expect(second.sent.at(-1)).toMatchObject({ type: 'leave' })
+  const third = await socketAt(2, 'B')
+  expect(third.sent[0]).toMatchObject({ seatId: 'two' })
+  expect(requests.slice(-2)).toEqual([offerPath, profilePath])
+  expect(JSON.parse(localStorage.getItem(joinKey)!)).toMatchObject({ name: 'Bea', layer: 'B' })
+})
+
+it('does not join automatically after a failed offer', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true, layer: 'A' }))
+  offered = 0
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(document.querySelector('output')?.textContent).toMatch(/invalid or incompatible/))
+  expect(Control.sockets).toHaveLength(0)
+})
+
+const alex = { id: 'one', name: 'Alex', devices: 1, joinable: true }
+const bea = { id: 'two', name: 'Bea', devices: 2, joinable: true, host: true }
+const list = { revision: 1, nameEntry: true, players: [alex, bea] }
+const rows = () => [...document.querySelectorAll<HTMLButtonElement>('#players button')]
+const statusText = () => document.querySelector('output')!.textContent
+const hidden = (element: HTMLElement) => Boolean(element.closest('[hidden]'))
+
+async function selectPlayer(data: object | string = list, extra: object = {}) {
+  offered = 1
+  offerExtra = { minor: 1, players: true, ...extra }
+  snapshot = data
+  const { createJoin } = await import('../src/join')
+  const join = createJoin(document.querySelector<HTMLFormElement>('#hosts')!)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await join.start(origin)
+  return join
+}
+
+function openSocket(index = 0) {
+  expect(Control.sockets).toHaveLength(index + 1)
+  const socket = Control.sockets[index]
+  socket.onopen()
+  return socket
+}
+
+it('lists players, including shared screens and a disabled reason, and joins a row by ID', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam' }))
+  await selectPlayer({ ...list, players: [...list.players, { ...alex, id: 'three', joinable: false, reason: 'Away' }] })
+  expect(requests).toEqual([offerPath, playersPath])
+  expect(player().value).toBe('Sam')
+  expect(hidden(player())).toBe(false)
+  expect(button().textContent).toBe('Join')
+  expect(rows()[0].textContent).toBe('Alex')
+  expect(rows()[1].textContent).toMatch(/Bea.*Host.*2 devices/)
+  expect(rows()[2].disabled).toBe(true)
+  expect(rows()[2].textContent).toContain('Away')
+  automatic().click()
+  rows()[1].click()
+  const socket = openSocket()
+  expect(socket.sent[0]).toMatchObject({ name: 'Bea', playerId: 'two', layer: 'C' })
+  expect(socket.sent[0]).not.toHaveProperty('seatId')
+  expect(JSON.parse(localStorage.getItem(joinKey)!)).toMatchObject({ name: 'Bea', automatic: true })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(requests).toHaveLength(2)
+})
+
+it('keeps the player list, hides name entry and moves the checkbox below it when required', async () => {
+  const join = await selectPlayer({ ...list, nameEntry: false })
+  expect(hidden(player())).toBe(true)
+  expect(hidden(button())).toBe(true)
+  expect(hidden(automatic())).toBe(false)
+  expect(rows()[1].compareDocumentPosition(automatic()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  document.querySelector('form')!.requestSubmit()
+  expect(Control.sockets).toHaveLength(0)
+  expect(statusText()).not.toContain('Enter a player name')
+  join.reset()
+  expect(rows()).toHaveLength(0)
+  expect(automatic().closest('#identity')).not.toBeNull()
+  expect(hidden(button())).toBe(false)
+})
+
+it('refreshes the player list each second without losing focus or editing the name', async () => {
+  const join = await selectPlayer()
+  player().value = 'Jo '
+  player().dispatchEvent(new Event('input'))
+  const focused = rows()[1]
+  focused.focus()
+  snapshot = { ...list, revision: 2, players: [{ ...bea, devices: 5 }, alex] }
+  await vi.advanceTimersByTimeAsync(999)
+  expect(requests).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(requests).toHaveLength(3)
+  expect(document.activeElement).toBe(focused)
+  expect(rows()[0]).toBe(focused)
+  expect(focused.textContent).toContain('5 devices')
+  snapshot = { ...list, revision: 3, players: [alex] }
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(document.activeElement).toBe(rows()[0])
+  expect(player().value).toBe('Jo ')
+  join.reset()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(requests).toHaveLength(4)
+})
+
+it.each([true, false])('uses a name form for an empty player list with nameEntry=%s and no saved name', async nameEntry => {
+  await selectPlayer({ ...list, nameEntry, players: [] })
+  expect(requests).toEqual([offerPath, playersPath])
+  expect(hidden(player())).toBe(false)
+  expect(player().value).toBe('')
+  button().click()
+  expect(Control.sockets).toHaveLength(0)
+  player().value = 'Jo'
+  player().dispatchEvent(new Event('input'))
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(Control.sockets).toHaveLength(0)
+  button().click()
+  expect(openSocket().sent[0]).toMatchObject({ name: 'Jo' })
+})
+
+it.each([true, false])('joins by saved name with automatic=%s and an empty player list', async automatic => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic }))
+  await selectPlayer({ ...list, players: [] })
+  expect(requests).toEqual(automatic ? [offerPath] : [offerPath, playersPath])
+  const socket = openSocket()
+  expect(socket.sent[0]).toMatchObject({ name: 'Alex' })
+  expect(socket.sent[0]).not.toHaveProperty('playerId')
+})
+
+it('uses the existing name form without the players switch even with a saved name', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex' }))
+  await selectPlayer(list, { players: undefined })
+  expect(requests).toEqual([offerPath])
+  expect(hidden(player())).toBe(false)
+  expect(Control.sockets).toHaveLength(0)
+  button().click()
+  expect(openSocket().sent[0]).toMatchObject({ name: 'Alex' })
+})
+
+it('refuses a malformed player list in full, then retries without making another offer', async () => {
+  await selectPlayer('{"revision":1,"revision":2,"nameEntry":true,"players":[]}')
+  expect(statusText()).toBe('Invalid player list.')
+  expect(button().textContent).toBe('Try again')
+  expect(rows()).toHaveLength(0)
+  snapshot = list
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(requests).toHaveLength(2)
+  button().click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(rows()).toHaveLength(2)
+  expect(requests).toEqual([offerPath, playersPath, playersPath])
+})
+
+it.each(['place-taken', 'name-unknown'])('retries a missing picked player once by name, then handles %s', async code => {
+  await selectPlayer()
+  rows()[1].click()
+  snapshot = { ...list, revision: 2, players: [alex] }
+  openSocket().receive({ type: 'denied', code: 'place-taken', text: 'That place is taken.' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.body.textContent).not.toContain('That place is taken.')
+  const second = openSocket(1)
+  expect(second.sent[0]).toMatchObject({ name: 'Bea', viewGeneration: 2 })
+  expect(second.sent[0]).not.toHaveProperty('playerId')
+  second.receive({ type: 'seat', seatId: 'seat', playerId: 'assigned' })
+  second.receive({ type: 'denied', code, text: 'Host refusal.' })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(Control.sockets).toHaveLength(2)
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toBe('Alex')
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'name-unknown' ? 'Host refusal.' : undefined)
+})
+
+it('does not retry a typed name after seat and place-taken', async () => {
+  await selectPlayer()
+  player().value = 'Charlie'
+  button().click()
+  const socket = openSocket()
+  expect(socket.sent[0]).not.toHaveProperty('playerId')
+  socket.receive({ type: 'seat', seatId: 'seat', playerId: 'assigned' })
+  socket.receive({ type: 'denied', code: 'place-taken', text: 'That place is taken.' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(Control.sockets).toHaveLength(1)
+  expect(rows()).toHaveLength(2)
+  expect(document.body.textContent).not.toContain('That place is taken.')
+})
+
+it('returns from name-unknown to a fresh player list without repeating the join', async () => {
+  const code = 'name-unknown'
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam', automatic: true }))
+  await selectPlayer()
+  snapshot = { ...list, revision: 2, players: [alex] }
+  openSocket().receive({ type: 'denied', code, text: 'Choose another player.' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toBe('Alex')
+  expect(document.querySelector('form')!.textContent).toContain('Choose another player.')
+  expect(Control.sockets).toHaveLength(1)
+  rows()[0].click()
+  expect(openSocket(1).sent[0]).toMatchObject({ playerId: 'one', viewGeneration: 2 })
+})
+
+const refused = (code: string) => ({ autoSeat: false, refusal: { code, text: 'Cannot join now.' } })
+
+it.each(['offer', 'denied'])('waits for access after an %s refusal and continues when allowed', async from => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  const off = refused('access-off')
+  const joined = from === 'denied'
+  await selectPlayer(list, joined ? {} : off)
+  if (joined) {
+    offerExtra = { minor: 1, ...off }
+    openSocket().receive({ type: 'denied', ...off.refusal })
+  }
+  expect(statusText()).toBe(off.refusal.text)
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(requests).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(requests).toHaveLength(2)
+  expect(statusText()).toBe(off.refusal.text)
+  offerExtra = { minor: 1, players: true }
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(requests).toEqual([offerPath, offerPath, offerPath])
+  expect(openSocket(Number(joined)).sent[0]).toMatchObject({ name: 'Alex', viewGeneration: joined ? 2 : 1 })
+})
+
+it.each([
+  ['direct', 'offer'], ['direct', 'denial'],
+  ['address', 'offer'], ['address', 'denial'],
+])('keeps waiting through a failed access check (%s, %s)', async (page, from) => {
+  const off = refused('access-off')
+  const picked = from === 'denial'
+  if (!picked) localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  const initial = picked ? {} : off
+  if (page === 'direct') await selectPlayer(list, initial)
+  else {
+    offered = 1
+    snapshot = list
+    offerExtra = { minor: 1, players: true, ...initial }
+    await import('../src/main')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    button().click()
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  if (picked) {
+    rows()[1].click()
+    openSocket().receive({ type: 'denied', ...off.refusal })
+  }
+  expect(statusText()).toBe(off.refusal.text)
+  const fetchOffer = fetch
+  const failed = vi.fn().mockRejectedValue(new TypeError('Network error'))
+  vi.stubGlobal('fetch', failed)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(failed).toHaveBeenCalledOnce()
+  expect(statusText()).toBe(off.refusal.text)
+  expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(true)
+  vi.stubGlobal('fetch', fetchOffer)
+  offerExtra = { minor: 1, players: true }
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(requests.filter(path => path === offerPath)).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(openSocket(Number(picked)).sent[0]).toMatchObject(picked ? { name: 'Bea', playerId: 'two' } : { name: 'Alex' })
+})
+
+it('keeps the picked player when the layer changes while waiting for access', async () => {
+  await selectPlayer()
+  rows()[1].click()
+  openSocket().receive({ type: 'denied', ...refused('access-off').refusal })
+  offered = layers.length
+  await openSettings()
+  extra().click()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(openSocket(1).sent[0]).toMatchObject({ name: 'Bea', playerId: 'two', layer: 'C' })
+})
+
+it('cancels the access retry when the player changes host', async () => {
+  const join = await selectPlayer(list, refused('access-off'))
+  join.reset()
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(requests).toHaveLength(1)
+})
+
+it('stops waiting after a failed access check when the address changes', async () => {
+  offerExtra = { minor: 1, ...refused('access-off') }
+  await import('../src/main')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  button().click()
+  await vi.advanceTimersByTimeAsync(0)
+  missing = offerPath
+  await vi.advanceTimersByTimeAsync(2000)
+  missing = ''
+  offerExtra = { minor: 1 }
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = local
+  address.dispatchEvent(new Event('input'))
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(requests).toEqual([offerPath, offerPath])
+  expect(statusText()).toBe('')
+})
+
+it.each(['picture-unsupported', 'future-code'])('shows the text for %s from both offer and denial', async code => {
+  const problem = refused(code)
+  const join = await selectPlayer(list, problem)
+  expect(statusText()).toBe(problem.refusal.text)
+  const retry = code === 'picture-unsupported'
+  expect(button().textContent).toBe(retry ? 'Try again' : 'Connect')
+  offerExtra = { minor: 1, players: true }
+  if (retry) button().click()
+  else await join.start(origin)
+  await vi.advanceTimersByTimeAsync(0)
+  rows()[0].click()
+  openSocket().receive({ type: 'denied', ...problem.refusal })
+  expect(statusText()).toBe(problem.refusal.text)
+  expect(button().textContent).toBe(retry ? 'Try again' : 'Connect')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(requests).toHaveLength(3)
+})
+
+it.each(['name-unknown', 'place-taken'])('shows a name form after a refused %s offer without assuming a switch', async code => {
+  const join = await selectPlayer(list, refused(code))
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : 'Cannot join now.')
+  expect(requests).toEqual([offerPath])
+  expect(hidden(player())).toBe(false)
+  expect(button().textContent).toBe('Join')
+  offerExtra = { minor: 1 }
+  player().value = 'Jo'
+  player().dispatchEvent(new Event('input'))
+  button().click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(openSocket().sent[0]).toMatchObject({ name: 'Jo', viewGeneration: 1 })
+  join.reset()
+})
+
+it('keeps the chosen ID after access is restored even when automatic join is off', async () => {
+  await selectPlayer()
+  rows()[1].click()
+  openSocket().receive({ type: 'denied', ...refused('access-off').refusal })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(openSocket(1).sent[0]).toMatchObject({ name: 'Bea', playerId: 'two' })
+})
+
+it('stays on the name form after an automatic refusal even when the list is empty', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  await selectPlayer({ ...list, players: [] })
+  openSocket().receive({ type: 'denied', ...refused('name-unknown').refusal })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(Control.sockets).toHaveLength(1)
+  expect(button().textContent).toBe('Join')
+  expect(document.querySelector('.join-notice')!.textContent).toBe('Cannot join now.')
+})
+
+it('moves focus clear of disabled and unreadable rows and back to the retried list', async () => {
+  await selectPlayer({ ...list, nameEntry: false })
+  rows()[0].focus()
+  snapshot = { ...list, nameEntry: false, revision: 2, players: [{ ...alex, joinable: false }, bea] }
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(document.activeElement).toBe(rows()[1])
+  snapshot = 'unreadable'
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(document.activeElement === button()).toBe(true)
+  expect(button().textContent).toBe('Try again')
+  snapshot = { ...list, nameEntry: false }
+  button().click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(document.activeElement).toBe(rows()[0])
+})
+
+it('keeps typed text and checkbox focus as name entry changes', async () => {
+  await selectPlayer()
+  player().value = 'Typing'
+  player().dispatchEvent(new Event('input'))
+  automatic().focus()
+  snapshot = { ...list, nameEntry: false, revision: 2 }
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(hidden(player())).toBe(true)
+  expect(document.activeElement).toBe(automatic())
+  snapshot = { ...list, revision: 3 }
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(hidden(player())).toBe(false)
+  expect(player().value).toBe('Typing')
+  expect(document.activeElement).toBe(automatic())
+})
+
+it.each(['A', 'B', 'C'])('keeps the chosen player on layer %s and leaves picture shape off', async layer => {
+  offered = layer === 'A' ? 3 : layer === 'B' ? 2 : 1
+  offerExtra = { minor: 1, players: true, aspect: true }
+  snapshot = list
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  rows()[0].click()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+  const socket = openSocket()
+  expect(socket.sent[0]).toMatchObject({ name: 'Alex', playerId: 'one', layer })
+  expect(socket.sent[0]).not.toHaveProperty('aspect')
+  socket.receive({ type: 'seat', seatId: 'seat', playerId: 'one' })
+  socket.receive({ type: 'progress', text: 'Preparing the picture.' })
+  expect(statusText()).toBe('Preparing the picture.')
+})
+
+it('joins with a typed name without picking a row when automatic joining had no saved name', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ automatic: true }))
+  await selectPlayer()
+  expect(rows()).toHaveLength(2)
+  expect(player().value).toBe('')
+  expect(automatic().checked).toBe(true)
+  player().value = 'Sam'
+  player().dispatchEvent(new Event('input'))
+  button().click()
+  const socket = openSocket()
+  expect(socket.sent[0]).toMatchObject({ name: 'Sam' })
+  expect(socket.sent[0]).not.toHaveProperty('playerId')
+})
+
+it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost before drawing'])(
+  'keeps a manual seat separate from player and name recovery on %s', async failure => {
+    offered = 2
+    offerExtra = { minor: 1, players: true }
+    snapshot = list
+    localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+    await import('../src/main')
+    button().click()
+    await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+    const first = openSocket()
+    const draw = (socket: Control) => {
+      socket.receive({ type: 'seat', seatId: 'one', playerId: 'assigned' })
+      const resourceBase = '/render-stream/' + 'a'.repeat(32)
+      socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
+        protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360],
+      } })
+    }
+    draw(first)
+    if (failure === 'C offer') offered = 1
+    if (failure === 'profile missing') missing = profilePath
+    vi.mocked(streamView).mock.lastCall![11]('two')
+    if (offered === 2 && !missing) {
+      await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+      const next = openSocket(1)
+      if (failure === 'denied') next.receive({ type: 'denied', code: 'place-taken', text: 'That seat is taken.' })
+      else if (failure === 'runtime downgrade') {
+        draw(next)
+        vi.mocked(streamView).mock.lastCall![9]()
+      } else {
+        next.onclose()
+        await vi.waitFor(() => expect(Control.sockets).toHaveLength(3))
+        const last = openSocket(2)
+        last.receive({ type: 'denied', text: 'That seat is taken.' })
+      }
+    }
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    if (failure === 'denied') expect(document.querySelector('.join-notice')).toBeNull()
+    else expect(document.querySelector('.join-notice')!.textContent).toMatch(/seat/i)
+    for (const socket of Control.sockets.slice(1)) {
+      expect(socket.sent[0]).toMatchObject({ name: 'Alex', seatId: 'two', layer: 'B' })
+      expect(socket.sent[0]).not.toHaveProperty('playerId')
+      expect(socket.sent.some(message => message.type === 'fallback')).toBe(false)
+    }
+    expect(Control.sockets).toHaveLength(failure === 'lost before drawing' ? 3 : missing || offered === 1 ? 1 : 2)
+  })
+
+it('retries the timed-out manual seat even with automatic join enabled', async () => {
+  offered = 2
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  await import('../src/main')
+  button().click()
+  await socketAt(0, 'B')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(streamView).mock.lastCall![11]('two')
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  expect(openSocket(1).sent[0]).toMatchObject({ seatId: 'two' })
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(button().textContent).toBe('Try again')
+  button().click()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(3))
+  const retry = openSocket(2)
+  expect(retry.sent[0]).toMatchObject({ seatId: 'two', layer: 'B' })
+  expect(retry.sent[0]).not.toHaveProperty('playerId')
+})
+
+it('restarts a confirmed join on the new layer before the first picture', async () => {
+  offerExtra = { minor: 1, players: true }
+  snapshot = list
+  await checkHost()
+  button().click()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+  const first = openSocket()
+  first.receive({ type: 'seat', seatId: 'seat', playerId: 'assigned' })
+  await openSettings()
+  prediction()!.click()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  expect(first.sent.at(-1)).toMatchObject({ type: 'leave' })
+  expect(openSocket(1).sent[0]).toMatchObject({ name: 'Alex', playerId: 'assigned', layer: 'B' })
+})
+
+it('keeps player selection after enabling automatic join and changing the layer', async () => {
+  offerExtra = { minor: 1, players: true }
+  snapshot = list
+  await checkHost()
+  automatic().click()
+  expect(automatic().checked).toBe(true)
+  await openSettings()
+  extra().click()
+  await vi.waitFor(() => expect(requests).toEqual([offerPath, playersPath, offerPath, playersPath]))
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  document.querySelector<HTMLButtonElement>('.panel-resume')!.click()
+  expect(Control.sockets).toHaveLength(0)
+  rows()[1].click()
+  expect(openSocket().sent[0]).toMatchObject({ layer: 'C', playerId: 'two' })
 })

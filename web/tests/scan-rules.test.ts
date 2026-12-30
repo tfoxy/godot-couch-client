@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cannotConnect, localName, notACode, ScanRules } from '../src/scan-rules'
+import { cannotConnect, localName, notACode, ScanRules } from '../src/address/scan-rules'
 
 const warned = (warning: typeof notACode) => ({ warning })
 

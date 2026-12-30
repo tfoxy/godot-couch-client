@@ -1,6 +1,8 @@
 import { createApp } from 'vue'
 import type { createRenderStreamClient, RenderStreamClient } from '@scenewire/render-stream-client'
 import App from './App.vue'
+import ReconnectOverlay from './ReconnectOverlay.vue'
+import { recoveryView } from './join/recovery'
 import { loadCore, type Core } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
 import { WasmCoreAdapter } from './wasm-core'
@@ -72,7 +74,20 @@ function sessionFixture(core: Core) {
     }
     if (message.type === 'settings') queueMicrotask(() => view.settings(message.values!))
     if (message.type === 'leave') view.dispose()
-  }, () => {}, () => true, profile, () => {}, () => {}, () => {}, undefined, false, receiver)
+  }, () => {
+    if (!query.has('reconnect')) return
+    view.hold()
+    const entry = document.querySelector<HTMLElement>('#app')!
+    entry.className = 'entry'
+    const stop = () => {
+      recovery.stop()
+      settings.unmount()
+    }
+    const recovery = recoveryView('top-right', view.dispose, false, stop)
+    const settings = createApp(ReconnectOverlay, { entry, onLeave: stop })
+    const panel = settings.mount(entry) as InstanceType<typeof ReconnectOverlay>
+    panel.returning = recovery.overlay
+  }, () => true, profile, () => {}, () => {}, () => {}, undefined, false, receiver)
 
   const allowed = query.get('access') !== 'view'
   profile?.access(allowed)

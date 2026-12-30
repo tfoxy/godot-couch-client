@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { ownAddresses, readOwnAddresses } from '../src/own-address'
+import { ownAddresses, readOwnAddresses } from '../src/address/own-address'
 
 class Connection {
   static made: Connection[] = []

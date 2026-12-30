@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { nextTick, ref } from 'vue'
+import { preferences } from './join/preferences'
+import { movingEffects } from './moving-effects'
+import type { PanelMemory } from './panel-place'
+import PlayControls from './PlayControls.vue'
+import SettingsPanel from './SettingsPanel.vue'
+
+const props = defineProps<{ entry: HTMLElement }>()
+const emit = defineEmits<{ leave: [] }>()
+const returning = ref<{ anchor: string; text: string }>()
+const controls = ref<InstanceType<typeof PlayControls>>()
+const unencrypted = ref(false)
+const shown = ref(false)
+// Opening device settings must never change the place saved for a host.
+const memory: PanelMemory = {}
+
+let opener: HTMLElement | undefined
+function open(button?: HTMLElement) {
+  opener = button
+  props.entry.inert = true
+  shown.value = true
+}
+
+function close() {
+  shown.value = false
+  props.entry.inert = false
+}
+
+function dismiss() {
+  close()
+  void nextTick(() => {
+    if (controls.value) controls.value.focus()
+    else (opener ?? props.entry.querySelector<HTMLButtonElement>('.entry-gear'))?.focus()
+  })
+}
+
+defineExpose({ open, close, shown, unencrypted, returning })
+</script>
+
+<template>
+  <div v-if="returning" class="reconnect" :class="{ dimmed: returning.text }">
+    <PlayControls ref="controls" :anchor="returning.anchor" @settings="open" />
+    <strong role="status">{{ returning.text }}</strong>
+    <button v-if="returning.text" class="leave" type="button" @click="emit('leave')">Leave</button>
+  </div>
+  <!-- The scrolling entry is inert while the panel owns focus. -->
+  <Teleport to="body">
+    <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted"
+      :stats-pill-on="preferences.stats" :awake="preferences.awake" :moving-effects="movingEffects"
+      @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event"
+      @toggle-moving-effects="movingEffects = $event">
+      <template v-if="returning" #stats>
+        <button class="leave" type="button" @click="emit('leave')">Leave session</button>
+      </template>
+    </SettingsPanel>
+  </Teleport>
+</template>
+
+<style scoped>
+.reconnect { position: absolute; inset: 0; display: grid; justify-items: center; align-content: center;
+  gap: var(--size-space-4); padding: var(--size-space-4); }
+.reconnect.dimmed { background: var(--color-dim); }
+.reconnect strong { max-width: 100%; overflow-wrap: anywhere; font-size: var(--size-text-xl); }
+.reconnect.dimmed strong { padding: var(--size-space-2) var(--size-space-3);
+  border-radius: var(--size-radius-s); background: var(--color-surface); }
+.reconnect .leave { width: auto; background: var(--color-surface); }
+</style>

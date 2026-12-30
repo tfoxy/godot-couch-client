@@ -18,20 +18,26 @@ the previous release's hashed `/assets/` files and its entire
 Browsers without service worker support can request these files for the first
 time after the switch.
 
-Enter an HTTPS address or the host's private IPv4 address. For example,
+On the first visit, enter an HTTPS address or the host's private IPv4 address
+and press **Connect**. For example,
 `192.168.1.5` selects `http://192.168.1.5:13337`. Include the port if the host
 uses a different one, as in `192.168.1.5:13338`. Host names and public addresses
-require HTTPS. A QR link such as `https://client.example/#host=192.168.1.5`
-accepts the same addresses, fills the editable field and clears the fragment.
+require HTTPS. Opening a link such as `https://client.example/#host=192.168.1.5`
+fills the editable field and clears the fragment. It waits for **Connect**.
 Such a link can also be [pasted into the address box](#pasted-join-links).
+
+After a usable offer the client remembers up to 20 host origins and their last
+use in local storage. HTTP and HTTPS entries stay separate. **Forget** removes
+an entry. Selecting a saved host starts the connection immediately. With a
+saved name or host, **Hosts** also shows the editable player name and **Join
+automatically next time** above the saved hosts.
 
 On a device with a camera, **Scan QR code** is the main action of the hosts
 screen. The browser asks for the camera only after it is pressed. The camera
 and the decoder run only while the scanner is open, and Cancel, Back, Escape,
 a hidden page and leaving the page all close it. The first [join
 link](#pasted-join-links) that names a host closes the camera, fills the
-address and checks the host, as **Check host** would. **Join** stays the
-player's step, so an unencrypted host's warning is seen first. Any other code
+address and connects, just like selecting a saved host. Any other code
 raises a warning for 3 seconds and scanning goes on. A `.local` name over HTTP
 works only in the native client or on the host's own page.
 
@@ -42,11 +48,80 @@ is opened. The site's
 `Permissions-Policy` allows the camera to itself only, and the service worker
 caches the decoder with the other files, so scanning works offline.
 
-**Check host** fetches the offer. For HTTP, allow local network access in
+**Connect** fetches the offer. For HTTP, allow local network access in
 the browser when prompted. The host must allow the exact HTTPS origin of
-the client. Check for **Unencrypted local connection** before pressing
-**Join**. Others on the network can read or change this traffic. Live view
-and extra controls are available over HTTP. Local prediction requires HTTPS.
+the client. HTTP hosts are marked **Not encrypted** in the list. The client
+shows **Unencrypted local connection** while joining and in Settings. Others
+on the network can read or change this traffic. Live view and extra controls
+are available over HTTP. Local prediction requires HTTPS.
+
+### Choosing a player
+
+With **Join automatically next time** on and a saved name, a usable offer
+starts a join by name immediately, even over HTTP. Otherwise **Choose a
+player** replaces **Hosts**. A host without [player selection](#player-selection)
+gets the name form alone. Enter a name and press **Join**.
+
+When the host lists players, pick a row to join by `playerId` and remember
+that player's name. Picking a player already in use shares their screen.
+Rows identify the host, show a device count from two devices up and give the
+reason for a disabled choice when supplied. If the host allows name entry,
+the name field, automatic join option, **Join** and **Cancel** sit above
+the list in that order. Otherwise **Cancel** and the automatic join option
+follow the list. An empty first list uses a saved name right away or asks
+for one if missing.
+
+The list refreshes once a second, preserving typed text, focus and scroll
+position. A focused row stays in view when the host reorders the list. If
+you scroll it out of view, the first press of Enter or the gamepad's confirm
+button reveals it. Press again to choose it.
+
+If a picked player has left, the client tries the name on the row.
+If the host does not recognise that name, its explanation appears
+above the refreshed selection. An
+unreadable list offers **Try again**. **Cancel**, Back or Escape stops the
+refresh and returns focus to the chosen host or the address field.
+
+The same **Settings** panel opens from **Hosts**, **Choose a player**,
+the reconnecting picture and the live view. **Controls** starts with
+**Player name**, **Join automatically next time**, **Extra controls** and
+**Local prediction** on builds that support both [layers](#offer).
+Turning off **Extra controls** disables **Local prediction**.
+
+Before play, **Display** and **Controls** show choices stored on this device
+for the next session. The panel omits host settings and live readings.
+**Close** returns focus to the settings button. During play, **Resume**
+returns to the picture. Reopening the panel restores the last row and
+scroll position. Opening it outside play leaves the host's saved place intact.
+The page can still join when storage is unavailable. **Leave**
+returns to **Hosts**. Automatic joining waits for the next host choice.
+
+### The way back
+
+If the connection drops or the host reloads, the web client immediately
+requests a fresh offer from the same origin. It keeps the last picture
+visible without sending input until the replacement has drawn. After 0.5 s
+the picture dims behind **Reconnecting…** and **Leave**. A
+[`presentation` close](#control) allows 2 s before showing that message.
+The web client does not yet advertise [picture shape](#picture-shape), so
+hosts currently signal a change by closing the connection.
+
+The client tries the last `playerId` when available, then the player's name
+if the ID is stale, then player selection if the name is refused. A
+[seat chosen during play](#choices-and-selections) takes precedence even if
+the switch was interrupted. The client requests only that `seatId`. A refusal
+or fallback to live view returns to player selection. The client shows the
+reason except for [`place-taken`](#refusals).
+
+Retries wait 0.5 s, then 1 s, then 2 s each. After 30 s without an answer
+the client returns to **Hosts** with **Try again**. A `progress` or `stream`
+record switches the attempt to the [control deadlines](#control). Progress
+appears over the last picture. If that attempt drops, a fresh 30 s wait
+begins. **Leave** stops recovery.
+For an [access refusal](#refusals) (`access-off`), the client shows the
+host's text and asks again every 2 s until access returns. A failed check
+or a layer change keeps the pending player choice. An unsupported
+picture offers **Try again**. An unknown refusal shows the host's text.
 
 ### A failed check
 
@@ -88,10 +163,7 @@ and addresses, the port and the scheme on the clipboard. It holds no player or
 host name: a named host appears as "a host name". It holds no page history. On
 Android, the page also offers the app.
 
-After a valid offer the client remembers up to 20 host origins and their last
-use in local storage. HTTP and HTTPS entries stay separate. **Forget** removes
-an entry. Opening a link or selecting a saved host only fills the address.
-**Join** opens the control socket.
+### Installation and updates
 
 After a successful first visit, the browser can install Couch Client as a
 standalone app. During installation the service worker verifies every listed
@@ -203,9 +275,9 @@ decoding. Any other text is the entered address as it is. The result must pass
 the same check as a typed address, so a link inside a link is refused. The
 site in the link is never contacted or checked.
 
-Once the address is accepted, on **Check host** in the web client or **Connect**
-in the native one, the box shows the resulting origin in place of the link. A
-refused link stays in the box and gets the message a refused address gets.
+Once **Connect** accepts the address, the box shows the resulting origin in
+place of the link. A refused link stays in the box and gets the message a
+refused address gets.
 
 This applies only to text the player enters in those boxes. Saved hosts,
 discovery, the fragment the web page opens with and the native pack client's
@@ -299,7 +371,7 @@ from the refusal or the last probe's failure.
 
 The web client checks the winner with a fresh offer request and saves only
 that address. If the 2 s race has no winner, it checks the front address
-in the time left from the choice or grant. Try again and Check host repeat
+in the time left from the choice or grant. **Try again** and **Connect** repeat
 the race until a check gets an offer or the player picks an address.
 After a failed check the other addresses appear as buttons, such as
 "Try 10.0.0.3", the address in front first and then the list's order, except
@@ -375,9 +447,11 @@ Seat mode is `auto` or `lobby`. Available contains the supported prefix of
 layer objects. Selected is the highest available layer within preference.
 Fetch only selected extras in dependency order. C makes no artifact requests.
 On failure discard the failed layer and dependents using the fallback event.
-A preference change starts a new attempt. The native app uses the selected
-layer directly. In Settings, turning off **Local prediction** caps the layer
-at B and turning off **Extra controls** caps it at C. Automatic reconnect and seat
+A preference change starts a new attempt. Both clients use the highest
+compatible layer. In **Settings**, turning off **Local prediction** limits it
+to B, and turning off **Extra controls** limits it to C. In the web client,
+changing the limit during play uses [the way back](#the-way-back). A fallback
+leaves the stored preference unchanged. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
 
@@ -434,12 +508,15 @@ With this switch the host's `seat` includes `playerId`, including for a join
 by name alone or to the host's own screen. The ID names the place for as long
 as it belongs to that player in this session of the host. The core passes it
 through in the seat effect when negotiated. Keep it in memory for the way back
-after a lost connection. The shell first tries that ID. Devices may share a
-player's screen, even when another device has joined since the list was read.
-If a picked row disappears during a refresh, join by the name on that row
-alone. In a lobby a name may get a new seat. Once play has started, a name
-that matches nobody returns the client to player selection with the host's
-`name-unknown` text.
+after a lost connection. The shell first tries that ID.
+
+Joining an active player shares that player's screen. If the player has
+left the list or the place has changed hands, the host joins the device by
+the name supplied with the ID. In a lobby this gives the player their
+existing seat or a new one. In a running game a name that matches nobody
+returns `name-unknown` and the client shows the explanation above the player
+selection. A manually chosen `seatId` follows the separate rule in
+[choices and selections](#choices-and-selections).
 
 ### Refusals
 
@@ -467,17 +544,19 @@ contain the complete offers and expected core responses for each code.
 With a negotiated minor, `denied` may include a `code` alongside `text`, using
 the same words. The core passes a known code and the text to the shell in the
 denied effect, and leaves an unknown code out. The effect is followed by the
-usual release and close with reason `denied`. The shell displays the text
-except for `place-taken`.
-Without the minor, the host sends the original `denied` record.
+usual release and close with reason `denied`. Without the minor, the host
+sends the original `denied` record. The shell displays the text, except for
+`place-taken`.
 
 Clients never show `place-taken` or its text, whether received in an offer or
 in `denied`. For a join with `playerId`, immediately try once more by name
 alone, using the picked row's name or the name used to join before the loss.
+Only an ID sent in the join permits this retry. An ID assigned by a
+subsequent `seat` record is for reconnecting.
 If a join by name gets `place-taken`, return to player selection even with
 automatic join enabled or an empty list. For a manually chosen `seatId`,
-return to player selection with a neutral seat unavailable message and never
-retry by name. See [choices and selections](#choices-and-selections).
+return to player selection, where the app says that the seat is unavailable,
+and never retry by name. See [choices and selections](#choices-and-selections).
 
 ### Picture shape
 

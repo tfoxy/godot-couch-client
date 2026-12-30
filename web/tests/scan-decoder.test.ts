@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ScanDecoder } from '../src/scan-decoder'
+import { ScanDecoder } from '../src/address/scan-decoder'
 
 class FakeWorker {
   static made: FakeWorker[] = []

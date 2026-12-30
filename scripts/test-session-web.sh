@@ -45,8 +45,10 @@ SESSION_HTTP_IPV4=$(python3 scripts/lib/session_http.py)
 export SESSION_HTTP_IPV4
 fixture="${COUCHCLIENT_SESSION_HOST_ROOT:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/../sts2-couch-coop}"
 fixture=$(cd "$fixture" && pwd -P)
-project=tests/CouchCoop.Mod.Tests
-(cd "$fixture" && mise exec -- dotnet build "$project" -p:CouchCoopBuildToLocalMods=false)
+project="${SESSION_HOST_PROJECT:-$fixture/tests/CouchCoop.Mod.Tests}"
+if [[ -z "${SESSION_HOST_DLL:-}" ]]; then
+  (cd "$fixture" && mise exec -- dotnet build "$project" -p:CouchCoopBuildToLocalMods=false)
+fi
 mkdir -p artifacts/web
 mise exec -- node --test scripts/lib/test-session-http.mjs
-mise exec -- node web/tests/session-join.mjs "$out" "$RS" "$fixture" "$project/bin/Debug/net9.0/CouchCoop.Mod.Tests.dll" "$@"
+mise exec -- node web/tests/session-join.mjs "$out" "$RS" "$fixture" "${SESSION_HOST_DLL:-$project/bin/Debug/net9.0/CouchCoop.Mod.Tests.dll}" "$@"

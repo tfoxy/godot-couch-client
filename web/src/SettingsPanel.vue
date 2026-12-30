@@ -4,7 +4,8 @@ import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
-import { shownSections } from './panel-pages'
+import { preferences, supportsMovement, supportsPrediction } from './join/preferences'
+import { shownSections, type PanelSetting } from './panel-pages'
 import type { PanelMemory } from './panel-place'
 import PresetRow from './PresetRow.vue'
 import { changesHost, groupInfo, namedSettings, presetKind, sentToHost, settingKind, type Kind } from './setting-kinds'
@@ -14,7 +15,7 @@ import { useSettingsEdit } from './use-settings-edit'
 import { whileShown } from './while-shown'
 
 const props = withDefaults(defineProps<{
-  api: CoreAdapter; statsPillOn: boolean; awake?: boolean
+  api?: CoreAdapter; joining?: boolean; statsPillOn: boolean; awake?: boolean; unencrypted?: boolean
   /** Whether the host's shaders move; absent when there are none to move. */
   movingEffects?: boolean
   /** A session without control of the host: nothing may be sent to it. */
@@ -27,9 +28,10 @@ const emit = defineEmits<{
   close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]; toggleMovingEffects: [on: boolean]
 }>()
 const slots = useSlots()
-const manifest = props.api.settings_manifest
-const state = ref(props.api.settings_state())
-const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(props.api, refresh, () => props.viewOnly)
+const api = props.api
+const manifest = api?.settings_manifest ?? { settings: [], presets: [] }
+const state = ref(api?.settings_state() ?? { saved: {}, visible_keys: [], preset_ids: [] })
+const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(api, refresh, () => props.viewOnly)
 
 const statsPillRow: Setting = {
   key: 'shell:show_stats_pill', type: 'bool', default: false, label: 'Show stats pill',
@@ -42,7 +44,17 @@ const movingEffectsRow: Setting = {
   key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'display', applies: 'live',
   help: 'Show motion in the game\'s visual effects. Turn off to hold them still.',
 }
-const shellRows = [statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
+const joinRows: PanelSetting[] = [
+  { key: 'shell:join-name', type: 'text', label: 'Player name', group: 'controls' },
+  { key: 'shell:join-automatic', type: 'bool', default: false, label: 'Join automatically next time', group: 'controls' },
+]
+if (supportsMovement) joinRows.push({
+  key: 'shell:join-extra', type: 'bool', default: true, label: 'Extra controls', group: 'controls', applies: 'reconnect',
+})
+if (supportsPrediction) joinRows.push({
+  key: 'shell:join-prediction', type: 'bool', default: true, label: 'Local prediction', group: 'controls', applies: 'reconnect',
+})
+const shellRows = [...props.joining ? joinRows : [], statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
   ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
 const sections = computed(() => shownSections(manifest.settings, state.value.visible_keys, shellRows))
 const presets = computed(() => manifest.presets.filter(preset => presetKind(preset, manifest.settings)))
@@ -50,7 +62,7 @@ const presets = computed(() => manifest.presets.filter(preset => presetKind(pres
 // not reactive: a new state is what brings a new reading.
 const presetValues = computed(() => {
   void state.value
-  return new Map(presets.value.map(preset => [preset.id, props.api.available(preset.values)]))
+  return new Map(api ? presets.value.map(preset => [preset.id, api.available(preset.values)]) : [])
 })
 const valuesNow = (preset: Preset) => presetValues.value.get(preset.id)!
 /** Undefined when nothing is left of the preset. */
@@ -78,7 +90,8 @@ const tabs = computed(() => {
     : [{ id: 'settings', name: 'Settings', icon: 'settings' }]
   return slots.session ? [{ id: 'session' as TabId, name: 'Session', icon: 'session' as IconName }, ...list] : list
 })
-const tab = computed<TabId>(() => onSession.value ? 'session' : paged.value ? current.value.group : 'settings')
+const tab = computed<TabId>(() => onSession.value ? 'session'
+  : !paged.value ? 'settings' : current.value.group)
 
 // Outside the grammar of setting keys, so that no pack setting is taken for it.
 const PRESETS = 'shell:presets'
@@ -131,6 +144,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   }
   const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
   if (!setting) return { rest: [] }
+  if (!api) return { kind: settingKind(setting), rest: [appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
 const sentence = (part: string) => part.replace(/\s+/g, ' ').trim().replace(/([^.!?…。])$/, '$1.')
@@ -152,10 +166,14 @@ watch(() => [selected.value, ...selected.value === PRESETS ? shownPresets.value.
     checkHelp()
   }, { flush: 'post' })
 
-function refresh() { state.value = props.api.settings_state() }
-props.api.addEventListener('settings_changed', refresh)
+function refresh() { if (api) state.value = api.settings_state() }
+api?.addEventListener('settings_changed', refresh)
 
-function value(setting: Setting): SettingValue {
+function value(setting: PanelSetting): SettingValue {
+  if (setting.key === 'shell:join-name') return preferences.name
+  if (setting.key === 'shell:join-automatic') return preferences.automatic
+  if (setting.key === 'shell:join-extra') return preferences.layer !== 'C'
+  if (setting.key === 'shell:join-prediction') return preferences.layer === 'A'
   if (setting.key === statsPillRow.key) return props.statsPillOn
   if (setting.key === awakeRow.key) return props.awake === true
   if (setting.key === movingEffectsRow.key) return props.movingEffects === true
@@ -163,16 +181,21 @@ function value(setting: Setting): SettingValue {
 }
 
 function change(key: string, next: SettingValue) {
+  if (key === 'shell:join-name') { preferences.name = String(next); return }
+  if (key === 'shell:join-automatic') { preferences.automatic = next === true; return }
+  if (key === 'shell:join-extra') { preferences.layer = next ? 'B' : 'C'; return }
+  if (key === 'shell:join-prediction') { preferences.layer = next ? 'A' : 'B'; return }
   if (key === statsPillRow.key) return emit('toggleStats', next === true)
   if (key === awakeRow.key) return emit('toggleAwake', next === true)
   if (key === movingEffectsRow.key) return emit('toggleMovingEffects', next === true)
-  apply({ [key]: next }, confirmed => props.api.change_settings({ [key]: next }, confirmed))
+  if (api) apply({ [key]: next }, confirmed => api.change_settings({ [key]: next }, confirmed))
 }
 
 function applyPreset(id: string) {
+  if (!api) return
   const values = presets.value.find(preset => preset.id === id)!.values
   apply(values, confirmed => {
-    const result = props.api.apply_preset(id, confirmed)
+    const result = api.apply_preset(id, confirmed)
     if (result.ok) applied.value = id
     return result
   })
@@ -190,6 +213,7 @@ function controlIn(row: Element | null | undefined): HTMLElement | null {
 
 // Where focus belongs when the control that had it cannot keep it.
 function fallbackFocus(): HTMLElement | null {
+  if (onSession.value) return resumeButton.value
   return controlIn(panel.value?.querySelector('[data-selected]')) ?? resumeButton.value
 }
 
@@ -279,7 +303,8 @@ async function paginate() {
   const fits = element.scrollHeight <= element.clientHeight
   grid.classList.remove('measuring')
   if (group) category.value = group
-  paged.value = !fits
+  // Keep the device categories available even when all the device rows fit.
+  paged.value = !api || !fits
   picked.value = keep
   // The same page's tab keeps focus. Categories that merged or split leave the
   // current page's tab.
@@ -376,7 +401,7 @@ function firstControl(inView: boolean): HTMLElement | undefined {
 }
 
 onBeforeUnmount(() => {
-  props.api.removeEventListener('settings_changed', refresh)
+  api?.removeEventListener('settings_changed', refresh)
 })
 </script>
 
@@ -393,8 +418,9 @@ onBeforeUnmount(() => {
           <span class="tab-name">{{ item.name }}</span>
         </button>
       </div>
-      <div class="panel-stats"><slot name="stats"></slot></div>
+      <div class="panel-stats"><slot name="stats"><span v-if="!api" class="panel-title">Settings</span></slot></div>
       <div class="panel-banner">
+        <strong v-if="unencrypted" class="connection-warning">Unencrypted local connection</strong>
         <p v-if="sharedScreen" class="shared-screen" role="status">Your settings also change the shared screen.</p>
         <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error" :view-only="viewOnly"
           :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
@@ -409,7 +435,7 @@ onBeforeUnmount(() => {
             @stepping="presetStepping = $event" />
           <SettingRow v-for="setting in section.settings" :key="setting.key" :setting="setting" :value="value(setting)"
             :selected="selected === setting.key" :describedby="describedby(setting.key)"
-            :disabled="viewOnly && sentToHost(setting)"
+            :disabled="(viewOnly && sentToHost(setting)) || (setting.key === 'shell:join-prediction' && preferences.layer === 'C')"
             @change="change(setting.key, $event)" @select="picked = setting.key" />
         </section>
         <div v-if="$slots.session" class="session-page" data-page="session" :class="{ off: !onSession }">
@@ -420,9 +446,9 @@ onBeforeUnmount(() => {
         <PanelIcon name="info" />
         <span><b :class="{ 'all-seats': help.kind?.marked }">{{ helpKind }}</b> {{ helpRest }}</span>
       </p>
-      <button ref="resumeButton" class="panel-resume" type="button" aria-label="Resume" @click="close">
-        <PanelIcon name="resume" />
-        <span class="resume-name">Resume</span>
+      <button ref="resumeButton" class="panel-resume" type="button" :aria-label="api ? 'Resume' : 'Close'" @click="close">
+        <PanelIcon :name="api ? 'resume' : 'close'" />
+        <span class="resume-name">{{ api ? 'Resume' : 'Close' }}</span>
       </button>
       <button v-if="!wide" class="panel-close" type="button" aria-label="Close settings" @click="close">
         <PanelIcon name="close" />
@@ -457,11 +483,17 @@ button:focus-visible { outline: var(--size-focus) solid var(--color-accent); out
 .wide .panel-tabs button { justify-content: flex-start; padding: var(--size-space-1) var(--size-space-2); text-align: left; overflow-wrap: anywhere; }
 .wide .panel-tabs button[aria-selected="true"] { background: var(--color-selected); color: var(--color-accent); }
 .tall .panel-tabs button { flex: 1 0 auto; padding: var(--size-space-1); border-radius: 0; }
+/* Keep the full set of categories in view on a portrait phone. */
+@container (max-width: 28rem) {
+  .tall .panel-tabs:has(button:nth-child(7)) button { font-size: var(--size-text-s); }
+}
 .tall .panel-tabs button[aria-selected="true"] { background: var(--color-raised); color: var(--color-accent); box-shadow: inset 0 calc(-1 * var(--size-focus)) var(--color-accent); }
 /* Names alone, so that more tabs fit. */
 .tall .panel-tabs .panel-icon { display: none; }
 .panel-stats { grid-area: stats; display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 var(--size-space-3); }
+.panel-title { display: flex; align-items: center; min-height: var(--size-bar); color: var(--color-muted); font-size: var(--size-text-s); }
 .panel-banner { grid-area: banner; min-width: 0; }
+.connection-warning { display: block; padding: var(--size-space-2) var(--size-space-3); }
 .shared-screen { margin: 0; padding: var(--size-space-2) var(--size-space-3); border-bottom: var(--size-hairline) solid var(--color-line); color: var(--color-muted); font-size: var(--size-text-s); }
 .settings-scroll { grid-area: list; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .setting-group h3 { margin: 0; padding: var(--size-space-3) var(--size-space-3) var(--size-space-1); color: var(--color-accent); font-size: var(--size-text-s); }

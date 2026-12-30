@@ -1,4 +1,4 @@
-import { sessionOrigin } from './session-host'
+import { sessionOrigin } from '../session-host'
 
 export interface SavedHost {
   origin: string

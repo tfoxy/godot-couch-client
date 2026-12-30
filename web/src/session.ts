@@ -5,28 +5,41 @@ import type { Descriptor, SessionHost } from './session-host'
 import type { InputResult, SessionProfile } from './session-profile'
 import { streamView } from './stream-view'
 
-export interface JoinTarget { name: string; seatId?: string }
+export interface JoinTarget { name: string; seatId?: string; playerId?: string }
 
 type Effect =
-  | { type: 'send'; message: { type: string; requestId: number; values?: Settings } }
+  | { type: 'send'; message: { type: string; requestId: number; values?: Settings; playerId?: string } }
   | { type: 'access'; allowed: boolean }
-  | { type: 'progress' | 'denied'; text: string }
+  | { type: 'progress' | 'denied'; text: string; code?: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
   | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean; inUse?: boolean; gestures?: object
     chosen?: string[] }
   | { type: 'result' } & InputResult
   | { type: 'discardAbove'; layer: 'B' | 'C' }
-  | { type: 'release' | 'seat' }
+  | { type: 'seat'; playerId?: string }
+  | { type: 'release' }
   | { type: 'close'; reason: string }
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
-  status: (text: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget) => void,
+  answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
   switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false) {
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
   let profile: SessionProfile | undefined
   let target: JoinTarget | undefined
+  // A seat can assign an ID for reconnect even when the join was by name.
+  let joinedById = false
+  // A progress record extends the control attempt only once, measured from
+  // socket creation. The first picture has its own limit from the stream.
+  const timeout = () => dispatch({ type: 'disconnect' })
+  let answerTimer: ReturnType<typeof setTimeout> | undefined
+  let streamTimer: ReturnType<typeof setTimeout> | undefined
+  function clearDeadlines() {
+    clearTimeout(answerTimer)
+    clearTimeout(streamTimer)
+  }
   let playing = false
+  let retained = false
   let downgraded = false
   let predictionDisabled = false
   // Only the core emits results for outstanding requests. Keep most of the 64
@@ -36,8 +49,14 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   let allowed = false
   let done = false
   let message = ''
+  let refusal: string | undefined
   // A record can precede the view, so the attempt keeps what the panel says.
   const sharedScreen = ref(false)
+
+  function dispose() {
+    view?.dispose()
+    profile?.dispose()
+  }
 
   function sendWishes() {
     const values = profile?.takeSettings()
@@ -50,7 +69,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
 
   function fallback() {
     if (done || downgraded) return
-    if (target?.seatId || profile?.changingSeat) {
+    if (target?.seatId) {
       message = 'The requested seat is no longer available.'
       return dispatch({ type: 'disconnect' })
     }
@@ -69,20 +88,33 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
       switch (effect.type) {
         case 'send':
           try {
-            if (socket?.readyState !== WebSocket.OPEN) throw new Error()
             if (effect.message.type === 'input') {
               bind?.(effect.message.requestId)
+              // A release can clear the pending choice before a result arrives.
+              const seat = profile?.changingSeat
+              if (seat && target) target = { name: target.name, seatId: seat.id }
               inFlight++
             }
+            if (socket?.readyState !== WebSocket.OPEN) throw new Error()
             socket.send(JSON.stringify(effect.message))
+            if (effect.message.type === 'join') joinedById = !!effect.message.playerId
             if (effect.message.type === 'settings') profile?.sentSettings(effect.message.values!)
           } catch {
             // A terminal leave has already closed the core handle.
             if (!effects.some((item: Effect) => item.type === 'close')) return dispatch({ type: 'disconnect' })
           }
           break
-        case 'progress': status(effect.text); break
-        case 'denied': message = effect.text; break
+        case 'progress':
+          clearTimeout(answerTimer)
+          answered(effect.text)
+          break
+        case 'denied':
+          message = effect.text
+          refusal = effect.code
+          break
+        case 'seat':
+          if (target && !target.seatId && effect.playerId) target = { name: target.name, playerId: effect.playerId }
+          break
         case 'access':
           allowed = effect.allowed
           profile?.access(allowed)
@@ -90,9 +122,12 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           sendWishes()
           break
         case 'stream':
+          clearDeadlines()
+          answered()
+          streamTimer = setTimeout(timeout, 30_000)
           try {
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
-              () => { playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
+              () => { clearDeadlines(); playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
               }, sharedScreen, streamIdentity)
             view.access(allowed)
@@ -114,6 +149,10 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           break
         case 'result':
           inFlight--
+          if (profile?.changingSeat?.requestId === effect.requestId && effect.outcome !== 'ok') {
+            message = 'The host declined the requested seat.'
+            return dispatch({ type: 'disconnect' })
+          }
           profile?.result(effect)
           break
         case 'discardAbove':
@@ -132,19 +171,20 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           break
         case 'release':
           inFlight = 0
-          // release precedes close and clears outstanding selections. Preserve
-          // the uncertainty rather than silently retrying automatic assignment.
-          if (profile?.changingSeat) message = 'Seat change interrupted. Check the host before joining again.'
           profile?.access(false)
           view?.access(false)
           break
         case 'close':
+          clearDeadlines()
           done = true
           socket?.close()
-          view?.dispose()
-          profile?.dispose()
-          const retry = effect.reason === 'disconnected' && playing && !message
-          closed(effect.reason, message, retry ? target : undefined)
+          const retry = (effect.reason === 'disconnected' || effect.reason === 'presentation') && playing && !message
+          try {
+            if (refusal) closed(effect.reason, message, undefined, refusal)
+            else closed(effect.reason, message, retry ? target : undefined)
+          } finally {
+            if (!retained) dispose()
+          }
           break
       }
     }
@@ -158,18 +198,30 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   }
 
   return {
-    join(name: string, selected?: SessionProfile, seatId?: string) {
+    anchor,
+    get target() { return target },
+    get joinedById() { return joinedById },
+    // The next attempt owns disposal from here, including if it is cancelled.
+    retainPicture() {
+      if (!playing || !view || retained) return
+      retained = true
+      view.hold()
+      return dispose
+    },
+    join(name: string, selected?: SessionProfile, seatId?: string, playerId?: string) {
       if (done || socket) return
       if (seatId && !selected) {
         message = 'Cannot join the requested seat without its controls.'
         return dispatch({ type: 'disconnect' })
       }
-      target = { name, seatId }
+      target = playerId ? { name, playerId } : { name, seatId }
       profile = selected
       if (predictionDisabled) profile?.stopPrediction()
       try {
+        answerTimer = setTimeout(timeout, 30_000)
+        streamTimer = setTimeout(timeout, 120_000)
         socket = new WebSocket(host.control)
-        socket.onopen = () => dispatch({ type: 'join', name, seatId })
+        socket.onopen = () => dispatch({ type: 'join', name, seatId, playerId })
         socket.onmessage = ({ data }) => receive(data)
         socket.onclose = socket.onerror = () => dispatch({ type: 'disconnect' })
       } catch { dispatch({ type: 'disconnect' }) }
@@ -177,6 +229,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     fallback,
     disablePrediction,
     leave() {
+      if (done) return
       profile?.cancel('leave')
       dispatch({ type: 'leave' })
     },

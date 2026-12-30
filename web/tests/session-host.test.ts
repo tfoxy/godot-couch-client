@@ -318,3 +318,41 @@ describe('installed session host', () => {
     })
   })
 })
+
+describe('session player downloads', () => {
+  const icon = '/client/session/icons/one'
+  const host = () => new SessionHost(origin)
+
+  it('checks the original list text, its encoding and the 64 KiB limit', async () => {
+    const list = '{"revision":0,"nameEntry":true,"players":[]}'
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(list.padEnd(65536)))
+      .mockResolvedValueOnce(new Response(list.padEnd(65537)))
+      .mockResolvedValueOnce(new Response('\ufeff' + list))
+      .mockResolvedValueOnce(new Response(Uint8Array.of(255)))
+    vi.stubGlobal('fetch', request)
+    await expect(host().players(core, signal)).resolves.toMatchObject({ players: [] })
+    await expect(host().players(core, signal)).rejects.toThrow(/large/)
+    await expect(host().players(core, signal)).rejects.toThrow(/Invalid player list/)
+    await expect(host().players(core, signal)).rejects.toThrow()
+    expect(request).toHaveBeenCalledWith(origin + '/client/session/players.json', expect.objectContaining({
+      credentials: 'omit', redirect: 'error', cache: 'no-store',
+    }))
+  })
+
+  it('limits icons to 256 KiB and only passes PNG and WebP to the image decoder', async () => {
+    const bytes = new Uint8Array(256 * 1024)
+    bytes.set(new TextEncoder().encode('RIFF1234WEBP'))
+    const request = vi.fn()
+      .mockResolvedValueOnce(new Response(bytes))
+      .mockResolvedValueOnce(new Response(new Uint8Array(bytes.length + 1)))
+      .mockResolvedValueOnce(new Response('<svg/>', { headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', request)
+    await expect(host().playerIcon(icon, signal)).resolves.toMatchObject({ type: 'image/webp', size: bytes.length })
+    await expect(host().playerIcon(icon, signal)).rejects.toThrow(/large/)
+    await expect(host().playerIcon(icon, signal)).resolves.toBeUndefined()
+    expect(request).toHaveBeenCalledWith(origin + icon, expect.objectContaining({
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+    }))
+  })
+})

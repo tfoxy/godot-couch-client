@@ -1,6 +1,6 @@
 // The web twin of the native client's `HostOrigin.scanned_address`. Both pass the vectors in
 // `docs/vectors/session/scan-links.json`; change the two together.
-import { enteredAddress } from './session-host'
+import { enteredAddress } from '../session-host'
 
 /**
  * What a join link says to connect to. `others` are the origins of the same game's other addresses that a plain

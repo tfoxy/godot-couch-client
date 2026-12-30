@@ -74,7 +74,6 @@ export class SessionProfile {
   readonly choices = shallowRef<Choices>()
   readonly pending = shallowRef(false)
   readonly status = shallowRef('')
-  readonly awake = shallowRef(false)
   readonly receiver: MovementReceiver
   private view?: View
   private started = performance.now()
@@ -237,7 +236,9 @@ export class SessionProfile {
 
   private args() { return { viewGeneration: this.viewGeneration, nowMs: this.now() } }
 
-  get changingSeat() { return this.selection?.kind === 'seat' }
+  get changingSeat() {
+    return this.selection?.kind === 'seat' ? this.selection : undefined
+  }
 
   access(allowed: boolean) {
     this.allowed = allowed

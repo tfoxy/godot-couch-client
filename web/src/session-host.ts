@@ -3,12 +3,24 @@ import type { SessionMinor } from './core-api'
 
 const routes = {
   offer: ['/client/session/offer.json', 16384],
+  players: ['/client/session/players.json', 65536],
   profile: ['/client/session/profile.json', 65536],
   predictor: ['/client/session/predictor.wasm', 524288],
 } as const
 // Asks a host for what session minor 1 adds. A host that predates minors
 // ignores the query and offers no minor.
 const minorQuery = '?minor=1'
+
+export interface Player {
+  id: string
+  name: string
+  devices: number
+  joinable: boolean
+  host?: boolean
+  reason?: string
+  icon?: string
+}
+export interface PlayerList { revision: number; nameEntry: boolean; players: Player[] }
 
 export interface Artifact { bytes: number; sha256: string }
 export interface Descriptor {
@@ -166,7 +178,7 @@ export class SessionHost {
     }
   }
 
-  private async download(kind: keyof typeof routes, path: string, max: number, signal: AbortSignal, responded?: () => void) {
+  private async download(kind: keyof typeof routes | 'icon', path: string, max: number, signal: AbortSignal, responded?: () => void) {
     const response = await fetch(this.origin + path, {
       redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
       signal,
@@ -251,9 +263,32 @@ export class SessionHost {
     const bytes = await this.read('offer', signal, undefined, minorQuery, since)
     signal.throwIfAborted()
     const result = this.negotiate(core, bytes, installed, preference)
-    if (!result.ok) throw new Error('The host needs a seat choice before joining.')
+    if (!result.ok && !result.text) throw new Error('The host needs a seat choice before joining.')
     this.hostShaders = result.hostShaders === true
     return result
+  }
+
+  async players(core: Core, signal: AbortSignal): Promise<PlayerList> {
+    const bytes = await this.read('players', signal)
+    signal.throwIfAborted()
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    const result = JSON.parse(core.call('session_players', JSON.stringify({ text })))
+    if (!result.ok) throw new Error(result.text)
+    return result
+  }
+
+  /** The core has already checked the descriptor path. Only decode PNG and WebP. */
+  async playerIcon(path: string, signal: AbortSignal) {
+    const limited = deadline()
+    try {
+      const bytes = await this.download('icon', path, 256 * 1024, AbortSignal.any([signal, limited.signal]))
+      const matches = (offset: number, signature: string) =>
+        [...signature].every((c, i) => bytes[offset + i] === c.charCodeAt(0))
+      if (matches(0, '\x89PNG\r\n\x1a\n')) return new Blob([bytes], { type: 'image/png' })
+      if (matches(0, 'RIFF') && matches(8, 'WEBP')) return new Blob([bytes], { type: 'image/webp' })
+    } finally {
+      limited.clear()
+    }
   }
 
   /** `minor` is the negotiated session minor: a host that has one describes its profile for the query. */

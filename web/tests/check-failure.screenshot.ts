@@ -116,7 +116,7 @@ async function scanOnce(page: Page) {
 
 async function check(page: Page, host = game) {
   await page.getByLabel('Host address').fill(host)
-  await button(page, 'Check host').click()
+  await button(page, 'Connect').click()
   await expect(button(page, 'Try again')).toBeVisible()
 }
 
@@ -153,7 +153,7 @@ test('compares the addresses of a device that is on another network', async () =
   await page.getByLabel('Host address').press('End')
   await page.getByLabel('Host address').press('Backspace')
   await expect(status(page)).toHaveText('')
-  await expect(button(page, 'Check host')).toBeVisible()
+  await expect(button(page, 'Connect')).toBeVisible()
   await expect(button(page, 'Report copied')).toBeHidden()
 })
 
@@ -247,7 +247,7 @@ test('mentions the Android app, and checks again on Try again', async () => {
   await page.route(game + '/**', route =>
     route.fulfill({ headers: { 'Access-Control-Allow-Origin': origin }, json: offer }))
   await button(page, 'Try again').click()
-  await expect(status(page)).toHaveText('Live view')
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   await expect(button(page, 'Join')).toBeVisible()
   await expect(button(page, 'Copy report')).toBeHidden()
 })

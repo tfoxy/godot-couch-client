@@ -13,16 +13,28 @@
   <body>
     <main class="entry">
       <form id="hosts">
-        <h1 tabindex="-1">Hosts</h1>
+        <header>
+          <h1 tabindex="-1">Hosts</h1>
+          <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
+          <button class="entry-gear" type="button" aria-label="Settings"></button>
+        </header>
+        <div class="hosts-saved">
+          <div id="identity" hidden>
+            <label for="player">Player name</label>
+            <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
+            <label class="automatic"><input id="automatic" type="checkbox" />Join automatically next time</label>
+          </div>
+          <fieldset id="saved-hosts" hidden>
+            <legend tabindex="-1">Saved hosts</legend>
+            <ul></ul>
+          </fieldset>
+        </div>
         <div class="hosts-form">
           <button id="scan" type="button" hidden>Scan QR code</button>
           <label for="address">Host address</label>
           <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
-          <label for="player">Player name</label>
-          <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
           <div id="action">
-            <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
-            <button type="submit">Check host</button>
+            <button type="submit">Connect</button>
           </div>
           <output aria-live="polite"></output>
           <div id="other-addresses" hidden></div>
@@ -30,12 +42,6 @@
           <button id="copy-report" type="button" hidden>Copy report</button>
           <button id="update" type="button" hidden>Update</button>
           <p id="update-message" aria-live="polite" hidden></p>
-        </div>
-        <div class="hosts-saved">
-          <fieldset id="saved-hosts" hidden>
-            <legend tabindex="-1">Saved hosts</legend>
-            <ul></ul>
-          </fieldset>
         </div>
       </form>
     </main>
@@ -55,6 +61,7 @@
         <p class="scan-notice" aria-live="polite"></p>
         <button type="button" class="scan-cancel">Cancel</button>
       </div>
+      <button class="entry-gear" type="button" aria-label="Settings"></button>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

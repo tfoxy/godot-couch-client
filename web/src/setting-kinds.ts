@@ -32,7 +32,8 @@ export const groupInfo: Record<SettingGroup, { name: string; icon: IconName }> =
   advanced: { name: 'Advanced', icon: 'advanced' },
 }
 
-const seatSettings = new WeakSet<Setting>()
+type Classification = Pick<Setting, 'scope' | 'group'>
+const seatSettings = new WeakSet<Classification>()
 
 /**
  * The built-in live view has a setting for this seat alone. The core takes the
@@ -45,7 +46,7 @@ export function forThisSeat(setting: Setting): Setting {
 }
 
 /** Undefined for a scope or group this client does not know: such a setting is not shown and not sent. */
-export function settingKind(setting: Setting): Kind | undefined {
+export function settingKind(setting: Classification): Kind | undefined {
   if (!settingGroup(setting)) return undefined
   if (seatSettings.has(setting)) return kinds.seat
   const scope = setting.scope ?? 'device'
@@ -53,7 +54,7 @@ export function settingKind(setting: Setting): Kind | undefined {
 }
 
 /** Undefined for a group this client does not know: such a setting is not shown. */
-export function settingGroup(setting: Setting): SettingGroup | undefined {
+export function settingGroup(setting: Classification): SettingGroup | undefined {
   const group = setting.group ?? 'performance'
   return groups.includes(group) ? group : undefined
 }
@@ -64,7 +65,7 @@ export function playersOwn(setting: Setting): boolean {
   return kind === kinds.device || kind === kinds.seat
 }
 
-export function sentToHost(setting: Setting): boolean {
+export function sentToHost(setting: Classification): boolean {
   return settingKind(setting)?.toHost === true
 }
 

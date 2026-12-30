@@ -1,5 +1,6 @@
 import { createApp, ref, watch, type Ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
+import { carrierTransport } from '@scenewire/render-stream-client/transport'
 import type { Core } from '../core'
 import type { Settings, SettingsManifest } from './core-api'
 import type { SessionHost, Descriptor } from './session-host'
@@ -15,7 +16,6 @@ const manifest: SettingsManifest = {
   settings: [
     forThisSeat({ key: 'refresh_rate', label: 'Frame limit', type: 'range', min: 4, max: 60, step: 1, default: 60,
       scope: 'host', applies: 'live', help: 'Changes the frame limit for this seat.' }),
-    { key: 'keep_awake', label: 'Keep screen on', type: 'bool', default: false, group: 'display', applies: 'live' },
   ],
   presets: [],
 }
@@ -33,6 +33,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   canvas.className = 'stream'
   canvas.tabIndex = -1
   const access = ref(false)
+  const held = ref(false)
   let submitted = false
   let presented = false
   let streamId = ''
@@ -56,8 +57,9 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       : { type: 'submitted', displayedRevision })
     if (signal.aborted || submitted) return
     submitted = true
-    ready()
     root.style.visibility = ''
+    root.inert = false
+    ready()
     refresh()
   }
   function observePresent() {
@@ -74,8 +76,17 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     } : undefined
   }
   observePresent()
+  // A host may admit only one reader on the seat relay. Release it when
+  // the control attempt ends, without losing the canvas's WebGL context.
+  const open = carrierTransport(options.carrier, options)
+  let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
     ...options, canvas, pacingObserver: observer, staticShaders: !movingEffects.value,
+    transport(...args) {
+      signal.throwIfAborted()
+      relay = open(...args)
+      return relay
+    },
     extensions: movement ? [movement] : undefined,
     onStatus(status) {
       if (['failed', 'ended', 'reconnecting'].includes(status.kind))
@@ -97,6 +108,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   })
   const stopEffects = watch(movingEffects, on => client.setStaticShaders?.(!on), { flush: 'sync' })
   function send(action: object, bind?: (id: number) => void, tapMs?: number) {
+    if (!submitted || signal.aborted) return
     const inputEcho = descriptor.inputEcho && run && tapMs !== undefined ? client.nextTapEcho?.(tapMs) : null
     dispatch({ type: 'input', displayedRevision, action, inputEcho: inputEcho ?? undefined }, bind)
   }
@@ -131,20 +143,28 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         if (access.value && Object.keys(values).length) dispatch({ type: 'settings', values })
         return
       }
-      if (typeof live.keep_awake === 'boolean') adapter.set_keep_screen_on(live.keep_awake)
       if (access.value && typeof live.refresh_rate === 'number')
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
-    const app = createApp(App, { api: adapter, profile, anchor, access, sharedScreen, picture: descriptor.presentation,
+    const app = createApp(App, { api: adapter, held, profile, anchor, access, sharedScreen, unencrypted: !host.secure,
+      picture: descriptor.presentation,
       movingEffects: host.hostShaders ? movingEffects : undefined, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
     root.querySelector('.pack-view')!.append(canvas)
     return { adapter, app }
   }
+  root.inert = true
   root.style.visibility = 'hidden'
   document.body.append(root)
   let { adapter: api, app } = mountControls()
+  function hold() {
+    root.inert = true
+    held.value = true
+    lifetime.abort()
+    stopEffects()
+    relay?.close(1000, 'Session ended')
+  }
   function dispose() {
     lifetime.abort()
     stopEffects()
@@ -154,7 +174,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   }
   try { client.connect() } catch (error) { dispose(); throw error }
   return {
-    dispose,
+    dispose, hold,
     fallback() {
       if (signal.aborted) return
       streamIdentity = false

@@ -67,7 +67,7 @@ function checkPolicy(headers, path) {
   assert.equal(headers['permissions-policy'], 'camera=(self)', path)
   const csp = headers['content-security-policy']?.split(';').map(directive => directive.trim())
   for (const directive of ["default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'",
-    "worker-src 'self' blob:", "connect-src 'self' https: wss: http: ws:", "media-src 'self' blob:",
+    "worker-src 'self' blob:", "connect-src 'self' https: wss: http: ws:", "media-src 'self' blob:", "img-src 'self' blob:",
     "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'none'"]) {
     assert(csp?.includes(directive), path + ' is missing CSP directive ' + directive)
   }
@@ -140,7 +140,7 @@ async function verifyEntry(browser, mode, origin, hostOrigin, hostTraffic) {
       await expect(address).toHaveValue(hostOrigin)
       await expect(address).toBeEditable()
       await expect(page).toHaveURL(origin + '/')
-      await expect(page.getByRole('button', { name: 'Check host', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible()
       await page.waitForFunction(() => !!navigator.serviceWorker.controller)
       assert.deepEqual(await page.evaluate(async () => {
         const { active, scope, updateViaCache } = await navigator.serviceWorker.ready
@@ -167,19 +167,20 @@ async function verifyEntry(browser, mode, origin, hostOrigin, hostTraffic) {
       assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, [])
       await cdp.detach()
     }
-    await page.getByLabel('Player name').fill('Alex')
+    await expect(page.getByLabel('Player name')).toBeHidden()
     assert.equal(await page.getByRole('status').textContent(), '')
     assert.deepEqual(remote(), [])
     assert.deepEqual(sockets, [])
     assert.deepEqual(hostTraffic, [])
-    await button('Check host').click()
-    await expect(page.getByRole('status')).toHaveText('Live view')
+    await button('Connect').click()
+    await expect(page.locator('h1')).toHaveText('Choose a player')
     await expect(button('Join')).toBeVisible()
     assertOfferOnly()
     assert.deepEqual(sockets, [])
     assert.deepEqual(hostTraffic, ['GET ' + offerPath])
 
     // Refuse the control upgrade after recording it. A stream is not needed to test Join.
+    await page.getByLabel('Player name').fill('Alex')
     await button('Join').click()
     await expect(page.getByRole('status')).toHaveText('Session ended. Check the host and try again.')
     assert.deepEqual(sockets, [hostOrigin.replace('https:', 'wss:') + controlPath])
@@ -226,7 +227,7 @@ async function verifyLocalHost(options, origin) {
       assert.equal(response.fromServiceWorker(), false)
       await expect(page.getByLabel('Host address')).toHaveValue('http://' + address)
       assert.equal(requests, 0)
-      const check = page.getByRole('button', { name: 'Check host', exact: true })
+      const check = page.getByRole('button', { name: 'Connect', exact: true })
       const join = page.getByRole('button', { name: 'Join', exact: true })
       await check.click()
       if (!grant) {
@@ -475,9 +476,12 @@ async function verifyEviction(browser, origin, hostOrigin, release) {
     assert(response.ok() && response.fromServiceWorker())
     await expect(page).toHaveTitle(release === site ? 'Couch Client' : 'Next release')
     await page.getByLabel('Host address').fill(hostOrigin)
-    await page.getByRole('button', { name: 'Check host' }).click()
-    await expect(page.getByRole('status')).toHaveText('Live view')
-    if (release === next) await expect(page.getByRole('button', { name: 'Update' })).toBeVisible()
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('h1')).toHaveText('Choose a player')
+    if (release === next) {
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Update' })).toBeVisible()
+    }
     await verifyReceiver(page, entry, release)
     assert.equal(await page.evaluate(name => caches.has(name), name), false, 'Fetch recreated an evicted cache')
     console.log('Eviction: checked the host and loaded the ' + (release === site ? 'same' : 'new') + ' receiver')
@@ -547,8 +551,8 @@ async function verifyServerError(browser, origin, hostOrigin) {
   try {
     await installApp(page, origin)
     await page.getByLabel('Host address').fill(hostOrigin)
-    await page.getByRole('button', { name: 'Check host' }).click()
-    await expect(page.getByRole('status')).toHaveText('Live view')
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('h1')).toHaveText('Choose a player')
     unavailable = true
     const cached = await page.goto(origin + '/?anything')
     assert.equal(cached.status(), 200, 'A site error must not replace a usable cached page')
@@ -577,8 +581,8 @@ async function verifyOffline(launch, server, origin, hostOrigin, hostTraffic) {
     const page = install.pages()[0]
     await installApp(page, origin)
     await page.getByLabel('Host address').fill(hostOrigin)
-    await page.getByRole('button', { name: 'Check host' }).click()
-    await expect(page.getByRole('status')).toHaveText('Live view')
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('h1')).toHaveText('Choose a player')
   } finally {
     await install.close()
   }
@@ -592,10 +596,13 @@ async function verifyOffline(launch, server, origin, hostOrigin, hostTraffic) {
       const response = await page.goto(origin + path)
       assert(response.fromServiceWorker(), path)
       await expect(page.getByLabel('Host address')).toBeEditable()
-      await expect(page.getByRole('button', { name: 'Check host' })).toBeVisible()
-      // A restored host proves the entry module ran, beyond loading static HTML.
+      await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible()
+      // A pick in the cached client immediately checks the restored host.
       await page.getByRole('button', { name: hostOrigin, exact: true }).click()
       await expect(page.getByLabel('Host address')).toHaveValue(hostOrigin)
+      await expect(page.locator('h1')).toHaveText('Choose a player')
+      assert.deepEqual(hostTraffic, ['GET ' + offerPath])
+      hostTraffic.length = 0
     }
     assert((await page.goto(origin + '/#host=' + hostOrigin)).fromServiceWorker())
     await expect(page).toHaveURL(origin + '/')
@@ -603,11 +610,12 @@ async function verifyOffline(launch, server, origin, hostOrigin, hostTraffic) {
     assert.deepEqual(hostTraffic, [])
     const [response] = await Promise.all([
       page.waitForResponse(hostOrigin + offerPath),
-      page.getByRole('button', { name: 'Check host' }).click(),
+      page.getByRole('button', { name: 'Connect' }).click(),
     ])
     assert.equal(response.fromServiceWorker(), false)
-    await expect(page.getByRole('status')).toHaveText('Live view')
+    await expect(page.locator('h1')).toHaveText('Choose a player')
     assert.deepEqual(hostTraffic, ['GET ' + offerPath])
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await verifyOfflineScan(offline, page, origin)
     await verifyCache(page, site)
     console.log('Offline host: saved link, explicit HTTPS offer and exact app-only cache')
@@ -630,7 +638,7 @@ async function verifyOfflineScan(context, page, origin) {
   await page.getByLabel('Host address').fill('')
   await page.getByRole('button', { name: 'Scan QR code', exact: true }).click()
   await expect(page.getByLabel('Host address')).toHaveValue(scanned)
-  await expect(page.getByRole('status')).toHaveText('Live view')
+  await expect(page.locator('h1')).toHaveText('Choose a player')
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByText('Unencrypted local connection')).toBeVisible()
   assert.deepEqual(requests, [scanned + offerPath])

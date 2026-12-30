@@ -49,7 +49,7 @@ try {
     if (isProfile(url)) profileUrls.push(url)
     else if (url === predictorUrl) predictorRequests++
     else if (url === offerUrl) offerRequests++
-    else if (!url.startsWith(address + '/render-stream/'))
+    else if (url !== address + '/client/session/players.json' && !url.startsWith(address + '/render-stream/'))
       unexpectedRequests++
   })
   page.on('response', response => {
@@ -166,23 +166,23 @@ try {
   await expect(page.getByLabel('Host address')).toHaveValue(address)
   assert.equal(page.url(), origin + '/')
   assert.equal(remoteRequests, 0, 'Requests outside the fixture origin before host check')
-  await page.getByLabel('Player name').fill('Alex')
-  await button('Check host').click()
-  await expect(page.getByRole('checkbox', { name: 'Use extra controls and local movement' })).toBeChecked()
-  const toggle = page.getByLabel('Use local prediction')
-  if (local) {
-    await expect(page.getByText('Unencrypted local connection')).toBeVisible()
-    await expect(toggle).toHaveCount(0)
-  } else if (prediction || process.env.SESSION_REQUIRE_PREDICTION === '1')
-    await expect(toggle).toBeChecked()
-  if (!prediction && await toggle.count()) {
-    await toggle.uncheck()
-    await button('Join').waitFor()
+  await button('Settings').click()
+  await page.getByRole('tab', { name: 'Controls' }).click()
+  await expect(page.getByLabel('Extra controls')).toBeChecked()
+  const toggle = page.getByLabel('Local prediction')
+  if (prediction || process.env.SESSION_REQUIRE_PREDICTION === '1') await expect(toggle).toBeChecked()
+  if (!prediction && !local && await toggle.count()) {
+    await toggle.click()
     await expect(toggle).not.toBeChecked()
   }
+  await button('Close').click()
+  await button('Connect').click()
+  await expect(button('Join')).toBeVisible()
+  await page.getByLabel('Player name').fill('Alex')
+  if (local) await expect(page.getByText('Unencrypted local connection')).toBeVisible()
   await shot('offer')
   await button('Join').click()
-  await button('Settings').waitFor({ timeout: 30000 })
+  await page.locator('.shell .settings-button').waitFor({ timeout: 30000 })
   await Promise.all([first.promise, refreshed.promise])
   assert(offerRequests > 0, 'Missing session offer request')
   assert.deepEqual([...new Set(profileUrls)], [profileUrl], 'Session profile address')

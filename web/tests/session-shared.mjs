@@ -37,10 +37,10 @@ try {
   await page.goto(origin)
   for await (const command of commands) {
     if (command.startsWith('https://')) {
-      await page.getByLabel('Player name').fill('Alex')
       await page.getByLabel('Host address').fill(command)
-      await button('Check host').click()
+      await button('Connect').click()
       await expect(button('Join')).toBeVisible()
+      await page.getByLabel('Player name').fill('Alex')
       console.log('SHARED_READY')
     } else if (command === 'mark') {
       console.log('SHARED_MARK ' + await page.evaluate(() => Math.round(performance.now() * 1000)))
@@ -58,7 +58,7 @@ try {
       layer = undefined
       applied = Promise.withResolvers()
       await button('Join').evaluate(element => element.click())
-      await button('Settings').waitFor({ timeout: 15000 })
+      await page.locator('.shell .settings-button').waitFor({ timeout: 15000 })
       assert.equal(layer, 'C')
       console.log('SHARED_PLAYING ' + await applied.promise)
     } else if (command === 'stop') break

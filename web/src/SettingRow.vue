@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
-import type { Setting, SettingValue } from './core-api'
+import type { SettingValue } from './core-api'
+import type { PanelSetting } from './panel-pages'
 import { segmented } from './choice-rule'
 import ChoiceControl from './ChoiceControl.vue'
 import { lastTick, rangeText, sameValue, settingKind, tickOf, tickValue } from './setting-kinds'
 
 const props = defineProps<{
-  setting: Setting; value: SettingValue; selected: boolean; describedby?: string; disabled?: boolean
+  setting: PanelSetting; value: SettingValue; selected: boolean; describedby?: string; disabled?: boolean
 }>()
 const emit = defineEmits<{ change: [value: SettingValue]; select: [] }>()
 const labelId = computed(() => `setting-${props.setting.key}-label`)
@@ -37,7 +38,7 @@ function commit(value: SettingValue) {
   edited = held = false
   preview.value = props.value
   if (slider.value) slider.value.value = String(props.value)
-  if (!props.disabled && !sameValue(props.setting, value, props.value)) emit('change', value)
+  if (props.setting.type === 'range' && !props.disabled && !sameValue(props.setting, value, props.value)) emit('change', value)
 }
 
 function slide(event: Event) {
@@ -112,7 +113,7 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
       <span :id="labelId" class="setting-label">{{ singleLine(setting.label) }}</span>
       <span v-if="kind?.marked" class="kind-mark">{{ kind.name }}</span>
     </div>
-    <div class="setting-control">
+    <div class="setting-control" :class="{ 'player-field': setting.type === 'text' }">
       <button v-if="setting.type === 'bool'" type="button" role="switch" class="switch-control"
         :aria-checked="value === true" :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled"
         @click="emit('change', value !== true)">
@@ -121,6 +122,9 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
       <ChoiceControl v-else-if="setting.type === 'enum'" :options="options" :selected="[String(value)]" :stepper="stepper"
         :labelledby="labelId" :describedby="describedby" :label="singleLine(setting.label)"
         :mark="kind?.marked ? kind.name : undefined" @choose="choose" />
+      <input v-else-if="setting.type === 'text'" type="text" :value="value" autocomplete="nickname" maxlength="64"
+        :aria-labelledby="labelId" :aria-describedby="describedby"
+        @input="emit('change', ($event.target as HTMLInputElement).value)" />
       <div v-else class="range-control">
         <output>{{ rangeText(setting, Number(preview)) }}</output>
         <input ref="slider" type="range" :min="setting.min" :max="setting.max" :step="setting.step" :value="preview"
@@ -141,6 +145,11 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
 .setting-label { font-size: var(--size-text-m); font-weight: 550; overflow-wrap: anywhere; }
 .kind-mark { padding: 0 var(--size-space-2); border-radius: var(--size-radius-mark); background: var(--color-all-seats-back); color: var(--color-all-seats); font-size: var(--size-text-s); }
 .setting-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--size-space-2); min-width: 0; max-width: 100%; margin-left: auto; font-size: var(--size-text-m); }
+.player-field { flex-basis: 100%; padding-bottom: var(--size-space-1); }
+.player-field input { width: 100%; min-width: 0; min-height: var(--size-touch); padding: var(--size-space-2);
+  border-radius: var(--size-radius-s); border: var(--size-hairline) solid var(--color-edge); background: var(--color-surface);
+  color: var(--color-text); font-size: var(--size-text-l); }
+.player-field input:focus-visible { outline-offset: calc(-1 * var(--size-focus)); }
 .switch-control { display: grid; place-items: center; min-width: var(--size-touch); min-height: var(--size-touch); padding: 0; border: 0; background: transparent; }
 .switch-track { display: flex; align-items: center; width: var(--size-switch-width); height: var(--size-switch-height); padding: 0 var(--size-space-1); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-switch-height); background: var(--color-surface); }
 .switch-track span { display: block; width: var(--size-switch-knob); height: var(--size-switch-knob); border-radius: 50%; background: var(--color-text); }

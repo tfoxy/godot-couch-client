@@ -3,7 +3,7 @@ import type { CoreAdapter, Settings, SettingsResult } from './core-api'
 import { markedChanges, sameChanges, type SettingChange } from './setting-kinds'
 
 // A panel edit and a health fix follow the same host confirmation path.
-export function useSettingsEdit(api: CoreAdapter, refresh: () => void = () => {}, viewOnly: () => boolean = () => false) {
+export function useSettingsEdit(api: CoreAdapter | undefined, refresh: () => void = () => {}, viewOnly: () => boolean = () => false) {
   const error = ref('')
   const confirmation = ref<(() => void) | null>(null)
   const changes = ref<SettingChange[]>([])
@@ -30,6 +30,7 @@ export function useSettingsEdit(api: CoreAdapter, refresh: () => void = () => {}
 
   // The core asks about every host setting named, changed or not.
   function listed(values: Settings) {
+    if (!api) return []
     return markedChanges(api.settings_manifest.settings, api.settings_state().saved, api.available(values))
   }
 
@@ -40,7 +41,7 @@ export function useSettingsEdit(api: CoreAdapter, refresh: () => void = () => {}
       // The host may have moved while the question was open. Only what was
       // listed is sent: a list that differs is shown again. When nothing of the
       // change is left in this game, it is dropped.
-      if (!Object.keys(api.available(values)).length) return
+      if (!api || !Object.keys(api.available(values)).length) return
       if (sameChanges(changes.value, listed(values))) finish(request(true))
       else ask(values, request)
     }

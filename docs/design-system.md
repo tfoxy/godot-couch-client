@@ -157,8 +157,8 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Wide screens: the panel is on the right, clear of the display cutout.
 - Tall screens: a sheet covers 78% of the height, and the game picture moves up so that it stays visible.
 - On Hosts and player selection, label the field **Player name**. Leave `space-2` from the field to
-  the visible **Join automatically next time** switch, then `space-4` to **Join** or at least
-  `space-4` to **Saved hosts**. Keep the full tap area by extending it farther below the switch
+  the visible **Join automatically next time** switch or checkbox, then `space-4` to **Join** or at least
+  `space-4` to **Saved hosts** (`space-6` on the web). Keep the full tap area by extending it farther below the switch
   than above it, without overlapping the field or the next control.
 - Start player selection at the top of the safe area. Put **Unencrypted local connection** `space-2`
   to the right of **Choose a player**, before Settings. Let the warning wrap in its own column
@@ -166,8 +166,11 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Place **Cancel** `space-4` below **Join**. If there are players, put **Players** in the
   **Saved hosts** heading style at least `space-6` below **Cancel**. Leave `space-4` between rows.
   Without a name form, put **Cancel** below the last player with twice the row gap, followed by
-  the automatic join switch. Keyboard and gamepad focus follow the visible order.
-- Settings that fit on one page share it, under headings. Categories are for longer lists.
+  the automatic join option. Keyboard and gamepad focus follow the visible order.
+- The web client uses the same settings panel before and during play. Before play, keep the category rail or tabs
+  for **Display** and **Controls**, show **Close** and omit live readings and host controls. The help line reads
+  “This device. Takes effect next session.”
+- During play, settings that fit on one page share it, under headings. Categories are for longer lists.
 - The one-page decision counts every shown row and group heading at the list's width, against the height left by the
   header, help strip, banner and, on tall screens, tabs and Resume.
 - A group that does not fit the list gets its own page, even when it is the only group.
@@ -176,13 +179,22 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - Gamepad: shoulder buttons change category, up and down change row, left and right change the value.
 - On the app's Hosts screen, the name and saved hosts sit beside the address form when two columns
   fit on a wide screen, and above it otherwise. Nearby hosts follow the form.
-- Web failed check: below the hosts form, the cause as a title, the two addresses in two columns with the differing
-  number bold in `warn`, then what to do, as a list when there is more than one check, and **Copy report**. **Check
-  host** reads **Try again**. **Open the game's page** is the main button where the browser blocks the host.
+- On the web, **Hosts** centres the address form on the first visit. With a saved name or host, the name and
+  automatic join option sit above **Saved hosts**. On wide screens this column scrolls independently to the left
+  of the address form. When only one column fits, the form follows the saved hosts and the page scrolls as a whole.
+- **Choose a player** replaces the web host page. The heading, warning, name form, player rows and **Cancel**
+  scroll together. Keep the unencrypted connection warning between the title and **Settings**. Wrap it within
+  that space on a narrow screen. Keyboard and gamepad focus follow the visible order.
+- On both pages, align the left edge of the **Join automatically next time** checkbox with the name field.
+- During [reconnection](session.md#the-way-back), keep the last picture in place. Once dimmed, show the message
+  on a `surface` background above **Leave** so text in the picture cannot obscure it.
+- After a failed web check, show the cause below the form, then the two addresses in two columns with the differing
+  number bold in `warn`, then what to do, as a list when there is more than one check, and **Copy report**.
+  **Connect** reads **Try again**. **Open the game's page** is the main button where the browser blocks the host.
 - Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
   Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
   message and its buttons stand together in the middle. The web client's scanner is laid out the same way. There,
-  **Scan QR code** is the main button until an offer makes **Join** the main one.
+  **Scan QR code** is the main button on **Hosts** when a camera is available.
 - Scan warning: a code that is not a join link, or whose name is not found, raises a panel over the middle of the
   outline: the `warning` icon, what happened at `text-xl` and what to do at `text-l`, in `all-seats` on
   `all-seats-back`, with one short vibration. The outline takes the same colour. It stays 3 s (5 s for a name), and

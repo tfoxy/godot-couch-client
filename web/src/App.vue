@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, type Ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watchEffect, type Ref } from 'vue'
+import { preferences } from './join/preferences'
 import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
 import SessionControls from './SessionControls.vue'
@@ -12,6 +13,9 @@ import StatsStrip from './StatsStrip.vue'
 import type { CoreAdapter, WebPack } from './core-api'
 
 const props = defineProps<{
+  unencrypted?: boolean
+  /** The last picture remains mounted while its replacement connects. */
+  held?: Ref<boolean>
   pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile
   /** A session's control of the host; absent outside a session. */
   access?: Ref<boolean>
@@ -30,7 +34,15 @@ const host = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
 const settingsKept = keptWhileClosed(settingsOpen)
 const memory = props.panelMemory ?? {}
-const statsPillOn = ref(false)
+const controls = computed(() => !props.held?.value)
+const packStats = ref(false)
+const statsPillOn = computed({
+  get: () => props.pack ? packStats.value : preferences.stats,
+  set: on => {
+    if (props.pack) packStats.value = on
+    else preferences.stats = on
+  },
+})
 const healthOpen = ref(false)
 const pill = ref<InstanceType<typeof StatsPill> | null>(null)
 const settingsButton = ref<InstanceType<typeof PlayControls> | null>(null)
@@ -47,12 +59,17 @@ function measurePicture() {
   pictureHeight.value = `${Math.min(1, view.clientWidth * height / width / view.clientHeight) * 100}%`
 }
 
-onMounted(() => {
-  if (host.value) unmountPack = props.pack?.mount(host.value, props.api)
+watchEffect(onCleanup => {
+  if (!controls.value || !settingsOpen.value || !props.picture) return
   window.addEventListener('resize', measurePicture)
+  onCleanup(() => window.removeEventListener('resize', measurePicture))
+})
+
+onMounted(() => {
+  if (!props.pack && preferences.awake) props.api.set_keep_screen_on(true)
+  if (host.value) unmountPack = props.pack?.mount(host.value, props.api)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', measurePicture)
   unmountPack?.()
   props.api.dispose()
 })
@@ -70,8 +87,7 @@ function openSettings() {
 }
 
 function setAwake(on: boolean) {
-  if (!props.profile) return
-  props.profile.awake.value = on
+  preferences.awake = on
   props.api.set_keep_screen_on(on)
 }
 
@@ -99,28 +115,30 @@ async function closeSettings() {
 
 <template>
   <main class="shell">
-    <div ref="host" class="pack-view" :class="{ 'under-sheet': settingsOpen && pictureHeight }"
+    <div ref="host" class="pack-view" :class="{ 'under-sheet': controls && settingsOpen && pictureHeight }"
       :style="{ '--picture-height': pictureHeight }"></div>
-    <PlayControls v-if="!settingsOpen" ref="settingsButton" :anchor="anchor" @settings="openSettings" />
-    <StatsPill v-if="statsPillOn && !settingsOpen" ref="pill" :api="api" :open="healthOpen"
-      @toggle="toggleHealth" />
-    <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
-      @settings="openSettings" />
-    <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
-      <SettingsPanel v-if="settingsOpen" :api="api" :memory="memory" :stats-pill-on="statsPillOn" :awake="profile?.awake.value"
-        :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
-        @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
-        @toggle-moving-effects="setMovingEffects">
-        <template #stats><StatsStrip :api="api" /></template>
-        <template v-if="profile || !pack" #session>
-          <SessionControls v-if="profile" :profile="profile" />
-          <template v-if="!pack">
-            <h3>Session</h3>
-            <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+    <template v-if="controls">
+      <PlayControls v-if="!settingsOpen" ref="settingsButton" :anchor="anchor" @settings="openSettings" />
+      <StatsPill v-if="statsPillOn && !settingsOpen" ref="pill" :api="api" :open="healthOpen"
+        @toggle="toggleHealth" />
+      <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
+        @settings="openSettings" />
+      <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
+        <SettingsPanel v-if="settingsOpen" :api="api" :joining="!pack" :memory="memory" :stats-pill-on="statsPillOn" :awake="pack ? undefined : preferences.awake" :unencrypted="unencrypted"
+          :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
+          @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
+          @toggle-moving-effects="setMovingEffects">
+          <template #stats><StatsStrip :api="api" /></template>
+          <template v-if="profile || !pack" #session>
+            <SessionControls v-if="profile" :profile="profile" />
+            <template v-if="!pack">
+              <h3>Session</h3>
+              <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+            </template>
           </template>
-        </template>
-      </SettingsPanel>
-    </KeepAlive>
+        </SettingsPanel>
+      </KeepAlive>
+    </template>
   </main>
 </template>
 
