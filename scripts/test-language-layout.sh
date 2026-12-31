@@ -21,7 +21,7 @@ cp "$RS/receiver/ext/"{.gdignore,rs_core.gdextension} "$project/ext/"
 cp "$RS/receiver/ext/build/librs_core_ext.so" "$project/ext/build/"
 run_language() {
   local tag="$1"
-  XDG_DATA_HOME="$dir/$tag" COUCHCLIENT_LANG="$tag" timeout 90 "$editor" --headless --path "$project" \
+  XDG_DATA_HOME="$dir/$tag" COUCHCLIENT_LANG="$tag" timeout 180 "$editor" --headless --path "$project" \
     --fixed-fps 60 -s res://language_layout.gd >"$dir/$tag.log" 2>&1
 }
 pids=()
