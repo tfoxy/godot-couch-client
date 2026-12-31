@@ -34,7 +34,7 @@
         "name": "Leo",
         "icon": "phone",
         "line": "Starting the game",
-        "warn": true,
+        "warn": false,
         "devices": [
           {
             "id": "phone",
@@ -72,10 +72,22 @@
         "id": "blocked",
         "title": "A phone could not connect",
         "line": "192.168.1.22, 2 min ago",
-        "tone": "info",
+        "tone": "ok",
         "text": "A firewall may be blocking the connection.",
         "advice": "Allow the game through the firewall.",
         "outcome": "Connection restored.",
+        "actions": [],
+        "report": true,
+        "dismiss": false
+      },
+      {
+        "id": "ended",
+        "title": "A phone could not connect",
+        "line": "192.168.1.22, 2 min ago",
+        "tone": "ended",
+        "text": "A firewall may be blocking the connection.",
+        "advice": "Allow the game through the firewall.",
+        "outcome": "Connection attempt ended.",
         "actions": [],
         "report": true,
         "dismiss": false

@@ -34,7 +34,7 @@
         "name": "Leo",
         "icon": "phone",
         "line": "Starting the game",
-        "warn": true,
+        "warn": false,
         "devices": [
           {
             "id": "phone",

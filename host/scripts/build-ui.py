@@ -53,9 +53,16 @@ def build():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--check", action="store_true", help="compare the existing pack with the current sources")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--check", nargs="?", const=True, type=Path,
+                        help="compare an existing pack with the current sources")
     args = parser.parse_args()
+    if isinstance(args.check, Path):
+        if args.out is not None:
+            parser.error("give the pack path to --check or --out")
+        args.out = args.check
+    if args.out is None:
+        parser.error("a pack path is required (--out FILE or --check FILE)")
     expected = build()
     if args.check:
         if not args.out.is_file() or args.out.read_bytes() != expected:

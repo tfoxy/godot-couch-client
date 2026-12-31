@@ -4,11 +4,18 @@ extends Control
 signal command(name: String, args: Dictionary)
 signal closed
 
+const Catalogue := preload("catalogue.gd")
 const Palette := preload("palette.gd")
 const Sections := preload("sections.gd")
 const ButtonPart := preload("button_part.gd")
 const RailMark := preload("rail_mark.gd")
 const Places := preload("places.gd")
+const Players := preload("pages/players.gd")
+const Textures := preload("pages/textures.gd")
+const Mods := preload("pages/mods.gd")
+const CouchPlay := preload("pages/couch_play.gd")
+const Help := preload("pages/help.gd")
+const Builtins := preload("pages/builtins.gd")
 const NETWORK_ICONS := {"ethernet": "eth", "wifi": "wifi", "vpn": "vpn", "name": "name",
 	"fixed": "name", "internet": "net", "other": "net"}
 const OPTIONS := {"look": TYPE_DICTIONARY, "language": TYPE_STRING, "game": TYPE_STRING,
@@ -38,7 +45,7 @@ var page_body: Control
 var heading: Label
 var close_button: Control
 
-var _catalogue: Dictionary = {}
+var _catalogue := Catalogue.new()
 var _icons: Dictionary = {}
 var _rail_entries: Dictionary = {}
 var _rail_scroll: ScrollContainer
@@ -72,6 +79,14 @@ var _hovered_tip_owner: Control
 var _tip_title: Label
 var _tip_text: Label
 var _help_open := false
+var _players: Players
+var _textures: Textures
+var _mods: Mods
+var _couch_play: CouchPlay
+var _help_page: Help
+var _builtin_pages: Builtins
+var _code_play_icon: TextureRect
+var _copy_requests: Array[Dictionary] = []
 var _back: Control
 var _close_icon: TextureRect
 var _bold_font: FontVariation
@@ -91,6 +106,8 @@ var _accepted_presses: Dictionary = {}
 var _native_release_target: Control
 var _dispatch_input: Variant = null
 var _resize_scroll: Dictionary = {}
+var _pending_page_scroll := -1
+var _reveal_retries := 0
 var _closing_input := ""
 var _waiting_release := ""
 var _last_activation_frame := -1
@@ -99,10 +116,8 @@ var _path_page := ""
 
 
 func _init() -> void:
-	places.add_page("couch_play", 100, {})
-	places.add_page("players", 200, {})
-	places.add_page("textures", 300, {})
-	places.add_page("mods", 400, {})
+	_builtin_pages = Builtins.new(self)
+	_builtin_pages.register()
 
 
 func setup(given: Dictionary) -> void:
@@ -139,8 +154,8 @@ func setup(given: Dictionary) -> void:
 			_code_action = null
 			_last_code_action = null
 			_make_fixed_actions()
-		_button_part(_help).set_state(false, false, text("help"))
-		_accessible(_help, text("help"))
+		_refresh_fixed_captions()
+		_refresh_list_texts()
 		_refresh()
 		retake_focus()
 
@@ -166,6 +181,7 @@ func open() -> void:
 	_layout()
 	show()
 	retake_focus()
+	_builtin_pages.focus_after_refresh()
 	command.emit("opened", {})
 
 
@@ -191,6 +207,8 @@ func close() -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	focus_mode = Control.FOCUS_ALL
+	layout_direction = Control.LAYOUT_DIRECTION_LTR
+	_localize_control(self)
 	get_viewport().gui_focus_changed.connect(_focus_changed)
 	get_window().focus_exited.connect(_window_focus_lost)
 	_load_texts()
@@ -209,7 +227,7 @@ func _ready() -> void:
 	code_panel.clip_contents = true
 	left.add_child(code_panel)
 	address_panel = _add_panel(left, "Address")
-	_address = _add_label(address_panel, "Text")
+	_address = _wrap_label(address_panel, "Text")
 	_qr = TextureRect.new()
 	_qr.name = "Raster"
 	_qr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -219,6 +237,8 @@ func _ready() -> void:
 	_code_title = _wrap_label(code_panel, "Title")
 	_code_message = _wrap_label(code_panel, "Message")
 	_code_text = _wrap_label(code_panel, "Text")
+	_code_play_icon = _add_icon(code_panel, "PlayIcon", "play")
+	_code_play_icon.hide()
 	panel = _add_panel(self, "Panel")
 	_rail_scroll = ScrollContainer.new()
 	_rail_scroll.name = "RailScroll"
@@ -230,7 +250,7 @@ func _ready() -> void:
 	rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_rail_scroll.add_child(rail)
 	page = _add_panel(panel, "Page")
-	heading = _add_label(page, "Heading")
+	heading = _wrap_label(page, "Heading")
 	_make_fixed_actions()
 	_copy_timer = Timer.new()
 	_copy_timer.one_shot = true
@@ -244,12 +264,7 @@ func _ready() -> void:
 	_notice_scroll.name = "Notices"
 	_notice_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	page_body.add_child(_notice_scroll)
-	_notice_stack = VBoxContainer.new()
-	_notice_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_page_stack = VBoxContainer.new()
-	_page_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_notice_scroll.add_child(_page_stack)
-	_page_stack.add_child(_notice_stack)
+	_builtin_pages.prepare()
 	_dropdown_cover = Control.new()
 	_dropdown_cover.name = "ListCover"
 	add_child(_dropdown_cover)
@@ -272,6 +287,7 @@ func _ready() -> void:
 
 
 func _make_fixed_actions() -> void:
+	_accessible(self, text("dialog.title"))
 	_copy = _action_button(address_panel, "Copy", "quiet", text("copy"), _request_copy)
 	_help = _action_button(address_panel, "Help", "quiet", text("help"), _show_help)
 	_close_icon = null
@@ -280,11 +296,22 @@ func _make_fixed_actions() -> void:
 	if _button_part(close_button).builtin:
 		(close_button as Button).text = ""
 		_close_icon = _add_icon(close_button, "Icon", "x")
-	_back = _action_button(page, "Back", "icon", text("back"), _hide_help)
+	_back = _action_button(page, "Back", "icon", text("back"), _back_from_subpage)
 	if _button_part(_back).builtin:
 		(_back as Button).text = ""
 		_add_icon(_back, "Icon", "back")
 	_back.hide()
+
+
+func _refresh_fixed_captions() -> void:
+	_accessible(self, text("dialog.title"))
+	for pair in [[_help, "help"], [close_button, "close"], [_back, "back"]]:
+		var control: Control = pair[0]
+		var caption := text(pair[1])
+		var part := _button_part(control)
+		control.set_meta("button_caption", caption)
+		part.set_state(false, false, "" if part.builtin and control != _help else caption)
+		_accessible(control, caption)
 
 
 func _valid_look(look: Dictionary) -> bool:
@@ -310,33 +337,31 @@ func _apply_look() -> void:
 
 
 func _load_texts() -> void:
-	var base := _asset_path("texts/en.json")
-	var english: Variant = JSON.parse_string(FileAccess.get_file_as_string(base))
-	_catalogue = english if english is Dictionary else {}
-	var language: String = options.language
-	if language == "en":
-		return
-	for tag in [language, language.get_slice("-", 0)]:
-		var path := _asset_path("texts/%s.json" % tag)
-		if FileAccess.file_exists(path):
-			var translated: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-			if translated is Dictionary:
-				_catalogue.merge(translated, true)
-				break
+	_catalogue.load_language(options.language)
 
 
 ## All the dialog's words go through this lookup, with named placeholders and number forms.
 func text(key: String, args: Dictionary = {}, count: int = -1) -> String:
-	if count >= 0:
-		key += ".one" if count == 1 else ".other"
-	var line: String = _catalogue.get(key, key)
-	for argument in args:
-		line = line.replace("{%s}" % argument, str(args[argument]))
-	return line
+	return _catalogue.text(key, args, count)
+
+
+# Every supported locale uses Latin digits for these ungrouped integer counts.
+# Disable the engine's automatic translation and system-locale numeral conversion.
+func _localize_control(control: Control) -> void:
+	if "language" in control:
+		control.set("language", _catalogue.tag)
+	if "localize_numeral_system" in control:
+		control.set("localize_numeral_system", false)
+	if "tooltip_auto_translate_mode" in control:
+		control.set("tooltip_auto_translate_mode", 2)
+	if control.has_method("set_auto_translate_mode"):
+		control.call("set_auto_translate_mode", 2)
+	elif control.has_method("set_auto_translate"):
+		control.call("set_auto_translate", false)
 
 
 func _asset_path(path: String) -> String:
-	var script: Script = get_script()
+	var script: Script = _catalogue.get_script()
 	return script.resource_path.get_base_dir().path_join(path)
 
 
@@ -417,9 +442,11 @@ func _refresh(section: String = "") -> void:
 	var owner := get_viewport().gui_get_focus_owner()
 	var reveal := not _pointer and is_instance_valid(owner) and _notice_scroll.is_ancestor_of(owner) \
 		and _notice_scroll.is_visible_in_tree() and _notice_scroll.get_global_rect().intersects(owner.get_global_rect())
-	var old_scroll := _notice_scroll.scroll_vertical
+	var old_scroll := _page_scroll_position()
 	var network := _chosen("networks")
 	var way := _chosen("ways")
+	network_selector.set_meta("empty", network.is_empty())
+	way_selector.set_meta("empty", way.is_empty())
 	_set_selector(network_selector, NETWORK_ICONS.get(network.get("kind", "other"), "net"),
 		network.get("title", text("network.empty")), network.get("line", ""),
 		not network.get("warning", "").is_empty())
@@ -430,15 +457,15 @@ func _refresh(section: String = "") -> void:
 	if way_tip.is_empty():
 		way_tip = way.get("line", "")
 	_set_tip(way_selector, way.get("title", ""), way_tip)
-	if section in ["", "code", "networks"]:
+	if section in ["", "code", "networks", "couch_play"]:
 		_refresh_code()
-	if section in ["", "notices"]:
-		_refresh_notices()
+	_builtin_pages.refresh(section)
 	_refresh_pages()
 	_layout()
-	_notice_scroll.set_deferred("scroll_vertical", old_scroll)
-	if reveal and not get_tree().process_frame.is_connected(_reveal_current_focus):
-		get_tree().process_frame.connect(_reveal_current_focus, CONNECT_ONE_SHOT)
+	_builtin_pages.focus_after_refresh()
+	_queue_page_scroll(old_scroll)
+	if reveal:
+		_schedule_focus_reveal()
 
 
 func _set_selector(selector: Button, icon: String, title: String, line: String, warn: bool) -> void:
@@ -451,33 +478,7 @@ func _set_selector(selector: Button, icon: String, title: String, line: String, 
 
 
 func _refresh_pages() -> void:
-	var builtins: Dictionary = {}
-	var couch: Dictionary = sections.values.get("couch_play", {})
-	if couch.get("available", false):
-		var mode_title: String = ""
-		for mode in couch.get("modes", []):
-			if mode.get("id", "") == couch.get("mode", ""):
-				mode_title = mode.get("title", "")
-		builtins["couch_play"] = _page_info("couch_play", "play", mode_title)
-	var people: Dictionary = sections.values.get("players", {})
-	var count: int = people.get("people", []).size()
-	var problems: int = people.get("problems", []).size()
-	var value := str(count) if count > 0 else text("players.empty")
-	if problems > 0:
-		value = text("players.problems", {"count": count, "problems": problems}, problems)
-	builtins["players"] = _page_info("players", "players", value, problems > 0)
-	var textures: Dictionary = sections.values.get("textures", {})
-	if textures.get("available", false):
-		var state: String = textures.get("state", "none")
-		var progress := text("textures." + state,
-			{"done": int(textures.get("done", 0)), "total": int(textures.get("total", 0))})
-		builtins["textures"] = _page_info("textures", "tex", progress, state in ["none", "partial", "failed"])
-	var mods: Dictionary = sections.values.get("mods", {})
-	if mods.get("available", false) and not couch.get("available", false):
-		var loaded: int = int(mods.get("loaded", 0))
-		var total: int = int(mods.get("total", 0))
-		value = str(total) if loaded == total else "%d/%d" % [loaded, total]
-		builtins["mods"] = _page_info("mods", "mods", value)
+	var builtins := _builtin_pages.rail_info()
 	pages.clear()
 	for registration in Places.ordered(places.pages):
 		var id: String = registration.id
@@ -508,10 +509,6 @@ func _refresh_pages() -> void:
 	_sync_heading()
 
 
-func _page_info(id: String, icon: String, value: String, warn: bool = false) -> Dictionary:
-	return {"id": id, "title": text(id), "icon": icon, "value": value, "warn": warn}
-
-
 func _make_rail_entry(id: String) -> Button:
 	var entry := Button.new()
 	entry.name = id
@@ -528,32 +525,46 @@ func _make_rail_entry(id: String) -> Button:
 	return entry
 
 
+func _page_scroll_position() -> int:
+	return _pending_page_scroll if _pending_page_scroll >= 0 else _notice_scroll.scroll_vertical
+
+
+# Refreshes in the same frame must keep the latest navigation target.
+func _queue_page_scroll(offset: int) -> void:
+	_pending_page_scroll = offset
+	_restore_page_scroll.call_deferred()
+
+
+func _restore_page_scroll() -> void:
+	if _pending_page_scroll >= 0:
+		_notice_scroll.scroll_vertical = _pending_page_scroll
+		_pending_page_scroll = -1
+
+
 func _choose_page(id: String) -> void:
+	var changed := selected_page != id or _report_open() or _help_open
+	if is_instance_valid(_players):
+		_players.report_id = ""
 	selected_page = id
 	_help_open = false
-	_sync_heading()
-	_layout()
+	_refresh("page")
+	if changed:
+		_queue_page_scroll(0)
 	retake_focus()
 
 
 func _sync_heading() -> void:
-	_back.visible = _help_open
-	_notice_stack.visible = not _help_open and selected_page == pages[0].id and _notice_stack.get_child_count() > 0
+	var report := _report_open()
+	_back.visible = _help_open or report
+	_notice_stack.visible = not _help_open and not report and selected_page == pages[0].id and _notice_stack.get_child_count() > 0
 	_sync_places()
 	var content: Control = _place_pages.get(selected_page)
-	_notice_scroll.visible = _notice_stack.visible or (is_instance_valid(content) and content.visible)
-	if _help_open:
-		heading.text = text("help")
-		return
-	if selected_page == "players":
-		var people: Dictionary = sections.values.get("players", {})
-		if people.get("people", []).is_empty() and people.get("problems", []).is_empty():
-			heading.text = text("players.solo" if options.solo else "players.join")
-			return
-	for info in pages:
-		if info.id == selected_page:
-			heading.text = text("textures.title") if selected_page == "textures" else info.title
-			break
+	_notice_scroll.visible = _help_open or report or _notice_stack.visible or (is_instance_valid(content) and content.visible)
+	heading.text = _builtin_pages.heading_title(report)
+
+
+func _report_open() -> bool:
+	return is_instance_valid(_players) and not _players.report_id.is_empty() and not _help_open
 
 
 func _build_places() -> void:
@@ -565,6 +576,8 @@ func _build_places() -> void:
 		_page_stack.add_child(body)
 		_place_pages[id] = body
 		_build_place(body, registration)
+		_builtin_pages.after_build(id)
+	_builtin_pages.refresh_built_pages()
 	for registration in Places.ordered(places.parts):
 		var body: Control = _place_pages.get(registration.page)
 		if body == null:
@@ -615,7 +628,10 @@ func _sync_places() -> void:
 		part.visible = _player_parts[part] in player_ids
 	for id in _place_pages:
 		var body: Control = _place_pages[id]
-		body.visible = id == selected_page and not _help_open and body.get_child_count() > 0
+		body.visible = id == selected_page and not _help_open and not _report_open() and body.get_child_count() > 0
+	if is_instance_valid(_players):
+		_players.report_view.visible = _report_open()
+	_help_page.visible = _help_open
 
 
 ## The parent is the available area. Layout in reference units, then multiply every measure.
@@ -647,6 +663,7 @@ func _flat(role: String, radius: float = 0.0) -> StyleBoxFlat:
 
 
 func _font(label: Label, points: float, role: String, bold: bool = false) -> void:
+	_localize_control(label)
 	label.add_theme_font_size_override("font_size", maxi(1, roundi(points * unit)))
 	label.add_theme_color_override("font_color", colours[role])
 	label.add_theme_font_override("font", _bold_font if bold else get_theme_default_font())
@@ -690,52 +707,51 @@ func _layout() -> void:
 	var height := panel_rect.size.y
 	cover.size = size
 	cover.color = colours.dim
-	_place(left, left_rect)
 	var selector_width := (side - 16.0) / 2.0
-	_layout_selector(network_selector, Rect2(0, 0, selector_width, 78))
-	_layout_selector(way_selector, Rect2(selector_width + 16, 0, selector_width, 78))
-	_place(code_panel, Rect2(0, 92, side, side))
-	_place(address_panel, Rect2(0, side + 102, side, 46))
-	address_panel.add_theme_stylebox_override("panel", _flat("ground", 12))
-	_font(_address, 24, "text", true)
-	_style_action(_copy, "link", 24)
-	if _button_part(_copy).builtin:
-		_copy.add_theme_color_override("font_color", colours.muted)
-	_style_action(_help, "link", 24)
-	var help_width := minf(side * 0.41, _caption_width(text("help"), 24) + 2)
-	var copy_width := _caption_width(text("copy"), 24) + 4 if _copy.visible else 0.0
-	var address_width := minf(maxf(0.0, side - 64 - help_width - copy_width),
-		_address.get_theme_font("font").get_string_size(_address.text, HORIZONTAL_ALIGNMENT_LEFT,
-			-1, _address.get_theme_font_size("font_size")).x / unit)
-	_place(_address, Rect2(20, 0, address_width, 46))
-	_place(_copy, Rect2(36 + address_width, 0, copy_width + 2, 46))
-	_place(_help, Rect2(side - 20 - help_width, 0, help_width, 46))
+	var network_text := _selector_text_heights(network_selector, selector_width - 134)
+	var way_text := _selector_text_heights(way_selector, selector_width - 134)
+	var selector_height := maxf(78, maxf(network_text.x + network_text.y, way_text.x + way_text.y))
+	var code_top := maxf(92, selector_height + 8)
+	var address_height := _layout_address(side)
+	var join_height := code_top + side + 10 + address_height
+	# Keep the full address visible. If the extra lines exceed the available
+	# height, the QR raster scales down inside the code panel.
+	var code_height := side - maxf(0, join_height - height)
+	join_height = code_top + code_height + 10 + address_height
+	left_rect.position.y = floorf((size.y / unit - join_height) / 2)
+	left_rect.size.y = join_height
+	_place(left, left_rect)
+	_layout_selector(network_selector, Rect2(0, 0, selector_width, selector_height), network_text)
+	_layout_selector(way_selector, Rect2(selector_width + 16, 0, selector_width, selector_height), way_text)
+	_place(code_panel, Rect2(0, code_top, side, code_height))
+	_place(address_panel, Rect2(0, code_height + code_top + 10, side, address_height))
 	_layout_code(side)
 	_layout_copy_mark()
 	_place(panel, panel_rect)
 	panel.add_theme_stylebox_override("panel", _flat("ground", 18))
 	_style_scroll(_rail_scroll)
 	_place(_rail_scroll, Rect2(0, 0, 240, height))
-	var rail_height := pages.size() * 150.0
 	var rail_width := 240.0
+	var rail_height := _layout_rail(rail_width)
 	# A minimum height equal to the viewport can produce a spurious scrollbar
 	# at fractional units due to roundoff. Expand to fill when all pages fit.
 	rail.custom_minimum_size.y = 0.0
 	if rail_height > height:
-		rail.custom_minimum_size.y = rail_height * unit
 		rail_width -= _rail_scroll.get_v_scroll_bar().get_combined_minimum_size().x / unit
+		rail.custom_minimum_size.y = _layout_rail(rail_width) * unit
 	_place(page, Rect2(240, 0, right - 240, height))
 	var page_style := _flat("surface", 18)
 	page_style.corner_radius_top_left = 0
 	page_style.corner_radius_bottom_left = 0
 	page.add_theme_stylebox_override("panel", page_style)
-	_layout_rail(rail_width)
 	var content_width := right - 240.0 - 68.0
 	_font(heading, 36, "text", true)
-	var heading_offset := 54.0 if _help_open else 0.0
-	_place(heading, Rect2(34 + heading_offset, 26, content_width - 70 - heading_offset, 54))
+	var heading_offset := 54.0 if _back.visible else 0.0
+	var heading_width := content_width - 70 - heading_offset
+	var heading_height := maxf(54, _wrapped_height(heading, heading_width))
+	_place(heading, Rect2(34 + heading_offset, 26, heading_width, heading_height))
 	_place(_back, Rect2(34, 26, 44, 54))
-	_style_action(_back, "quiet", 28)
+	_style_action(_back, "icon", 28)
 	var back_icon := _back.get_node_or_null("Icon") as TextureRect
 	if back_icon != null:
 		back_icon.modulate = colours.muted
@@ -746,10 +762,43 @@ func _layout() -> void:
 	if _close_icon != null:
 		_close_icon.modulate = colours.text
 		_place(_close_icon, Rect2(13, 13, 28, 28))
-	_place(page_body, Rect2(34, 94, content_width, height - 120))
-	_layout_notices()
+	var body_top := 40 + heading_height
+	_place(page_body, Rect2(34, body_top, content_width, height - body_top - 26))
+	_builtin_pages.layout()
 	_layout_list()
 	_layout_tip()
+
+
+func _layout_address(side: float) -> float:
+	address_panel.add_theme_stylebox_override("panel", _flat("ground", 12))
+	_font(_address, 24, "text", true)
+	_style_action(_copy, "link", 24)
+	_style_action(_help, "link", 24)
+	var available := side - 40
+	var line := TextLine.new()
+	line.add_string(_address.text, _address.get_theme_font("font"), _address.get_theme_font_size("font_size"), _address.language)
+	var address_width := minf(available, ceilf(line.get_line_width() / unit) + 1)
+	var address_height := maxf(46, _wrapped_height(_address, address_width))
+	_place(_address, Rect2(20, 0, address_width, address_height))
+	var copy_width := maxf(28, _caption_width(text("copy"), 24) + 6) if _copy.visible else 0.0
+	var help_width := _caption_width(text("help"), 24) + 8 if _help.visible else 0.0
+	var copy_y := 0.0
+	var copy_x := 20 + address_width + 16
+	if _copy.visible and copy_x + copy_width > side - 20:
+		copy_y = address_height
+		copy_x = 20
+	_place(_copy, Rect2(copy_x, copy_y, copy_width, 46))
+	var help_y := copy_y
+	var used_right := copy_x + copy_width if _copy.visible else 20 + address_width
+	if _help.visible and used_right + 8 > side - 20 - help_width:
+		help_y = address_height if copy_y == 0 else copy_y + 46
+	_place(_help, Rect2(side - 20 - help_width, help_y, help_width, 46))
+	var height := address_height
+	if _copy.visible:
+		height = maxf(height, copy_y + 46)
+	if _help.visible:
+		height = maxf(height, help_y + 46)
+	return height
 
 
 func _focus_style(radius: float) -> StyleBoxFlat:
@@ -760,7 +809,22 @@ func _focus_style(radius: float) -> StyleBoxFlat:
 	return style
 
 
-func _layout_selector(selector: Button, rect: Rect2) -> void:
+func _selector_text_heights(selector: Button, width: float) -> Vector2:
+	var title := selector.get_node("Title") as Label
+	var line := selector.get_node("Line") as Label
+	_font(title, 28, "text", true)
+	_font(line, 24, line.get_meta("role", "muted"))
+	if selector.get_meta("empty", false):
+		title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		return Vector2(_wrapped_height(title, width), 0)
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return Vector2(maxf(36, title.get_minimum_size().y / unit),
+		maxf(30, line.get_minimum_size().y / unit) if not line.text.is_empty() else 0)
+
+
+func _layout_selector(selector: Button, rect: Rect2, text_heights: Vector2) -> void:
 	_place(selector, rect)
 	var expanded := (selector == network_selector and _list_section == "networks") \
 		or (selector == way_selector and _list_section == "ways")
@@ -778,20 +842,20 @@ func _layout_selector(selector: Button, rect: Rect2) -> void:
 	var line := selector.get_node("Line") as Label
 	icon.modulate = colours.muted
 	arrow.modulate = colours.muted
-	_font(title, 28, "text", true)
-	_font(line, 24, line.get_meta("role", "muted"))
-	_place(icon, Rect2(20, 21, 36, 36))
-	_place(arrow, Rect2(rect.size.x - 46, 26, 26, 26))
-	_place(title, Rect2(72, 2, rect.size.x - 134, 38))
-	_place(line, Rect2(72, 38, rect.size.x - 134, 32))
+	_place(icon, Rect2(20, (rect.size.y - 36) / 2, 36, 36))
+	_place(arrow, Rect2(rect.size.x - 46, (rect.size.y - 26) / 2, 26, 26))
+	var text_width := rect.size.x - 134
+	var top := maxf(0, (rect.size.y - text_heights.x - text_heights.y) / 2)
+	_place(title, Rect2(72, top, text_width, text_heights.x))
+	_place(line, Rect2(72, top + text_heights.x, text_width, text_heights.y))
 
 
-func _layout_rail(width: float) -> void:
+func _layout_rail(width: float) -> float:
+	var top := 0.0
 	for index in pages.size():
 		var info: Dictionary = pages[index]
 		var entry: Button = _rail_entries[info.id]
 		var chosen: bool = info.id == selected_page
-		_place(entry, Rect2(0, index * 150, width, 150))
 		var style := _flat("surface" if chosen else "ground")
 		if index == 0:
 			style.corner_radius_top_left = roundi(18 * unit)
@@ -802,8 +866,6 @@ func _layout_rail(width: float) -> void:
 		mark.colour = colours.mark
 		mark.radius = float(roundi(18 * unit)) if index == 0 else 0.0
 		mark.visible = chosen
-		_place(mark, Rect2(0, 0, 7, 150))
-		mark.queue_redraw()
 		var icon := entry.get_node("Icon") as TextureRect
 		icon.modulate = colours.warn if info.warn else colours.text if chosen else colours.muted
 		_place(icon, Rect2(24, 20, 36, 36))
@@ -811,8 +873,18 @@ func _layout_rail(width: float) -> void:
 		var value := entry.get_node("Value") as Label
 		_font(title, 26, "text" if chosen else "muted", chosen)
 		_font(value, 24, "warn" if info.warn else "muted")
-		_place(title, Rect2(24, 62, width - 38, 32))
-		_place(value, Rect2(24, 96, width - 38, 30))
+		value.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var title_height := maxf(32, title.get_minimum_size().y / unit)
+		var value_height := _wrapped_height(value, width - 38)
+		var entry_height := maxf(150, 66 + title_height + value_height)
+		_place(entry, Rect2(0, top, width, entry_height))
+		_place(mark, Rect2(0, 0, 7, entry_height))
+		mark.queue_redraw()
+		_place(title, Rect2(24, 62, width - 38, title_height))
+		_place(value, Rect2(24, 62 + title_height, width - 38, value_height))
+		top += entry_height
+	return top
 
 
 func _wrap_label(parent: Control, node_name: String) -> Label:
@@ -839,6 +911,7 @@ func _action_button(parent: Control, node_name: String, role: String, caption: S
 	control.set_meta("button_caption", caption)
 	parent.add_child(control)
 	part.connect_pressed(_activate_action.bind(handler, control))
+	_localize_control(control)
 	part.set_state(false, false, caption)
 	part.state_changed.connect(retake_focus)
 	_accessible(control, caption)
@@ -868,6 +941,7 @@ func _button_part(control: Control) -> ButtonPart:
 
 
 func _style_action(control: Control, role: String, points: float) -> void:
+	_localize_control(control)
 	if not _button_part(control).builtin:
 		return
 	var button := control as Button
@@ -878,14 +952,20 @@ func _style_action(control: Control, role: String, points: float) -> void:
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		button.add_theme_color_override(state, colours[front])
 	for state in ["normal", "hover", "pressed"]:
-		var style: StyleBox = _flat(back, 10) if role != "link" else StyleBoxEmpty.new()
+		var transparent: bool = role == "link" or (role == "icon" and state == "normal")
+		var style: StyleBox = StyleBoxEmpty.new() if transparent else _flat(back, 10)
 		button.add_theme_stylebox_override(state, style)
-	button.add_theme_stylebox_override("focus", _focus_style(10))
+	var focus := _focus_style(10)
+	if role == "icon":
+		focus.draw_center = true
+		focus.bg_color = colours.raised
+	button.add_theme_stylebox_override("focus", focus)
 
 
 func _caption_width(caption: String, points: float) -> float:
-	return get_theme_default_font().get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT,
-		-1, maxi(1, roundi(points * unit))).x / unit
+	var line := TextLine.new()
+	line.add_string(caption, get_theme_default_font(), maxi(1, roundi(points * unit)), _catalogue.tag)
+	return line.get_line_width() / unit
 
 
 func _on_list_cover_input(event: InputEvent) -> void:
@@ -941,6 +1021,20 @@ func _open_list(section: String) -> void:
 	_focus_start()
 
 
+func _refresh_list_texts() -> void:
+	if _list_section != "networks":
+		return
+	for row in _list_entries:
+		var entry: Dictionary = row.get_meta("entry")
+		var title: String = entry.get("title", "")
+		var line: String = entry.get("line", "")
+		if entry.get("recommended", false):
+			line = text("network.recommended", {"line": line})
+		(row.get_node("Line") as Label).text = line
+		_accessible(row, title + "\n" + line)
+		_set_tip(row, title, _network_tip(entry))
+
+
 func _close_list() -> void:
 	if _list_section.is_empty():
 		return
@@ -953,8 +1047,9 @@ func _close_list() -> void:
 		_dropdown_rows.remove_child(row)
 		row.queue_free()
 	_list_entries.clear()
-	_layout_selector(network_selector, Rect2(network_selector.position / unit, network_selector.size / unit))
-	_layout_selector(way_selector, Rect2(way_selector.position / unit, way_selector.size / unit))
+	for button in [network_selector, way_selector]:
+		var rect := Rect2(button.position / unit, button.size / unit)
+		_layout_selector(button, rect, _selector_text_heights(button, rect.size.x - 134))
 	if _opened and not _closed:
 		_focus_target(selector)
 
@@ -1066,21 +1161,36 @@ func _network_tip(entry: Dictionary) -> String:
 		return warning
 	if entry.is_empty():
 		return ""
-	return text("network.tip." + entry.get("kind", "other"))
+	var key: String = {"ethernet": "network.tip.ethernet", "wifi": "network.tip.wifi",
+		"vpn": "network.tip.vpn", "name": "network.tip.name", "fixed": "network.tip.fixed",
+		"internet": "network.tip.internet"}.get(entry.get("kind"), "network.tip.unknown")
+	return text(key)
 
 
 func _refresh_code() -> void:
 	var code: Dictionary = sections.values.get("code", {})
 	var address: String = code.get("address", "")
 	var payload: String = code.get("copy", "")
+	var restore_copy_focus := false
 	if address != _address.text or payload != _copy_payload:
 		_copy_timer.stop()
 		_copy_result = ""
+		# Keep ordinary refreshes on the same control. A pending press cannot
+		# copy the newly supplied payload, even if the link is still visible.
+		if not _held_mouse.is_empty() or (_copy.has_focus() and not _down.is_empty()):
+			restore_copy_focus = _copy.has_focus()
+			var index := _copy.get_index()
+			address_panel.remove_child(_copy)
+			_copy.queue_free()
+			_copy = _action_button(address_panel, "Copy", "quiet", text("copy"), _request_copy)
+			address_panel.move_child(_copy, index)
 	_address.text = address
 	_copy_payload = payload
 	_copy.visible = not address.is_empty() and not payload.is_empty()
 	_set_copy_state()
 	_set_tip(_copy, text("copy"), text("copy.tip"))
+	if restore_copy_focus and _copy.visible:
+		_focus_target(_copy)
 	var rows: Array = code.get("rows", [])
 	if rows != _code_rows:
 		_code_rows = rows.duplicate()
@@ -1107,6 +1217,8 @@ func _refresh_code() -> void:
 	if is_instance_valid(_code_action):
 		_code_action.visible = not _qr.visible
 	_last_code_action = action
+	_code_play_icon.visible = CouchPlay.first_mode(sections.values.get("couch_play", {})) and not _qr.visible
+	_help.visible = not _code_play_icon.visible
 
 
 static func _qr_texture(rows: Array) -> Texture2D:
@@ -1152,15 +1264,20 @@ func _layout_code(side: float) -> void:
 			_qr.size = local_rect.size
 		return
 	var width := side - 80
-	var height := 0.0
+	var height := 148.0 if _code_play_icon.visible else 0.0
 	for label in [_code_title, _code_message, _code_text]:
 		if label.visible:
-			_font(label, 36 if label == _code_title else 28, "text", label == _code_title)
+			_font(label, 36 if label == _code_title else 28,
+				"muted" if _code_play_icon.visible and label != _code_title else "text", label == _code_title)
 			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			height += _wrapped_height(label, width) + 14
 	if is_instance_valid(_code_action) and _code_action.visible:
 		height += 66
-	var y := maxf(0, (side - height) / 2)
+	var y := maxf(0, (code_panel.size.y / unit - height) / 2)
+	if _code_play_icon.visible:
+		_code_play_icon.modulate = colours.muted
+		_place(_code_play_icon, Rect2((side - 120) / 2, y, 120, 120))
+		y += 148
 	for label in [_code_title, _code_message, _code_text]:
 		if label.visible:
 			var label_height := _wrapped_height(label, width)
@@ -1178,12 +1295,26 @@ func _emit_code_action(id: String) -> void:
 
 func _request_copy() -> void:
 	if not _copy_payload.is_empty() and _copy.visible:
+		_copy_requests.append({"address": _address.text, "text": _copy_payload})
 		command.emit("copy", {"text": _copy_payload})
+
+
+func _request_report_copy(id: String, opening: int) -> void:
+	_copy_requests.append({"report_opening": opening})
+	command.emit("copy_report", {"id": id})
 
 
 func copied(ok: bool) -> void:
 	if _closed:
 		return
+	if not _copy_requests.is_empty():
+		var request: Dictionary = _copy_requests.pop_front()
+		if request.has("report_opening"):
+			if _report_open() and _players.report_opening == request.report_opening:
+				_players.copy_feedback(ok)
+			return
+		if request.address != _address.text or request.text != _copy_payload or not _copy.visible:
+			return
 	_copy_result = "ok" if ok else "x"
 	_set_copy_state()
 	_copy_timer.start()
@@ -1196,9 +1327,10 @@ func _clear_copy_feedback() -> void:
 
 func _set_copy_state() -> void:
 	var caption := text("copy")
+	_copy.set_meta("button_caption", caption)
 	var feedback := not _copy_result.is_empty()
 	_button_part(_copy).set_state(false, false, "" if feedback else caption)
-	_accessible(_copy, text("copied." + _copy_result) if feedback else caption)
+	_accessible(_copy, text("copied.ok" if _copy_result == "ok" else "copied.x") if feedback else caption)
 	var mark := _copy.get_node_or_null("Result") as TextureRect
 	if mark == null:
 		mark = _add_icon(_copy, "Result", "")
@@ -1214,77 +1346,19 @@ func _layout_copy_mark() -> void:
 		_place(mark, Rect2((_copy.size / unit - Vector2(28, 28)) / 2, Vector2(28, 28)))
 
 
+func _back_from_subpage() -> void:
+	if _help_open:
+		_hide_help()
+	elif _report_open():
+		_players.hide_report()
+
+
 func _show_help() -> void:
-	_help_open = true
-	_sync_heading()
-	_layout()
-	_focus_target(_back)
+	_help_page.open_subpage()
 
 
 func _hide_help() -> void:
-	_help_open = false
-	_sync_heading()
-	_layout()
-	_focus_target(_help)
-
-
-func _refresh_notices() -> void:
-	for card in _notice_stack.get_children():
-		_notice_stack.remove_child(card)
-		card.queue_free()
-	for value in sections.values.get("notices", []):
-		var notice: Dictionary = value
-		var card := PanelContainer.new()
-		card.set_meta("tone", notice.get("tone", "info"))
-		_notice_stack.add_child(card)
-		var rows := VBoxContainer.new()
-		card.add_child(rows)
-		var title := _wrap_label(rows, "Title")
-		title.text = notice.get("title", "")
-		var description := _wrap_label(rows, "Text")
-		description.text = notice.get("text", "")
-		var actions := HFlowContainer.new()
-		actions.name = "Actions"
-		rows.add_child(actions)
-		for action in notice.get("actions", []):
-			var role := "main" if action.get("main", false) else "quiet"
-			_action_button(actions, "Action", role, action.get("text", ""),
-				_notice_action.bind(notice.get("id", ""), action.get("id", "")))
-		actions.visible = actions.get_child_count() > 0
-
-
-func _layout_notices() -> void:
-	_style_scroll(_notice_scroll)
-	_notice_scroll.size = page_body.size
-	_notice_stack.add_theme_constant_override("separation", roundi(14 * unit))
-	_page_stack.add_theme_constant_override("separation", roundi(14 * unit))
-	for body in _place_pages.values():
-		body.add_theme_constant_override("separation", roundi(14 * unit))
-	for child in _notice_stack.get_children():
-		var card := child as PanelContainer
-		var tone: String = card.get_meta("tone")
-		var style := _flat("raised" if tone == "info" else "warn-back", 12)
-		style.content_margin_left = 20 * unit
-		style.content_margin_right = 20 * unit
-		style.content_margin_top = 16 * unit
-		style.content_margin_bottom = 16 * unit
-		card.add_theme_stylebox_override("panel", style)
-		var rows := card.get_child(0) as VBoxContainer
-		rows.add_theme_constant_override("separation", roundi(14 * unit))
-		_font(rows.get_node("Title"), 28, "danger" if tone == "error" else "warn" if tone == "warn" else "text", true)
-		_font(rows.get_node("Text"), 24, "text")
-		var actions := rows.get_node("Actions") as HFlowContainer
-		actions.add_theme_constant_override("h_separation", roundi(16 * unit))
-		actions.add_theme_constant_override("v_separation", roundi(10 * unit))
-		for action in actions.get_children():
-			var button := action as Control
-			_style_action(button, button.get_meta("button_role"), 28)
-			var width := minf(page_body.size.x / unit - 56, _caption_width(button.get_meta("button_caption"), 28) + 44)
-			button.custom_minimum_size = Vector2(width, 54) * unit
-
-
-func _notice_action(id: String, action: String) -> void:
-	command.emit("notice_action", {"id": id, "action": action})
+	_help_page.close_subpage()
 
 
 func _set_tip(owner: Control, title: String, description: String) -> void:
@@ -1543,8 +1617,10 @@ func cancel() -> void:
 		return
 	if not _list_section.is_empty():
 		_close_list()
-	elif _help_open:
-		_hide_help()
+	elif _help_open or _report_open():
+		_back_from_subpage()
+	elif is_instance_valid(_mods) and _mods.cancel_question():
+		return
 	else:
 		_closing_input = _operation_input_id()
 		close()
@@ -1632,6 +1708,9 @@ func _focus_groups() -> Array:
 func scroll(pages_to_scroll: int) -> void:
 	if not _opened or _closed:
 		return
+	if _list_section.is_empty() and _report_open() and get_viewport().gui_get_focus_owner() in _page_order():
+		_players.scroll_report(pages_to_scroll)
+		return
 	var area: ScrollContainer = _dropdown_scroll if not _list_section.is_empty() else null
 	var node: Node = get_viewport().gui_get_focus_owner()
 	while area == null and is_instance_valid(node) and node != self:
@@ -1642,9 +1721,15 @@ func scroll(pages_to_scroll: int) -> void:
 	if area == null and _notice_scroll.is_visible_in_tree() and get_viewport().gui_get_focus_owner() in _page_order():
 		area = _notice_scroll
 	if area != null:
+		_reveal_retries = 0
 		if get_tree().process_frame.is_connected(_reveal_current_focus):
 			get_tree().process_frame.disconnect(_reveal_current_focus)
-		area.scroll_vertical += roundi(area.get_v_scroll_bar().page) * pages_to_scroll
+		var step := roundi(area.get_v_scroll_bar().page) * pages_to_scroll
+		if area == _notice_scroll and _pending_page_scroll >= 0:
+			_pending_page_scroll = maxi(0, _pending_page_scroll + step)
+			area.scroll_vertical = _pending_page_scroll
+		else:
+			area.scroll_vertical += step
 
 
 func set_pointer(enabled: bool) -> void:
@@ -1665,6 +1750,9 @@ func retake_focus() -> void:
 	_sync_focus_paths(order)
 	var owner := get_viewport().gui_get_focus_owner()
 	if _pointer:
+		# Keep selected report text available for native copy shortcuts.
+		if owner is TextEdit and owner in order and owner.get_meta("keep_pointer_selection", false) and owner.has_selection():
+			return
 		if _held_mouse.is_empty() or owner not in order:
 			grab_focus()
 		return
@@ -1728,13 +1816,36 @@ func _ensure_visible(target: Control) -> bool:
 	return true
 
 
+func _schedule_focus_reveal() -> void:
+	_reveal_retries = 4
+	# Wait for the containers to publish their new layout.
+	_reconnect_focus_reveal.call_deferred()
+
+
 func _reveal_current_focus() -> void:
+	# Disconnect explicitly because scrolling can cancel a pending reveal during
+	# the same process_frame emission.
+	if get_tree().process_frame.is_connected(_reveal_current_focus):
+		get_tree().process_frame.disconnect(_reveal_current_focus)
 	if not _opened or _closed or _pointer:
+		_reveal_retries = 0
 		return
 	var target := get_viewport().gui_get_focus_owner()
 	if target in _focus_order():
-		_ensure_visible(target)
+		if not _ensure_visible(target) and _reveal_retries > 1:
+			# Nested containers can publish their new scroll range a frame later.
+			_reveal_retries -= 1
+			_reconnect_focus_reveal.call_deferred()
+		else:
+			_reveal_retries = 0
 		_schedule_tip_layout()
+	else:
+		_reveal_retries = 0
+
+
+func _reconnect_focus_reveal() -> void:
+	if _opened and not _closed and _reveal_retries > 0 and not get_tree().process_frame.is_connected(_reveal_current_focus):
+		get_tree().process_frame.connect(_reveal_current_focus)
 
 
 func _focus_changed(target: Control) -> void:
@@ -1748,8 +1859,8 @@ func _focus_changed(target: Control) -> void:
 			target.focus_exited.connect(_defer_retake)
 		# ScrollContainer updates its limits after layout. A newly built row may
 		# need a second reveal once its scroll range is available.
-		if not _ensure_visible(target) and not get_tree().process_frame.is_connected(_reveal_current_focus):
-			get_tree().process_frame.connect(_reveal_current_focus, CONNECT_ONE_SHOT)
+		if not _ensure_visible(target):
+			_schedule_focus_reveal()
 	elif target != self or not _pointer:
 		_defer_retake()
 
@@ -1777,14 +1888,28 @@ func _sync_focus_paths(order: Array[Control]) -> void:
 		return
 	# These paths also constrain the engine's native GUI traversal when a game
 	# uses the same actions as Godot's defaults.
-	var groups := _focus_groups()
 	for i in order.size():
 		var target := order[i]
 		target.focus_next = target.get_path_to(order[(i + 1) % order.size()])
 		target.focus_previous = target.get_path_to(order[posmod(i - 1, order.size())])
-		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-			var direction: Vector2 = [Vector2.LEFT, Vector2.UP, Vector2.RIGHT, Vector2.DOWN][side]
-			target.set_focus_neighbor(side, target.get_path_to(_direction_target(target, direction, groups)))
+	var groups := _focus_groups()
+	var selected: Control = _rail_entries.get(selected_page)
+	for group_index in groups.size():
+		var group: Array[Control] = groups[group_index]
+		var left_group: Array = groups[group_index - 1] if group_index > 0 else []
+		var right_group: Array = groups[group_index + 1] if group_index + 1 < groups.size() else []
+		var left_target: Control = null
+		var right_target: Control = null
+		if not left_group.is_empty():
+			left_target = selected if group_index == 2 and selected in left_group else left_group[0]
+		if not right_group.is_empty():
+			right_target = selected if group_index == 0 and selected in right_group else right_group[0]
+		for i in group.size():
+			var target := group[i]
+			target.focus_neighbor_left = target.get_path_to(left_target if left_target != null else target)
+			target.focus_neighbor_right = target.get_path_to(right_target if right_target != null else target)
+			target.focus_neighbor_top = target.get_path_to(group[posmod(i - 1, group.size())])
+			target.focus_neighbor_bottom = target.get_path_to(group[(i + 1) % group.size()])
 	focus_next = get_path_to(order[0])
 	focus_previous = get_path_to(order.back())
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:

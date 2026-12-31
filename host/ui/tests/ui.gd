@@ -4,6 +4,9 @@ const Dialog := preload("res://couch_host_ui/dialog.gd")
 const Scene := preload("res://couch_host_ui/dialog.tscn")
 const Palette := preload("res://couch_host_ui/palette.gd")
 const Sections := preload("res://couch_host_ui/sections.gd")
+const LanguagesTests := preload("res://tests/languages.gd")
+const PagesTests := preload("res://tests/pages.gd")
+const PlayersTests := preload("res://tests/players.gd")
 const EXAMPLES := "res://tests/examples/"
 # A consuming game's look, passed through the public option for the picture run.
 const SAMPLE_LOOK := {
@@ -52,11 +55,26 @@ func _fill(dialog: Dialog) -> void:
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty() and args[0] == "--picture":
-		await _picture(args[1], Vector2i(int(args[2]), int(args[3])), args[4], args[5])
+		await _picture(args[1], Vector2i(int(args[2]), int(args[3])), args[4], args[5], args[6] if args.size() > 6 else "en")
 		return
 	var parent := Control.new()
 	root.add_child(parent)
 	parent.size = Vector2(1920, 1080)
+	if "--languages-only" in args:
+		await LanguagesTests.new(self).run(parent)
+		print("RESULT ", passed, " passed, ", failed, " failed, 0 skipped")
+		quit(0 if failed == 0 else 1)
+		return
+	if "--pages-only" in args:
+		await PagesTests.new(self).run(parent)
+		print("RESULT ", passed, " passed, ", failed, " failed, 0 skipped")
+		quit(0 if failed == 0 else 1)
+		return
+	if "--players-only" in args:
+		await PlayersTests.new(self).run(parent)
+		print("RESULT ", passed, " passed, ", failed, " failed, 0 skipped")
+		quit(0 if failed == 0 else 1)
+		return
 	var dialog: Dialog = Scene.instantiate()
 	dialog.setup({"internet": true})
 	parent.add_child(dialog)
@@ -145,6 +163,9 @@ func _run() -> void:
 	await _check_dialog_interactions(parent)
 	await _check_live_updates(parent)
 	await _check_live_content(parent)
+	await PlayersTests.new(self).run(parent)
+	await PagesTests.new(self).run(parent)
+	await LanguagesTests.new(self).run(parent)
 	print("RESULT ", passed, " passed, ", failed, " failed, 0 skipped")
 	quit(0 if failed == 0 else 1)
 
@@ -160,9 +181,12 @@ func _check_layout(parent: Control, dialog: Dialog, layout: Array, factor: float
 	check("left-" + suffix, _rect_close(dialog.left.get_rect(), join, factor))
 	check("panel-" + suffix, _rect_close(dialog.panel.get_rect(), panel, factor))
 	check("code-" + suffix, _rect_close(dialog.code_panel.get_rect(), Rect2(0, 92, join.size.x, join.size.x), factor))
+	var selector_height := maxf(78, maxf(
+		dialog.network_selector.get_node("Title").get_minimum_size().y + dialog.network_selector.get_node("Line").get_minimum_size().y,
+		dialog.way_selector.get_node("Title").get_minimum_size().y + dialog.way_selector.get_node("Line").get_minimum_size().y) / factor)
 	check("selectors-" + suffix,
-		_rect_close(dialog.network_selector.get_rect(), Rect2(0, 0, (join.size.x - 16) / 2, 78), factor)
-		and _rect_close(dialog.way_selector.get_rect(), Rect2((join.size.x + 16) / 2, 0, (join.size.x - 16) / 2, 78), factor))
+		_rect_close(dialog.network_selector.get_rect(), Rect2(0, 0, (join.size.x - 16) / 2, selector_height), factor)
+		and _rect_close(dialog.way_selector.get_rect(), Rect2((join.size.x + 16) / 2, 0, (join.size.x - 16) / 2, selector_height), factor))
 	check("address-" + suffix, _rect_close(dialog.address_panel.get_rect(), Rect2(0, join.size.x + 102, join.size.x, 46), factor))
 	check("rail-" + suffix, _rect_close(dialog.rail.get_rect(), Rect2(0, 0, 240, panel.size.y), factor))
 	check("page-" + suffix, _rect_close(dialog.page.get_rect(), Rect2(240, 0, panel.size.x - 240, panel.size.y), factor)
@@ -184,13 +208,25 @@ func _unscaled(node: Node) -> bool:
 	return true
 
 
-func _picture(path: String, dimensions: Vector2i, kind: String, look: String) -> void:
+func _five_mods() -> Dictionary:
+	var mods: Dictionary = example("mods-partial").value
+	mods.entries[0].on = true
+	mods.entries[0].line = "On"
+	mods.entries.insert(1, {"id": "glow", "name": "Card Glow", "on": false, "locked": false, "line": "Off, players do not see it"})
+	mods.entries.append({"id": "events", "name": "New Events", "on": true, "locked": true, "line": "Changes the game, so everybody needs it"})
+	mods.loaded = 4
+	mods.total = 5
+	return mods
+
+
+func _picture(path: String, dimensions: Vector2i, kind: String, look: String, language: String) -> void:
 	root.size = dimensions
 	var backdrop := ColorRect.new()
 	backdrop.color = Color("#3a1210") if look == "sample" else Color("#26323a")
 	root.add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var dialog: Dialog = Scene.instantiate()
+	dialog.setup({"language": language})
 	if look == "sample":
 		dialog.setup({"look": SAMPLE_LOOK})
 	backdrop.add_child(dialog)
@@ -208,14 +244,54 @@ func _picture(path: String, dimensions: Vector2i, kind: String, look: String) ->
 	ways.entries[1].reason = ""
 	dialog.update("ways", ways)
 	var code: Dictionary = example("code-ready").value
-	code.address = "http://192.168.0.89:14452/"
+	code.address = "http://192.168.100.189:14452/"
 	code.copy = code.address
 	dialog.update("code", code)
+	if kind == "players":
+		var players: Dictionary = example("players-problem").value
+		players.people[2].name = "Ana"
+		players.people[2].line = "In the lobby"
+		players.people[2].devices[0].step = 6
+		players.problems[0].line = "192.168.0.112, 2 min ago"
+		players.problems[0].text = "Windows is probably blocking the game. Windows will ask you to confirm the change."
+		players.problems[0].advice = ""
+		for i in 6:
+			var problem: Dictionary = example("players-solved").value.solved[0]
+			problem.id = "solved%d" % i
+			players.solved.append(problem)
+		dialog.update("players", players)
+		dialog.update("textures", example("textures-ready").value)
+		dialog.update("mods", example("mods-partial").value)
+	elif kind == "phone-joined":
+		var players: Dictionary = example("players-playing").value
+		players.people.resize(2)
+		players.people[0].line = "In the lobby"
+		players.people[1].line = "Textures not prepared"
+		players.people[1].warn = true
+		players.people[1].devices[0].step = 6
+		dialog.update("players", players)
+		var textures: Dictionary = example("textures-none").value
+		textures.phones = [{"name": "Leo", "kind": "phone"}]
+		dialog.update("textures", textures)
+	if kind in ["textures", "textures-failed", "mods"]:
+		dialog.update("players", example("players-playing").value)
+		dialog.update("textures", example("textures-running" if kind == "textures" else "textures-failed" if kind == "textures-failed" else "textures-ready").value)
+		if kind == "mods":
+			dialog.update("mods", _five_mods())
+	elif kind == "solo":
+		dialog.setup({"solo": true})
+		dialog.update("couch_play", example("couch_play-off").value)
+		dialog.update("code", example("code-off").value)
 	dialog.set_pointer(true)
 	dialog.open()
+	if kind in ["textures", "textures-failed", "mods"]:
+		dialog._choose_page("textures" if kind == "textures-failed" else kind)
+	elif kind == "help":
+		dialog._show_help()
 	if kind in ["networks", "ways"]:
 		dialog._open_list(kind)
-	await process_frame
+	for frame in 4:
+		await process_frame
 	await RenderingServer.frame_post_draw
 	var picture := root.get_texture().get_image()
 	if picture.get_size() != dimensions:
@@ -371,7 +447,8 @@ func _check_join(parent: Control) -> void:
 			and open_title.get_line_count() > 1 and open_title.get_visible_line_count() == open_title.get_line_count()
 			and dialog._list_entries[1].get_global_rect().encloses(open_title.get_global_rect()))
 		check("long-address-" + suffix, dialog._address.text.length() == 300
-			and dialog._address.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+			and dialog._address.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING
+			and dialog._address.get_visible_line_count() == dialog._address.get_line_count()
 			and dialog.address_panel.get_global_rect().encloses(dialog._address.get_global_rect())
 			and not dialog._copy.get_global_rect().intersects(dialog._address.get_global_rect())
 			and not dialog._copy.get_global_rect().intersects(dialog._help.get_global_rect()))
@@ -427,7 +504,7 @@ func _check_join(parent: Control) -> void:
 		check("notice-command-" + str(i), sent.back() == {"name": "notice_action",
 			"args": {"id": notices[i].id, "action": notices[i].actions[0].id}})
 	dialog._choose_page("textures")
-	check("notices-only-first-page", not dialog._notice_scroll.visible)
+	check("notices-only-first-page", not dialog._notice_stack.visible and dialog._notice_scroll.visible)
 	dialog._show_help()
 	check("help-frame", dialog._help_open and dialog.heading.text == dialog.text("help"))
 	dialog._hide_help()
@@ -579,6 +656,7 @@ func _check_input(parent: Control) -> void:
 	parent.add_child(game)
 	game.grab_focus()
 	var dialog := _new_dialog(parent)
+	dialog.update("textures", example("textures-ready").value)
 	var sent: Array[String] = []
 	dialog.command.connect(func(name: String, _args: Dictionary) -> void: sent.append(name))
 	dialog.update("notices", example("notices-warn").value)
@@ -628,7 +706,7 @@ func _check_input(parent: Control) -> void:
 	await process_frame
 	_tap_key(KEY_ENTER)
 	check("rail-accept-selects", dialog.selected_page == "textures" and root.gui_get_focus_owner() == textures
-		and not dialog._notice_scroll.visible)
+		and dialog._notice_scroll.visible and not dialog._notice_stack.visible)
 	game.grab_focus()
 	dialog.retake_focus()
 	check("K16-retake", root.gui_get_focus_owner() == textures)
@@ -1245,6 +1323,7 @@ func _check_axis_navigation(parent: Control) -> void:
 
 func _check_scroll_without_actions(parent: Control) -> void:
 	var dialog := _new_dialog(parent)
+	dialog.update("textures", example("textures-ready").value)
 	var notices: Array = []
 	for index in 10:
 		var notice: Dictionary = example("notices-warn").value[0]
@@ -1661,6 +1740,7 @@ func _check_registered_network_override(parent: Control) -> void:
 
 func _check_notice_focus_update(parent: Control) -> void:
 	var dialog := _new_dialog(parent)
+	dialog.update("textures", example("textures-ready").value)
 	dialog.places.add_row("row", 0, "players", _place_button.bind("Registered"))
 	dialog.open()
 	await process_frame

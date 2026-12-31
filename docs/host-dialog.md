@@ -8,7 +8,7 @@ consuming mod and emits commands for the mod to handle. All calls and signals ru
 Build the resource pack from the repository root with
 `python3 host/scripts/build-ui.py --out couch_host_ui.pck`. The output is a deterministic Godot
 format-2 PCK containing the dialog's scripts, scene, PNG icons and text catalogues. Run the same
-command with `--check` to verify that an existing pack matches the current sources. Use
+script with `--check couch_host_ui.pck` to verify that an existing pack matches the current sources. Use
 `ProjectSettings.load_resource_pack(absolute_pack_path)` before loading the dialog scene.
 
 The resource entry point is `res://couch_host_ui/dialog.tscn`. Mount the dialog under the Control
@@ -83,21 +83,94 @@ Asterisks mark localized strings supplied by the mod. The JSON examples linked b
 | `networks` | `{chosen, entries: [{id, kind, title*, line*, recommended, warning*}]}`. Kinds are `ethernet`, `wifi`, `vpn`, `name`, `fixed`, `internet`, `other`. `warning` turns the line amber and shows as the tip. The entry can still be chosen. |
 | `ways` | `{chosen, entries: [{id, title*, icon, state, line*, enabled, reason*, setup: {text*} or null}]}`. States are `ready`, `preparing`, `setup`, `problem`, `off`. |
 | `code` | `{rows, address, copy, message*, action: {id, text*} or null, title*, text*}`. `rows` is an array of strings of 0 and 1, without a border. The dialog adds four squares of border. With no rows, it shows the title, message or text and the action in place of the code. `copy` is the text to copy. |
-| `players` | `{people: [{id, name*, icon, line*, warn, devices: [{id, label*, kind, line*, step, steps, since_s}]}], problems: [P], solved: [P], dropped}`. `icon` and device `kind` are `phone`, `tablet`, `pc`, `unknown`. An empty name shows “Choosing a name”. |
+| `players` | `{people: [{id, name*, icon, line*, warn, devices: [{id, label*, kind, line*, step, steps, since_s}]}], problems: [P], solved: [P], dropped}`. `icon` and device `kind` are `phone`, `tablet`, `pc`, `unknown`. An empty name shows “Choosing a name”. Set `warn` for trouble only. |
 | `textures` | `{available, state, done, total, left, failed, phones: [{name*, kind}]}`. States are `none`, `running`, `cancelling`, `ready`, `partial`, `failed`. |
 | `mods` | `{available, loaded, total, entries: [{id, name*, on, locked, line*}], ask: {text*, names*} or null, note*}`. `names` is an array of strings. |
 | `couch_play` | `{available, mode, modes: [{id, title*, text*}]}`. |
 | `notices` | `[{id, tone, title*, text*, actions: [{id, text*, main}]}]`. Tones are `info`, `warn`, `error`. Cards appear at the top of the first page. |
 
+Ids of rows, problems, notices and actions must be nonempty and unique within their list.
+
 Each problem `P` is `{id, title*, line*, tone, text*, advice*, outcome*, actions: [{id, text*, main, busy}], report, dismiss}`.
+Problem tones are `warn` (waiting or limited, amber exclamation mark), `error` (failed, red X),
+`ok` (recovered, green check), `ended` (over without being solved, muted square), and `info`
+(neutral, muted exclamation mark). The tone determines the mark in both `problems` and `solved`.
 The flags `report` and `dismiss` indicate the available report and dismissal actions.
 
 Network and way selectors preserve the mod's chosen id. The second line shows the address or
 other caption. The open list appends “recommended” for a recommended network and uses one flat
 list, including disabled entries that can take focus and explain their reason. Closed selectors
 ellipsize long names and captions and show the caption alone. The code is black on white, drawn at
-whole pixels per square without filtering. After the mod handles the `copy` command it calls
+whole pixels per square without filtering. The address below the code is shown in full. The links
+move below it when they need more space, and a long address wraps. The code gives up height if
+needed to fit these lines. After the mod handles the `copy` command it calls
 `copied(ok: bool)` to display a green check or red feedback for 1.5 seconds.
+
+### Players
+
+The Players page shows current problems above people and folds solved problems into an Earlier
+list. A problem opens automatically until the host chooses a row. Only one row is expanded at
+once. Updates keep the selected row, focus and scroll position by id. A recovered problem keeps
+its expanded state when the mod moves it to `solved`. Devices in an expanded player row show the
+mod's stage, the supplied step counters, and elapsed seconds while a step is in progress. Elapsed
+seconds advance locally from the last `players` snapshot while the row is visible.
+
+Problem and notice action captions, details and outcomes are supplied by the mod. A busy problem
+action cannot be activated, including when the state changes during a press. Dismissal and problem
+actions affect the page when the mod sends a new snapshot. Technical details call `report(id)` to
+read the selectable report and emit `copy_report` on request; the mod answers through `copied(ok)`.
+Answers to `copy` and `copy_report` must arrive in the order of their requests. Each place
+displays its own feedback for 1.5 seconds if the same address and copy text, or the same opening
+of the report, is still shown. If the problem disappears or its `report` flag becomes false,
+the report text stays open and the Copy report action is hidden until the report is available again.
+
+### Textures, Mods, Couch play and help
+
+Textures are shown when `textures.available` is true. The status, progress bar, counters and
+phone list come from the latest snapshot. The `textures.phones` list contains phones and tablets
+only. Other device kinds are ignored in the Players hint and the Textures benefits list. Preparation and cancellation emit requests. The mod owns
+the job across dialog openings. The running state has a Cancel action, and the cancelling state
+has progress without an action. Ready can be checked again. Failed textures can be retried. A
+partial cache with no failed textures represents preparation still needed, including when the
+total is unknown.
+
+The Mods page shows one row per id. Locked mods that are on appear under Always on; mods that
+are held off by a dependency stay in the other group. The rail shows `loaded/total` when
+those counts differ. The introduction includes the supplied `note`, or the shared explanation
+of when changes take effect. A short paragraph below the list explains removing mods and their
+visuals and the author's claim about gameplay. Unlocked rows emit `toggle_mod`, and their switches
+follow the next snapshot. Locked rows explain their supplied line. A non-null `ask` displays the supplied
+question and names with Turn off all and Cancel. The answers emit `confirm_mods` or
+`cancel_mods`; the mod clears the question in a new snapshot. Keyboard and gamepad focus
+returns to the row that requested the change.
+
+When `couch_play.available` is true, Couch play is the first rail page and Mods is hidden.
+The mode rows show the supplied titles and descriptions. Selecting a row emits `set_couch_play`
+with its id, and the selected mark follows the next snapshot. While the first mode is selected,
+the mod supplies a `code` section with empty rows and an action to enable Couch play.
+
+The help link opens five numbered steps in a subpage, followed by the extra steps supplied in
+`options.help`. Back returns to the previous page and scroll position.
+
+### Languages
+
+Pass `language` to `setup` to select the dialogue's language. The supported tags are
+`en`, `zh-Hans`, `de`, `es-419`, `es-ES`, `fr`, `it`, `ja`, `ko`, `pl`, `pt-BR`, `ru`, `th`
+and `tr`. The dialogue matches the tag first, then its language, using English if unavailable.
+Chinese uses Simplified Chinese for `zh`, `zh-CN`, `zh-SG` and explicit Simplified script tags.
+Traditional Chinese falls back to English. A bare `es` uses Spain Spanish and Latin American
+regional tags use `es-419`. A bare `pt` uses Brazilian Portuguese.
+
+Changing the language with `setup` repaints the open dialogue and retains the host's data,
+selected page, expanded row and focus. Supplied captions and report text are displayed verbatim.
+The dialogue uses cardinal number forms for its selected language and ungrouped integer counts
+with the Latin digits used by the supported locales.
+
+The flat JSON catalogues are in `host/ui/texts/`. Named placeholders such as `{count}` keep the
+same names in every language. Plural keys use CLDR suffixes such as `.one`, `.few`, `.many` and
+`.other`. Each language includes the forms it needs and `.other`. Run
+`python3 scripts/check-texts.py host/ui/texts` to check the files, and
+`host/ui/tests/run.sh` to check the actual catalogue consumers and control sizes.
 
 ### Examples
 

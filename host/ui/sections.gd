@@ -109,3 +109,9 @@ static func _known_fields(value: Variant, shape: Variant) -> Variant:
 			result.append(_known_fields(item, shape[0]))
 		return result
 	return value
+
+
+# The preparation hint and benefits list use the same supported device kinds.
+static func texture_devices(data: Dictionary) -> Array:
+	return data.get("phones", []).filter(func(device: Dictionary) -> bool:
+		return device.get("kind", "") in ["phone", "tablet"])
