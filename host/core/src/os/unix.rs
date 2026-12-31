@@ -123,6 +123,9 @@ pub(super) fn adapters(
                     gateway,
                     virtual_,
                     prefix,
+                    #[cfg(target_os = "linux")]
+                    index: std::num::NonZeroU32::new(interface.index),
+                    #[cfg(not(target_os = "linux"))]
                     index: None,
                 }),
         );
@@ -133,6 +136,26 @@ pub(super) fn adapters(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_players_network_keeps_the_linux_interface_index() {
+        let interface = |index, name: &str, ip| Interface {
+            index,
+            name: name.into(),
+            up: true,
+            kind: super::super::ETHERNET,
+            addresses: vec![(Ipv4Addr::new(192, 168, ip, 2), 24)],
+        };
+        let cards = adapters(
+            vec![interface(7, "eth0", 1), interface(19, "wlan0", 2)],
+            |_| true,
+            |_| Virtual::No,
+        );
+        let selected = crate::address::players_network(&cards, "192.168.2.2");
+        assert_eq!(selected.map(|(_, index)| index.get()), Some(19));
+        crate::firewall::linux::tests::check_zone(selected.unwrap().1);
+    }
 
     #[test]
     fn a_netmask_gives_the_length_of_its_prefix() {

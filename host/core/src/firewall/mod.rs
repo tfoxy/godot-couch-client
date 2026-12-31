@@ -1,6 +1,6 @@
-//! Whether the Windows firewall lets players reach a game, and the change that lets them in.
+//! Whether the firewall lets players reach a game, and the change that lets them in.
 //!
-//! A query script reports the firewall as facts in JSON, and [`report`] reads them. The change is
+//! On Windows a query script reports the firewall as facts in JSON, and [`report`] reads them. The change is
 //! a second script, run elevated after the Windows prompt, which makes its own reading and its own
 //! choice of rules: an elevated process takes nothing from its parent but the game's path, port,
 //! name and interface index. [`System`] runs both, so that the rules here can be checked without Windows.
@@ -15,6 +15,8 @@ use serde_json::Value;
 #[cfg(test)]
 mod change;
 pub(crate) mod job;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod script;
 mod system;
 
@@ -33,6 +35,7 @@ const MAX_TITLE: usize = 64;
 pub struct Target {
     path: String,
     port: NonZeroU16,
+    pub(crate) udp_ports: Vec<u16>,
     title: String,
 }
 
@@ -52,6 +55,7 @@ impl Target {
                 path.to_owned()
             },
             port,
+            udp_ports: Vec::new(),
             title: name
                 .chars()
                 .filter(|&c| !c.is_control() && c != '|')
@@ -87,6 +91,7 @@ impl Target {
 pub enum Verdict {
     #[default]
     Unknown,
+    Suspected,
     Managed,
     Blocked,
     NotAllowed,
@@ -97,6 +102,7 @@ impl Verdict {
     pub fn name(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
+            Self::Suspected => "suspected",
             Self::Managed => "managed",
             Self::Blocked => "blocked",
             Self::NotAllowed => "not_allowed",
@@ -110,6 +116,8 @@ impl Verdict {
 #[derive(Debug, PartialEq)]
 pub struct Report {
     pub verdict: Verdict,
+    pub system: &'static str,
+    pub command: String,
     blocking: Vec<String>,
     allowed: u8,
     networks: u8,
@@ -118,6 +126,8 @@ pub struct Report {
 impl Report {
     const UNKNOWN: Self = Self {
         verdict: Verdict::Unknown,
+        system: "",
+        command: String::new(),
         blocking: Vec::new(),
         allowed: 0,
         networks: 0,
@@ -129,7 +139,7 @@ impl Report {
 pub struct Outcome {
     /// The reading after the change, and `None` when there was none.
     pub report: Option<Report>,
-    /// `done`, `refused`, `not_fixed`, `managed` or `unknown`.
+    /// `done`, `refused`, `no_prompt`, `not_fixed`, `managed` or `unknown`.
     pub result: &'static str,
 }
 
@@ -146,6 +156,11 @@ pub enum Prompt {
 
 /// The parts of the system that read and change the firewall.
 pub trait System: Send + Sync {
+    #[cfg(target_os = "linux")]
+    fn linux(&self) -> Option<&dyn linux::System> {
+        None
+    }
+
     /// Whether this system has the firewall that the library reads.
     fn supported(&self) -> bool {
         true
@@ -188,10 +203,14 @@ pub trait System: Send + Sync {
 pub fn read(
     system: &dyn System,
     target: &Target,
-    index: Option<NonZeroU32>,
+    network: Option<(Ipv4Addr, NonZeroU32)>,
     cancel: &AtomicBool,
 ) -> Report {
-    let Some(index) = index else {
+    #[cfg(target_os = "linux")]
+    if let Some(linux) = system.linux() {
+        return linux::read(linux, target, network, cancel);
+    }
+    let Some((_, index)) = network else {
         return Report::UNKNOWN;
     };
     if !target.nameable() {
@@ -233,9 +252,17 @@ fn unsafe_setting(name: &str) -> bool {
 /// process ended. No prompt is shown without an interface index, for a program that no rule can
 /// name, or while the user's variables or .NET Framework key could load a library into the
 /// elevated process or cannot be read.
-pub fn change(system: &dyn System, target: &Target, index: Option<NonZeroU32>) -> Outcome {
+pub fn change(
+    system: &dyn System,
+    target: &Target,
+    network: Option<(Ipv4Addr, NonZeroU32)>,
+) -> Outcome {
+    #[cfg(target_os = "linux")]
+    if let Some(linux) = system.linux() {
+        return linux::change(linux, target, network);
+    }
     let unasked = |report, result| Outcome { report, result };
-    let Some(index) = index else {
+    let Some((_, index)) = network else {
         return unasked(Some(Report::UNKNOWN), "unknown");
     };
     if !target.nameable() {
@@ -254,13 +281,13 @@ pub fn change(system: &dyn System, target: &Target, index: Option<NonZeroU32>) -
         Prompt::NotShown => return unasked(None, "unknown"),
         Prompt::Answered => {}
     }
-    let report = read(system, target, Some(index), &AtomicBool::new(false));
+    let report = read(system, target, network, &AtomicBool::new(false));
     Outcome {
         result: match report.verdict {
             Verdict::Allowed => "done",
             Verdict::Blocked | Verdict::NotAllowed => "not_fixed",
             Verdict::Managed => "managed",
-            Verdict::Unknown => "unknown",
+            Verdict::Unknown | Verdict::Suspected => "unknown",
         },
         report: Some(report),
     }
@@ -535,6 +562,8 @@ impl Facts {
             blocking,
             allowed,
             networks: self.active,
+            system: "windows",
+            command: String::new(),
         }
     }
 }

@@ -8,6 +8,8 @@ use super::*;
 
 const INDEX: NonZeroU32 = NonZeroU32::new(19).unwrap();
 
+const NETWORK: Option<(Ipv4Addr, NonZeroU32)> = Some((Ipv4Addr::new(192, 168, 1, 2), INDEX));
+
 fn verdict(facts: &str, target: &Target) -> Verdict {
     report(facts, target).verdict
 }
@@ -420,14 +422,10 @@ fn no_prompt_while_a_users_variable_could_load_a_library() {
         "systemroot",
     ] {
         let system = Unasked(Some(vec!["Path".into(), name.into()]), Some(Vec::new()));
-        assert_eq!(change(&system, &target, Some(INDEX)), refused, "{name}");
+        assert_eq!(change(&system, &target, NETWORK), refused, "{name}");
     }
     let unreadable = Unasked(None, Some(Vec::new()));
-    assert_eq!(
-        change(&unreadable, &target, Some(INDEX)),
-        refused,
-        "unreadable"
-    );
+    assert_eq!(change(&unreadable, &target, NETWORK), refused, "unreadable");
     for name in [
         "CORE",
         "COR",
@@ -463,14 +461,10 @@ fn no_prompt_while_the_users_framework_key_could_load_a_library() {
         "installroot",
     ] {
         let system = Unasked(variables.clone(), Some(vec![name.into()]));
-        assert_eq!(change(&system, &target, Some(INDEX)), refused, "{name}");
+        assert_eq!(change(&system, &target, NETWORK), refused, "{name}");
     }
     let unreadable = Unasked(variables, None);
-    assert_eq!(
-        change(&unreadable, &target, Some(INDEX)),
-        refused,
-        "unreadable"
-    );
+    assert_eq!(change(&unreadable, &target, NETWORK), refused, "unreadable");
     for name in [
         "Enable64Bit",
         "DbgJITDebugLaunchSetting",
@@ -497,11 +491,8 @@ fn a_program_that_no_rule_can_name_is_neither_asked_about_nor_changed() {
     ] {
         let target = Target::new(&format!(r"C:\{folder}\game.exe"), port, "Game");
         let cancel = AtomicBool::new(false);
-        assert_eq!(
-            read(&system, &target, Some(INDEX), &cancel),
-            Report::UNKNOWN
-        );
-        assert_eq!(change(&system, &target, Some(INDEX)), unknown, "{folder}");
+        assert_eq!(read(&system, &target, NETWORK, &cancel), Report::UNKNOWN);
+        assert_eq!(change(&system, &target, NETWORK), unknown, "{folder}");
         // Not even with facts that would allow it.
         let mut facts = fixtures["cases"][0]["facts"].clone();
         for rule in facts["rules"].as_array_mut().unwrap() {
@@ -613,7 +604,7 @@ fn the_result_comes_from_a_new_reading() {
             refuse: false,
             facts: Some(facts_of(verdict)),
         };
-        let outcome = change(&system, &target, Some(INDEX));
+        let outcome = change(&system, &target, NETWORK);
         assert_eq!(outcome.result, result, "{verdict}");
         assert_eq!(outcome.report.map(|r| r.verdict.name()), Some(verdict));
     }
@@ -621,7 +612,7 @@ fn the_result_comes_from_a_new_reading() {
         refuse: false,
         facts: None,
     };
-    assert_eq!(change(&unread, &target, Some(INDEX)).result, "unknown");
+    assert_eq!(change(&unread, &target, NETWORK).result, "unknown");
     // A refusal needs no reading.
     let refused = Fake {
         refuse: true,
@@ -631,5 +622,5 @@ fn the_result_comes_from_a_new_reading() {
         report: None,
         result: "refused",
     };
-    assert_eq!(change(&refused, &target, Some(INDEX)), expected);
+    assert_eq!(change(&refused, &target, NETWORK), expected);
 }

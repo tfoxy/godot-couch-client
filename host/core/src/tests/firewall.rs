@@ -219,8 +219,9 @@ fn state(handle: u64) -> Value {
 
 fn is(verdict: &str, busy: &str, result: &str) -> Value {
     let mut state = json!({"verdict": verdict, "busy": busy, "result": result,
-        "blocking": [], "allowed": [], "networks": []});
+        "system": "", "command": "", "blocking": [], "allowed": [], "networks": []});
     if verdict != "unknown" {
+        state["system"] = json!("windows");
         state["networks"] = json!(["private"]);
     }
     match verdict {
@@ -640,7 +641,7 @@ fn a_reading_is_forgotten_with_its_program_port_and_host() {
     release(handle);
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 #[test]
 fn a_system_without_the_firewall_starts_nothing() {
     let _turn = turn();
@@ -714,5 +715,48 @@ fn a_change_and_a_reading_that_overrun_end_within_75_seconds() {
     let after = *clock.0.lock().unwrap();
     // 45 seconds for the change, then 30 for the reading.
     assert_eq!(after, Duration::from_secs(75));
+    release(handle);
+}
+
+#[test]
+fn udp_ports_are_bounded_and_a_change_forgets_the_reading() {
+    let _turn = turn();
+    let windows = Windows::with("allowed");
+    let handle = host(&windows);
+    let configure_ports = |ports: Value| {
+        call(
+            handle,
+            json!({"configure":{
+                "name":"Game","host":"192.168.1.5","port":13337,"executable":executable(),
+                "settings_dir":settings(),"firewall":true,"udp_ports":ports
+            }}),
+        )
+    };
+    ask(handle, "read");
+    assert_eq!(settled(handle)["verdict"], "allowed");
+    for bad in [
+        json!(null),
+        json!(1),
+        json!([0]),
+        json!([-1]),
+        json!([65536]),
+        json!([1.2]),
+        json!(["1"]),
+        json!([true]),
+        json!(vec![1; 129]),
+    ] {
+        assert_eq!(configure_ports(bad.clone()), Err(E_REQUEST), "{bad}");
+        assert_eq!(state(handle)["verdict"], "allowed");
+    }
+    let ports = json!(vec![65535; 128]);
+    assert_eq!(configure_ports(ports.clone()), Ok(json!({})));
+    assert_eq!(state(handle), is("unknown", "", ""));
+    ask(handle, "read");
+    assert_eq!(settled(handle), is("allowed", "", ""));
+    assert_eq!(configure_ports(ports), Ok(json!({})));
+    assert_eq!(state(handle)["verdict"], "allowed");
+    assert_eq!(configure_ports(json!([1, 65535])), Ok(json!({})));
+    assert_eq!(state(handle)["verdict"], "unknown");
+    assert_eq!(configure_ports(json!([])), Ok(json!({})));
     release(handle);
 }

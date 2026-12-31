@@ -162,7 +162,7 @@ before and after `start`.
 
 ```json
 {"configure":{"name":"Living room","title":"A Game","host":"192.168.1.5","url":"http://192.168.1.5:13337/","port":13337,
-  "executable":"/abs/path","settings_dir":"/abs/dir","firewall":true}}
+  "udp_ports":[13338,13339],"executable":"/abs/path","settings_dir":"/abs/dir","firewall":true}}
 ```
 
 | Member | Value |
@@ -171,6 +171,7 @@ before and after `start`.
 | `title` | The game's title, a string, for the [firewall rules](#change). It is cut as `name` is. It may be missing, null or blank, and then `name` stands in for it. Any other type is refused with status 4, and the earlier configuration stays |
 | `host`, `url` | What a discovery reply says. `host` is a non-empty string of at most 253 characters; `url` is at most 512 characters, and may be missing or null. Neither may hold NUL |
 | `port` | The game's port, an integer from 1 to 65535 |
+| `udp_ports` | Optional array of up to 128 integers from 1 to 65535. Linux also needs UDP on these ports. Missing means none. Windows rules apply to the program and ignore the list |
 | `executable` | The absolute path of the game's program |
 | `settings_dir` | The absolute path of the folder for the library's own settings |
 | `firewall` | A boolean |
@@ -229,7 +230,7 @@ forgets them.
 ```json
 {"id":"0123456789abcdef0123456789abcdef","announcing":false,
   "trouble":[{"address":"192.168.1.9","code":"timeout","age_s":4}],
-  "firewall":{"verdict":"unknown","busy":"","result":"",
+  "firewall":{"verdict":"unknown","system":"","command":"","busy":"","result":"",
     "blocking":[],"allowed":[],"networks":[]}}
 ```
 
@@ -240,29 +241,48 @@ forgets them.
 | `trouble` | The rows, in the order they appeared. `age_s` is in whole seconds |
 | `firewall` | The last [reading](#reading) and the status of [firewall requests](#firewall-requests) |
 
-Every `firewall` object has all six members.
+Every `firewall` object has all eight members. Read an unfamiliar verdict as `unknown`.
 
 | Member | Value |
 | --- | --- |
 | `verdict` | The verdict of the last reading, or `unknown` before one |
+| `system` | `windows`, `ufw`, `firewalld` or `""` if none identified |
+| `command` | On Linux, a [terminal alternative](#terminal-alternative) for the player, or `""` when unavailable |
 | `busy` | `read` or `fix` while a request runs, otherwise `""` |
 | `result` | The result of the last [change](#change), or `""` before one or when a request starts |
 | `blocking` | Display names of the Block rules behind the verdict |
 | `allowed` | Network profiles where Allow rules cover both TCP and UDP |
 | `networks` | The profile of the players' network, if known |
 
-The three lists come from the same reading as `verdict`. All three are empty before the first
+The three lists are empty outside Windows. They come from the same reading as `verdict`. All three are empty before the first
 reading and whenever the verdict is `unknown`. A change to any list counts as a change to
 `firewall` for [`poll` and `wait`](#changes), even if the verdict stays the same.
 
 ## Firewall
 
-The library reads whether the Windows firewall lets players reach one program on one TCP and UDP
-port on the players' network, and can change that after the Windows prompt. Other systems and
-other firewalls are not read: the verdict there is `unknown`, and nothing is started. Nothing is asked before the first
-`configure`, or with `"firewall":false` in it.
+The library checks the players' network on Windows and Linux. Only an explicit `fix` can ask
+the system to let players in. Nothing is asked before the first `configure` or with
+`"firewall":false`. On other systems the verdict stays `unknown`.
 
 ### Reading
+
+#### Linux
+
+The game needs TCP and UDP on `port` and UDP on every additional `udp_ports` entry.
+A running firewalld takes precedence. The library asks for the zone of the interface
+chosen in [Addresses](#addresses). Panic mode or lockdown gives `managed`. A zone with
+target ACCEPT or with open ports or matching private-network rich rules covering the whole
+set gives `allowed`. A missing port gives `not_allowed`. An unreadable zone gives `unknown`.
+
+Otherwise, enabled ufw with a closed input policy gives `suspected`. Reading the rules
+requires a password. Only the elevated reading of `ufw status verbose` after a change
+can confirm `allowed`. Later readings in the same process keep that confirmation for
+the same ports while the ufw configuration stays unchanged.
+
+With neither firewall in use as above, `system` is empty and the verdict is `unknown`.
+The library does not inspect custom nftables or iptables rules.
+
+#### Windows
 
 A rule counts only when it is inbound and enabled, names that full path (environment variables
 expanded, case ignored), covers the profile in question and covers the game's traffic: protocol
@@ -309,6 +329,59 @@ no prompt.
 
 ### Change
 
+#### Linux
+
+A mod must ask for a change only when the player presses the button. Some systems,
+including Arch, can count cancelling the prompt as a failed login and lock the
+account for 10 minutes after three failures.
+
+One system password prompt lets the game open just its ports to IPv4 sources in
+`10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. These rules apply to any program
+listening on those ports. The library never enables, disables, reloads or resets the
+firewall. It only adds missing rules. Two games can share a rule, and changing a
+game's port leaves its old rules in place. Before removing a rule by hand, check
+whether another game or program still needs it.
+
+- The library checks `ufw status verbose` before adding anything. An incoming DENY,
+  REJECT or LIMIT covering a needed port and overlapping a private range stops the
+  whole change, even on a single interface. The verdict is `not_allowed` and the
+  result is `not_fixed`. Otherwise ufw gets TCP and UDP allows per range with the
+  comment `Couch host`. Each UDP rule lists at most 15 ports. To remove one,
+  run `sudo ufw status numbered` and then `sudo ufw delete NUMBER`. Check the
+  numbers again after each deletion.
+- firewalld gets rich rules in the chosen zone, both permanent and runtime. List them
+  with `sudo firewall-cmd --zone=ZONE --list-rich-rules`. Look for
+  `rule family="ipv4" source address="SOURCE" port port="PORT" protocol="PROTOCOL" accept`.
+  Use `sudo firewall-cmd --zone=ZONE --remove-rich-rule='RULE'` with the exact rule
+  text. Repeat both commands with `--permanent` for the saved configuration.
+
+An interrupted change can be retried. The library reads the rules again to check
+all required ports, protocols and ranges. A confirmed change gives `done`.
+A refusal gives `refused` and keeps the previous reading. If the system cannot show
+the prompt, including when pkexec or an authentication agent is unavailable, access is
+denied or Steam cannot launch on the host, the result is `no_prompt`. A mod can show
+`command` for the player to run in a host terminal. An unreadable result gives `unknown`.
+
+##### Terminal alternative
+
+The player can type `command` in a host terminal. It uses the firewall's own tool and
+`sudo`. Its scope differs from the automatic change.
+
+- For ufw the command opens TCP and UDP only to the private range containing the
+  players' address, for example `sudo ufw allow from 10.0.0.0/8 to any port 13337`.
+  Additional UDP ports follow in groups of up to 15, with consecutive numbers
+  written as ranges. Without a known private range the command is empty. The
+  command does not check for conflicts first. Review `sudo ufw status verbose`
+  before running it. An unelevated reading still gives `suspected`.
+- For firewalld the command uses `--add-port` in the selected zone at runtime and
+  again with `--permanent`. **This opens the ports to all sources in that zone**,
+  including non-local addresses. Without a known zone the command is empty. A new
+  reading can confirm `allowed`. To undo, check `sudo firewall-cmd --zone=ZONE --list-ports`
+  and use `--remove-port=PORT/PROTOCOL` for each entry. Check both runtime and permanent
+  settings.
+
+#### Windows
+
 One change asks with one Windows prompt, which names Windows PowerShell. The elevated part does
 only this, in this order:
 
@@ -344,6 +417,19 @@ ended. The closing reading uses the same interface index as the elevated change:
 
 ### How it runs
 
+On Linux, commands run by full path with a clean environment. In Steam's pressure vessel
+the library reads the host's configuration under `/run/host/etc` and uses
+`steam-runtime-launch-client` with `SRT_LAUNCHER_SERVICE_ALONGSIDE_STEAM` for host commands.
+Only a change uses `pkexec --disable-internal-agent /bin/sh -s -- allow-local-players`
+followed by `ufw` or `firewalld ZONE` and the port numbers. The library checks the
+zone name and ports. It sends the constant script on standard input, including
+through Steam. The shell must read the entire script before it runs anything.
+The script runs the system Python 3 in isolated mode with a fresh environment.
+The prompt has no time limit. Readings have 30 seconds and the change has 45 seconds
+after the answer.
+
+#### Windows
+
 Both the reading and the change are the system's own Windows PowerShell, by its full path under
 the system folder, with `-NoProfile -NonInteractive`. The script is a constant that first limits
 `PSModulePath` to the system's module folder and `PATH` to PowerShell's own folder, since
@@ -363,7 +449,7 @@ elevated process, so after 45 seconds it reads whatever the firewall says.
 
 ### When no prompt is shown
 
-The result is then `unknown`:
+On Windows the result is then `unknown`:
 
 - no offered address or interface index could be found, including when the adapters cannot be read;
 - no rule can name the program, as in [Reading](#reading);
@@ -399,7 +485,7 @@ Every request selects the players' network on its own thread when it starts. Eve
 the firewall again.
 
 The reading and the result apply to one program, port and configured host. A `configure` that
-changes `executable`, `port` or `host`, or turns `firewall` off, clears the verdict, its lists and
+changes `executable`, `port`, `udp_ports` or `host`, or turns `firewall` off, clears the verdict, its lists and
 the result. Work already running cannot set them again. The library awaits another request from
 the mod.
 
@@ -411,7 +497,7 @@ one second, and the library pins its file as for a change.
 #### A change that outlives the host
 
 A running change is the one exception to "nothing runs after the last release". It may wait for
-the Windows prompt, which nothing can end. `release` and `stop` do not wait for it, and before
+the system prompt, which nothing can end. `release` and `stop` do not wait for it, and before
 its thread starts the library pins its own file in memory, so that unloading the library is safe.
 When it cannot, it shows no prompt, and the result is `unknown`.
 
@@ -441,7 +527,8 @@ a mod to compile in, with no Godot type. `CouchHostNative.Load(path)` loads the 
 
 ## macOS
 
-The macOS code has not run on a Mac. The tests run its reading of the routing table, the
+The macOS firewall asks per program and can let signed apps in automatically. The library
+does nothing to it. The macOS code has not run on a Mac. The tests run its reading of the routing table, the
 interface types and the Wi-Fi media word on made-up values under Linux, and type-check it for both
 Apple targets. Untested are the library's build and load there, the listing of the adapters, and
 the announcing. In particular, macOS may send a datagram for `255.255.255.255` through its
@@ -458,19 +545,30 @@ missing one in its last line.
 
 The firewall's tests read recorded facts, change a fake store of rules and hold a stand-in's
 prompt open; no test runs PowerShell. One unloads the library of the `firewall-standin` example
-while its change runs, on Linux. The `firewall-check` example, which is not shipped, is for a real
-Windows:
+while its change runs, on Linux. Linux tests run the embedded script against stand-in commands
+in a private directory. The `firewall-check` example, which is not shipped, works on Windows
+and Linux. Only `self-test` requires Windows.
 
 | Command | Does |
 | --- | --- |
 | `firewall-check self-test` | Runs the script's own choice of rules in Windows PowerShell on the recorded facts, and changes nothing |
 | `firewall-check read --program PATH --port N [--address IPv4]` | Prints the verdict for that program and port |
 | `firewall-check state --program PATH --port N [--address IPv4]` | Requests one reading, waits for it to finish and prints the `firewall` object of [state](#state) as one line of JSON |
-| `firewall-check fix --program PATH --port N [--address IPv4]` | Shows the Windows prompt, changes the firewall and prints the result |
+| `firewall-check fix --program PATH --port N [--address IPv4]` | Shows the system prompt, changes the firewall and prints the result |
 | `firewall-check serve --port N` | Is a game to ask about: it listens on TCP and UDP `N`, announces itself, and prints its own path, the owner of each socket, each connection and datagram, and each trouble message |
 
 `read`, `state` and `fix` use the address selection of [Addresses](#addresses), with `--address`
 as the configured host if supplied. They print the selected address and interface index to stderr.
+
+`host/scripts/test-linux-firewall.sh` checks TCP and UDP from a peer container on an
+internal Docker bridge. Supply locally installed images as `ARCH_UFW_IMAGE` and
+`FEDORA_FIREWALLD_IMAGE`, each in `name@sha256:…` form. Both need iproute2, Python 3
+and coreutils. Arch needs ufw and its packet filter tools. Fedora needs firewalld,
+a system D-Bus daemon and `gdbus`. The containers get `NET_ADMIN` in their own network
+namespaces. The test runs the change twice as root inside each server, without a
+prompt. It then runs the terminal alternative without `sudo` in a fresh server.
+For each case it checks both protocols from all three private ranges and one
+outside address before enabling the firewall, before the change and after it.
 
 `cargo run --manifest-path host/Cargo.toml -p couch-host-core --example addresses` prints this
 PC's addresses, one line each in the form of a mod's start log. With

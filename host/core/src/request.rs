@@ -28,6 +28,7 @@ pub(crate) struct Facts {
     pub host: String,
     pub url: Option<String>,
     pub port: u16,
+    pub udp_ports: Vec<u16>,
     pub executable: PathBuf,
     pub settings_dir: PathBuf,
     pub firewall: bool,
@@ -65,6 +66,13 @@ impl Facts {
                 ),
             },
             port: port(facts)?,
+            udp_ports: match facts.get("udp_ports") {
+                None => Vec::new(),
+                Some(value) => {
+                    let ports = value.as_array().filter(|ports| ports.len() <= 128)?;
+                    ports.iter().map(port_number).collect::<Option<_>>()?
+                }
+            },
             executable: path("executable")?,
             settings_dir: path("settings_dir")?,
             firewall: facts.get("firewall").and_then(Value::as_bool)?,
@@ -74,7 +82,11 @@ impl Facts {
 
 /// The `port` member, from 1 to 65535.
 fn port(object: &Map<String, Value>) -> Option<u16> {
-    let port = object.get("port").and_then(Value::as_u64)?;
+    port_number(object.get("port")?)
+}
+
+fn port_number(value: &Value) -> Option<u16> {
+    let port = value.as_u64()?;
     u16::try_from(port).ok().filter(|port| *port != 0)
 }
 

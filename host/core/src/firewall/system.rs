@@ -1,4 +1,4 @@
-//! The real [`System`]: the system's own Windows PowerShell. Other systems have no part here.
+//! The real [`System`]: Windows PowerShell or the Linux host tools.
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
@@ -58,7 +58,17 @@ impl System for Native {
 #[cfg(not(windows))]
 impl System for Native {
     fn supported(&self) -> bool {
-        false
+        cfg!(target_os = "linux")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux(&self) -> Option<&dyn super::linux::System> {
+        Some(self)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn changing(&self) -> bool {
+        super::linux::changing()
     }
 
     fn query(&self, _: &str, _: Duration, _: &AtomicBool) -> Option<String> {

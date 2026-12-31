@@ -182,14 +182,21 @@ impl Host {
     fn target(&self) -> Option<Target> {
         let facts = self.facts.as_ref().filter(|facts| facts.firewall)?;
         let port = NonZeroU16::new(facts.port)?;
-        Some(Target::new(facts.executable.to_str()?, port, &facts.title))
+        let mut target = Target::new(facts.executable.to_str()?, port, &facts.title);
+        target.udp_ports.clone_from(&facts.udp_ports);
+        Some(target)
     }
 
     /// The program, port and host address that a firewall request is about.
-    fn asked_about(&self) -> Option<(String, u16, String)> {
+    fn asked_about(&self) -> Option<(String, u16, Vec<u16>, String)> {
         let target = self.target()?;
         let host = self.facts.as_ref()?.host.clone();
-        Some((target.path().to_owned(), target.port(), host))
+        Some((
+            target.path().to_owned(),
+            target.port(),
+            target.udp_ports,
+            host,
+        ))
     }
 
     /// Reads or changes the firewall on a thread of its own. It does nothing while one runs.

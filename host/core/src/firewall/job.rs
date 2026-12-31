@@ -59,6 +59,7 @@ impl Shared {
                 .collect::<Vec<_>>()
         };
         json!({"verdict": self.report.verdict.name(), "busy": busy, "result": self.result,
+            "system": self.report.system, "command": self.report.command,
             "blocking": self.report.blocking, "allowed": profiles(self.report.allowed),
             "networks": profiles(self.report.networks)})
     }
@@ -133,11 +134,11 @@ pub(crate) fn spawn(
         .name("couch-host-firewall".into())
         .spawn(move || {
             let outcome = catch_unwind(AssertUnwindSafe(|| {
-                let index = system.network(&host).map(|(_, index)| index);
+                let network = system.network(&host);
                 match work {
-                    Work::Read => (Some(read(&*system, &target, index, &cancelled)), ""),
+                    Work::Read => (Some(read(&*system, &target, network, &cancelled)), ""),
                     Work::Fix => {
-                        let outcome = change(&*system, &target, index);
+                        let outcome = change(&*system, &target, network);
                         (outcome.report, outcome.result)
                     }
                 }

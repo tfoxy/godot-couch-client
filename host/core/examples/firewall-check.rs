@@ -3,7 +3,7 @@
 //!          firewall-check serve --port N
 //!          firewall-check self-test
 //! `read`, `state` and `fix` ask about PATH and print JSON, with the selected address and index
-//! on stderr; `fix` shows the Windows prompt. `serve` is a
+//! on stderr; `fix` shows the system prompt. `serve` is a
 //! game for them to be asked about: it listens on TCP and UDP N and announces itself through the
 //! library. `self-test` runs the shipped script's rule choice in Windows PowerShell on the
 //! recorded fixtures and changes nothing.
@@ -69,8 +69,9 @@ fn main() {
     match (command.as_str(), program, port, address) {
         ("read", Some(program), Some(port), _) => {
             let target = Target::new(&program, port, "firewall-check");
-            let index = ReportingNative.network(&host).map(|(_, index)| index);
-            let verdict = firewall::read(&Native, &target, index, &AtomicBool::new(false)).verdict;
+            let network = ReportingNative.network(&host);
+            let verdict =
+                firewall::read(&Native, &target, network, &AtomicBool::new(false)).verdict;
             println!(
                 "{}",
                 json!({"program": target.path(), "port": target.port(), "verdict": verdict.name()})
@@ -79,13 +80,15 @@ fn main() {
         ("state", Some(program), Some(port), _) => state(&program, port.get(), &host),
         ("fix", Some(program), Some(port), _) => {
             let target = Target::new(&program, port, "firewall-check");
-            let index = ReportingNative.network(&host).map(|(_, index)| index);
-            let outcome = firewall::change(&Native, &target, index);
-            println!(
-                "{}",
-                json!({"program": target.path(), "port": target.port(), "result": outcome.result,
-                    "verdict": outcome.report.map(|r| r.verdict.name())})
-            );
+            let network = ReportingNative.network(&host);
+            let outcome = firewall::change(&Native, &target, network);
+            let report = outcome.report.as_ref();
+            let mut reply = json!({"program": target.path(), "port": target.port(), "result": outcome.result,
+                "verdict": report.map(|r| r.verdict.name())});
+            if outcome.result == "no_prompt" {
+                reply["command"] = json!(report.map_or("", |r| r.command.as_str()));
+            }
+            say(reply);
         }
         ("serve", None, Some(port), None) => serve(port.get()),
         ("self-test", None, None, None) => self_test(),
@@ -156,6 +159,11 @@ fn poll(handle: u64) -> Value {
 struct ReportingNative;
 
 impl System for ReportingNative {
+    #[cfg(target_os = "linux")]
+    fn linux(&self) -> Option<&dyn firewall::linux::System> {
+        Native.linux()
+    }
+
     fn supported(&self) -> bool {
         Native.supported()
     }

@@ -54,7 +54,7 @@ pub(crate) struct Adapter {
     pub virtual_: Virtual,
     /// The leading bits of the address that name its subnet, or 0 when the system did not say.
     pub prefix: u8,
-    /// The Windows IPv4 interface index, when the system gives it.
+    /// The IPv4 interface index, when the system gives it.
     pub index: Option<NonZeroU32>,
 }
 
@@ -137,7 +137,7 @@ fn ranked(adapters: &[Adapter]) -> Vec<(&Adapter, Ipv4Addr)> {
     ranked
 }
 
-/// The offered address that players are given, and its Windows interface index. The configured
+/// The offered address that players are given, and its interface index. The configured
 /// address wins when it is still offered; otherwise use the first address of `listing`.
 pub(crate) fn players_network(adapters: &[Adapter], host: &str) -> Option<(Ipv4Addr, NonZeroU32)> {
     let offered = ranked(adapters);
