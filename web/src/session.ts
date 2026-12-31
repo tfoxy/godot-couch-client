@@ -48,6 +48,10 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     clearTimeout(streamTimer)
   }
   let playing = false
+  let opened = false
+  // The host had assigned a picture and a connection was lost. A picture that never came is not that.
+  let dropped = false
+  let late = false
   let retained = false
   let downgraded = false
   let predictionDisabled = false
@@ -98,7 +102,8 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     // The receiver can draw a replacement before control delivers ending.
     // Close the old generation through the core in either order.
     const replaced = 'type' in event && event.type === 'presentation'
-    if (replaced) event = { type: 'disconnect' }
+    if ('type' in event && event.type === 'dropped') dropped = true
+    if (replaced || dropped) event = { type: 'disconnect' }
     const { effects, error } = JSON.parse(session.call('session_event', JSON.stringify({ viewGeneration, event })))
     if (error) {
       if (streamIdentity && 'type' in event && event.type === 'submitted') dispatch({ type: 'disconnect' })
@@ -122,7 +127,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             if (effect.message.type === 'settings') profile?.sentSettings(effect.message.values!)
           } catch {
             // A terminal leave has already closed the core handle.
-            if (!effects.some((item: Effect) => item.type === 'close')) return dispatch({ type: 'disconnect' })
+            if (!effects.some((item: Effect) => item.type === 'close')) return dispatch({ type: view ? 'dropped' : 'disconnect' })
           }
           break
         case 'progress':
@@ -149,6 +154,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           clearDeadlines()
           answered()
           streamTimer = setTimeout(() => {
+            late = true
             if (host.otherPage) {
               pictureFailure = 'picture-timeout'
               message = t('session.picture_timeout')
@@ -237,6 +243,9 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     anchor,
     get target() { return target },
     get joinedById() { return joinedById },
+    get opened() { return opened },
+    get dropped() { return dropped },
+    get late() { return late },
     // The next attempt owns disposal from here, including if it is cancelled.
     retainPicture() {
       if (!playing || !view || retained) return
@@ -258,10 +267,11 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         streamTimer = setTimeout(timeout, 120_000)
         socket = new WebSocket(host.control)
         socket.onopen = () => {
+          opened = true
           if (!done) dispatch({ type: 'join', name, seatId, playerId, lang, aspect: shape?.join() })
         }
         socket.onmessage = ({ data }) => receive(data)
-        socket.onclose = socket.onerror = () => dispatch({ type: 'disconnect' })
+        socket.onclose = socket.onerror = () => dispatch({ type: view ? 'dropped' : 'disconnect' })
       } catch { dispatch({ type: 'disconnect' }) }
     },
     fallback,

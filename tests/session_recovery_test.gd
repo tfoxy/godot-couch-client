@@ -320,6 +320,83 @@ func check_stream_loss(code: int, reason: String) -> void:
 	check(entry._way.visible, "ordinary stream loss dims after 500 ms")
 
 
+## The host had accepted the player, so a loss before the first picture tries again by itself.
+func check_early_loss(by_stream: bool) -> void:
+	prepare()
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	await stream("early")
+	if by_stream:
+		close_stream(entry._attempt, 1008, "send queue limit")
+		await until_true(func() -> bool: return entry._attempt == null, "stream closed before a picture")
+	else:
+		await lose()
+	await advance(1)
+	check(entry._way.visible and not entry._hosts.visible and joins.size() == 1,
+		"a loss before the first picture says at once that it returns")
+	await advance(499)
+	await until_true(func() -> bool: return joins.size() == 2, "rejoin after an early loss")
+	check(joins[1].get("playerId") == "early", "the early return asks for the same player")
+	await stream("early")
+	submit()
+	check(entry._playing and not entry._way.active, "the second attempt plays")
+	await lose()
+	entry._leave()
+
+
+## Leaving the app for a moment is not a loss, however often it happens on the way back.
+func check_early_pauses() -> void:
+	prepare()
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	await stream("early")
+	await lose()
+	for i: int in 7:
+		await advance(2000)
+		await until_true(func() -> bool: return joins.size() == i + 2, "join %d after a pause" % (i + 2))
+		await stream("early")
+		entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+		await process_frame
+		entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await advance(2000)
+	await until_true(func() -> bool: return joins.size() == 9, "join after the last pause")
+	check(entry._way.active and not entry._hosts.visible, "pauses do not end the way back")
+	entry._leave()
+
+
+## A host that answers but whose stream never shows a picture is not asked for ever.
+func check_early_limit(late: bool) -> void:
+	prepare()
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	for i: int in (2 if late else 6):
+		await stream("early")
+		if late and i == 1:
+			entry._attempt._deadline = 0
+			await advance(1)
+		else:
+			close_stream(entry._attempt, 1008, "send queue limit")
+			await until_true(func() -> bool: return entry._attempt == null, "early loss %d" % i)
+		if entry._hosts.visible:
+			break
+		await advance(2000)
+		await until_true(func() -> bool: return joins.size() == i + 2, "join %d" % (i + 2))
+	check(entry._hosts.visible and not entry._way.active, "early losses end the join")
+	check(joins.size() == (2 if late else 6), "after %d joins" % joins.size())
+	await advance(3000)
+	check(entry._hosts.visible and joins.size() == (2 if late else 6), "and stay ended")
+
+
+## A host that takes nobody in is not asked again by itself.
+func check_refused_control() -> void:
+	prepare()
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	await lose()
+	await advance(3000)
+	check(entry._hosts.visible and joins.size() == 1, "a loss before the host's answer returns to hosts")
+
+
 func change_presentation(attempt: Entry.Attempt, by_close := false) -> void:
 	if by_close:
 		close_stream(attempt, 4000, "presentation")
@@ -964,6 +1041,12 @@ func run() -> void:
 	await check_ending(true, true)
 	await check_stream_loss(4001, "presentation")
 	await check_stream_loss(4000, "other")
+	await check_early_loss(true)
+	await check_early_loss(false)
+	await check_early_pauses()
+	await check_early_limit(false)
+	await check_early_limit(true)
+	await check_refused_control()
 	await check_taken()
 	await check_close_while_typing()
 	await check_access()

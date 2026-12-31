@@ -38,6 +38,9 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   older.className = 'other-page'
   older.textContent = t('hosts.other_page')
   let pending: AbortController | undefined
+  // Joins lost before the first picture. A host that assigns a stream answers, so the
+  // recovery's own limit never runs out: these are counted instead.
+  let losses = 0
   let current: ReturnType<typeof play> | undefined
   let joining = false
   let recovery: ReturnType<typeof recoveryView> | undefined
@@ -149,6 +152,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   }
 
   function finishRecovery() {
+    losses = 0
     recovery?.stop()
     recovery = undefined
     settings.returning = undefined
@@ -224,9 +228,9 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     title?.focus()
   }
 
-  function recover(origin: string, choice: JoinTarget, maximum: Layer, presentation = false) {
+  function recover(origin: string, choice: JoinTarget, maximum: Layer, presentation = false, dropped = false) {
     if (!recovery) {
-      const dispose = current?.retainPicture()
+      const dispose = current?.retainPicture() ?? (dropped ? () => {} : undefined)
       if (!current || !dispose) {
         // A layer can also change while the initial join is still loading.
         void start(origin, { resume: choice, maximum })
@@ -234,7 +238,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       }
       form.hidden = true
       entry.hidden = false
-      recovery = recoveryView(current.anchor, dispose, presentation, () => {
+      recovery = recoveryView(current.anchor, dispose, dropped ? 0 : presentation ? 2000 : 500, () => {
         const last = current?.target ?? target ?? choice
         reset()
         status.textContent = t('session.reconnect_failed')
@@ -464,14 +468,22 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
             selection(host.origin, message)
             return
           }
-          if (recovery && (reason === 'disconnected' || reason === 'presentation')) {
+          const lost = reason === 'disconnected'
+          const reached = connection.opened || losses > 0
+          const giveUp = lost && losses > 0 && (connection.late || losses >= 5)
+          if (lost && (losses || (!recovery && connection.dropped && !message))) losses++
+          if (recovery && !giveUp && (reason === 'disconnected' || reason === 'presentation')) {
             tryAgain(host.origin, { reconnect: choice, maximum: selected })
+            return
+          }
+          if (!giveUp && lost && !message && connection.dropped && choice) {
+            recover(host.origin, choice, selected, false, true)
             return
           }
           if (reason === 'left') return leave()
           reset()
           if (message) status.textContent = message
-          else if (!host.secure && reason === 'disconnected') status.textContent = localConnectionHelp
+          else if (!hosted && !host.secure && !reached && reason === 'disconnected') status.textContent = localConnectionHelp
           else status.textContent = t('session.ended')
         }, choice => { if (!attempt.signal.aborted) recover(host.origin, choice, selected) },
         layer => {

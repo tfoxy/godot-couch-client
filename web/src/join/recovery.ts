@@ -3,13 +3,14 @@ import { reactive } from 'vue'
 
 /** Keep the picture across offers and sockets. Only unanswered attempts
  * share a deadline. After an answer the control connection owns its limits. */
-export function recoveryView(anchor: string, disposePicture: () => void, presentation: boolean, expired: () => void) {
+export function recoveryView(anchor: string, disposePicture: () => void, quiet: number, expired: () => void) {
   const overlay = reactive({ anchor, text: '' })
   let progress = ''
   const connecting = () => { overlay.text = progress || t('session.reconnecting') }
   let delay = 500
   let timer: ReturnType<typeof setTimeout> | undefined
-  const dim = setTimeout(connecting, presentation ? 2000 : 500)
+  const dim = quiet ? setTimeout(connecting, quiet) : undefined
+  if (!quiet) connecting()
   let deadline: ReturnType<typeof setTimeout> | undefined = setTimeout(expired, 30_000)
 
   function unanswered() {

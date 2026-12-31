@@ -93,7 +93,7 @@ function sessionFixture(core: Core) {
       recovery.stop()
       settings.unmount()
     }
-    const recovery = recoveryView('top-right', view.dispose, false, stop)
+    const recovery = recoveryView('top-right', view.dispose, 500, stop)
     const settings = createApp(ReconnectOverlay, { entry, onLeave: stop })
     const panel = settings.mount(entry) as InstanceType<typeof ReconnectOverlay>
     panel.returning = recovery.overlay

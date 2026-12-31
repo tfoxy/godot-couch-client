@@ -638,6 +638,69 @@ it('keeps the host settings place separate when the device panel opens between s
   expect(panelMemory(origin).left).toEqual(place)
 })
 
+it.each(['reconnecting', 'host-error', 'control'])('tries again by itself when the first picture is lost to %s', async loss => {
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  first.stream()
+  if (loss === 'control') first.onclose()
+  else options(0).onStatus!(loss === 'reconnecting' ? { kind: loss, attempt: 1, inMs: 1000 }
+    : { kind: 'failed', reason: 'host-error', detail: 'send queue limit' })
+  await tick()
+  expect(control('.reconnect').textContent).toContain(english['session.reconnecting'])
+  const second = open(1)
+  expect(second.sent[0]).toMatchObject({ playerId: 'assigned' })
+  // A second loss waits before the next try.
+  second.stream()
+  second.onclose()
+  await tick(499)
+  expect(sockets).toHaveLength(2)
+  await tick(1)
+  const third = open(2)
+  expect(control('.reconnect').textContent).toContain(english['session.reconnecting'])
+  third.stream()
+  options(2).onPresentation!([640, 360], 'third')
+  await tick()
+  expect(document.querySelector('.reconnect')).toBeNull()
+  expect(document.querySelector('form')!.parentElement!.hidden).toBe(true)
+})
+
+it.each([true, false])('ends the join when early losses go on (first picture late: %s)', async late => {
+  await createJoin(document.querySelector('form')!).start(origin)
+  const joins = late ? 2 : 6
+  for (let i = 0; i < joins; i++) {
+    const socket = open(i)
+    socket.stream()
+    if (late && i) await tick(30_000)
+    else socket.onclose()
+    await tick(i < joins - 1 ? 2000 : 0)
+  }
+  await tick(60_000)
+  expect(sockets).toHaveLength(joins)
+  expect(document.querySelector('.reconnect')).toBeNull()
+  expect(document.querySelector('output')!.textContent).toBe(english['session.ended'])
+})
+
+it('returns to the host after 30 seconds without an answer to an early loss', async () => {
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  first.stream()
+  response = undefined
+  first.onclose()
+  await tick(30_000)
+  expect(sockets).toHaveLength(1)
+  expect(document.querySelector('output')!.textContent).toBe(english['session.reconnect_failed'])
+  expect(control('#action button').textContent).toBe('Try again')
+})
+
+it.each([true, false])('asks for local network access only if the host was never reached (reached %s)', async reached => {
+  await createJoin(document.querySelector('form')!).start('http://192.168.1.5:13337')
+  if (reached) open(0)
+  sockets[0].onclose()
+  await tick()
+  expect(sockets).toHaveLength(1)
+  expect(document.querySelector('output')!.textContent).toBe(english[reached ? 'session.ended' : 'join.local_help'])
+})
+
 it('ends an unanswered initial join 30 seconds after starting control', async () => {
   await createJoin(document.querySelector('form')!).start(origin)
   const first = open(0)

@@ -5,6 +5,9 @@ extends "res://shell/ui/connecting_view.gd"
 const Entry = preload("res://shell/session/entry.gd")
 const LIMIT_MS := 30000
 const PAUSES_MS := [500, 1000, 2000]
+## A host that assigns a stream answers, so LIMIT_MS never runs out while each one is lost
+## before its first picture: those are counted instead.
+const EARLY_LOSSES := 5
 const ACCESS_MS := 2000
 static var TIMEOUT := Texts.t("session.the_host_did_not_answer_for_30")
 
@@ -12,6 +15,7 @@ static var TIMEOUT := Texts.t("session.the_host_did_not_answer_for_30")
 @onready var _notice: Label = $SafeArea/Margin/Center/Notice
 var active := false
 var retained: Entry.Attempt
+var _losses := 0
 var _show_at := 0
 var _deadline := 0
 var _request_at := -1
@@ -105,6 +109,7 @@ func _resume_limit() -> void:
 
 func finish() -> void:
 	active = false
+	_losses = 0
 	hide()
 	_resume_limit()
 	_notice.hide()
@@ -126,6 +131,9 @@ func _begin(reason: String) -> void:
 		_deadline = _now() + LIMIT_MS
 		if shell._playing and shell._attempt != null and shell._attempt.image != null:
 			retained = shell._attempt
+		else:
+			# Nothing stands behind this view that a short wait could keep undisturbed.
+			_show_at = _now()
 	if reason == "presentation" and retained != null:
 		# The old picture stands, so the new one should not wait a frame for each step.
 		shell._host.polled.eager = true
@@ -188,13 +196,18 @@ func change_layer() -> void:
 
 func closed(reason: String, message: String) -> void:
 	var attempt := shell._attempt
+	# Pausing the app or changing the layer also disconnects, but loses nothing.
+	var lost := reason == "disconnected" and (attempt.dropped or attempt.late or not message.is_empty())
+	var give_up := lost and _losses > 0 and (attempt.late or _losses >= EARLY_LOSSES)
+	if lost and (_losses > 0 or (not active and not shell._playing and attempt.dropped and message.is_empty())):
+		_losses += 1
 	if reason == "left":
 		shell.return_to_hosts(Texts.t("session.left"))
 	elif reason == "denied" or attempt.refusal_code == "picture-unsupported":
 		refused(attempt.refusal_code, message)
 	elif attempt.seat_failed:
 		choose_again(message)
-	elif reason in ["disconnected", "presentation"] and (active or shell._playing or reason == "presentation"):
+	elif not give_up and reason in ["disconnected", "presentation"] and (active or shell._playing or reason == "presentation" or attempt.dropped):
 		if shell._selected_seat.is_empty() and (shell._playing or not attempt.player_id.is_empty()):
 			shell._player_id = attempt.player_id
 		_begin(reason)

@@ -113,7 +113,10 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     onStatus(status) {
       if (status.kind === 'failed' && status.reason === 'no-webgl2')
         queueMicrotask(() => dispatch({ type: 'no-webgl2' }))
-      else if (['failed', 'ended', 'reconnecting'].includes(status.kind))
+      else if (status.kind === 'reconnecting' ||
+          (status.kind === 'failed' && ['host-error', 'live-connect-failed'].includes(status.reason)))
+        queueMicrotask(() => dispatch({ type: 'dropped' }))
+      else if (['failed', 'ended'].includes(status.kind))
         queueMicrotask(() => dispatch({ type: 'disconnect' }))
     },
     onPresentation(size) {

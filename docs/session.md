@@ -108,6 +108,13 @@ the picture dims behind **Reconnecting…** and **Leave**. A
 The same delay applies when the receiver reports a new picture size
 before the host's control message arrives.
 
+A connection lost after the host assigned a stream, but before its first
+picture, comes back the same way in both clients. There is no picture to keep,
+so **Reconnecting…** shows at once. A connection lost before that assignment
+ends the join, and so does a first picture that misses its limit. The fifth
+loss in a row on the way back ends the join too: such a host answers, so the
+30 s limit below would never run out.
+
 The client tries the last `playerId` when available, then the player's name
 if the ID is stale, then player selection if the name is refused. A
 [seat chosen during play](#choices-and-selections) takes precedence even if

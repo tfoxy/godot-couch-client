@@ -55,6 +55,10 @@ var sound := Sound.new()
 var _descriptor := {}
 ## The relay's receiver has started, and the sound waits for its connection to open.
 var _relay_opening := false
+## The host had assigned a picture and a connection was lost. A picture that never came is not that.
+var dropped := false
+## The host had assigned a picture and it missed its limit.
+var late := false
 var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
 var _joined := false
@@ -197,8 +201,10 @@ func _process(_delta: float) -> void:
 	if profile != null:
 		profile.prediction_tick()
 	if _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+		dropped = not _descriptor.is_empty()
 		event({"type": "disconnect"})
 	elif not displayed and Time.get_ticks_msec() > _deadline:
+		late = not _descriptor.is_empty()
 		if not _descriptor.is_empty() and not host.other_page.is_empty():
 			refusal_code = "picture-unsupported"
 			_reason = Texts.t("session.picture_timeout")
@@ -234,6 +240,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 					_close_stream()
 				if _send(effect.message) != OK:
 					if reply.ok:
+						dropped = not _descriptor.is_empty()
 						event({"type": "disconnect"})
 						return
 				elif effect.message.type == "firstFrame":
@@ -458,6 +465,7 @@ func _poll_relay() -> void:
 func _use_relay(outcome: String) -> void:
 	# A lost control connection ends the attempt, whatever the stream's did.
 	if _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		dropped = true
 		event({"type": "disconnect"})
 		return
 	transport.missed(outcome)
@@ -493,6 +501,7 @@ func _finished(_code: int) -> void:
 	if transport.waiting and client.connect_outcome != "open":
 		_use_relay(client.connect_outcome)
 		return
+	dropped = true
 	event({"type": "disconnect"})
 
 
