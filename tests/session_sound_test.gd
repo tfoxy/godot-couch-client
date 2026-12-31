@@ -213,7 +213,7 @@ func sync() -> void:
 	syncs += 1
 	var mark := "sync %d" % syncs
 	var heard: Array[bool] = [false]
-	var listen := func(text: String) -> void:
+	var listen := func(text: String, _stage: String) -> void:
 		if text == mark:
 			heard[0] = true
 	var attempt := entry._attempt

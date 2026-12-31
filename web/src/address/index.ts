@@ -60,11 +60,13 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     openGame.onclick = () => location.assign(origin)
   }
 
-  /** Says why the host of this attempt was not reached. */
-  async function explain(origin: string, attempt: AbortSignal) {
+  /** Says why the host of this attempt was not reached. `failed` gives the message the
+   * form, once it is there to show. */
+  async function explain(origin: string, attempt: AbortSignal, failed?: () => void) {
     const [own, denied, undecided] = await Promise.all(
       [ownAddresses(), deniedAccess(origin), undecidedAccess(origin)])
     if (attempt.aborted) return
+    failed?.()
     const facts = { origin, own, denied, undecided: Boolean(undecided), blocked: cannotConnect(origin) }
     const failure = checkFailure(facts)
     const note = appNote()
@@ -89,14 +91,18 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     const { signal, installed, preference, reconnect } = request
     const candidates = !reconnect && listed?.race ? listed : undefined
     const prompting = (waiting: boolean) => {
-      status.textContent = waiting ? t('hosts.checking_permission') : t('hosts.checking')
+      request.permission?.(waiting ? t('hosts.checking_permission') : undefined)
+      // The list of steps says it in its first row.
+      if (!form.classList.contains('stepping'))
+        status.textContent = waiting ? t('hosts.checking_permission') : t('hosts.checking')
     }
     let asked: SessionHost | undefined
     try {
       let host = new SessionHost(origin)
       // A reconnect shows the origin it kept. An accepted link gives way to its host.
       if (reconnect || address.value.includes('#host=')) address.value = host.origin
-      if (candidates && cannotConnect(host.origin)) return await explain(host.origin, signal)
+      if (candidates && cannotConnect(host.origin))
+        return await explain(host.origin, signal, request.failed)
       const core = await request.load()
       signal.throwIfAborted()
       let fallbackSince: number | undefined
@@ -107,7 +113,8 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
         signal.throwIfAborted()
         host = new SessionHost('winner' in result ? result.winner : candidates.front)
         address.value = host.origin
-        if ('explain' in result) return await explain(host.origin, signal)
+        request.named?.(host.origin)
+        if ('explain' in result) return await explain(host.origin, signal, request.failed)
         if ('failure' in result) {
           asked = result.host
           throw result.failure
@@ -131,12 +138,13 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       // Recovery and access checks keep their own message and retry schedule.
       if (signal.aborted || reconnect) return
       // A request ends in one of these two when it is cut off or runs out of time.
-      if (error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError')
-        status.textContent = error.message
-      else if (!asked) status.textContent = t('hosts.client_incomplete')
+      const own = error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError'
       // Only a host that never answered was not reached.
       // The explanation places the other addresses itself, above what it scrolls to.
-      else if (!asked.answered) return await explain(asked.origin, signal)
+      if (!own && asked && !asked.answered) return await explain(asked.origin, signal, request.failed)
+      request.failed?.()
+      if (own) status.textContent = error.message
+      else if (!asked) status.textContent = t('hosts.client_incomplete')
       else status.textContent = error instanceof TypeError
         ? t('hosts.incomplete') : t('hosts.timeout')
       if (asked) offerOthers(asked.origin)

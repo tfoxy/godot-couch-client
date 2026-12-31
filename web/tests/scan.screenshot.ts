@@ -572,7 +572,7 @@ test('starts over on Allow with a dead front address', async () => {
     }),
   })
   await scanButton(page).click()
-  await expect(page.getByRole('status')).toContainText('If your browser asks, allow local network access.')
+  await expect(page.locator('.step.running')).toContainText('If your browser asks, allow local network access.')
   await expect.poll(() => requests.length).toBe(4)
   await page.evaluate(() => window.dispatchEvent(new Event('allow')))
   await expectOffer(page, second)
@@ -618,6 +618,12 @@ test('editing during a race aborts every probe and drops the list', async () => 
         return fetch(input, init)
       }
     }),
+  })
+  // The list of join steps takes the form's place after half a second of this clock,
+  // and the address can be edited only until then.
+  await page.evaluate(() => {
+    const at = performance.now()
+    performance.now = () => at
   })
   await scanButton(page).click()
   await expect.poll(() => requests.length).toBe(4)
@@ -675,7 +681,7 @@ test('a scanned host joins automatically with the saved name', async () => {
   } })
   const requests = await hostAt(page, 'http://192.168.0.1')
   await scanButton(page).click()
-  await expect(page.getByRole('status')).toHaveText('Joining…')
+  await expect(page.getByRole('heading', { name: 'Joining as Alex' })).toBeVisible()
   await expect.poll(() => joins).toEqual([expect.objectContaining({ type: 'join', name: 'Alex', layer: 'C' })])
   await expectClosed(page, ['ended'])
   await expect(page.getByText('Unencrypted local connection')).toBeVisible()

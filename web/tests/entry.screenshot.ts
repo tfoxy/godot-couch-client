@@ -927,6 +927,35 @@ for (const [code, text] of [
   })
 }
 
+test('the join steps keep Cancel in place, and the ring stands still with reduced motion', async ({ page }) => {
+  await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
+    socket.onMessage(raw => {
+      const { type, viewGeneration } = JSON.parse(raw.toString())
+      if (type !== 'join') return
+      socket.send(JSON.stringify({ type: 'seat', viewGeneration, seatId: 'seat', playerId: '0' }))
+      socket.send(JSON.stringify({ type: 'progress', viewGeneration, text: 'Starting', stage: 'starting' }))
+    })
+  })
+  await page.clock.install()
+  await openPicker(page, 1, true)
+  await page.locator('#players button').click()
+  const cancel = page.locator('.steps-cancel')
+  const ring = () => page.locator('.step.running .step-mark').evaluate(mark => getComputedStyle(mark).animationName)
+  await expect(cancel).toBeFocused()
+  expect(await ring()).toBe('step-turn')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await ring()).toBe('none')
+  const before = await cancel.boundingBox()
+  await page.clock.fastForward(11_000)
+  const note = page.locator('.steps-note')
+  await expect(note).toHaveText('This can take up to a minute. Keep this page open.')
+  expect(await cancel.boundingBox()).toEqual(before)
+  // The line is over Cancel with room between them, on every screen.
+  const [line, button] = await Promise.all([note.boundingBox(), cancel.boundingBox()])
+  expect(button!.y - (line!.y + line!.height)).toBeGreaterThanOrEqual(16)
+  await captureJoin(page, 'steps-slow')
+})
+
 test('an unreadable list offers a retry on the player page', async ({ page }) => {
   await page.clock.install()
   await openPicker(page, 1, true)

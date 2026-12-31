@@ -180,8 +180,9 @@ func errors() -> void:
 	entry._cause = Texts.t("help.still_trying", {"cause": Help.cause({"code": "blocked"})})
 	entry._warn("")
 	connecting.present("Alex")
-	connecting.report(Texts.t("join.loading_prediction"))
+	connecting.report(Texts.t("session.reconnecting"))
 	await inspect(connecting, "connecting")
+	await steps(connecting)
 	connecting.hide()
 	var screen := entry._help
 	for code: String in Help.CODES:
@@ -191,6 +192,81 @@ func errors() -> void:
 		screen._open_details(true)
 		await inspect(screen, "help-" + code)
 	screen.dismiss()
+
+
+## The list of join steps under the warnings, past the time for its long-wait line:
+## with the unencrypted line alone, which is the ordinary case, and with a second warning.
+func steps(connecting: Node) -> void:
+	var at := [0]
+	connecting.clock = func() -> int: return at[0]
+	var cause: String = entry._cause
+	entry._cause = ""
+	entry._warn("")
+	connecting.present(ADDRESS)
+	connecting.connecting_steps(true)
+	at[0] = 1000
+	connecting.offered()
+	at[0] = 12000
+	connecting._render()
+	await inspect(connecting, "steps-connect")
+	check_steps(connecting, "steps-connect", true)
+	connecting.joining_steps("Alexandria Montgomery")
+	connecting.report(Texts.t("join.extra"))
+	at[0] = 13000
+	connecting.progress("", "starting")
+	at[0] = 24000
+	connecting._render()
+	await inspect(connecting, "steps-join")
+	check_steps(connecting, "steps-join", true)
+	entry._cause = cause
+	entry._warn("")
+	await inspect(connecting, "steps-join-two")
+	check_steps(connecting, "steps-join-two", false)
+	connecting.clock = Callable()
+
+
+## The running row is whole. With `fits`, a low window shows every row, the long-wait line
+## and Cancel without scrolling.
+func check_steps(connecting: Node, page: String, fits: bool) -> void:
+	var note := connecting._slow as Label
+	var cancel := connecting.get_node("%Cancel") as Button
+	var scroll := connecting._scroll as ScrollContainer
+	check(note.is_visible_in_tree() and note.text == Texts.t("join.slow_app"), prefix + page + " long-wait line")
+	# The line may be scrolled: what counts is the room between the list's opening and Cancel.
+	var opening := scroll.get_global_rect().grow(1)
+	var units := cancel.get_global_transform().get_scale().y
+	var gap := (cancel.get_global_rect().position.y - scroll.get_global_rect().end.y) / units
+	check(gap >= cancel.get_theme_constant("space_4", "Couch") - 0.5, prefix + page + " gap over Cancel %s" % gap)
+	var list := connecting._list as Control
+	var off_last_row := note.position.y - list.position.y - list.size.y
+	check(off_last_row >= cancel.get_theme_constant("space_4", "Couch") - 0.5,
+			prefix + page + " long-wait line %s under the last row" % off_last_row)
+	var running: Control = connecting._rows[connecting._followed]
+	check(opening.encloses(running.get_global_rect()),
+			prefix + page + " running row %s in %s" % [running.get_global_rect(), opening])
+	# The times end where the list does, and stand off its scroll bar when it has one.
+	var bar := scroll.get_v_scroll_bar()
+	var across := cancel.get_global_transform().get_scale().x
+	for row: Control in connecting._rows.values():
+		var time := row.get_node("Time") as Label
+		if time.text.is_empty():
+			continue
+		var end := time.get_global_rect().end.x
+		if bar.visible:
+			var apart := (bar.get_global_rect().position.x - end) / across
+			check(apart >= cancel.get_theme_constant("space_2", "Couch") - 0.5,
+					prefix + page + " %s time %s from the scroll bar" % [row.name, apart])
+		else:
+			check(absf(scroll.get_global_rect().end.x - end) <= across,
+					prefix + page + " %s time ends at %s of %s" % [row.name, end, scroll.get_global_rect().end.x])
+	if not fits or root.size.y >= root.size.x:
+		return
+	check(not scroll.get_v_scroll_bar().visible, prefix + page + " the list scrolls")
+	for part: Control in list.get_children() + [note]:
+		check(opening.encloses(part.get_global_rect()),
+				prefix + page + " %s whole: %s in %s" % [part.name, part.get_global_rect(), opening])
+	check(Rect2(Vector2.ZERO, root.size).grow(1).encloses(cancel.get_global_rect()),
+			prefix + page + " Cancel on screen: %s" % cancel.get_global_rect())
 
 
 func pages() -> void:
@@ -351,7 +427,8 @@ func capture(page: String) -> void:
 func visit(node: Node, bounds: Rect2, page: String) -> void:
 	if node is Control:
 		var item := node as Control
-		if not item.is_visible_in_tree():
+		# What is drawn clear is there for a screen reader alone.
+		if not item.is_visible_in_tree() or item.modulate.a == 0.0:
 			return
 		var box := item.get_global_transform() * Rect2(Vector2.ZERO, item.size)
 		var title := page + " " + str(item.name)

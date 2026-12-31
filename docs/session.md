@@ -1038,11 +1038,12 @@ the type are ignored. A new platform word takes no part in the rule that a
 dependency supports its dependent's platforms. A value of the wrong JSON type
 is not an unknown word and is refused.
 
-Nothing else relaxes. Known fields and words keep their checks. The encoding
-rules, including duplicate keys, size, depth and the 64-element limit, and the
-profile text rules also cover what is ignored or left out, member names
-included. An `impact` or `platforms` list keeps its length limit, new words
-counted. The limits of 64 settings and 6 presets count what the host sent.
+Nothing else relaxes. Known fields and words keep their checks, except a
+`progress` record's [`stage`](#join-steps). The encoding rules, including
+duplicate keys, size, depth and the 64-element limit, and the profile text rules
+also cover what is ignored or left out, member names included. An `impact` or
+`platforms` list keeps its length limit, new words counted. The limits of 64
+settings and 6 presets count what the host sent.
 
 ## Control
 
@@ -1090,7 +1091,7 @@ A replacement seat or stream requires a new attempt.
 
 | Host type | Additional fields | Handling |
 | --- | --- | --- |
-| `progress` | `text` (display string) | Show progress. |
+| `progress` | `text` (display string), optional `stage` with a negotiated minor | Show [progress](#join-steps). |
 | `denied` | `text` (display string), optional `code` with a negotiated minor | Report [refusal](#refusals) and terminate with `denied`. |
 | `attempt` | `attemptId` (ID) | Retain internally. Repetition is harmless. A changed ID is invalid. |
 | `seat` | `seatId` (ID), `playerId` (ID) with negotiated [player selection](#player-selection) | Assign once. Host owns routing. |
@@ -1151,6 +1152,16 @@ ID arrives late, report the latest submitted stream. After fallback to C, omit
 `streamId` from receipts. A host accepts an in-flight receipt that still has it.
 The host counts one receipt per connection and attempt and retains the latest
 reported stream ID.
+
+### Join steps
+
+A `progress` record may name the step of the join the host has reached in
+`stage`: `seat` (finding the player a seat), `starting` (starting the player's
+game), `joining` (entering the lobby) or `picture` (preparing the picture).
+It needs a negotiated [session minor](#session-minor); without one the field is
+unknown, as any other, and ends the attempt. With one, a value this version
+does not know, or of the wrong JSON type, is left out of the effect and the
+record stays valid. The effect passes on a valid `stage`. A host may send none.
 
 ### Host settings record
 

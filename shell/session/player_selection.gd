@@ -6,6 +6,8 @@ const Texts = preload("res://shell/ui/texts.gd")
 signal join(player_id: String)
 signal retry
 signal cancelled
+## The list that the screen waited for, or its failure, is on screen.
+signal loaded
 
 const Host = preload("host.gd")
 const Rows = preload("player_rows.gd")
@@ -29,6 +31,9 @@ var _loading := false
 var _first := false
 var _pending := {}
 var _notice := ""
+## Not on screen until the first list is there.
+var _awaiting := false
+var _access := false
 @onready var rows: Rows = %Rows
 @onready var player: LineEdit = %PlayerName
 @onready var automatic: CheckButton = %AutoJoin
@@ -62,7 +67,9 @@ func _ready() -> void:
 	resized.connect(_fit)
 
 
-func _open(settings: Settings, host: Host, notice: String) -> void:
+func _open(settings: Settings, host: Host, notice: String, awaiting := false) -> void:
+	_awaiting = awaiting
+	_access = false
 	_settings = settings
 	if _host != host:
 		_draft = Settings.JoinDraft.new()
@@ -77,9 +84,35 @@ func _open(settings: Settings, host: Host, notice: String) -> void:
 	%OtherPage.hide()
 	_message(notice)
 	refresh_settings()
+	if awaiting:
+		hide()
+	else:
+		_appear()
+
+
+func _appear() -> void:
+	_awaiting = false
 	show()
 	_fit()
 	_scroll.scroll_vertical = 0
+
+
+## Hides the screen, also while it still waits for its first list.
+func dismiss() -> void:
+	if _awaiting:
+		_awaiting = false
+		_hidden()
+	hide()
+
+
+## The screen is chosen and stays away until its first list is there.
+func is_awaiting() -> bool:
+	return _awaiting
+
+
+## The host refused because it shares no screen yet, and the screen asks again by itself.
+func waits_for_access() -> bool:
+	return _access
 
 
 func refresh_settings() -> void:
@@ -103,8 +136,10 @@ func discard_draft() -> void:
 	_host = null
 
 
-func present(settings: Settings, host: Host, listed: bool, notice: String, resuming := false) -> void:
-	_open(settings, host, notice)
+## With `awaiting` the screen appears only once its list is there.
+func present(settings: Settings, host: Host, listed: bool, notice: String, resuming := false,
+		awaiting := false) -> void:
+	_open(settings, host, notice, awaiting and listed)
 	_notice = notice
 	_listed = listed
 	_first = not resuming
@@ -123,6 +158,7 @@ func refused(settings: Settings, host: Host, code: String, text: String) -> void
 	_form(false, false)
 	%Retry.visible = code == "picture-unsupported"
 	%OtherPage.visible = %Retry.visible and not host.other_page.is_empty()
+	_access = code == "access-off"
 	if code == "access-off":
 		_next_offer = Time.get_ticks_msec() + 2000
 	focus_default()
@@ -195,6 +231,7 @@ func _refresh() -> void:
 		_form(false, false)
 		_message(snapshot.text)
 		%Retry.show()
+		_reveal_list()
 		focus_default()
 		return
 	_next_list = _last_request + 1000
@@ -205,6 +242,7 @@ func _refresh() -> void:
 	if initial and empty and _notice.is_empty() and not _settings.session_name.is_empty():
 		join.emit("")
 		return
+	_reveal_list()
 	var focus := get_viewport().gui_get_focus_owner()
 	var in_view := focus != null and _scroll.is_ancestor_of(focus) and _in_view(focus)
 	_players.clear()
@@ -226,6 +264,12 @@ func _refresh() -> void:
 			_pick(picked.id)
 		else:
 			_join_row(picked.name, "")
+
+
+func _reveal_list() -> void:
+	if _awaiting:
+		_appear()
+		loaded.emit()
 
 
 func _in_view(control: Control) -> bool:
@@ -271,7 +315,7 @@ func _edited(value: String) -> void:
 
 
 func focus_default() -> void:
-	if not is_processing_input():
+	if _awaiting or not is_processing_input():
 		return
 	if %Retry.visible:
 		%Retry.grab_focus()

@@ -810,6 +810,288 @@ func check_layout() -> void:
 	root.size = Vector2i(1280, 720)
 
 
+func step_rows() -> Array[String]:
+	var result: Array[String] = []
+	for row: Node in entry._connecting._list.get_children():
+		var parts := [row.get_node("Mark").state, row.get_node("Name").text, row.get_node("Time").text]
+		result.append("|".join(parts.filter(func(part: String) -> bool: return not part.is_empty())))
+	return result
+
+
+func say(record: Dictionary) -> void:
+	record.viewGeneration = int(joins[0].viewGeneration)
+	socket.send_text(JSON.stringify(record))
+
+
+## Starts the steps of a connect to the fixture host, with a clock of the test's own, and
+## holds the player list back.
+func held_steps(at: Array) -> void:
+	setup()
+	entry._connecting.clock = func() -> int: return at[0]
+	entry._connecting.connecting_steps(true)
+	hold_list = true
+	entry._fetch(entry._host)
+	await until_true(func() -> bool: return held != null, "the list is asked for")
+
+
+func release_list() -> void:
+	hold_list = false
+	reply(held, LIST)
+	held = null
+	await until_true(func() -> bool: return entry._selection.visible, "the form comes with its list")
+
+
+func join_as(player_name: String) -> void:
+	entry._selection.player.text = player_name
+	entry._selection.player.text_changed.emit(player_name)
+	(entry._selection.get_node("%Join") as Button).pressed.emit()
+	await until_true(func() -> bool: return joins.size() == 1, "one join")
+
+
+## The steps before the form and after Join, in the view that the player sees.
+func check_steps() -> void:
+	var at := [0]
+	await held_steps(at)
+	var view := entry._connecting
+	var cancel := view.get_node("%Cancel") as Button
+	var title := view.get_node("%Message") as Label
+	check(view.visible and not entry._selection.visible, "the form waits for its list")
+	check(title.text == "Connecting to Fixture…" and not view._list.visible and cancel.has_focus(),
+		"the title and Cancel come before the rows: %s %s %s" % [title.text, view._list.visible,
+			root.gui_get_focus_owner()])
+	var stand := cancel.get_global_rect()
+	at[0] = 600
+	view._render()
+	await process_frame
+	await process_frame
+	check(view._list.visible and step_rows() == ["done|Reach the host|0 s", "running|Load the players|0 s"],
+		"two rows before the form %s" % [step_rows()])
+	check(view._spoken.text == "Load the players"
+		and view._spoken.accessibility_live == AccessibilityServer.LIVE_POLITE, "the new step is read out")
+	at[0] = 2600
+	view._render()
+	check(step_rows()[1] == "running|Load the players|2 s" and view._spoken.text == "Load the players",
+		"the seconds count, and are not read out")
+	check(not view._slow.visible, "no long-wait line yet")
+	at[0] = 11000
+	view._render()
+	await process_frame
+	await process_frame
+	check(view._slow.visible and view._slow.text == "This can take up to a minute. Keep this app open.",
+		"the long-wait line")
+	check(cancel.get_global_rect() == stand, "Cancel stays %s %s" % [stand, cancel.get_global_rect()])
+	await release_list()
+	check(not view.is_stepping() and not view._slow.visible, "the steps end with the list")
+
+	at[0] = 0
+	view.still = false
+	await join_as("Alex")
+	check(view.is_stepping() and title.text == "Joining as Alex", "the title after Join")
+	check(step_rows() == ["running|Ask the host for a seat|0 s", "waiting|Start your game on the host",
+		"waiting|Enter the lobby", "waiting|Load the picture"], "four rows at once %s" % [step_rows()])
+	check(view._list.get_child(0).get_node("Mark").is_processing(), "the ring turns")
+	await process_frame
+	await process_frame
+	check(cancel.has_focus() and cancel.get_global_rect() == stand, "Cancel has the focus, where it stood")
+	at[0] = 1000
+	say({"type": "seat", "seatId": "one", "playerId": "assigned"})
+	say({"type": "progress", "text": "Starting", "stage": "starting"})
+	await until_true(func() -> bool: return step_rows().size() == 4 and step_rows()[1].begins_with("running"),
+		"the host's stage")
+	at[0] = 7000
+	view._render()
+	check(step_rows()[0] == "done|Ask the host for a seat|1 s"
+		and step_rows()[1] == "running|Start your game on the host|6 s", "times %s" % [step_rows()])
+	entry._attempt.opening.emit()
+	check(step_rows()[2] == "done|Enter the lobby" and step_rows()[3] == "running|Load the picture|0 s",
+		"the stream starts the last row %s" % [step_rows()])
+	entry._attempt.submitted.emit()
+	check(not view.visible and not view.is_stepping(), "the first picture ends the view")
+
+	# A host that names no stage keeps its text in the first of two rows.
+	await held_steps(at)
+	at[0] = 0
+	await release_list()
+	view = entry._connecting
+	view.still = true
+	await join_as("Alex")
+	check(not view._list.get_child(0).get_node("Mark").is_processing(), "with less motion the ring stands")
+	say({"type": "seat", "seatId": "one", "playerId": "assigned"})
+	say({"type": "progress", "text": "Starting your game."})
+	await until_true(func() -> bool: return step_rows().size() == 2, "no middle rows")
+	check(step_rows() == ["running|Starting your game.|0 s", "waiting|Load the picture"],
+		"the host's text %s" % [step_rows()])
+
+	# Escape leaves, before and after Join.
+	for after: bool in [false, true]:
+		await held_steps(at)
+		if after:
+			await release_list()
+			await join_as("Alex")
+		var event := InputEventKey.new()
+		event.keycode = KEY_ESCAPE
+		event.physical_keycode = KEY_ESCAPE
+		press(event)
+		await process_frame
+		if after:
+			check(entry._host == null and entry._hosts.visible and not entry._connecting.visible,
+				"Escape cancels after Join")
+		else:
+			check(entry._host == null and entry._hosts.visible and not entry._connecting.visible
+				and not entry._selection.visible, "Escape cancels before the form")
+		hold_list = false
+		held = null
+
+
+## The app starts the steps itself, and keeps them out of a wait for access.
+func check_steps_wired() -> void:
+	for automatic: bool in [false, true]:
+		setup("Alex", automatic)
+		entry._end_connection()
+		hold_list = true
+		entry._connect_host("http://127.0.0.1:%d" % http.get_local_port(), "Fixture")
+		var view := entry._connecting
+		check(view.is_stepping(), "a connect shows its steps")
+		# A join that follows the offer by itself asks for no list of players.
+		check(view.is_stepping() and view._steps.list().size() == (1 if automatic else 2),
+			"automatic %s: the steps before the form" % automatic)
+		entry.return_to_hosts("")
+		check(not view.is_stepping() and not view.visible, "Cancel ends the steps")
+		hold_list = false
+		held = null
+
+	setup()
+	entry._selection.refused(entry._hosts.settings, entry._host, "access-off", "Not shared.")
+	entry._retry_offer()
+	check(entry._connecting.visible and not entry._connecting.is_stepping(), "a wait for access stays quiet")
+
+
+## Settings opened and closed while the list loads leaves the form waiting for its list, and
+## the join that follows an empty list still happens.
+func check_steps_under_settings() -> void:
+	for empty: bool in [true, false]:
+		setup("Alex")
+		if empty:
+			snapshot.players = []
+		var view := entry._connecting
+		view.connecting_steps(true)
+		hold_list = true
+		entry._fetch(entry._host)
+		await until_true(func() -> bool: return held != null, "the list is asked for")
+		var asked := paths.count(LIST)
+		entry._toggle_panel()
+		entry._toggle_panel()
+		# A second request for the list would arrive within these frames.
+		for frame: int in 10:
+			await process_frame
+		check(paths.count(LIST) == asked, "empty %s: the list is asked for once" % empty)
+		check(view.is_stepping() and not entry._selection.visible,
+			"empty %s: the steps go on after Settings, without the form" % empty)
+		hold_list = false
+		reply(held, LIST)
+		held = null
+		if empty:
+			await expect_join("Alex")
+			check(not entry._selection.visible, "no form for an empty list")
+		else:
+			await until_true(func() -> bool: return entry._selection.visible, "the form comes with its list")
+			await process_frame
+			check(not view.is_stepping() and joins.is_empty() and entry._selection.rows.buttons.size() == 2,
+				"the form once, with its list")
+
+
+## Try again, a choice made again and a change of layer each ask for a new offer. Its steps
+## run until the player list is there.
+func check_steps_new_offer() -> void:
+	# Try again for a join that has a name.
+	setup("Alex", true)
+	var view := entry._connecting
+	var at := [0]
+	view.clock = func() -> int: return at[0]
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	socket.send_text(JSON.stringify({"type": "denied", "viewGeneration": joins[0].viewGeneration,
+		"code": "picture-unsupported", "text": "No picture"}))
+	await until_true(func() -> bool: return entry._selection.visible, "picture denied")
+	joins.clear()
+	(entry._selection.get_node("%Retry") as Button).pressed.emit()
+	var ids := []
+	if view.is_stepping():
+		ids = view._steps.list().map(func(row: Dictionary) -> String: return row.id)
+	check(ids == ["reach"] and not entry._selection.visible, "one row after Try again %s" % [ids])
+	await until_true(func() -> bool: return view.is_stepping() and step_rows().size() == 4, "the join list")
+	await expect_join("Alex")
+
+	# A name that no player has is chosen again.
+	setup()
+	await start_list()
+	view = entry._connecting
+	view.clock = func() -> int: return at[0]
+	await join_as("Alex")
+	at[0] = 0
+	hold_list = true
+	socket.send_text(JSON.stringify({"type": "denied", "viewGeneration": joins[0].viewGeneration,
+		"code": "name-unknown", "text": "Host refusal"}))
+	await until_true(func() -> bool: return held != null, "the new list is asked for")
+	at[0] = 600
+	if view.is_stepping():
+		view._render()
+	check(view.is_stepping() and step_rows() == ["done|Reach the host|0 s", "running|Load the players|0 s"]
+		and not entry._selection.visible, "both rows until the list %s" % [step_rows()])
+	var shown := [0]
+	entry._selection.visibility_changed.connect(func() -> void:
+		if entry._selection.visible:
+			shown[0] += 1)
+	await release_list()
+	var message := entry._selection.get_node("%Message") as Label
+	check(shown[0] == 1 and not view.is_stepping() and entry._selection.rows.buttons.size() == 2
+		and message.visible and message.text == "No player has that name.",
+		"the form once, with its list and the reason: %d %s" % [shown[0], message.text])
+	for frame: int in 10:
+		await process_frame
+	check(joins.size() == 1, "no join by itself")
+
+	# The layer changes while the first list loads. An empty one does not join by itself.
+	at[0] = 0
+	await held_steps(at)
+	view = entry._connecting
+	entry._hosts.settings.session_name = "Alex"
+	snapshot.players = []
+	at[0] = 600
+	view._render()
+	var first := held
+	held = null
+	var offers := paths.count(OFFER)
+	entry._toggle_panel()
+	entry._hosts.settings.save_extra_controls(not entry._hosts.settings.extra_controls)
+	entry._toggle_panel()
+	check(view.is_stepping() and not entry._selection.visible, "the steps go on through a change of layer")
+	await until_true(func() -> bool: return held != null, "the list of the new offer is asked for")
+	check(paths.count(OFFER) == offers + 1 and view.is_stepping() and step_rows().size() == 2
+		and not entry._selection.visible, "rows and no form through the new offer %s" % [step_rows()])
+	first.disconnect_from_host()
+	await release_list()
+	for frame: int in 10:
+		await process_frame
+	check(not view.is_stepping() and joins.is_empty() and entry._selection.player.is_visible_in_tree(),
+		"an empty list shows the form and sends no join")
+
+
+## Try again after a join for a seat timed out joins without a list, whatever the setting.
+func check_steps_seat_retry() -> void:
+	setup("Alex")
+	entry.return_to_hosts("")
+	var origin := "http://127.0.0.1:%d" % http.get_local_port()
+	entry._way._seat_retry = {"origin": origin, "seat": "one", "player": "Alex", "layer": ""}
+	entry._hosts.retrying = true
+	entry._connect_host(origin, "Fixture")
+	var view := entry._connecting
+	var ids: Array = view._steps.list().map(func(row: Dictionary) -> String: return row.id)
+	check(entry._joining_as == "Alex" and ids == ["reach"], "one row for a join by seat %s" % [ids])
+	entry.return_to_hosts("")
+	entry._hosts.retrying = false
+
+
 func run() -> void:
 	root.size = Vector2i(1280, 720)
 	await check_layout()
@@ -826,6 +1108,11 @@ func run() -> void:
 	await check_refusals()
 	await check_taken_pick()
 	await check_access_return()
+	await check_steps()
+	await check_steps_wired()
+	await check_steps_under_settings()
+	await check_steps_seat_retry()
+	await check_steps_new_offer()
 	entry.free()
 	http.stop()
 	control.stop()

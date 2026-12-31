@@ -89,11 +89,12 @@ func watch(attempt: Entry.Attempt) -> void:
 		attempt.progress.connect(answered)
 		attempt.opening.connect(answered)
 	else:
-		attempt.progress.connect(shell._connecting.report)
+		attempt.progress.connect(shell._connecting.progress)
+		attempt.opening.connect(shell._connecting.stream)
 
 
 ## Progress and the stream each have their own limit in the attempt.
-func answered(text := "") -> void:
+func answered(text := "", _stage := "") -> void:
 	if not active:
 		return
 	if _answered_at < 0:
@@ -270,6 +271,7 @@ func choose_again(text: String) -> void:
 	shell._choosing = true
 	shell._connecting.present(shell._host_name)
 	if need_offer:
+		shell._connecting.connecting_steps(true)
 		shell._fetch(shell._host)
 	elif not shell._offer.is_empty():
 		shell._use_offer()

@@ -264,6 +264,35 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
     }, own)
     await inspect('help-' + cause, '.entry')
   }
+  // The list of join steps, past the time for its long-wait line.
+  for (const stage of ['permission', 'starting', 'picture'] as const) {
+    await page.evaluate(async stage => {
+      const module = (path: string) => import(path)
+      const { t } = await module('/src/i18n.ts')
+      const { stepsView } = await module('/src/join/steps-view.ts')
+      const form = document.querySelector<HTMLFormElement>('#hosts')!
+      form.querySelector<HTMLElement>('#unencrypted')!.hidden = false
+      const view = stepsView(form, () => {}, () => false, () => {})
+      let ahead = 0
+      const now = Performance.prototype.now
+      performance.now = () => now.call(performance) + ahead
+      if (stage === 'permission') view.connecting('http://living-room-computer.example:13337', true)
+      else view.joining('Alexandria Montgomery')
+      ahead = 11_000
+      if (stage === 'permission') view.permission(t('hosts.checking_permission'))
+      else view.progress('', stage)
+      ahead = 22_000
+      view.progress('', stage === 'permission' ? undefined : stage)
+      ;(window as any).endSteps = () => {
+        view.end()
+        performance.now = () => now.call(performance)
+        form.querySelector<HTMLElement>('#unencrypted')!.hidden = true
+      }
+    }, stage)
+    await page.locator('.steps-note:not(:empty)').waitFor()
+    await inspect('steps-' + stage, '.entry')
+    await page.evaluate(() => (window as any).endSteps())
+  }
   await page.evaluate(() => {
     document.querySelector('output')!.replaceChildren()
     document.getElementById('copy-report')!.hidden = true
@@ -297,7 +326,7 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
   await page.locator('#players button').first().waitFor()
   await inspect('players', '.entry')
   for (const key of ['join.name_unknown', 'join.seat_unavailable', 'join.enter_name', 'join.players_failed',
-    'join.joining', 'join.extra', 'join.view']) {
+    'join.extra', 'join.view']) {
     await page.evaluate(async key => {
       const path = '/src/i18n.ts'
       const { t } = await import(path)

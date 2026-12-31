@@ -137,6 +137,8 @@ func _ready() -> void:
 	_panel.change_sound_volume.connect(_set_sound_volume)
 	_panel.resized.connect(_place_button)
 	_connecting.back_requested.connect(_leave)
+	_connecting.relaid.connect(_fit_notes)
+	_selection.loaded.connect(_connecting.end_steps)
 	%ConnectingWarning.minimum_size_changed.connect(_fit_notes)
 	%ConnectingWarning.visibility_changed.connect(_fit_notes)
 	_connecting.get_node("SafeArea").resized.connect(_fit_notes)
@@ -222,18 +224,8 @@ static func _reached(offer: Dictionary) -> bool:
 		or offer.get("error") not in ["unavailable", "cancelled", "invalid_request"]
 
 
-## The connecting view's warnings take the height of their text, up to the room that
-## the message and Cancel leave, and scroll beyond it.
 func _fit_notes() -> void:
-	var notes: ScrollContainer = %ConnectingNotes
-	var column := notes.get_parent() as BoxContainer
-	var room: float = (_connecting.get_node("SafeArea") as Control).size.y
-	for child: Control in column.get_children():
-		if child != notes:
-			room -= child.get_combined_minimum_size().y + column.get_theme_constant("separation")
-	var warning: Label = %ConnectingWarning
-	notes.visible = warning.visible
-	notes.custom_minimum_size.y = clampf(warning.get_combined_minimum_size().y, 0, maxf(room, 0))
+	_connecting.fit_notes(%ConnectingNotes, %ConnectingWarning)
 
 
 func _cover_connecting() -> void:
@@ -311,7 +303,7 @@ func _raced(origin: String, since_ms: int, epoch: int) -> void:
 	# A link's host is named by its address, which is now the winner's.
 	if _host_name in _candidates and _host_name != origin:
 		_host_name = origin
-		_connecting.present(_host_name)
+		_connecting.rename(_host_name)
 	_warn(WebTransport.remembered(origin))
 	_settled = true
 	_request(host, since_ms)
@@ -427,6 +419,11 @@ func _connect_host(origin: String, host_name: String, listed: Array[String] = []
 	host.shaders_refused = _guard.refuses(host.origin)
 	_warn(WebTransport.remembered(host.origin))
 	_connecting.present(host_name)
+	# A join that follows the offer by itself asks for no list of players. So does the
+	# retry of a join for a seat, which keeps its name.
+	var joins: bool = not _joining_as.is_empty() \
+			or (_hosts.settings.auto_join and not _hosts.settings.session_name.is_empty())
+	_connecting.connecting_steps(not joins)
 	_fetch(host)
 
 
@@ -523,7 +520,14 @@ func _use_offer() -> void:
 	if not _joining_as.is_empty() or (_selection_reason.is_empty() and automatic):
 		_join(_player_id if _offer.get("players", false) else "")
 	else:
-		_selection.present(settings, _host, _offer.get("players", false), _selection_reason, _choosing)
+		var listed: bool = _offer.get("players", false)
+		# The steps go on while the list loads, and end with it.
+		var awaiting := listed and _connecting.is_stepping()
+		if awaiting:
+			_connecting.offered()
+		else:
+			_connecting.end_steps()
+		_selection.present(settings, _host, listed, _selection_reason, _choosing, awaiting)
 		_choosing = true
 
 
@@ -540,13 +544,19 @@ func _join(player_id: String) -> void:
 	_player_id = player_id
 	if _offer.is_empty():
 		_retry_offer()
+		if not _way.active:
+			_connecting.joining_steps(_joining_as)
 	else:
 		_choose(_offer.selected)
 
 
 func _retry_offer() -> void:
-	_selection.hide()
+	var waiting := _selection.waits_for_access()
+	_selection.dismiss()
 	_connecting.present(_host_name)
+	# A wait for access keeps its quiet view, and so does a way back.
+	if not waiting and not _way.active:
+		_connecting.connecting_steps(_joining_as.is_empty())
 	_fetch(_host)
 
 
@@ -561,7 +571,7 @@ func _abandon_offer() -> void:
 		_profile.free()
 		_profile = null
 	_offer = {}
-	_selection.hide()
+	_selection.dismiss()
 	if _offered_generation != 0 and is_instance_valid(_host):
 		_host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": _offered_generation, "event": {"type": "disconnect"}}))
@@ -590,12 +600,13 @@ class Download extends RefCounted:
 func _choose(layer: String) -> void:
 	var offer := _offer
 	_offer = {}
-	_selection.hide()
+	_selection.dismiss()
+	if not _way.active:
+		_connecting.joining_steps(_joining_as)
 	var epoch := _epoch
 	var host := _host
 	_preference = layer
 	if layer != "C":
-		_connecting.report(Texts.t("join.loading_controls"))
 		var minor := int(offer.get("minor", 0))
 		var controls := Download.new()
 		var prediction := Download.new()
@@ -613,7 +624,6 @@ func _choose(layer: String) -> void:
 			active.free()
 			active = null
 		elif layer == "A":
-			_connecting.report(Texts.t("join.loading_prediction"))
 			# Cancelling an HTTPRequest does not resume the suspended coroutine.
 			# Keep ownership explicit through cancellation and tree exit.
 			_profile = active
@@ -837,7 +847,8 @@ func _toggle_panel() -> void:
 			DisplayServer.screen_set_keep_on(_hosts.settings.keep_screen_on)
 		if layer_changed:
 			_way.change_layer()
-		elif not _offer.is_empty() and not _selection.visible:
+		# A screen that waits for its first list has this offer already, and appears by itself.
+		elif not _offer.is_empty() and not _selection.visible and not _selection.is_awaiting():
 			_use_offer()
 	else:
 		if _attempt != null:
@@ -888,7 +899,9 @@ func _drop_attempt() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _way.active and not _panel.visible and (event.is_action_pressed(&"ui_cancel") or
+	# Escape also leaves a connection that has no picture yet. A screen over it has its own.
+	var connecting := _host != null and _connecting.visible and not _selection.visible and not _help.visible
+	if (_way.active or connecting) and not _panel.visible and (event.is_action_pressed(&"ui_cancel") or
 			(event is InputEventJoypadButton and event.button_index == JOY_BUTTON_B and event.pressed)):
 		get_viewport().set_input_as_handled()
 		_leave()

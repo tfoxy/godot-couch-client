@@ -65,6 +65,8 @@ for size in 1280x720 2400x1080 1080x2400; do
     if [[ $size == 1280x720 && $tag =~ ^(ja|ko|ru|th|zh-Hans)$ ]]; then pages+=(glyphs); fi
     # These scope labels used to overlap the preset controls in view-only mode.
     if [[ $size == 1280x720 && $tag =~ ^(es-419|fr)$ ]]; then pages+=(view-only); fi
+    # The join steps with one warning and with two, in one language of each script.
+    if [[ $tag =~ ^(en|ru)$ ]]; then pages+=(steps-connect steps-join steps-join-two); fi
     (( ${#pages[@]} )) || continue
     log="$dir/pictures-$size-$tag.log"
     GS_GODOT_ENV=("XDG_DATA_HOME=$dir/$tag" "COUCHCLIENT_LANG=$tag" "LAYOUT_PICTURES=$out")

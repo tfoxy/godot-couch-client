@@ -2,8 +2,9 @@ import english from '../src/texts/texts-en'
 import { readFileSync } from 'node:fs'
 import { createHash, webcrypto } from 'node:crypto'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { streamView } from '../src/stream-view'
+import { CloseWatcherDouble } from './close-watcher-double'
 
 let liveSessions = () => 0
 vi.mock('../core', async importOriginal => {
@@ -1395,7 +1396,8 @@ it.each(['A', 'B', 'C'])('joins layer %s with the chosen player and the current 
   expect(socket.sent[0]).toHaveProperty('aspect', 2400 / 1080)
   socket.receive({ type: 'seat', seatId: 'seat', playerId: 'one' })
   socket.receive({ type: 'progress', text: 'Preparing the picture.' })
-  expect(statusText()).toBe('Preparing the picture.')
+  // A host that names no stage: its text is the label of the running step.
+  expect(document.querySelector('.step.running .step-name')!.textContent).toBe('Preparing the picture.')
 })
 
 it('joins with a typed name without picking a row when automatic joining had no saved name', async () => {
@@ -1600,3 +1602,402 @@ it('leaves Try again enabled without a name when the player list fails', async (
   expect(player().value).toBe('')
   expect(button().disabled).toBe(false)
 })
+
+// The list of join steps, which takes the form's place while a join runs.
+const stepRows = () => [...document.querySelectorAll('.step')].map(row => [row.className.slice('step '.length),
+  row.querySelector('.step-name')!.textContent, row.querySelector('.step-time')!.textContent].filter(Boolean).join('|'))
+const stepTitle = () => document.querySelector('.steps-title')?.textContent
+const stepCancel = () => document.querySelector<HTMLButtonElement>('.steps-cancel')
+const stepNote = () => document.querySelector('.steps-note')?.textContent
+const stepSpoken = () => document.querySelector('.steps-spoken')?.textContent
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+/** The page with every request of one kind held until it is let go, and a clock of its own. */
+async function heldSteps(path: string, data: object = list, extra: object = {}) {
+  offered = 1
+  offerExtra = { minor: 1, players: true, ...extra }
+  snapshot = data
+  const answer = window.fetch
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (new URL(url).pathname === path) await gate
+    return answer(url, init)
+  })
+  const core = await import('../core')
+  await core.loadCore()
+  await import('../src/main')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  return release
+}
+
+it('shows the two steps before the form after half a second, and ends them with the list', async () => {
+  const release = await heldSteps(playersPath)
+  button().click()
+  await pass(400)
+  expect(requests).toEqual([offerPath])
+  expect(stepTitle()).toBeUndefined()
+  expect(document.querySelector('#hosts')!.classList.contains('stepping')).toBe(false)
+  await pass(100)
+  expect(stepTitle()).toBe('Connecting to ' + origin + '…')
+  expect(stepRows()).toEqual(['done|Reach the host|0 s', 'running|Load the players|0 s'])
+  expect(stepSpoken()).toBe('Load the players')
+  expect(statusText()).toBe('')
+  await pass(2000)
+  expect(stepRows()[1]).toBe('running|Load the players|2 s')
+  expect(stepNote()).toBe('')
+  await pass(8000)
+  expect(stepNote()).toBe('This can take up to a minute. Keep this page open.')
+  release()
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  expect(stepTitle()).toBeUndefined()
+  expect(stepCancel()).toBeNull()
+  expect(button().textContent).toBe('Join')
+})
+
+it('reaches the host in the first step, without a second one for a join that follows by itself', async () => {
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  const release = await heldSteps(offerPath)
+  button().click()
+  await pass(600)
+  expect(stepRows()).toEqual(['running|Reach the host|0 s'])
+  release()
+  await vi.waitFor(() => expect(stepTitle()).toBe('Joining as Alex'))
+  expect(stepRows()).toEqual(['running|Ask the host for a seat|0 s', 'waiting|Start your game on the host',
+    'waiting|Enter the lobby', 'waiting|Load the picture'])
+})
+
+it.each(['button', 'Escape'])('leaves the steps before the form by %s', async how => {
+  await heldSteps(offerPath)
+  button().focus()
+  button().click()
+  await pass(600)
+  expect(document.activeElement).toBe(stepCancel())
+  if (how === 'button') stepCancel()!.click()
+  else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+  expect(stepTitle()).toBeUndefined()
+  expect(statusText()).toBe('')
+  expect(button().textContent).toBe('Connect')
+  await pass(2000)
+  expect(stepTitle()).toBeUndefined()
+})
+
+it('closes the settings by Back before it leaves the steps', async () => {
+  CloseWatcherDouble.install()
+  await heldSteps(offerPath)
+  button().click()
+  await pass(600)
+  document.querySelector<HTMLButtonElement>('#hosts .entry-gear')!.click()
+  await vi.waitFor(() => expect(document.querySelector('#settings-panel')).not.toBeNull())
+  // The panel's own watcher is over the list's.
+  expect(CloseWatcherDouble.back()).toBe(true)
+  await vi.waitFor(() => expect(document.querySelector('#settings-panel')).toBeNull())
+  expect(stepTitle()).toBe('Connecting to ' + origin + '…')
+  expect(CloseWatcherDouble.back()).toBe(true)
+  expect(stepTitle()).toBeUndefined()
+  expect(button().textContent).toBe('Connect')
+  // Nothing is left to take another press.
+  expect(CloseWatcherDouble.back()).toBe(false)
+})
+
+it('leaves the steps by gamepad B', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false }))
+  const frames: FrameRequestCallback[] = []
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  Object.defineProperty(navigator, 'getGamepads', { configurable: true,
+    value: () => [{ mapping: 'standard', buttons, axes: [] }] })
+  onTestFinished(() => {
+    Reflect.deleteProperty(navigator, 'getGamepads')
+    document.body.classList.remove('pad-focus')
+    vi.restoreAllMocks()
+  })
+  await heldSteps(offerPath)
+  button().click()
+  await pass(600)
+  expect(stepTitle()).toBeDefined()
+  buttons[1].pressed = true
+  for (const frame of frames.splice(0)) frame(0)
+  expect(stepTitle()).toBeUndefined()
+  expect(button().textContent).toBe('Connect')
+})
+
+async function joinedSteps() {
+  offered = 1
+  offerExtra = { minor: 1, players: true }
+  snapshot = list
+  // The picture is shown only when the test says so.
+  let shown!: () => void
+  vi.mocked(streamView).mockImplementation((...args) => {
+    shown = () => { args[5]({ type: 'submitted', displayedRevision: args[4] }); args[6]() }
+    return { hold: vi.fn(), access: vi.fn(), settings: vi.fn(), reload: vi.fn(), fallback: vi.fn(), dispose: vi.fn() } as ReturnType<typeof streamView>
+  })
+  await import('../src/main')
+  button().click()
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  rows()[0].click()
+  const socket = openSocket()
+  socket.receive({ type: 'seat', seatId: 'seat', playerId: 'one' })
+  return { socket, picture: () => shown() }
+}
+
+const resourceBase = '/render-stream/' + 'a'.repeat(32)
+const stream = { type: 'stream', presentationRevision: 7, descriptor: {
+  protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360] } }
+
+it('follows the stages of the host after Join, and ends with the first picture', async () => {
+  const { socket, picture } = await joinedSteps()
+  expect(stepTitle()).toBe('Joining as Alex')
+  await pass(1000)
+  socket.receive({ type: 'progress', text: 'Starting', stage: 'starting' })
+  await pass(6000)
+  expect(stepRows()).toEqual(['done|Ask the host for a seat|1 s', 'running|Start your game on the host|6 s',
+    'waiting|Enter the lobby', 'waiting|Load the picture'])
+  socket.receive(stream)
+  expect(stepRows()).toEqual(['done|Ask the host for a seat|1 s', 'done|Start your game on the host|6 s',
+    'done|Enter the lobby', 'running|Load the picture|0 s'])
+  picture()
+  expect(stepTitle()).toBeUndefined()
+  expect(document.querySelector<HTMLElement>('.entry')!.hidden).toBe(true)
+})
+
+it('keeps the host\'s text in the first of two rows when it names no stage', async () => {
+  const { socket } = await joinedSteps()
+  expect(stepRows()).toHaveLength(4)
+  socket.receive({ type: 'progress', text: 'Starting your game.' })
+  socket.receive({ type: 'progress', text: 'Still starting.', stage: 'joining' })
+  expect(stepRows()).toEqual(['running|Still starting.|0 s', 'waiting|Load the picture'])
+})
+
+it('shows a refusal on the form, without the steps', async () => {
+  const { socket } = await joinedSteps()
+  socket.receive({ type: 'denied', text: 'No room.' })
+  expect(stepTitle()).toBeUndefined()
+  await vi.waitFor(() => expect(statusText() + document.querySelector('.join-notice')?.textContent).toContain('No room.'))
+})
+
+it('keeps the quiet cover for a lost connection, without the steps', async () => {
+  const { socket, picture } = await joinedSteps()
+  socket.receive(stream)
+  picture()
+  socket.onclose()
+  await pass(2000)
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  openSocket(1)
+  expect(stepTitle()).toBeUndefined()
+  expect(document.querySelector('.steps')).toBeNull()
+})
+
+/** Holds the offers from now on until they are let go. With `taken` the first one is
+ * answered at once, as a refusal of the picked place. */
+function holdOffers(taken = false) {
+  const answer = window.fetch
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let refusals = taken ? 1 : 0
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (new URL(url).pathname !== offerPath) return answer(url, init)
+    if (refusals-- > 0) {
+      const kept = offerExtra
+      offerExtra = { ...kept, ...refused('place-taken') }
+      const refusal = answer(url, init)
+      offerExtra = kept
+      return refusal
+    }
+    await gate
+    return answer(url, init)
+  })
+  return release
+}
+
+/** A change in Settings that needs a new offer. */
+async function changeLayer() {
+  (await import('../src/join/preferences')).preferences.layer = 'C'
+}
+
+/** A join for the picked player with one finished row and one that has run for 6 s. */
+async function startedJoin() {
+  const joined = await joinedSteps()
+  await pass(1000)
+  joined.socket.receive({ type: 'progress', text: 'Starting', stage: 'starting' })
+  await pass(6000)
+  return joined
+}
+
+const startedRows = (seconds: number) => ['done|Ask the host for a seat|1 s',
+  `running|Start your game on the host|${seconds} s`, 'waiting|Enter the lobby', 'waiting|Load the picture']
+const warningShown = () => !document.querySelector<HTMLElement>('#unencrypted')!.hidden
+
+it.each([
+  ['a change of layer', origin], ['a change of layer', local], ['a taken place', origin],
+  ['a refused offer for a taken place', origin],
+])('keeps the list and its times through a restart after %s at %s', async (how, host) => {
+  document.querySelector<HTMLInputElement>('#address')!.value = host
+  const { socket, picture } = await startedJoin()
+  const warned = warningShown()
+  expect(warned).toBe(host === local)
+  const release = holdOffers(how === 'a refused offer for a taken place')
+  if (how === 'a taken place') socket.receive({ type: 'denied', code: 'place-taken', text: 'Taken.' })
+  else await changeLayer()
+  for (const [ms, seconds] of [[0, 6], [700, 6], [2000, 8]]) {
+    await pass(ms)
+    expect(stepTitle()).toBe('Joining as Alex')
+    expect(stepRows()).toEqual(startedRows(seconds))
+    expect(statusText()).toBe('')
+    expect(warningShown()).toBe(warned)
+  }
+  expect(Control.sockets).toHaveLength(1)
+  release()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  const second = openSocket(1)
+  expect(second.sent[0]).toMatchObject({ type: 'join', name: 'Alex' })
+  if (how === 'a change of layer') expect(second.sent[0]).toMatchObject({ playerId: 'one' })
+  else expect(second.sent[0]).not.toHaveProperty('playerId')
+  expect(stepRows().map(row => row.split('|')[0])).toEqual(['done', 'running', 'waiting', 'waiting'])
+  second.receive({ type: 'seat', seatId: 'seat', playerId: 'one' })
+  second.receive(stream)
+  expect(stepTitle()).toBe('Joining as Alex')
+  expect(stepRows()[3]).toBe('running|Load the picture|0 s')
+  picture()
+  expect(stepTitle()).toBeUndefined()
+})
+
+it('leaves a join whose new offer is still on its way by Cancel', async () => {
+  await startedJoin()
+  const release = holdOffers()
+  await changeLayer()
+  await pass(700)
+  stepCancel()!.click()
+  expect(stepTitle()).toBeUndefined()
+  expect(statusText()).toBe('')
+  expect(button().textContent).toBe('Connect')
+  release()
+  await pass(2000)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(stepTitle()).toBeUndefined()
+  expect(Control.sockets).toHaveLength(1)
+})
+
+it('goes back to the name from a join on the host’s page whose new offer is still on its way', async () => {
+  vi.stubEnv('MODE', 'hosted')
+  vi.stubGlobal('location', new URL('http://game.local:1234/'))
+  const html = readFileSync(join(import.meta.dirname, '../hosted.html'), 'utf8')
+  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  offered = 1
+  offerExtra = { minor: 1 }
+  const core = await import('../core')
+  await core.loadCore()
+  await import('../src/hosted')
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
+  button().click()
+  expect(stepTitle()).toBe('Joining as Alex')
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+  const release = holdOffers()
+  await changeLayer()
+  await pass(700)
+  expect(stepTitle()).toBe('Joining as Alex')
+  stepCancel()!.click()
+  release()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(stepTitle()).toBeUndefined()
+  expect(Control.sockets).toHaveLength(1)
+})
+
+it.each(['unreachable', 'answering', 'refusing'])('shows a failed second check of a join on the form, without the steps, from an %s host', async how => {
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  await startedJoin()
+  const answer = window.fetch
+  if (how === 'unreachable') vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch') })
+  else if (how === 'answering') missing = offerPath
+  else offerExtra = { minor: 1, players: true, ...refused('future-code') }
+  await changeLayer()
+  await vi.waitFor(() => expect(stepTitle()).toBeUndefined())
+  await vi.waitFor(() => expect(statusText()).not.toBe(''))
+  expect(warningShown()).toBe(false)
+  expect(Control.sockets).toHaveLength(1)
+  vi.stubGlobal('fetch', answer)
+})
+
+it.each([false, true])('keeps the list until a failed check is explained on the form (cancelled %s)', async cancelled => {
+  let unreachable = false
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let asked = 0
+  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, permissions: { query: async () => {
+    if (unreachable) {
+      asked++
+      await gate
+    }
+    return Object.assign(new EventTarget(), { state: 'granted' })
+  } } })
+  let fail!: () => void
+  vi.stubGlobal('fetch', () => new Promise((_resolve, reject) => {
+    fail = () => { unreachable = true; reject(new TypeError('Failed to fetch')) }
+  }))
+  document.querySelector<HTMLInputElement>('#address')!.value = local
+  const core = await import('../core')
+  await core.loadCore()
+  await import('../src/main')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  button().click()
+  await pass(600)
+  expect(stepRows()).toEqual(['running|Reach the host|0 s', 'waiting|Load the players'])
+  fail()
+  await vi.waitFor(() => expect(asked).toBeGreaterThan(0))
+  await pass(200)
+  // The list stays while the reason is still being read.
+  expect(stepTitle()).toBe('Connecting to ' + local + '…')
+  if (cancelled) stepCancel()!.click()
+  release()
+  if (cancelled) {
+    await pass(2000)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(statusText()).toBe('')
+    expect(button().textContent).toBe('Connect')
+  } else {
+    await vi.waitFor(() => expect(button().textContent).toBe('Try again'))
+    expect(statusText()).not.toBe('')
+  }
+  expect(stepTitle()).toBeUndefined()
+})
+
+it.each(['name-unknown', 'place-taken'].flatMap(code => ['joins', 'is cancelled', 'fails its check'].map(end => [code, end])))(
+  'runs the join list from Join on the form of a refused %s offer that %s', async (code, end) => {
+    const join = await selectPlayer(list, refused(code))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    offerExtra = { minor: 1 }
+    const release = holdOffers()
+    player().value = 'Alex'
+    player().dispatchEvent(new Event('input'))
+    button().click()
+    for (const ms of [0, 700]) {
+      await pass(ms)
+      expect(stepTitle()).toBe('Joining as Alex')
+      expect(stepRows().map(row => row.split('|')[0])).toEqual(['running', 'waiting', 'waiting', 'waiting'])
+      expect(statusText()).toBe('')
+    }
+    expect(Control.sockets).toHaveLength(0)
+    if (end === 'is cancelled') stepCancel()!.click()
+    else if (end === 'fails its check') missing = offerPath
+    release()
+    if (end === 'joins') {
+      await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+      expect(openSocket().sent[0]).toMatchObject({ type: 'join', name: 'Alex' })
+      await pass(3000)
+      expect(Control.sockets).toHaveLength(1)
+    } else {
+      if (end === 'fails its check') await vi.waitFor(() => expect(statusText()).not.toBe(''))
+      await pass(2000)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(stepTitle()).toBeUndefined()
+      expect(document.querySelector('.steps')).toBeNull()
+      expect(Control.sockets).toHaveLength(0)
+      if (end === 'is cancelled') expect(button().textContent).toBe('Connect')
+    }
+    join.reset()
+  })

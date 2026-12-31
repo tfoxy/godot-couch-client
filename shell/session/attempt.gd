@@ -4,7 +4,7 @@ extends Node
 
 const Texts = preload("res://shell/ui/texts.gd")
 
-signal progress(text: String)
+signal progress(text: String, stage: String)
 ## The receiver is about to start.
 signal opening
 signal submitted
@@ -266,7 +266,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 			"progress":
 				if _descriptor.is_empty():
 					_deadline = _started + JOIN_MS
-				progress.emit(effect.text)
+				progress.emit(effect.text, effect.get("stage", ""))
 			"seat":
 				player_id = effect.get("playerId", "")
 			"denied":

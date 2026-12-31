@@ -56,6 +56,11 @@ fn known_refusal_code(code: &str) -> bool {
     )
 }
 
+/// The steps of a join a `progress` record may name.
+fn known_stage(stage: &str) -> bool {
+    matches!(stage, "seat" | "starting" | "joining" | "picture")
+}
+
 // A digest or a stream id of `len` hex digits, as the wire writes them.
 fn lower_hex(s: &str, len: usize) -> bool {
     s.len() == len
@@ -171,7 +176,7 @@ fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static 
         "audio" if extensions.audio => &["state"],
         "ending" if extensions.aspect => &["reason"],
         "denied" => &["text", "code"],
-        "progress" => &["text"],
+        "progress" => &["text", "stage"],
         "attempt" => &["attemptId"],
         "seat" if extensions.players => &["seatId", "playerId"],
         "seat" => &["seatId"],
@@ -666,9 +671,19 @@ impl Attempt {
         let check = |field: &str| exact(m, &["type", "viewGeneration", field]).ok_or(bad);
         match m["type"].as_str().ok_or(bad)? {
             "progress" => {
-                check("text")?;
+                // A minor host's record has only known fields left.
+                if self.minor.is_none() {
+                    check("text")?;
+                }
                 plain(&m["text"], 256).ok_or(bad)?;
-                effects.push(m.clone());
+                // A stage this client cannot use is dropped; the text still shows.
+                let mut effect = m.clone();
+                if let Some(map) = effect.as_object_mut() {
+                    if !map.get("stage").and_then(Value::as_str).is_some_and(known_stage) {
+                        map.remove("stage");
+                    }
+                }
+                effects.push(effect);
             }
             "denied" => {
                 let text = plain(&m["text"], 256).ok_or(bad)?;

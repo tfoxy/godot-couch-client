@@ -11,6 +11,12 @@ export interface OfferRequest {
   reconnect: boolean
   load: () => Promise<Core>
   ask: (core: Core, host: SessionHost, since?: number) => Promise<HostOffer>
+  /** Another address of the host answered. */
+  named?: (address: string) => void
+  /** The browser waits for the player's permission, or no longer does. */
+  permission?: (text?: string) => void
+  /** The check ends in a message of its own, which needs the form. */
+  failed?: () => void
 }
 
 interface HostOffer {

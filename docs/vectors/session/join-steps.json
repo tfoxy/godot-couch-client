@@ -1,0 +1,93 @@
+{
+  "connect-rows-appear-after-500-ms": {"list": "connect", "players": true, "steps": [
+    {"at": 0, "rows": [["reach", "running", 0], ["players", "waiting", null]], "shown": false, "next": 500},
+    {"at": 499, "rows": [["reach", "running", 0], ["players", "waiting", null]], "shown": false, "next": 1},
+    {"at": 500, "rows": [["reach", "running", 0], ["players", "waiting", null]], "shown": true, "slow": false, "next": 500},
+    {"at": 1000, "rows": [["reach", "running", 1], ["players", "waiting", null]], "next": 1000}
+  ]},
+  "connect-offer-starts-the-second-row": {"list": "connect", "players": true, "steps": [
+    {"at": 1200, "offered": true},
+    {"at": 1200, "rows": [["reach", "done", 1], ["players", "running", 0]], "next": 1000},
+    {"at": 3400, "rows": [["reach", "done", 1], ["players", "running", 2]], "next": 800}
+  ]},
+  "connect-without-a-player-list": {"list": "connect", "players": false, "steps": [
+    {"at": 700, "rows": [["reach", "running", 0]], "shown": true},
+    {"at": 900, "offered": true},
+    {"at": 2000, "rows": [["reach", "running", 2]]}
+  ]},
+  "connect-waits-for-the-permission": {"list": "connect", "players": true, "steps": [
+    {"at": 100, "permission": "Allow access"},
+    {"at": 600, "rows": [["reach", "running", 0, "Allow access"], ["players", "waiting", null]]},
+    {"at": 4000, "offered": true},
+    {"at": 4000, "rows": [["reach", "done", 4], ["players", "running", 0]]}
+  ]},
+  "connect-long-wait": {"list": "connect", "players": true, "steps": [
+    {"at": 9999, "rows": [["reach", "running", 9], ["players", "waiting", null]], "slow": false},
+    {"at": 10000, "rows": [["reach", "running", 10], ["players", "waiting", null]], "slow": true},
+    {"at": 11000, "offered": true},
+    {"at": 11000, "rows": [["reach", "done", 11], ["players", "running", 0]], "slow": true}
+  ]},
+  "join-rows-at-once": {"list": "join", "steps": [
+    {"at": 0, "rows": [["seat", "running", 0], ["starting", "waiting", null], ["joining", "waiting", null], ["picture", "waiting", null]], "shown": true, "slow": false, "next": 1000},
+    {"at": 2500, "rows": [["seat", "running", 2], ["starting", "waiting", null], ["joining", "waiting", null], ["picture", "waiting", null]], "next": 500}
+  ]},
+  "join-host-stages-move-forward": {"list": "join", "steps": [
+    {"at": 200, "progress": ["Finding a seat", "seat"]},
+    {"at": 200, "rows": [["seat", "running", 0], ["starting", "waiting", null], ["joining", "waiting", null], ["picture", "waiting", null]]},
+    {"at": 1200, "progress": ["Starting", "starting"]},
+    {"at": 1200, "rows": [["seat", "done", 1], ["starting", "running", 0], ["joining", "waiting", null], ["picture", "waiting", null]]},
+    {"at": 5000, "progress": ["Still starting", "starting"]},
+    {"at": 7300, "rows": [["seat", "done", 1], ["starting", "running", 6], ["joining", "waiting", null], ["picture", "waiting", null]]},
+    {"at": 7300, "progress": ["Joining", "joining"]},
+    {"at": 8000, "progress": ["Starting", "starting"]},
+    {"at": 8000, "progress": ["Finding a seat", "seat"]},
+    {"at": 8300, "rows": [["seat", "done", 1], ["starting", "done", 6], ["joining", "running", 1], ["picture", "waiting", null]]},
+    {"at": 9300, "progress": ["Preparing", "picture"]},
+    {"at": 9300, "rows": [["seat", "done", 1], ["starting", "done", 6], ["joining", "done", 2], ["picture", "running", 0]]},
+    {"at": 9900, "stream": true},
+    {"at": 10300, "rows": [["seat", "done", 1], ["starting", "done", 6], ["joining", "done", 2], ["picture", "running", 1]]}
+  ]},
+  "join-later-stage-skips-rows": {"list": "join", "steps": [
+    {"at": 1500, "progress": ["Joining", "joining"]},
+    {"at": 1500, "rows": [["seat", "done", 1], ["starting", "done", null], ["joining", "running", 0], ["picture", "waiting", null]]}
+  ]},
+  "join-stream-starts-the-last-row": {"list": "join", "steps": [
+    {"at": 2500, "stream": true},
+    {"at": 3500, "rows": [["seat", "done", 2], ["starting", "done", null], ["joining", "done", null], ["picture", "running", 1]]},
+    {"at": 4000, "stream": true},
+    {"at": 4000, "rows": [["seat", "done", 2], ["starting", "done", null], ["joining", "done", null], ["picture", "running", 1]]}
+  ]},
+  "join-host-without-stages": {"list": "join", "steps": [
+    {"at": 5000, "rows": [["seat", "running", 5], ["starting", "waiting", null], ["joining", "waiting", null], ["picture", "waiting", null]]},
+    {"at": 5000, "progress": ["Starting your game"]},
+    {"at": 5000, "rows": [["seat", "running", 5, "Starting your game"], ["picture", "waiting", null]]},
+    {"at": 6000, "progress": ["Entering the lobby"]},
+    {"at": 6000, "rows": [["seat", "running", 6, "Entering the lobby"], ["picture", "waiting", null]]},
+    {"at": 6500, "progress": ["Still going", "starting"]},
+    {"at": 6500, "progress": ["Joining", "joining"]},
+    {"at": 6500, "rows": [["seat", "running", 6, "Joining"], ["picture", "waiting", null]]},
+    {"at": 8000, "stream": true},
+    {"at": 9000, "rows": [["seat", "done", 8, "Joining"], ["picture", "running", 1]]}
+  ]},
+  "join-host-without-stages-may-name-the-picture": {"list": "join", "steps": [
+    {"at": 1000, "progress": ["Please wait"]},
+    {"at": 2000, "progress": ["Almost there", "picture"]},
+    {"at": 2000, "rows": [["seat", "done", 2, "Almost there"], ["picture", "running", 0]]}
+  ]},
+  "join-later-record-without-a-stage-changes-nothing": {"list": "join", "steps": [
+    {"at": 1000, "progress": ["Starting", "starting"]},
+    {"at": 2000, "progress": ["Still starting"]},
+    {"at": 2000, "rows": [["seat", "done", 1], ["starting", "running", 1], ["joining", "waiting", null], ["picture", "waiting", null]]}
+  ]},
+  "join-long-wait-counts-one-row": {"list": "join", "steps": [
+    {"at": 6000, "progress": ["Starting", "starting"]},
+    {"at": 15999, "rows": [["seat", "done", 6], ["starting", "running", 9], ["joining", "waiting", null], ["picture", "waiting", null]], "slow": false},
+    {"at": 16000, "rows": [["seat", "done", 6], ["starting", "running", 10], ["joining", "waiting", null], ["picture", "waiting", null]], "slow": true},
+    {"at": 17000, "progress": ["Joining", "joining"]},
+    {"at": 17000, "rows": [["seat", "done", 6], ["starting", "done", 11], ["joining", "running", 0], ["picture", "waiting", null]], "slow": true}
+  ]},
+  "join-long-wait-of-a-row-already-left": {"list": "join", "steps": [
+    {"at": 12000, "progress": ["Starting", "starting"]},
+    {"at": 12000, "rows": [["seat", "done", 12], ["starting", "running", 0], ["joining", "waiting", null], ["picture", "waiting", null]], "slow": true}
+  ]}
+}

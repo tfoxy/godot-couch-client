@@ -11,6 +11,7 @@ import { supportsSound, unlockSound } from '../browser-sound'
 import { recoveryView, shapeQuietMs } from './recovery'
 import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
+import { stepsView } from './steps-view'
 import { directOffer, offerSession, type HostPage, type Layer } from './offer'
 
 const localConnectionHelp = t('join.local_help')
@@ -140,7 +141,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     retry = undefined
   }
 
-  function clearAttempt() {
+  function clearAttempt(keepSteps = false) {
+    if (!keepSteps) steps.end()
     accessWait = undefined
     pending?.abort()
     pending = undefined
@@ -180,16 +182,18 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function cancelSelection() {
     settings.close()
-    if (hosted && joining && lastOrigin) return selection(lastOrigin, '')
+    // A join that restarts is still under way, while its list runs.
+    if (hosted && (joining || steps.afterJoin) && lastOrigin) return selection(lastOrigin, '')
     reset()
     page?.restoreFocus()
     if (history.state?.playerSelection) history.back()
   }
 
   cancel.onclick = cancelSelection
+  const steps = stepsView(form, cancelSelection, () => settings.shown, () => settings.close())
   const choosing = () => page && !entry.hidden && !recovery && form.classList.contains('offered')
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && choosing() && !settings.shown) {
+    if (event.key === 'Escape' && (steps.shown || choosing()) && !settings.shown) {
       event.preventDefault()
       cancelSelection()
     }
@@ -199,12 +203,13 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       cancelSelection()
   })
 
-  function reset() {
-    clearAttempt()
+  /** With `keepSteps` the join goes on: its list stays over the form, with its warning. */
+  function reset(keepSteps = false) {
+    clearAttempt(keepSteps)
     finishRecovery()
     older.remove()
     settings.otherPage = undefined
-    warning.hidden = true
+    if (!keepSteps) warning.hidden = true
     settings.unencrypted = false
     player.readOnly = false
     if (title) title.textContent = hosted ? t('join.title') : t('hosts.title')
@@ -251,6 +256,12 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     void start(origin, { reconnect: choice, maximum })
   }
 
+  /** The list gives way to a message on the form, which shows no connection's warning. */
+  function endSteps() {
+    if (steps.active) warning.hidden = true
+    steps.end()
+  }
+
   function tryAgain(origin: string, options: StartOptions) {
     if (accessWait) return waitForAccess(origin, options, accessWait.text, false)
     recovery?.retry(() => { void start(origin, options) })
@@ -288,15 +299,18 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function refused(host: SessionHost, code: string | undefined, text: string, options: StartOptions) {
     const { origin, otherPage } = host
+    const choice = options.reconnect ?? options.resume
+    // The retry by name is the same join, so its list goes on.
+    const byName = code === 'place-taken' && choice?.playerId && !choice.seatId ? choice : undefined
+    if (!byName) endSteps()
     if (code === 'access-off') {
       waitForAccess(origin, options, text, true)
       settings.otherPage = otherPage
       return
     }
     if (code === 'place-taken') {
-      const choice = options.reconnect ?? options.resume
-      if (choice?.playerId && !choice.seatId) {
-        retryByName(origin, choice, options.maximum)
+      if (byName) {
+        retryByName(origin, byName, options.maximum)
         return
       }
       text = choice?.seatId ? seatUnavailable : ''
@@ -323,8 +337,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       submitAs(t('join.submit'), true)
       retry = () => {
         const name = player.value.trim()
-        if (validName(name)) void start(origin, { resume: { name } })
-        else player.focus()
+        if (!validName(name)) return player.focus()
+        // The new offer can take a while, and the join's list runs from the press on.
+        steps.joining(name)
+        void start(origin, { resume: { name } })
       }
     }
   }
@@ -338,7 +354,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       retry = cancelSelection
       cancel.hidden = true
       submitAs(t('common.cancel'))
-      status.textContent = t('join.loading_players')
+      // The list of steps says so while it is up.
+      status.textContent = steps.shown ? '' : t('join.loading_players')
       return picker!.refresh()
     }
 
@@ -348,6 +365,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         join()
         return
       }
+      steps.end()
       const focused = document.activeElement
       const canType = list.nameEntry || empty
       nameEntry(canType)
@@ -368,6 +386,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       if (first && notice.isConnected) notice.scrollIntoView({ block: 'nearest' })
       first = false
     }, text => {
+      steps.end()
       const held = document.activeElement?.closest('#players')
       nameEntry(true)
       cancel.hidden = !page
@@ -386,16 +405,25 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     if (page?.updating) return
     lastOrigin = origin
     const seatId = reconnect?.seatId ?? resume?.seatId
+    // A restart of a join that has no picture yet goes on in its list, with its times.
+    const goesOn = Boolean(resume) && steps.afterJoin
     if (recovery && reconnect) {
       recovery.cancelRetry()
       clearAttempt()
-    } else reset()
+    } else reset(goesOn)
     if (accessText !== undefined) accessWait = { options, text: accessText }
     target = reconnect ?? resume
     page?.update()
     const attempt = new AbortController()
     pending = attempt
-    status.textContent = accessText ?? (reconnect ? t('session.reconnecting') : t('hosts.checking'))
+    // Under a list the form's line stays empty.
+    status.textContent = goesOn ? '' : accessText ?? (reconnect ? t('session.reconnecting') : t('hosts.checking'))
+    // A return and a wait for access keep their quiet texts. A join that follows the
+    // offer by itself asks for no list of players.
+    if (!goesOn && !recovery && accessText === undefined) {
+      const joins = resume || (!manual && preferences.automatic && validName(preferences.name))
+      steps.connecting(origin, !joins)
+    }
     try {
       const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
       installed.push('hostShaders', 'players', 'aspect')
@@ -404,9 +432,16 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       const tier = maximum ?? preferredLayer()
       // Both kinds of retry stay with the host that answered the original check.
       const request = offers.request(attempt.signal, installed, tier, Boolean(recovery || accessWait))
-      const result = await check(origin, request)
+      const result = await check(origin, {
+        ...request,
+        // What the check learns belongs to this attempt alone.
+        named: address => { if (!attempt.signal.aborted) steps.named(address) },
+        permission: text => { if (!attempt.signal.aborted) steps.permission(text) },
+        failed: () => { if (!attempt.signal.aborted) endSteps() },
+      })
       if (attempt.signal.aborted) return
       if (!result) {
+        endSteps()
         pending = undefined
         tryAgain(origin, options)
         return
@@ -430,11 +465,15 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       recovery?.connecting()
       let selected: Layer = offer.selected
       const connection = play(core, session, host, offer.viewGeneration, offer.settingsAnchor,
-        progress => {
+        (progress, stage) => {
           if (recovery) recovery.answered(progress)
-          else if (progress) status.textContent = progress
+          else if (progress !== undefined) {
+            if (steps.active) steps.progress(progress, stage)
+            else status.textContent = progress
+          } else if (stage === 'picture') steps.stream()
         },
         () => {
+          steps.end()
           settings.close()
           entry.hidden = true
           if (history.state?.playerSelection) history.back()
@@ -492,6 +531,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         }, offer.streamIdentity, offer.aspect, offer.audio, recovery?.holdsPicture)
       current = connection
       status.textContent = ''
+      steps.offered()
       begin = async choice => {
         let profile
         if (offer.selected !== 'C') {
@@ -538,11 +578,15 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       else {
         rememberSelection()
         if (offer.players) await selectPlayer(core, host, !manual)
-        else if (!settings.shown) player.focus()
+        else {
+          steps.end()
+          if (!settings.shown) player.focus()
+        }
       }
       if (!attempt.signal.aborted) revealFocus()
     } catch (error) {
       if (!attempt.signal.aborted) {
+        endSteps()
         pending = undefined
         if (recovery || accessWait) tryAgain(origin, options)
         else status.textContent = error instanceof Error ? error.message : t('hosts.check_failed')
@@ -573,8 +617,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     joining = true
     page?.update()
     submitAs(t('common.cancel'))
-    status.textContent = t('join.joining')
+    status.textContent = ''
     if (pickedRow) button.focus()
+    // A return keeps its quiet cover over the last picture.
+    if (!recovery) steps.joining(target.name)
     void begin?.(target)
   }
 

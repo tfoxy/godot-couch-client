@@ -8,6 +8,7 @@ import { pictureShape } from './session-aspect'
 import { viewSound } from './browser-sound'
 import type { SoundState } from './sound'
 import { streamView } from './stream-view'
+import type { Stage } from './join/steps'
 
 export const seatUnavailable = t('join.seat_unavailable')
 export interface JoinTarget { name: string; seatId?: string; playerId?: string }
@@ -16,7 +17,8 @@ type Effect =
   | { type: 'send'; message: { type: string; requestId: number; values?: Settings; playerId?: string } }
   | { type: 'audio'; state: SoundState }
   | { type: 'access'; allowed: boolean }
-  | { type: 'progress' | 'denied'; text: string; code?: string }
+  | { type: 'progress'; text: string; stage?: Stage }
+  | { type: 'denied'; text: string; code?: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
   | { type: 'settings'; values: Settings; unavailable?: string[]; sharedScreen?: boolean; inUse?: boolean; gestures?: object
     chosen?: string[] }
@@ -27,7 +29,7 @@ type Effect =
   | { type: 'close'; reason: string }
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
-  answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
+  answered: (progress?: string, stage?: Stage) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
   switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false,
   replacing = false) {
   const lang = host.lang
@@ -133,7 +135,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           break
         case 'progress':
           clearTimeout(answerTimer)
-          answered(effect.text)
+          answered(effect.text, effect.stage)
           break
         case 'denied':
           message = refusalText(effect.code, effect.text)
@@ -153,7 +155,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           break
         case 'stream':
           clearDeadlines()
-          answered()
+          answered(undefined, 'picture')
           streamTimer = setTimeout(() => {
             late = true
             if (host.otherPage) {
