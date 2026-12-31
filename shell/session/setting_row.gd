@@ -193,6 +193,8 @@ func add_name(limit: int) -> void:
 	var field := LineEdit.new()
 	field.accessibility_name = title.text
 	field.max_length = limit
+	# The settings open with the focus here, which must not cover them with the keyboard. A tap shows it.
+	field.virtual_keyboard_show_on_focus = false
 	field.focus_entered.connect(picked.emit)
 	field.focus_exited.connect(func() -> void: changed.emit(field.text))
 	field.text_submitted.connect(func(text: String) -> void:

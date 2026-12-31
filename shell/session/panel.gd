@@ -562,6 +562,8 @@ func _accept() -> void:
 	if focused == null or not is_ancestor_of(focused):
 		return
 	if focused is LineEdit:
+		# A field that got the focus is already edited, without the keyboard. Starting again shows it.
+		(focused as LineEdit).unedit()
 		(focused as LineEdit).edit()
 	elif focused is BaseButton:
 		Prompt.press(focused)

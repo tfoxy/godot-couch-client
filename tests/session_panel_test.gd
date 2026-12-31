@@ -534,6 +534,11 @@ func device_rows() -> void:
 	var player := fields.get_node("SessionName") as Fields.Row
 	var name_field := player.control as LineEdit
 	name_field.grab_focus()
+	check(not name_field.virtual_keyboard_show_on_focus, "the focus alone shows no keyboard over the settings")
+	name_field.select()
+	panel._accept()
+	check(not name_field.has_selection() and name_field.is_editing() and name_field.has_focus(),
+			"accepting a field that has the focus starts its editing, and the keyboard, again")
 	name_field.text = "Editing"
 	panel.refresh()
 	check(name_field.text == "Editing", "a host update leaves the draft name alone")
