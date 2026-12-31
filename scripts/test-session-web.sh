@@ -51,4 +51,10 @@ if [[ -z "${SESSION_HOST_DLL:-}" ]]; then
 fi
 mkdir -p artifacts/web
 mise exec -- node --test scripts/lib/test-session-http.mjs
-mise exec -- node web/tests/session-join.mjs "$out" "$RS" "$fixture" "${SESSION_HOST_DLL:-$project/bin/Debug/net9.0/CouchCoop.Mod.Tests.dll}" "$@"
+assembly="${SESSION_HOST_DLL:-$project/bin/Debug/net9.0/CouchCoop.Mod.Tests.dll}"
+mise exec -- node web/tests/session-join.mjs "$out" "$RS" "$fixture" "$assembly" "$@"
+
+# The host's own view has no sound. Join a seat behind the same public relay.
+unset COUCHCOOP_AUDIO COUCHCOOP_SESSION_A
+COUCHCOOP_SESSION_HOST_BIND=127.0.0.1 COUCHCOOP_SESSION_WEBTRANSPORT=off \
+  mise exec -- env XDG_DATA_HOME="$out/data" python3 -I tests/session_web_sound.py "$out" "$RS" "$assembly" "$PWD/build/web"

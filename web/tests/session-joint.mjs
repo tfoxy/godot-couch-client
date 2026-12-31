@@ -25,7 +25,9 @@ try {
     origin = 'https://127.0.0.1:' + server.httpServer.address().port
     console.log('JOINT_ORIGIN ' + origin)
   }
-  browser = await chromium.launch(sessionOptions(origin, false))
+  const options = sessionOptions(origin, false)
+  options.args.push('--mute-audio')
+  browser = await chromium.launch(options)
   const page = await sessionPage(browser, origin, false, { viewport: { width, height }, hasTouch: true })
   const button = name => page.getByRole('button', { name, exact: true })
   let applied, layer, touch
@@ -58,6 +60,9 @@ try {
       await page.locator('.shell .settings-button').waitFor({ timeout: 15000 })
       assert.equal(layer, first)
       console.log('JOINT_PLAYING ' + layer + ' ' + await applied.promise)
+    } else if (command === 'sound') {
+      const { checkSound } = await import('./session-sound.mjs')
+      await checkSound(page)
     } else if (command === 'tap') {
       await page.touchscreen.tap(Number(first), Number(second))
     } else if (['down', 'move', 'up'].includes(command)) {

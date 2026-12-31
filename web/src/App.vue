@@ -26,6 +26,7 @@ const props = defineProps<{
   picture?: readonly [number, number]
   /** Whether the host's shaders move; absent when the host sends none. */
   movingEffects?: Ref<boolean>
+  soundReason?: Ref<string>
   /** Where the settings were left; this view's own when absent. */
   panelMemory?: PanelMemory
 }>()
@@ -127,7 +128,7 @@ async function closeSettings() {
       <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
         <SettingsPanel v-if="settingsOpen" :api="api" :joining="!pack" :memory="memory" :stats-pill-on="statsPillOn" :awake="pack ? undefined : preferences.awake" :unencrypted="unencrypted"
           :other-page="otherPage"
-          :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
+          :sound-reason="soundReason?.value" :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
           @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
           @toggle-moving-effects="setMovingEffects">
           <template #stats><StatsStrip :api="api" /></template>

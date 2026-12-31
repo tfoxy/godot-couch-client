@@ -11,6 +11,8 @@ interface Preferences {
   layer: Layer
   awake: boolean
   stats: boolean
+  sound: boolean
+  soundVolume: number
 }
 
 export function validName(name: unknown): name is string {
@@ -19,7 +21,9 @@ export function validName(name: unknown): name is string {
 }
 
 function read(): Preferences {
-  const defaults: Preferences = { name: '', automatic: false, layer: 'A', awake: false, stats: false }
+  const defaults: Preferences = {
+    name: '', automatic: false, layer: 'A', awake: false, stats: false, sound: false, soundVolume: 100,
+  }
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (!data || typeof data !== 'object') return defaults
@@ -29,6 +33,9 @@ function read(): Preferences {
       layer: data.layer === 'C' || data.layer === 'B' ? data.layer : 'A',
       awake: data.awake === true,
       stats: data.stats === true,
+      sound: data.sound === true,
+      soundVolume: typeof data.soundVolume === 'number' && Number.isFinite(data.soundVolume)
+        ? Math.max(0, Math.min(100, Math.round(data.soundVolume))) : defaults.soundVolume,
     }
   } catch {
     return defaults

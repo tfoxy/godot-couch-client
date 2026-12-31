@@ -17,10 +17,11 @@ export interface Section {
  */
 export function shownSections(settings: readonly Setting[], visible: readonly string[], shell: readonly PanelSetting[]): Section[] {
   const keys = new Set(visible)
+  const first = (setting: PanelSetting) => ['controls', 'sound'].includes(settingGroup(setting) ?? '')
   const shown = [
-    ...shell.filter(setting => settingGroup(setting) === 'controls'),
+    ...shell.filter(first),
     ...settings.filter(setting => keys.has(setting.key)),
-    ...shell.filter(setting => settingGroup(setting) !== 'controls'),
+    ...shell.filter(setting => !first(setting)),
   ]
     .filter(setting => settingKind(setting) !== undefined)
   return groups.map(group => ({ group, settings: shown.filter(setting => settingGroup(setting) === group) }))

@@ -6,6 +6,7 @@ import { icons } from '../icons'
 import { menuGamepad } from '../menu-gamepad'
 import { preferences, preferredLayer, supportsMovement, supportsPrediction, validName } from './preferences'
 import { play, seatUnavailable, type JoinTarget } from '../session'
+import { supportsSound, unlockSound } from '../browser-sound'
 import { recoveryView } from './recovery'
 import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
@@ -322,7 +323,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       return picker!.refresh()
     }
 
-    picker = playerPicker(core, host, status, row => join(row.name, row.id), list => {
+    picker = playerPicker(core, host, status, row => pick(row.name, row.id), list => {
       const empty = !list.players.length
       if (first && allowAutomatic && empty && validName(saved) && saved === preferences.name) {
         join()
@@ -379,6 +380,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     try {
       const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
       installed.push('hostShaders', 'players', 'aspect')
+      if (supportsSound) installed.push('audio')
       if (supportsPrediction) installed.push('prediction')
       const tier = maximum ?? preferredLayer()
       // Both kinds of retry stay with the host that answered the original check.
@@ -460,7 +462,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         layer => {
           if (attempt.signal.aborted) return
           selected = layer
-        }, offer.streamIdentity, offer.aspect)
+        }, offer.streamIdentity, offer.aspect, offer.audio)
       current = connection
       status.textContent = ''
       begin = async choice => {
@@ -521,6 +523,11 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     }
   }
 
+  function pick(name?: string, playerId?: string) {
+    unlockSound()
+    join(name, playerId)
+  }
+
   function join(name = player.value.trim(), playerId?: string) {
     if (page?.updating) return
     if (!validName(name)) {
@@ -564,7 +571,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     if (button.hidden) return
     if (retry) retry()
     else if (joining) cancelSelection()
-    else if (current) join()
+    else if (current) pick()
     else {
       const origin = page?.origin() ?? lastOrigin
       if (origin !== undefined) void start(origin)

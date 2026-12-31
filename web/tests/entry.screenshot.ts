@@ -513,7 +513,7 @@ test('device settings work before a host and persist on the later screen', async
   await expect(panel).toBeVisible()
   await expect(page.locator('dialog.entry-settings')).toHaveCount(0)
   await expect(panel).toHaveId('settings-panel')
-  await expect(panel.locator('.tab-name')).toHaveText(['Display', 'Controls'])
+  await expect(panel.locator('.tab-name')).toHaveText(['Display', 'Controls', 'Sound'])
   await expect(panel.locator('.stats-strip, .connection-warning')).toHaveCount(0)
   await expect(panel.getByRole('switch', { name: 'Show stats pill' })).toBeFocused()
   await expect(panel.locator('.panel-help')).toHaveText('This device. Takes effect next session.')

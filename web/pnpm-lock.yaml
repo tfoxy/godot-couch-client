@@ -18,6 +18,9 @@ importers:
       '@types/node':
         specifier: 24.12.0
         version: 24.12.0
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       '@vitejs/plugin-vue':
         specifier: 6.0.7
         version: 6.0.7(vite@8.4.1(@types/node@24.12.0))(vue@3.5.44(typescript@5.9.3))
@@ -36,6 +39,9 @@ importers:
       vue-tsc:
         specifier: 3.3.14
         version: 3.3.14(typescript@5.9.3)
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
 
 packages:
 

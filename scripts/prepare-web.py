@@ -16,6 +16,7 @@ SHARED_ASSETS = (
     "guest_validator.js", "guest_validator_bg.wasm", "predictor-worker.js",
     "client.js", "webtransport.js",
 )
+SOUND_ASSETS = ("audio.js", "transport.worker.js", "mixer.worklet.js")
 ASSETS = ("index.js", "index.css", "scan-worker.js", "qr_decoder_bg.wasm", *SHARED_ASSETS)
 HOSTED_ASSETS = ("hosted.js", "hosted.css", *SHARED_ASSETS)
 RECEIVER = {
@@ -53,7 +54,13 @@ def inventory_json(directory, files):
     ), separators=(",", ":"))
 
 
-def check_dist(dist, hosted=False):
+def asset_paths(files, asset):
+    name, ext = asset.rsplit(".", 1)
+    pattern = rf"assets/{re.escape(name)}-[A-Za-z0-9_-]+\.{ext}"
+    return [path for path in files if re.fullmatch(pattern, path)]
+
+
+def check_dist(dist, hosted=False, replacing=False):
     if dist.is_symlink() or any(p.is_symlink() for p in dist.rglob("*")):
         raise ValueError("web/dist must not contain links")
     files = {p.relative_to(dist).as_posix() for p in dist.rglob("*") if p.is_file()}
@@ -74,10 +81,12 @@ def check_dist(dist, hosted=False):
         if re.search(r'id="(address|automatic|scan|scanner|saved-hosts)"', html) or 'id="player"' not in html:
             raise ValueError("Expected only player selection in the hosted entry")
     entry = "hosted" if hosted else "index"
-    for asset in HOSTED_ASSETS if hosted else ASSETS:
-        name, ext = asset.split(".")
-        pattern = rf"assets/{name}-[A-Za-z0-9_-]+\.{ext}"
-        matches = [path for path in files if re.fullmatch(pattern, path)]
+    assets = HOSTED_ASSETS if hosted else ASSETS
+    if not (hosted and replacing) or any(asset_paths(files, asset) for asset in SOUND_ASSETS):
+        assets += SOUND_ASSETS
+    for asset in assets:
+        name, ext = asset.rsplit(".", 1)
+        matches = asset_paths(files, asset)
         if len(matches) != 1:
             raise ValueError(f"Expected one production asset for {asset}")
         path = matches[0]
@@ -167,10 +176,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recovery", action="store_true", help="stage the worker that retires the installed release")
     parser.add_argument("--check-hosted", type=Path, help="check a host-served folder without staging the site")
+    parser.add_argument("--replacing", action="store_true", help="allow an existing hosted build from before sound")
     args = parser.parse_args()
+    if args.replacing and not args.check_hosted:
+        parser.error("--replacing requires --check-hosted")
     try:
         if args.check_hosted:
-            files = check_dist(args.check_hosted, hosted=True)
+            files = check_dist(args.check_hosted, hosted=True, replacing=args.replacing)
             print(f"Checked {len(files)} hosted files in {args.check_hosted}")
         else:
             prepare(Path(__file__).resolve().parents[1], recovery=args.recovery)

@@ -1,6 +1,8 @@
 import { createApp, nextTick, ref, type App as VueApp, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
+import SettingsPanel from '../src/SettingsPanel.vue'
+import { preferences } from '../src/join/preferences'
 import type { SettingsManifest, WebPack } from '../src/core-api'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core } from './test-core'
@@ -1194,4 +1196,72 @@ describe('settings panel', () => {
     await open({ settings: [{ key: 'contrast', type: 'bool', label: 'High contrast', default: false, group: 'display' }], presets: [] })
     expect(tabs()).toEqual(['Display'])
   })
+})
+
+it('puts this device’s sound before the game’s and lets a viewer use it', async () => {
+  await open({ settings: [
+    { key: 'effects', type: 'bool', default: false, label: 'Effects', group: 'sound', scope: 'host' },
+  ], presets: [] }, null, undefined, ref(false))
+  const rows = element('[data-group="sound"]')
+  expect([...rows.querySelectorAll('.setting-label')].map(row => row.textContent))
+    .toEqual(['Sound', 'Sound volume', 'Effects'])
+  const sound = '[data-setting-key="shell:sound"] button'
+  const volume = element<HTMLInputElement>('[data-setting-key="shell:sound-volume"] input')
+  expect(volume.disabled).toBe(true)
+  expect(volume.step).toBe('5')
+  expect(volume.value).toBe('100')
+  await click(sound)
+  expect(volume.disabled).toBe(false)
+  expect(element<HTMLButtonElement>('[data-setting-key="effects"] button').disabled).toBe(true)
+  await click(sound)
+  expect(volume.disabled).toBe(true)
+})
+
+it.each([
+  'Tap to start the sound',
+  'The host cannot send sound now. Turn Sound off and on to try again.',
+  'The sound connection was lost. Turn Sound off and on to try again.',
+])('keeps the sound notice visible independently of row help: %s', async reason => {
+  preferences.sound = true
+  try {
+    const soundReason = ref(reason)
+    api = new WasmCoreAdapter(core, { settings: [], presets: [] }, {})
+    app = createApp(App, { api, soundReason })
+    app.mount(host)
+    await click('.settings-button')
+    await settle()
+    expect(selectedRow()).toBe('shell:show_stats_pill')
+    expect(element('.panel-banner').textContent).toContain(reason)
+    element('[data-setting-key="shell:sound-volume"] input').focus()
+    await settle()
+    expect(selectedRow()).toBe('shell:sound-volume')
+    expect(element('.panel-banner').textContent).toContain(reason)
+    expect(help()).toBe('This device. Takes effect now.')
+    element('[data-setting-key="shell:sound"] button').focus()
+    await settle()
+    expect(help()).toContain(reason)
+    expect(help()).not.toContain('Takes effect now.')
+    soundReason.value = ''
+    await settle()
+    expect(host.textContent).not.toContain(reason)
+  } finally { preferences.sound = false }
+})
+
+it('explains that both sound controls apply next session outside play', async () => {
+  app = createApp(SettingsPanel, { joining: true, statsPillOn: false })
+  app.mount(host)
+  await settle()
+  await settle()
+  await click('[data-tab="sound"]')
+  const sound = '[data-setting-key="shell:sound"] button'
+  element(sound).focus()
+  await settle()
+  expect(help()).toBe('This device. Takes effect next session.')
+  await click(sound)
+  try {
+    element('[data-setting-key="shell:sound-volume"] input').focus()
+    await settle()
+    expect(selectedRow()).toBe('shell:sound-volume')
+    expect(help()).toBe('This device. Takes effect next session.')
+  } finally { preferences.sound = false }
 })

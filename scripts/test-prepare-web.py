@@ -2,6 +2,7 @@
 """Exercise deployment staging and the site notices' checks with small fixtures and no network."""
 import hashlib
 import importlib.util
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,8 @@ class WebSite(unittest.TestCase):
         shutil.copytree(repo / "web/public/icons", self.dist / "icons")
         for name in ("index-abc.js", "index-abc.css", "couch_client_core_wasm_bg-abc.wasm",
                      "guest_validator-abc.js", "guest_validator_bg-abc.wasm", "predictor-worker-abc.js",
-                     "client--abc.js", "webtransport-abc.js", "scan-worker-abc.js", "qr_decoder_bg-abc.wasm"):
+                     "client--abc.js", "webtransport-abc.js", "scan-worker-abc.js", "qr_decoder_bg-abc.wasm",
+                     "audio-abc.js", "transport.worker-abc.js", "mixer.worklet-abc.js"):
             (self.dist / "assets" / name).write_bytes(b"asset")
         receiver = self.dist / "receiver" / "input"
         receiver.mkdir(parents=True)
@@ -95,10 +97,11 @@ class WebSite(unittest.TestCase):
                 self.stage(False)
                 (self.dist / name).unlink()
 
-    def test_scanner_files_are_part_of_the_installed_site(self):
+    def test_scanner_and_sound_files_are_part_of_the_installed_site(self):
         self.stage()
         worker = (self.site / "sw.js").read_text()
-        for name in ("scan-worker-abc.js", "qr_decoder_bg-abc.wasm"):
+        for name in ("scan-worker-abc.js", "qr_decoder_bg-abc.wasm",
+                     "audio-abc.js", "transport.worker-abc.js", "mixer.worklet-abc.js"):
             with self.subTest(name=name):
                 self.assertIn(f'"/assets/{name}"', worker)
                 contents = (self.dist / "assets" / name).read_bytes()
@@ -106,13 +109,12 @@ class WebSite(unittest.TestCase):
                 self.stage(False)
                 (self.dist / "assets" / name).write_bytes(contents)
 
-    def test_hosted_output_has_its_own_entry_and_receiver_without_the_scanner(self):
-        def check(valid):
-            result = subprocess.run(["python3", self.script.with_suffix(".py"), "--check-hosted", self.dist],
-                                    capture_output=True, text=True, timeout=10)
-            self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
+    def check_hosted(self, valid, *options):
+        result = subprocess.run(["python3", self.script.with_suffix(".py"), "--check-hosted", self.dist, *options],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
 
-        check(False)
+    def make_hosted(self):
         (self.receiver / "build.json").rename(self.receiver / "build.txt")
         self.version_receiver(self.receiver)
         assets = self.dist / "assets"
@@ -131,16 +133,42 @@ class WebSite(unittest.TestCase):
         (self.dist / "icons/maskable-512.png").unlink()
         for name in ("headers.txt", "sw.js", "offline.html"):
             (self.dist / name).write_text("asset")
-        check(False)  # The module doesn't ask for the renamed manifest yet.
+        return script
+
+    def test_hosted_output_has_its_own_entry_and_receiver_without_the_scanner(self):
+        self.check_hosted(False)
+        script = self.make_hosted()
+        self.check_hosted(False)  # The module doesn't ask for the renamed manifest yet.
         script.write_text(script.read_text() + '; const buildUrl = receiver + "build.txt"')
-        check(True)
+        self.check_hosted(True)
         for path in ("build.json", "assets/scan-worker-abc.js", "assets/qr_decoder_bg-abc.wasm"):
             with self.subTest(path=path):
                 (self.dist / path).write_bytes(b"extra")
-                check(False)
+                self.check_hosted(False)
                 (self.dist / path).unlink()
+        index = self.dist / "index.html"
         index.write_text(index.read_text() + '<input id="address">')
-        check(False)
+        self.check_hosted(False)
+
+    def test_replacing_hosted_build_before_sound(self):
+        script = self.make_hosted()
+        script.write_text(script.read_text() + '; const buildUrl = receiver + "build.txt"')
+        assets = self.dist / "assets"
+        sound = ("audio-abc.js", "transport.worker-abc.js", "mixer.worklet-abc.js")
+        for present in product((False, True), repeat=len(sound)):
+            for name, included in zip(sound, present):
+                if included:
+                    (assets / name).write_bytes(b"asset")
+                else:
+                    (assets / name).unlink(missing_ok=True)
+            with self.subTest(present=present, replacing=False):
+                self.check_hosted(all(present))
+            with self.subTest(present=present, replacing=True):
+                self.check_hosted(all(present) or not any(present), "--replacing")
+        for name in sound:
+            (assets / name).unlink()
+        (assets / "unknown.js").write_bytes(b"extra")
+        self.check_hosted(False, "--replacing")
 
     def test_wrong_digest_preserves_previous_site(self):
         self.stage()

@@ -5,6 +5,7 @@ import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue 
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
 import { preferences, supportsMovement, supportsPrediction } from './join/preferences'
+import { unlockSound } from './browser-sound'
 import { shownSections, type PanelSetting } from './panel-pages'
 import type { PanelMemory } from './panel-place'
 import PresetRow from './PresetRow.vue'
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<{
   otherPage?: string
   /** Whether the host's shaders move; absent when there are none to move. */
   movingEffects?: boolean
+  soundReason?: string
   /** A session without control of the host: nothing may be sent to it. */
   viewOnly?: boolean
   /** The host says that this player's settings also change a screen that others look at. */
@@ -45,6 +47,14 @@ const movingEffectsRow: Setting = {
   key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'display', applies: 'live',
   help: 'Show motion in the game\'s visual effects. Turn off to hold them still.',
 }
+const soundRow: Setting = {
+  key: 'shell:sound', type: 'bool', default: false, label: 'Sound', group: 'sound', applies: 'live',
+  help: "Play the game's sound on this device.",
+}
+const volumeRow: Setting = {
+  key: 'shell:sound-volume', type: 'range', default: 100, label: 'Sound volume', group: 'sound', applies: 'live',
+  min: 0, max: 100, step: 5,
+}
 const joinRows: PanelSetting[] = [
   { key: 'shell:join-name', type: 'text', label: 'Player name', group: 'controls' },
 ]
@@ -57,7 +67,7 @@ if (supportsMovement) joinRows.push({
 if (supportsPrediction) joinRows.push({
   key: 'shell:join-prediction', type: 'bool', default: true, label: 'Local prediction', group: 'controls', applies: 'reconnect',
 })
-const shellRows = [...props.joining ? joinRows : [], statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
+const shellRows = [...props.joining ? [...joinRows, soundRow, volumeRow] : [], statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
   ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
 const sections = computed(() => {
   const rows: PanelSetting[] = [...shellRows]
@@ -154,6 +164,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
   if (!setting) return { rest: [] }
   if (setting.type === 'link') return { rest: ['Opens the host’s older page in this tab.'] }
+  if (setting === soundRow && props.soundReason) return { kind: settingKind(setting), rest: [props.soundReason] }
   if (!api) return { kind: settingKind(setting), rest: [appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
@@ -185,6 +196,8 @@ function value(setting: PanelSetting): SettingValue {
   if (setting.key === 'shell:join-automatic') return preferences.automatic
   if (setting.key === 'shell:join-extra') return preferences.layer !== 'C'
   if (setting.key === 'shell:join-prediction') return preferences.layer === 'A'
+  if (setting === soundRow) return preferences.sound
+  if (setting === volumeRow) return preferences.soundVolume
   if (setting.key === statsPillRow.key) return props.statsPillOn
   if (setting.key === awakeRow.key) return props.awake === true
   if (setting.key === movingEffectsRow.key) return props.movingEffects === true
@@ -196,6 +209,16 @@ function change(key: string, next: SettingValue) {
   if (key === 'shell:join-automatic') { preferences.automatic = next === true; return }
   if (key === 'shell:join-extra') { preferences.layer = next ? 'B' : 'C'; return }
   if (key === 'shell:join-prediction') { preferences.layer = next ? 'A' : 'B'; return }
+  if (key === soundRow.key) {
+    preferences.sound = next === true
+    if (preferences.sound) unlockSound()
+    return
+  }
+  if (key === volumeRow.key) {
+    preferences.soundVolume = Number(next)
+    if (preferences.soundVolume) unlockSound()
+    return
+  }
   if (key === statsPillRow.key) return emit('toggleStats', next === true)
   if (key === awakeRow.key) return emit('toggleAwake', next === true)
   if (key === movingEffectsRow.key) return emit('toggleMovingEffects', next === true)
@@ -432,6 +455,7 @@ onBeforeUnmount(() => {
       <div class="panel-stats"><slot name="stats"><span v-if="!api" class="panel-title">Settings</span></slot></div>
       <div class="panel-banner">
         <strong v-if="unencrypted" class="connection-warning">Unencrypted local connection</strong>
+        <p v-if="soundReason" class="sound-reason" role="status">{{ soundReason }}</p>
         <p v-if="sharedScreen" class="shared-screen" role="status">Your settings also change the shared screen.</p>
         <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error" :view-only="viewOnly"
           :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
@@ -446,7 +470,8 @@ onBeforeUnmount(() => {
             @stepping="presetStepping = $event" />
           <SettingRow v-for="setting in section.settings" :key="setting.key" :setting="setting" :value="value(setting)"
             :selected="selected === setting.key" :describedby="describedby(setting.key)"
-            :disabled="(viewOnly && sentToHost(setting)) || (setting.key === 'shell:join-prediction' && preferences.layer === 'C')"
+            :disabled="(viewOnly && sentToHost(setting)) || (setting === volumeRow && !preferences.sound)
+              || (setting.key === 'shell:join-prediction' && preferences.layer === 'C')"
             @change="change(setting.key, $event)" @select="picked = setting.key" />
         </section>
         <div v-if="$slots.session" class="session-page" data-page="session" :class="{ off: !onSession }">
@@ -505,7 +530,7 @@ button:focus-visible { outline: var(--size-focus) solid var(--color-accent); out
 .panel-title { display: flex; align-items: center; min-height: var(--size-bar); color: var(--color-muted); font-size: var(--size-text-s); }
 .panel-banner { grid-area: banner; min-width: 0; }
 .connection-warning { display: block; padding: var(--size-space-2) var(--size-space-3); }
-.shared-screen { margin: 0; padding: var(--size-space-2) var(--size-space-3); border-bottom: var(--size-hairline) solid var(--color-line); color: var(--color-muted); font-size: var(--size-text-s); }
+.sound-reason, .shared-screen { margin: 0; padding: var(--size-space-2) var(--size-space-3); border-bottom: var(--size-hairline) solid var(--color-line); color: var(--color-muted); font-size: var(--size-text-s); }
 .settings-scroll { grid-area: list; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .setting-group h3 { margin: 0; padding: var(--size-space-3) var(--size-space-3) var(--size-space-1); color: var(--color-accent); font-size: var(--size-text-s); }
 .paged .setting-group h3, .off { display: none; }

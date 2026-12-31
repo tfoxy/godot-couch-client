@@ -321,7 +321,7 @@ it('sends a seat edit as one record without asking, and shows the value the host
   const panel = await openSeatPanel()
   const { element, toggle, on, rate, asked, records, answer } = panel
   expect([...document.querySelectorAll('.setting-group h3')].map(heading => heading.textContent))
-    .toEqual(['Performance', 'Display', 'Readability', 'Controls'])
+    .toEqual(['Performance', 'Display', 'Readability', 'Controls', 'Sound'])
   expect(element('[data-setting-key="stream_freeze_spines"] .kind-mark')).toBeNull()
   toggle('stream_freeze_spines').focus()
   await nextTick()

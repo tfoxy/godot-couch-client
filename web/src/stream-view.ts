@@ -8,6 +8,7 @@ import type { SessionProfile } from './session-profile'
 import { attachInput } from './session-input'
 import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
+import { unlockSound, type viewSound } from './browser-sound'
 import { movingEffects } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
@@ -24,7 +25,8 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   displayedRevision: number, dispatch: (event: object, bind?: (id: number) => void) => void,
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
   fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
-  sharedScreen: Ref<boolean> = ref(false), streamIdentity = false, createReceiver = createRenderStreamClient) {
+  sharedScreen: Ref<boolean> = ref(false), streamIdentity = false,
+  sound?: ReturnType<typeof viewSound>, createReceiver = createRenderStreamClient) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -86,6 +88,12 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       signal.throwIfAborted()
       relay = open(endpoint, subprotocol, {
         ...on,
+        open() {
+          on.open()
+          if (!signal.aborted) sound?.session.connectionOpened({
+            kind: options.carrier, url: options.endpoint.url, resourceBase: options.endpoint.resourceBase,
+          })
+        },
         close(code, reason) {
           // The next attempt owns the new relay. Do not let the receiver
           // reopen this one, even if control already delivered ending.
@@ -128,6 +136,13 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   profile?.attach({ canvas, presentation: descriptor.presentation, send, fallback, disablePrediction, switchSeat })
   const input = attachInput(canvas, client, (action, tapMs) => send(action, undefined, tapMs), signal, canSample, profile)
   function refresh() { input(submitted && access.value && !blocked && focused && !document.hidden) }
+  // A touch grants activation on release, a mouse on press. Observe both
+  // without consuming the input, including on a view without control.
+  canvas.addEventListener('pointerdown', unlockSound, { signal })
+  canvas.addEventListener('pointerup', unlockSound, { signal })
+  window.addEventListener('keydown', event => {
+    if (submitted && !blocked && (event.target === canvas || event.target === document.body)) unlockSound()
+  }, { signal })
   document.addEventListener('visibilitychange', refresh, { signal })
   window.addEventListener('blur', () => { focused = false; refresh() }, { signal })
   window.addEventListener('focus', () => { focused = true; refresh() }, { signal })
@@ -161,7 +176,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     })
     const app = createApp(App, { api: adapter, held, profile, anchor, access, sharedScreen, unencrypted: !host.secure,
       otherPage: host.otherPage,
-      picture: descriptor.presentation,
+      picture: descriptor.presentation, soundReason: sound?.reason,
       movingEffects: host.hostShaders ? movingEffects : undefined, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)

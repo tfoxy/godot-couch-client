@@ -4,6 +4,8 @@ import type { Settings } from './core-api'
 import type { Descriptor, SessionHost } from './session-host'
 import type { InputResult, SessionProfile } from './session-profile'
 import { pictureShape } from './session-aspect'
+import { viewSound } from './browser-sound'
+import type { SoundState } from './sound'
 import { streamView } from './stream-view'
 
 export const seatUnavailable = 'The selected seat is unavailable. Choose a player.'
@@ -11,6 +13,7 @@ export interface JoinTarget { name: string; seatId?: string; playerId?: string }
 
 type Effect =
   | { type: 'send'; message: { type: string; requestId: number; values?: Settings; playerId?: string } }
+  | { type: 'audio'; state: SoundState }
   | { type: 'access'; allowed: boolean }
   | { type: 'progress' | 'denied'; text: string; code?: string }
   | { type: 'stream'; descriptor: Descriptor; presentationRevision: number }
@@ -24,10 +27,11 @@ type Effect =
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
-  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false) {
   const shape = aspect ? pictureShape(value => dispatch({ type: 'aspect', aspect: value })) : undefined
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
+  let sound: ReturnType<typeof viewSound> | undefined
   let profile: SessionProfile | undefined
   let target: JoinTarget | undefined
   // A seat can assign an ID for reconnect even when the join was by name.
@@ -109,6 +113,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
               if (seat && target) target = { name: target.name, seatId: seat.id }
               inFlight++
             }
+            if (effect.message.type === 'leave') sound?.stop()
             if (socket?.readyState !== WebSocket.OPEN) throw new Error()
             socket.send(JSON.stringify(effect.message))
             if (effect.message.type === 'join') joinedById = !!effect.message.playerId
@@ -135,6 +140,9 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           view?.access(allowed)
           sendWishes()
           break
+        case 'audio':
+          sound?.session.answer(effect.state)
+          break
         case 'stream':
           clearDeadlines()
           answered()
@@ -146,10 +154,11 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             timeout()
           }, 30_000)
           try {
+            sound = viewSound(effect.descriptor, audio, on => dispatch({ type: 'audio', on }))
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
               () => { clearDeadlines(); playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
-              }, sharedScreen, streamIdentity)
+              }, sharedScreen, streamIdentity, sound)
             view.access(allowed)
             shape?.stream()
           } catch {
@@ -199,6 +208,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           clearDeadlines()
           done = true
           shape?.stop()
+          sound?.stop()
           socket?.close()
           const reason = replaced ? 'presentation' : effect.reason
           const retry = (reason === 'presentation' || (reason === 'disconnected' && playing)) && !message

@@ -258,10 +258,10 @@ test('the long list shows its rows, with the stats and categories on screen', as
   await expectReachable(page)
 })
 
-test('the short list fits on one page except on the landscape phone', async ({ page }, info) => {
+test('the short list fits on one page on desktop and uses categories on phones', async ({ page }, info) => {
   await openSession(page, '=live')
-  expect(await tabNames(page)).toEqual(info.project.name === 'phone-landscape'
-    ? ['Session', 'Performance', 'Display', 'Controls'] : ['Session', 'Settings'])
+  expect(await tabNames(page)).toEqual(info.project.name !== 'desktop'
+    ? ['Session', 'Performance', 'Display', 'Controls', 'Sound'] : ['Session', 'Settings'])
   expect(await list(page).evaluate(scroll => scroll.scrollHeight <= scroll.clientHeight)).toBe(true)
   await expectTouchTargets(settingsPanel(page))
   expect(await layoutFaults(page)).toEqual([])
@@ -503,7 +503,7 @@ test('one page is chosen only while it fits beside the help that is showing', as
   const single: number[] = []
   const faults: number[] = []
   let paged = 0
-  for (let height = 800; height >= 400; height -= 8) {
+  for (let height = 1000; height >= 400; height -= 8) {
     await page.setViewportSize({ width: 1280, height })
     await settled(page)
     const found = await state()
@@ -540,7 +540,7 @@ test('turning the screen keeps focus on a category tab', async ({ page }, info) 
     await expect.poll(focused).toBe(ids.includes(before) ? before : await current())
     seen.add(ids.join())
   }
-  expect([...seen].sort()).toEqual(['session,performance,display,controls', 'session,settings'])
+  expect([...seen].sort()).toEqual(['session,performance,display,controls,sound', 'session,settings'])
 })
 
 /** The focused element, and whether a focus ring is drawn on it or on its segment. */
@@ -893,7 +893,7 @@ test('reconnecting keeps the drawn picture under the controls', async ({ page },
   const gear = page.getByRole('button', { name: 'Settings', exact: true })
   await gear.click()
   await expect(settingsPanel(page)).toHaveId('settings-panel')
-  expect(await tabNames(page)).toEqual(['Display', 'Controls'])
+  expect(await tabNames(page)).toEqual(['Display', 'Controls', 'Sound'])
   await page.keyboard.press('Escape')
   await expect(gear).toBeFocused()
   await leave.click()

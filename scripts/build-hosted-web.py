@@ -56,7 +56,7 @@ def build(output, name, icons):
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists() and any(output.iterdir()):
         # Replace only a complete earlier build, never an arbitrary directory.
-        run("python3", "scripts/prepare-web.py", "--check-hosted", output)
+        run("python3", "scripts/prepare-web.py", "--check-hosted", output, "--replacing")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         public = Path(tmp) / "public"
         receiver = public / "receiver"

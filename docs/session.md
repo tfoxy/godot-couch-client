@@ -738,10 +738,18 @@ A host can send the game's sound of a player's seat. It adds top-level
 a boolean is `invalid_offer`. A shell that can play it includes `audio` in
 `installed`. If both sides support it, `session_start` returns `audio:true` and
 the core joins with `audio:true` in every layer. This negotiation does not
-depend on [WebTransport](#webtransport). A downgrade keeps it. The web client
-does not include `audio`. Set `COUCHCLIENT_AUDIO=0` on the native client to
-leave it out and hide its sound settings. A shell whose receiver adapter cannot
-play sound does the same.
+depend on [WebTransport](#webtransport). A downgrade keeps it.
+
+The web client includes `audio` whenever the browser provides `AudioContext`,
+even with Sound off. The receiver uses an `AudioWorklet` where available and
+plays on the main thread otherwise, including on plain HTTP pages without a
+worklet. The [cached release](#installation-and-updates) includes the sound
+receiver, worker and worklet. The page loads the receiver only when opening a
+track, so the first picture never waits for it.
+
+Set `COUCHCLIENT_AUDIO=0` on the native client to leave `audio` out and hide its
+sound settings. A native client whose receiver adapter cannot play sound does
+the same.
 
 The `stream` descriptor of such an attempt may then also have
 
@@ -777,9 +785,10 @@ before a descriptor with `audio`, is `invalid_control`. Without the negotiation
 it is a record of an unknown type: with a minor it is ignored, otherwise it is
 refused.
 
-The native client plays the sound over a connection of its own, beside the
-picture's and of the same kind: WebTransport, or the relay's WebSocket when the
-picture goes over the relay, from the start or after WebTransport did not open.
+Sound uses a separate connection of the same kind as the picture. The web
+client uses the relay for both. The native client uses WebTransport when the
+picture does, or the relay if the picture starts there or WebTransport did
+not open.
 
 Over WebTransport:
 
@@ -793,14 +802,17 @@ Over the relay:
   from an `https://` host `wss://`, with the subprotocol `render-stream-audio.1`.
 * Assets are fetched from the descriptor's `resourceBase` on the same host and
   port, over `http://` or `https://`.
-* A `wss://` connection trusts the certificate authorities of the picture's: the
-  file that the project setting `network/tls/certificate_bundle_override` names,
-  else the system's, else the adapter's built-in list.
+* The browser checks the `wss://` certificate. The native client uses the same
+  certificate authorities as for the picture. It uses the file named by
+  `network/tls/certificate_bundle_override`, else the system's authorities,
+  else the adapter's built-in list.
 
 Over both:
 
 * The credential is `audio.token`, and the view token is the descriptor's
-  `token`. The relay's receiver is not given `audio.token`.
+  `token`. The relay's receiver is not given `audio.token`. The web client
+  removes the whole `audio` member before passing the descriptor to the
+  picture receiver.
 * The connect timeout is 5 s.
 * A track that gives up does not try the other kind of connection.
 
@@ -815,8 +827,17 @@ client at 0: the choice and the volume are kept, the volume stays usable and no
 reason is shown. A session that starts so sends nothing until the volume is
 raised.
 
-The records below follow the player's wish: on while Sound is on and the volume
-is above 0.
+The web client starts one `AudioContext` per page during a player gesture.
+Turning Sound on or picking a player with Sound already on can start it.
+After an automatic join, if the context has yet to start, the Sound page says
+“Tap to start the sound”. The first tap or key press in the picture starts
+the context and still reaches the game. The client waits for the context to
+start before asking the host for sound.
+
+The records below follow the player's wish, which is on while Sound is on and
+the volume is above 0. Hiding the web page temporarily counts as turning Sound
+off. The track closes and the saved settings stay the same. Showing the page
+again with Sound on and volume above 0 counts as a new wish.
 
 * The client sends a record only when the descriptor has `audio` and the
   picture's connection has opened, over WebTransport or the relay. A shell whose
@@ -830,13 +851,15 @@ is above 0.
   A wish that turns off closes the track, then sends `off`.
 * The track reconnects by itself. If it gives up, the client sends `off` and
   keeps the player's choice.
-* After the track gave up, or the host answered or sent `unavailable`, the client
-  asks again only once the player turns sound off and on or raises the volume
-  from 0, or in a later session.
+* After the track gives up or the host sends `unavailable`, the client waits
+  for a new wish or a later session before asking again. Turning Sound off
+  and on, raising the volume from 0 or returning to a hidden web page can
+  each start a new wish.
 * The track is closed before the control connection when the player leaves,
   disconnects or changes seat, when the app is paused and when the attempt ends
-  for another reason. Losing control access, a downgrade and the open panel do
-  not close it.
+  for another reason. Each new attempt opens its own track using the saved
+  settings. Losing control access, a downgrade and the open panel do not close
+  it.
 
 While the player's wish is on and sound cannot play, the panel says why. No
 sound failure ends the attempt.

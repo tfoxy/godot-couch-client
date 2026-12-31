@@ -31,6 +31,7 @@ export interface Descriptor {
   presentation: [number, number]
   token: string
   inputEcho?: boolean
+  audio?: { token: string }
 }
 
 function localAddress(address: string) {
@@ -61,11 +62,13 @@ export function sessionOrigin(value: string): string {
   return url.origin
 }
 
-function relay(host: string, descriptor: Descriptor): Descriptor {
+export function relay(host: string, descriptor: Descriptor): Omit<Descriptor, 'audio'> {
   const base = descriptor.resourceBase
   if (!/^\/render-stream\/[a-f0-9]{32}$/i.test(base) || descriptor.url !== base + '/ws')
     throw new Error('The host did not provide a seat relay.')
-  return { ...descriptor, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
+  // The picture receiver has no use for the sound track's credential.
+  const { audio, ...picture } = descriptor
+  return { ...picture, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
 }
 
 export function isLoopback(origin: string) {

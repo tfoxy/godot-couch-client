@@ -87,7 +87,7 @@ function sessionFixture(core: Core) {
     const settings = createApp(ReconnectOverlay, { entry, onLeave: stop })
     const panel = settings.mount(entry) as InstanceType<typeof ReconnectOverlay>
     panel.returning = recovery.overlay
-  }, () => true, profile, () => {}, () => {}, () => {}, undefined, false, receiver)
+  }, () => true, profile, () => {}, () => {}, () => {}, undefined, false, undefined, receiver)
 
   const allowed = query.get('access') !== 'view'
   profile?.access(allowed)
