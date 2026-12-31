@@ -233,6 +233,10 @@ For example, `setup({"look": {"accent": Color("#b2dbc9")}})` changes the accent.
 call `preload("res://couch_host_ui/palette.gd").contrast_failures(look)` to obtain any text pairs
 with contrast below 4.5:1, including their measured ratios.
 
+`look.theme` supplies the fonts: its default font for text, and its `bold_font` of the type
+`RichTextLabel` for titles, chosen entries and main buttons. Without that `bold_font` the dialog
+thickens the default font. Calling `setup` again with another theme changes both.
+
 The layout unit is `min(parent_height / 1080, parent_width / 1680)`. In units, the outer gutter is
 24, the rail is 240 wide, and the right panel keeps a width of 840 to 1200. The code takes the height
 remaining after selectors, address and spacing, subject to the panel's minimum width. A parent

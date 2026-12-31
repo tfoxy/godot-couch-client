@@ -158,6 +158,7 @@ func _run() -> void:
 	check("freed-on-close", not is_instance_valid(dialog))
 	await _check_join(parent)
 	await _check_kit(parent)
+	await _check_fonts(parent)
 	await _check_input(parent)
 	await _check_places(parent)
 	await _check_dialog_interactions(parent)
@@ -646,6 +647,31 @@ func _new_dialog(parent: Control, options: Dictionary = {}) -> Dialog:
 	parent.add_child(dialog)
 	_fill(dialog)
 	return dialog
+
+
+# A game's own bold font is used as it is, and a second setup replaces both fonts.
+func _check_fonts(parent: Control) -> void:
+	var first := Theme.new()
+	first.default_font = SystemFont.new()
+	first.set_font("bold_font", "RichTextLabel", SystemFont.new())
+	var dialog := _new_dialog(parent, {"look": {"theme": first}})
+	dialog.open()
+	await process_frame
+	var line: Label = dialog.network_selector.get_node("Line")
+	var bold: Font = first.get_font("bold_font", "RichTextLabel")
+	check("theme-bold-heading", dialog.heading.get_theme_font("font") == bold)
+	check("theme-bold-selector", (dialog.network_selector.get_node("Title") as Label).get_theme_font("font") == bold)
+	check("theme-regular-line", line.get_theme_font("font") == first.default_font)
+	var second := Theme.new()
+	second.default_font = SystemFont.new()
+	dialog.setup({"look": {"theme": second}})
+	await process_frame
+	var thickened := dialog.heading.get_theme_font("font") as FontVariation
+	check("theme-without-bold-thickens", thickened != null and thickened.base_font == second.default_font
+		and thickened.variation_embolden > 0.0)
+	check("theme-change-regular-line", line.get_theme_font("font") == second.default_font)
+	dialog.close()
+	await process_frame
 
 
 func _check_input(parent: Control) -> void:

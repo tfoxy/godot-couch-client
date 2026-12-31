@@ -89,7 +89,7 @@ var _code_play_icon: TextureRect
 var _copy_requests: Array[Dictionary] = []
 var _back: Control
 var _close_icon: TextureRect
-var _bold_font: FontVariation
+var _bold_font: Font
 var _opened := false
 var _closed := false
 var _pointer := false
@@ -331,9 +331,14 @@ func _valid_look(look: Dictionary) -> bool:
 func _apply_look() -> void:
 	var supplied: Variant = options.look.get("theme")
 	theme = supplied if supplied is Theme else null
-	_bold_font = FontVariation.new()
-	_bold_font.base_font = get_theme_default_font()
-	_bold_font.variation_embolden = 0.6
+	# has_font is also true for a theme that only has a default font.
+	if supplied is Theme and "bold_font" in supplied.get_font_list("RichTextLabel"):
+		_bold_font = supplied.get_font("bold_font", "RichTextLabel")
+		return
+	var thickened := FontVariation.new()
+	thickened.base_font = get_theme_default_font()
+	thickened.variation_embolden = 0.6
+	_bold_font = thickened
 
 
 func _load_texts() -> void:
