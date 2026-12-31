@@ -85,6 +85,8 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
     ...options, canvas, pacingObserver: observer, ...motionOptions(),
+    // An image still on its way draws a small preview of itself, or nothing, instead of a white shape.
+    loadingPlaceholder: 'preview', loadingPreview: { page: 64, region: 32 },
     transport(endpoint, subprotocol, on) {
       signal.throwIfAborted()
       relay = open(endpoint, subprotocol, {

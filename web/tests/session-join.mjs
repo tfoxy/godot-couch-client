@@ -48,7 +48,7 @@ async function verify(port, local) {
   if (local && !unbound) await withoutPermission(host, address)
   const page = await sessionPage(browser, origin, local)
   const mask = sessionMask(page, local)
-  const requests = [], sockets = [], sent = [], received = [], errors = []
+  const requests = [], sockets = [], sent = [], received = [], hellos = [], errors = []
   let localErrors = 0
   page.on('console', msg => { if (!local && msg.type() === 'error') console.error(msg.text()) })
   page.on('pageerror', error => {
@@ -58,7 +58,13 @@ async function verify(port, local) {
   page.on('request', req => requests.push([req.url(), req.resourceType()]))
   page.on('websocket', ws => {
     sockets.push(ws.url())
-    if (!ws.url().endsWith('/control')) return
+    if (!ws.url().endsWith('/control')) {
+      ws.on('framesent', ({ payload }) => {
+        const message = typeof payload === 'string' && JSON.parse(payload)
+        if (message?.type === 'hello') hellos.push(message)
+      })
+      return
+    }
     ws.on('framesent', ({ payload }) => sent.push(JSON.parse(payload)))
     ws.on('framereceived', ({ payload }) => received.push(JSON.parse(payload)))
   })
@@ -197,6 +203,10 @@ async function verify(port, local) {
     assert.equal(totals.predictor, 0)
     assert.deepEqual(sent.filter(m => m.type === 'join').map(m => m.layer), ['C', 'C', 'C'])
   }
+  // The secure join may use WebTransport, whose messages the browser does not show here.
+  assert.equal(hellos.length, sockets.filter(url => !url.endsWith('/control')).length)
+  if (local) assert(hellos.length > 0)
+  for (const hello of hellos) assert.deepEqual(hello.loading_previews, { page: 64, region: 32 })
   const packs = host.wait(/^session pack requests (\d+)$/)
   host.command('stop')
   assert.equal((await packs)[1], '0')
