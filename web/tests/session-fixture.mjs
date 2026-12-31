@@ -38,7 +38,7 @@ export function launch(cmd, args, options) {
   }
 }
 
-export async function startHub(out, rs, options = {}) {
+export async function startHub(out, rs, options = {}, project = rs + '/fixtures/capture-scale') {
   const reservation = createServer().listen(0, '127.0.0.1')
   await once(reservation, 'listening')
   const port = reservation.address().port
@@ -53,7 +53,7 @@ export async function startHub(out, rs, options = {}) {
   })
   const { HOME, PATH } = process.env
   launch(HOME + '/.cache/godot-render-stream/templates/4.5.1-stable/linux_release.x86_64',
-    ['--headless', '--max-fps', '30', '--path', rs + '/fixtures/capture-scale'], { env: {
+    ['--headless', '--max-fps', '30', '--path', project], { env: {
       HOME, PATH, RS_FIXTURE_ARM: 'born', RS_FIXTURE_QUIT_FRAME: 5400,
       RS_SCALE_ITEMS: 400, RS_SCALE_MOVERS: 20, RS_SCALE_TEXTURES: 12, RS_SCALE_FLOAT_TEXTURES: 0,
       RS_SCALE_MESHES: 4, RS_SCALE_MATERIALS: 8, RS_SCALE_SHADERS: 2,

@@ -156,7 +156,7 @@ func _run() -> void:
 	await kept_edits()
 	await device_rows()
 	await no_settings()
-	await moving_effects()
+	await motion_rows()
 	await shader_guard()
 	await live_view()
 	await view_only()
@@ -572,9 +572,11 @@ func device_rows() -> void:
 			panel.theme = THEME.duplicate()
 			panel.theme.set_constant("row", "Couch", 200)
 		await resize(window)
-		panel.show_page("display")
+		panel.show_page("performance")
 		await process_frame
 		await process_frame
+		check(labels_of(fields.page_rows()) == ["Moving effects", "Moving particles", "Moving background"],
+				"the same motion rows under Performance without a session")
 		var device_last: Fields.Row = fields.page_rows()[-1]
 		device_last.focus_target().grab_focus()
 		scroll.ensure_control_visible(device_last)
@@ -591,9 +593,9 @@ func device_rows() -> void:
 			await process_frame
 			await process_frame
 			await process_frame
-			check(fields.page == "display" and fields.selected == fields.get_node(row)
+			check(fields.page == "performance" and fields.selected == fields.get_node(row)
 					and focus() == fields.selected.focus_target() and scroll.scroll_vertical == position,
-					"%s device reopening %d restores Display, %s and scroll %d" % [window, reopening, row, position])
+					"%s device reopening %d restores Performance, %s and scroll %d" % [window, reopening, row, position])
 	panel.close()
 	panel.theme = THEME
 	await resize(SIZES[0])
@@ -646,33 +648,60 @@ func no_settings() -> void:
 	done(attempt)
 
 
-func moving_effects() -> void:
+func motion_rows() -> void:
+	await resize(SIZES[0])
 	for definitions: Variant in [null, short_definitions()]:
 		var attempt := attempt_for(definitions, false)
 		attempt.host = Host.new("https://game.example")
-		var fields := await open(attempt)
-		check("Moving effects" not in labels_of(fields.page_rows()), "no switch without host shaders")
-		panel.close()
-		attempt.host.host_shaders = true
-		fields = await open(attempt)
-		if "display" in fields.pages():
-			panel.show_page("display")
-		var row: Fields.Row = fields.page_rows()[-1]
-		check(row.title.text == "Moving effects" and row.affects == Kinds.DEVICE,
-				"the switch is this device's: %s" % [labels_of(fields.page_rows())])
-		var toggle: Button = row.control
-		check(toggle.button_pressed and not toggle.disabled, "effects move, also without control of the host")
-		var chosen := []
-		var record := func(on: bool) -> void:
-			chosen.append(on)
-			attempt.host.static_shaders = not on
-			panel.refresh()
-		panel.change_moving_effects.connect(record)
-		toggle.button_pressed = false
-		check(chosen == [false] and not toggle.button_pressed, "held still: %s" % [chosen])
-		toggle.button_pressed = true
-		check(chosen == [false, true] and toggle.button_pressed, "moving again: %s" % [chosen])
-		panel.change_moving_effects.disconnect(record)
+		for shaders: bool in [false, true]:
+			attempt.host.host_shaders = shaders
+			var fields := await open(attempt)
+			if "performance" in fields.pages():
+				panel.show_page("performance")
+			else:
+				check(fields.get_child(0).get("text") == "Performance", "Performance heads a combined page")
+			var expected := ["Moving particles", "Moving background"]
+			if shaders:
+				expected.push_front("Moving effects")
+			var rows := fields.page_rows()
+			var labels := labels_of(rows)
+			var start := labels.find(expected[0])
+			check(start >= 0 and labels.slice(start, start + expected.size()) == expected
+					and fields.has_node("MovingEffects") == shaders,
+					"motion rows in order with shaders %s: %s" % [shaders, labels])
+			if start >= 0 and start + expected.size() <= rows.size():
+				rows[start].focus_target().grab_focus()
+				for index: int in expected.size():
+					var row: Fields.Row = rows[start + index]
+					if index > 0:
+						tap(JOY_BUTTON_DPAD_DOWN)
+					check(row_name() == expected[index] and row.group == "performance"
+							and row.affects == Kinds.DEVICE and row.applies == "live",
+							"gamepad reaches %s under Performance" % expected[index])
+					var toggle := row.control as Button
+					check(toggle.button_pressed and not toggle.disabled,
+							"%s defaults on, also without control of the host" % expected[index])
+			panel.close()
+			if shaders:
+				var record := func(on: bool) -> void:
+					attempt.host.static_shaders = not on
+					panel.refresh()
+				panel.change_moving_effects.connect(record)
+				var kept := fields.get_node("MovingParticles") as Fields.Row
+				attempt.host.static_particles = true
+				attempt.host.static_background = true
+				await open(attempt)
+				check(fields.get_node("MovingParticles") == kept and not (kept.control as Button).button_pressed
+						and not fields.get_node("MovingBackground").control.button_pressed,
+						"kept motion switches refresh on reopening")
+				var toggle := fields.get_node("MovingEffects").control as Button
+				for on: bool in [false, true]:
+					toggle.button_pressed = on
+					check(attempt.host.static_shaders != on and toggle.button_pressed == on
+							and attempt.host.static_particles and attempt.host.static_background,
+							"switching effects leaves the other choices alone")
+				panel.change_moving_effects.disconnect(record)
+				panel.close()
 		attempt.host.free()
 		done(attempt)
 
@@ -735,9 +764,13 @@ func shader_guard() -> void:
 	attempt.host = Host.new(origin)
 	attempt.host.shaders_refused = true
 	var fields := await open(attempt)
-	var row: Fields.Row = fields.page_rows()[-1]
+	var row := fields.get_node("MovingEffects") as Fields.Row
 	check(row.title.text == "Moving effects" and (row.control as Button).disabled
 			and not (row.control as Button).button_pressed and "closed" in row.help, "the panel explains it")
+	for key: String in ["MovingParticles", "MovingBackground"]:
+		var other := fields.get_node_or_null(key) as Fields.Row
+		check(other != null and not (other.control as Button).disabled and other.applies == "live",
+				"the shader guard leaves %s usable" % key)
 	attempt.host.free()
 	done(attempt)
 

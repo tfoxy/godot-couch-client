@@ -225,7 +225,7 @@ test('the long list shows its rows, with the stats and categories on screen', as
   const panel = (await settingsPanel(page).boundingBox())!
   console.log(`rows ${info.project.name}: ${measured.full} of ${measured.rows} fully visible, row height ${measured.heights}, ` +
     `list ${measured.width}x${measured.height}, panel ${Math.round(panel.width)}x${Math.round(panel.height)}`)
-  expect(measured.rows).toBe(13)
+  expect(measured.rows).toBe(15)
   if (info.project.name === 'phone-landscape') expect(measured.full).toBeGreaterThanOrEqual(6)
   if (info.project.name === 'phone-portrait') {
     expect(measured.height).toBeGreaterThanOrEqual(440)
@@ -258,10 +258,36 @@ test('the long list shows its rows, with the stats and categories on screen', as
   await expectReachable(page)
 })
 
-test('the short list fits on one page on desktop and uses categories on phones', async ({ page }, info) => {
+test('Performance groups the device switches with or without the host profile and shaders', async ({ page }, info) => {
+  for (const session of ['', '=live']) {
+    for (const shaders of [false, true]) {
+      await openSession(page, session + (shaders ? '&shaders' : ''))
+      const rows = page.locator('[data-group=performance] [data-setting-key^="shell:moving_"]')
+      await expect(rows.locator('.setting-label')).toHaveText([
+        ...(shaders ? ['Moving effects'] : []), 'Moving particles', 'Moving background',
+      ])
+      await expect(page.locator('[data-setting-key^="shell:moving_"]')).toHaveCount(shaders ? 3 : 2)
+      for (const button of await rows.getByRole('switch').all()) await expect(button).toBeChecked()
+      if (!shaders || !session) continue
+      const background = page.getByRole('switch', { name: 'Moving background' })
+      await background.focus()
+      await expect(page.locator('.panel-help')).toHaveText(
+        'This device. Show motion behind the game. Turn off to hold it still and save battery. Takes effect now.')
+      for (const row of await rows.all()) await expect(row).toBeInViewport({ ratio: 1 })
+      expect(await layoutFaults(page)).toEqual([])
+      await capture(page, info, 'performance')
+      await background.click()
+      await page.getByRole('button', { name: 'Resume' }).click()
+      await openSettings(page)
+      await expect(background).not.toBeChecked()
+      await background.click()
+    }
+  }
+})
+
+test('the live view uses categories and Performance fits without scrolling', async ({ page }, info) => {
   await openSession(page, '=live')
-  expect(await tabNames(page)).toEqual(info.project.name !== 'desktop'
-    ? ['Session', 'Performance', 'Display', 'Controls', 'Sound'] : ['Session', 'Settings'])
+  expect(await tabNames(page)).toEqual(['Session', 'Performance', 'Display', 'Controls', 'Sound'])
   expect(await list(page).evaluate(scroll => scroll.scrollHeight <= scroll.clientHeight)).toBe(true)
   await expectTouchTargets(settingsPanel(page))
   expect(await layoutFaults(page)).toEqual([])
@@ -893,7 +919,7 @@ test('reconnecting keeps the drawn picture under the controls', async ({ page },
   const gear = page.getByRole('button', { name: 'Settings', exact: true })
   await gear.click()
   await expect(settingsPanel(page)).toHaveId('settings-panel')
-  expect(await tabNames(page)).toEqual(['Display', 'Controls', 'Sound'])
+  expect(await tabNames(page)).toEqual(['Performance', 'Display', 'Controls', 'Sound'])
   await page.keyboard.press('Escape')
   await expect(gear).toBeFocused()
   await leave.click()

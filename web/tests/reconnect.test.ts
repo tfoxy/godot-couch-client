@@ -8,6 +8,7 @@ import { SessionHost } from '../src/session-host'
 import { panelMemory } from '../src/panel-place'
 import * as choices from '../src/join/preferences'
 import { core, live_sessions } from './test-core'
+import { movingBackground, movingEffects, movingParticles } from '../src/moving-effects'
 
 vi.mock('@scenewire/render-stream-client', async importOriginal => ({
   ...await importOriginal<typeof import('@scenewire/render-stream-client')>(),
@@ -110,6 +111,31 @@ function resize(width: number, height: number) {
 }
 
 const updates = (socket: Control) => socket.sent.filter(m => m.type === 'aspect')
+
+it('keeps motion choices through a disconnect and takes edits made while reconnecting', async () => {
+  const first = await play()
+  const button = (name: string) => control(`[data-setting-key="shell:moving_${name}"] button`)
+  control('.settings-button').click()
+  await tick()
+  expect(button('effects')).toBeNull()
+  button('particles').click()
+  button('background').click()
+  control('.panel-resume').click()
+  first.onclose()
+  await tick()
+  control('.reconnect .settings-button').click()
+  await tick()
+  expect(button('particles').getAttribute('aria-checked')).toBe('false')
+  expect(button('background').getAttribute('aria-checked')).toBe('false')
+  button('effects').click()
+  open(1).stream()
+  expect(options(1)).toMatchObject({ staticShaders: true, staticParticles: true, staticBackground: true, damageRedraw: true })
+  await tick()
+  for (const name of ['effects', 'particles', 'background']) button(name).click()
+  options(1).onPresentation!([640, 360], 'second')
+  await tick()
+  expect([movingEffects.value, movingParticles.value, movingBackground.value]).toEqual([true, true, true])
+})
 
 it('reports the fitting box once after the last resize, including before the first draw', async () => {
   resize(2400, 1080)

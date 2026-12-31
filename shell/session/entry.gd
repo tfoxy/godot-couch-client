@@ -128,6 +128,8 @@ func _ready() -> void:
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
 	_panel.change_moving_effects.connect(_set_moving_effects)
+	_panel.change_moving_particles.connect(_set_moving_particles)
+	_panel.change_moving_background.connect(_set_moving_background)
 	_panel.change_sound.connect(_set_sound)
 	_panel.change_sound_volume.connect(_set_sound_volume)
 	_panel.resized.connect(_place_button)
@@ -693,6 +695,8 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.sound.set_volume(_hosts.settings.sound_volume)
 	_attempt.sound.wish(_hosts.settings.sound and Sound.can_play())
 	host.static_shaders = not _hosts.settings.moving_effects
+	host.static_particles = not _hosts.settings.moving_particles
+	host.static_background = not _hosts.settings.moving_background
 	_attempt.downgraded.connect(_downgraded)
 	_attempt.prediction_disabled.connect(func(): _preference = "B")
 	var active := _profile
@@ -718,6 +722,24 @@ func _set_moving_effects(on: bool) -> void:
 		_attempt.host.static_shaders = not on
 		if is_instance_valid(_attempt.view):
 			_attempt.view.static_shaders = not on
+	_panel.refresh()
+
+
+func _set_moving_particles(on: bool) -> void:
+	_hosts.settings.save_moving_particles(on)
+	if _attempt != null:
+		_attempt.host.static_particles = not on
+		if is_instance_valid(_attempt.view):
+			_attempt.view.static_particles = not on
+	_panel.refresh()
+
+
+func _set_moving_background(on: bool) -> void:
+	_hosts.settings.save_moving_background(on)
+	if _attempt != null:
+		_attempt.host.static_background = not on
+		if is_instance_valid(_attempt.view):
+			_attempt.view.static_background = not on
 	_panel.refresh()
 
 

@@ -62,7 +62,9 @@ function sessionFixture(core: Core) {
   Object.assign(window, { fixtureSent: sent })
   let requests = 0
   const resource = '/render-stream/' + '0'.repeat(32)
-  const view = streamView(core, new SessionHost('https://fixture.invalid'), 'top-right', {
+  const host = new SessionHost('https://fixture.invalid')
+  host.hostShaders = query.has('shaders')
+  const view = streamView(core, host, 'top-right', {
     protocol: 24, url: resource + '/ws', resourceBase: resource, token: '0'.repeat(64), presentation: picture,
   }, 1, (event, bind) => {
     sent.push(event)

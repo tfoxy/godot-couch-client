@@ -7,8 +7,10 @@ signal edit(method: String, args: Dictionary)
 signal choose(kind: String, id: String, revision: int)
 ## Live view only: the player chose a frame limit.
 signal rate_chosen(rate: int)
-## The player chose whether the host's shaders move.
+## The player chose which parts of the picture move on this device.
 signal moving_effects_chosen(on: bool)
+signal moving_particles_chosen(on: bool)
+signal moving_background_chosen(on: bool)
 ## The player chose whether to hear the game, and how loud.
 signal sound_chosen(on: bool)
 signal sound_volume_chosen(percent: int)
@@ -21,6 +23,8 @@ const Schema = preload("res://shell/packs/settings_schema.gd")
 const Profile = preload("profile.gd")
 const Kinds = preload("setting_kinds.gd")
 const Row = preload("setting_row.gd")
+
+enum Motion { NONE, WITHOUT_SHADERS, ALL }
 
 const SESSION := "session"
 ## The single page that holds every setting when they all fit.
@@ -53,6 +57,8 @@ var _definitions: Array = []
 var _join_rows: Array[Row] = []
 var _frame_row: Row
 var _effects_row: Row
+var _particles_row: Row
+var _background_row: Row
 var _sound_row: Row
 var _volume_row: Row
 var _other_page: Row
@@ -87,6 +93,8 @@ func clear() -> void:
 	_seats.clear()
 	_frame_row = null
 	_effects_row = null
+	_particles_row = null
+	_background_row = null
 	_sound_row = null
 	_volume_row = null
 	_other_page = null
@@ -104,30 +112,24 @@ func clear() -> void:
 
 
 ## Without a profile the only host setting is the frame limit of a live view.
-## `effects` adds this device's own switch for the motion of the host's shaders,
-## `sound` its switch and volume for the game's sound.
-func build(profile: Profile, effects := false, sound := false,
+## A picture has motion controls even when it has no host shaders.
+func build(profile: Profile, motion := Motion.NONE, sound := false,
 		device: PlayerSettings = null, online := true) -> void:
 	clear()
 	if device != null:
 		_build_device(device)
-	if not online:
-		_build_moving_effects()
-		if sound:
-			_build_sound()
-		_arrange()
-		return
-	if profile == null:
-		_build_frame_limit()
-	else:
-		_build_session(profile.definitions)
-		_build_settings(profile)
-	if effects:
-		_build_moving_effects()
+	if online:
+		if profile == null:
+			_build_frame_limit()
+		else:
+			_build_session(profile.definitions)
+			_build_settings(profile)
+		# Leave is below this, so that it is not one more game button.
+		_session.append(_heading("Session", false))
+	if motion != Motion.NONE:
+		_build_motion(motion == Motion.ALL)
 	if sound:
 		_build_sound()
-	# Leave is below this, so that it is not one more game button.
-	_session.append(_heading("Session", false))
 	_arrange()
 
 
@@ -363,12 +365,22 @@ func _build_frame_limit() -> void:
 			buttons[index].unique_name_in_owner = true
 
 
-func _build_moving_effects() -> void:
-	_effects_row = _device_row("Moving effects", "MovingEffects",
-			"display" if _frame_row == null else _frame_row.group)
-	_effects_row.help = "Show motion in the game's visual effects. Turn off to hold them still."
-	_effects_row.add_switch()
-	_effects_row.changed.connect(func(on: bool) -> void: moving_effects_chosen.emit(on))
+func _build_motion(effects: bool) -> void:
+	if effects:
+		_effects_row = _motion_switch("Moving effects", "MovingEffects",
+				"Show motion in the game's visual effects. Turn off to hold them still.", moving_effects_chosen)
+	_particles_row = _motion_switch("Moving particles", "MovingParticles",
+			"Show moving particles such as sparks and smoke. Turn off to hold them still.", moving_particles_chosen)
+	_background_row = _motion_switch("Moving background", "MovingBackground",
+			"Show motion behind the game. Turn off to hold it still and save battery.", moving_background_chosen)
+
+
+func _motion_switch(text: String, node_name: String, help: String, chosen: Signal) -> Row:
+	var row := _device_row(text, node_name, "performance")
+	row.help = help
+	row.add_switch()
+	row.changed.connect(chosen.emit)
+	return row
 
 
 func _build_sound() -> void:
@@ -392,7 +404,7 @@ func _device_row(text: String, node_name: String, group: String) -> Row:
 ## The rows the shell adds for this device, in the order shown.
 func _device_rows() -> Array[Row]:
 	var rows: Array[Row] = _join_rows.duplicate()
-	for row: Row in [_effects_row, _sound_row, _volume_row]:
+	for row: Row in [_effects_row, _particles_row, _background_row, _sound_row, _volume_row]:
 		if row != null:
 			rows.append(row)
 	return rows
@@ -515,8 +527,9 @@ func _groups() -> Dictionary:
 	for key: String in _settings:
 		if _is_shown(_settings[key].row):
 			rows.append(_settings[key].row)
-	if _effects_row != null:
-		rows.append(_effects_row)
+	for row: Row in [_effects_row, _particles_row, _background_row]:
+		if row != null:
+			rows.append(row)
 	if _open_page.is_valid():
 		rows.append(_other_page)
 	var groups := {}
@@ -558,8 +571,7 @@ func decide(width: float, height: float) -> void:
 	var total := 0.0
 	var groups := _groups()
 	for group: String in groups:
-		if _frame_row == null or group == "advanced":
-			total += _group_heading(group).get_combined_minimum_size().y
+		total += _group_heading(group).get_combined_minimum_size().y
 		for row: Row in groups[group]:
 			total += row.height_for(width)
 	categories = not groups.is_empty() and total > height
@@ -626,7 +638,7 @@ func _arrange() -> void:
 	for group: String in groups:
 		if page != SETTINGS and page != group:
 			continue
-		if page == SETTINGS and (_frame_row == null or group == "advanced"):
+		if page == SETTINGS:
 			shown.append(_group_heading(group))
 		shown.append_array(groups[group])
 	for index: int in shown.size():
@@ -679,13 +691,16 @@ func refresh_rate(rate: int, allowed: bool) -> void:
 
 
 ## `refused` is a session that goes without the host's shaders.
-func refresh_moving_effects(on: bool, refused := false) -> void:
+func refresh_motion(effects: bool, particles: bool, background: bool, refused := false) -> void:
+	if _particles_row != null:
+		_particles_row.show_value(particles, true)
+		_background_row.show_value(background, true)
 	if _effects_row == null:
 		return
 	if refused:
 		_effects_row.help = "Off this time, because the app closed while the game's effects were starting. Leave and join again to retry."
 		_effects_row.applies = ""
-	_effects_row.show_value(on and not refused, not refused)
+	_effects_row.show_value(effects and not refused, not refused)
 
 
 ## `why` is what keeps a chosen sound from playing, or "". The switch stays usable,

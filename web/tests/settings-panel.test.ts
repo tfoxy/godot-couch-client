@@ -1136,7 +1136,7 @@ describe('settings panel', () => {
       flag('mode', { scope: 'host', default: true }),
       ...Array.from({ length: 7 }, (_, index) => flag(`own${index + 1}`)),
       flag('perf', { group: 'performance', visibleWhen: { key: 'mode', equals: true } }),
-    ], presets: [] }, null)
+    ], presets: [] })
     const control = (key: string) => element(`[data-setting-key="${key}"] [role="switch"]`)
     const host_mode = async (on: boolean) => {
       api.acceptHostSettings({ mode: on })
@@ -1198,6 +1198,30 @@ describe('settings panel', () => {
   })
 })
 
+it.each([true, false])('groups independent device motion switches under Performance (shaders %s)', async hostShaders => {
+  api = new WasmCoreAdapter(core, fixturePack.manifest, {})
+  app = createApp(SettingsPanel, { api, joining: true, statsPillOn: false, viewOnly: true, hostShaders })
+  app.mount(host)
+  await settle()
+  const rows = [...host.querySelectorAll('[data-setting-key^="shell:moving_"]')]
+  expect(rows.map(row => row.closest('[data-group]')?.getAttribute('data-group')))
+    .toEqual(Array(hostShaders ? 3 : 2).fill('performance'))
+  expect(rows.map(row => row.querySelector('.setting-label')!.textContent))
+    .toEqual([...(hostShaders ? ['Moving effects'] : []), 'Moving particles', 'Moving background'])
+  for (const row of rows) {
+    const button = row.querySelector('button')!
+    expect(button.disabled).toBe(false)
+    expect(button.getAttribute('aria-checked')).toBe('true')
+    button.click()
+    await settle()
+    expect(button.getAttribute('aria-checked')).toBe('false')
+    expect(rows.filter(other => other.querySelector('button')!.getAttribute('aria-checked') === 'false')).toEqual([row])
+    expect(api.settings_state().saved).not.toHaveProperty(row.getAttribute('data-setting-key')!)
+    button.click()
+    await settle()
+  }
+})
+
 it('puts this device’s sound before the game’s and lets a viewer use it', async () => {
   await open({ settings: [
     { key: 'effects', type: 'bool', default: false, label: 'Effects', group: 'sound', scope: 'host' },
@@ -1230,7 +1254,7 @@ it.each([
     app.mount(host)
     await click('.settings-button')
     await settle()
-    expect(selectedRow()).toBe('shell:show_stats_pill')
+    expect(selectedRow()).toBe('shell:moving_particles')
     expect(element('.panel-banner').textContent).toContain(reason)
     element('[data-setting-key="shell:sound-volume"] input').focus()
     await settle()

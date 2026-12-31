@@ -24,8 +24,7 @@ const props = defineProps<{
   sharedScreen?: Ref<boolean>
   /** The size of the game's picture, which the view shows letterboxed. */
   picture?: readonly [number, number]
-  /** Whether the host's shaders move; absent when the host sends none. */
-  movingEffects?: Ref<boolean>
+  hostShaders?: boolean
   soundReason?: Ref<string>
   /** Where the settings were left; this view's own when absent. */
   panelMemory?: PanelMemory
@@ -93,12 +92,6 @@ function setAwake(on: boolean) {
   props.api.set_keep_screen_on(on)
 }
 
-function setMovingEffects(on: boolean) {
-  // The prop is the shared setting itself, which the stream view follows.
-  const setting = props.movingEffects
-  if (setting) setting.value = on
-}
-
 async function closeHealth() {
   healthOpen.value = false
   emit('blocked', false)
@@ -128,9 +121,8 @@ async function closeSettings() {
       <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
         <SettingsPanel v-if="settingsOpen" :api="api" :joining="!pack" :memory="memory" :stats-pill-on="statsPillOn" :awake="pack ? undefined : preferences.awake" :unencrypted="unencrypted"
           :other-page="otherPage"
-          :sound-reason="soundReason?.value" :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
-          @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
-          @toggle-moving-effects="setMovingEffects">
+          :sound-reason="soundReason?.value" :host-shaders="hostShaders" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
+          @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake">
           <template #stats><StatsStrip :api="api" /></template>
           <template v-if="profile || !pack" #session>
             <SessionControls v-if="profile" :profile="profile" />

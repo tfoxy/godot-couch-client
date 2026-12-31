@@ -205,7 +205,8 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   const receiver = {
     connect: vi.fn(), dispose: vi.fn(), setInputEcho: vi.fn(), nextTapEcho: vi.fn(),
-    setStaticShaders: vi.fn(), cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
+    setStaticShaders: vi.fn(), setStaticParticles: vi.fn(), setStaticBackground: vi.fn(), setDamageRedraw: vi.fn(),
+    cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
   }
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
   const session = core.createSession()
@@ -275,15 +276,31 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
     expect(socket.sent.filter(m => m.type === 'settings')).toMatchObject([{ values: { refreshRate: 42 } }])
     expect(slider.value).toBe('42')
     // This device's own choice: on at first, kept, and never sent to the host.
-    expect(options.staticShaders).toBe(false)
-    const effects = () => document.querySelector<HTMLButtonElement>('[data-setting-key="shell:moving_effects"] button')!
+    expect(options).toMatchObject({ staticShaders: false, staticParticles: false, staticBackground: false, damageRedraw: false })
     const messages = socket.sent.length
-    for (const still of [true, false]) {
-      effects().click()
-      await nextTick()
-      expect(receiver.setStaticShaders).toHaveBeenLastCalledWith(still)
-      expect(localStorage.getItem('moving-effects')).toBe(still ? 'off' : 'on')
+    const switches = {
+      effects: receiver.setStaticShaders,
+      particles: receiver.setStaticParticles,
+      background: receiver.setStaticBackground,
     }
+    async function toggle(name: keyof typeof switches, still: boolean) {
+      document.querySelector<HTMLButtonElement>(`[data-setting-key="shell:moving_${name}"] button`)!.click()
+      expect(switches[name]).toHaveBeenLastCalledWith(still)
+      expect(localStorage.getItem('moving-' + name)).toBe(still ? 'off' : 'on')
+      await nextTick()
+    }
+    await toggle('effects', true)
+    await toggle('particles', true)
+    expect(receiver.setDamageRedraw).not.toHaveBeenCalledWith(true)
+    await toggle('background', true)
+    for (const name of ['effects', 'particles', 'background'] as const) {
+      expect(receiver.setDamageRedraw).toHaveBeenLastCalledWith(true)
+      await toggle(name, false)
+      expect(receiver.setDamageRedraw).toHaveBeenLastCalledWith(false)
+      await toggle(name, true)
+    }
+    for (const name of ['effects', 'particles', 'background'] as const) await toggle(name, false)
+    expect(receiver.setDamageRedraw).toHaveBeenLastCalledWith(false)
     expect(socket.sent).toHaveLength(messages)
     const strip = document.querySelector('.stats-strip')!
     IntersectionDouble.show(strip, true)

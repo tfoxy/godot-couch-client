@@ -29,7 +29,7 @@ func _init(fields: Fields, scroll: ScrollContainer) -> void:
 
 
 ## True when the rows still match this session or the device alone. Otherwise builds them.
-func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSettings,
+func open(attempt: Attempt, sound: bool, device: Fields.PlayerSettings,
 		other_page: Callable) -> bool:
 	_timer.stop()
 	_place = _device_place if attempt == null else _host_place
@@ -39,12 +39,18 @@ func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSet
 			_origin = origin
 			_host_place.clear()
 	var profile := attempt.profile if attempt != null else null
+	var motion := Fields.Motion.ALL
+	if attempt != null:
+		if attempt.host == null:
+			motion = Fields.Motion.NONE
+		elif not attempt.host.host_shaders and not attempt.host.shaders_refused:
+			motion = Fields.Motion.WITHOUT_SHADERS
 	var wanted := [attempt.get_instance_id() if attempt != null else 0,
-		profile.get_instance_id() if profile != null else 0, effects, sound,
+		profile.get_instance_id() if profile != null else 0, motion, sound,
 		device.get_instance_id() if device != null else 0]
 	var kept := wanted == _built
 	if not kept:
-		_fields.build(profile, effects, sound, device, attempt != null)
+		_fields.build(profile, motion, sound, device, attempt != null)
 		_built = wanted
 	_fields.set_other_page(other_page)
 	if not kept and not _place.is_empty() and _fields.has_node(_place.row):

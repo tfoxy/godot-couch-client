@@ -661,10 +661,6 @@ it, `session_start` returns `hostShaders:true`, the core joins with
 parameters-only mode. Otherwise the join has `shaderMode:"parametersOnly"` and
 the receiver must refuse shader code.
 
-While such a view plays, both clients show **Moving effects** among the settings
-of this device. It is on by default, on phones too, and the choice is kept on
-the device. Off holds the shaders' `TIME` still. Nothing is sent to the host.
-
 The native client notes the host's address in a file while its shaders start. It
 removes the note after five seconds of pictures, or when the view closes. A note
 found at the next start means that the app ended in between. The next session
@@ -676,6 +672,26 @@ graphics driver. It draws the picture and has no access to files, the network
 or the player's input. A faulty shader can still stall or crash the graphics
 driver. HTTP does not protect the code from others on the network, so join a
 host over HTTP only on a network you trust.
+
+### Motion on this device
+
+Under **Performance**, each player can change what moves on their own device.
+The three switches default to on, including on phones. Each takes effect
+during play and the device remembers it across sessions and reconnects.
+Other viewers of the same screen keep their own choices.
+
+* **Moving effects** appears when the client runs the host's shaders. Off
+  holds their `TIME` still. The native app disables this switch if it skipped
+  the shaders after a crash.
+* **Moving particles** holds GPU particles still when off. A burst still
+  disappears at the end of its lifetime. The host's `still_particles` setting
+  controls CPU particles for the entire screen separately.
+* **Moving background** holds the marked background still when off. If the
+  receiver cannot hold it, the picture keeps moving and the choice stays set.
+
+The last two switches work independently of host shaders. The receiver asks
+for the background group when connecting, even with motion on, so a change
+during play needs no new connection. The switches send no settings to the host.
 
 ### WebTransport
 

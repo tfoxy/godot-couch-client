@@ -1,4 +1,4 @@
-import { createApp, ref, watch, type Ref } from 'vue'
+import { createApp, ref, type Ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
 import { carrierTransport } from '@scenewire/render-stream-client/transport'
 import type { Core } from '../core'
@@ -9,7 +9,7 @@ import { attachInput } from './session-input'
 import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
 import { unlockSound, type viewSound } from './browser-sound'
-import { movingEffects } from './moving-effects'
+import { followMotion, motionOptions } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
 
@@ -83,7 +83,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   const open = carrierTransport(options.carrier, options)
   let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
-    ...options, canvas, pacingObserver: observer, staticShaders: !movingEffects.value,
+    ...options, canvas, pacingObserver: observer, ...motionOptions(),
     transport(endpoint, subprotocol, on) {
       signal.throwIfAborted()
       relay = open(endpoint, subprotocol, {
@@ -127,7 +127,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       if (run && run === id) api.reportTap(id, tap, present, basis)
     },
   })
-  const stopEffects = watch(movingEffects, on => client.setStaticShaders?.(!on), { flush: 'sync' })
+  const stopMotion = followMotion(client)
   function send(action: object, bind?: (id: number) => void, tapMs?: number) {
     if (!submitted || signal.aborted) return
     const inputEcho = descriptor.inputEcho && run && tapMs !== undefined ? client.nextTapEcho?.(tapMs) : null
@@ -177,7 +177,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     const app = createApp(App, { api: adapter, held, profile, anchor, access, sharedScreen, unencrypted: !host.secure,
       otherPage: host.otherPage,
       picture: descriptor.presentation, soundReason: sound?.reason,
-      movingEffects: host.hostShaders ? movingEffects : undefined, panelMemory: panelMemory(host.origin),
+      hostShaders: host.hostShaders, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
     root.querySelector('.pack-view')!.append(canvas)
@@ -191,12 +191,12 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     root.inert = true
     held.value = true
     lifetime.abort()
-    stopEffects()
+    stopMotion()
     relay?.close(1000, 'Session ended')
   }
   function dispose() {
     lifetime.abort()
-    stopEffects()
+    stopMotion()
     app.unmount()
     client.dispose()
     root.remove()

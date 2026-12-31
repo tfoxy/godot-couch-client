@@ -23,6 +23,10 @@ class Screen extends Entry.Display:
 
 
 class RecoveryHost extends Host:
+	## Inspect a real receiver before connecting. The scripted transport uses the stand-in below.
+	func receiver() -> View:
+		return super.create_view()
+
 	func create_view(_timeout := 0) -> View:
 		return Transport.FakeView.new({} as Dictionary[String, String])
 
@@ -121,6 +125,28 @@ func lose() -> void:
 func check_loss() -> void:
 	await play()
 	var old := entry._attempt
+	var initial := (old.host as RecoveryHost).receiver()
+	check(initial.live_client().request_background and not initial.static_background and not initial.static_particles,
+			"request the background before connecting even when motion is on")
+	initial.free()
+	entry._toggle_panel()
+	var particles := entry._panel.get_node("%ProfileFields/MovingParticles").control as Button
+	var background := entry._panel.get_node("%ProfileFields/MovingBackground").control as Button
+	particles.button_pressed = false
+	check(old.view.static_particles and not old.view.static_background and not old.view.static_shaders,
+			"only particles stop on the playing receiver")
+	background.button_pressed = false
+	particles.button_pressed = true
+	check(not old.view.static_particles and old.view.static_background and not old.view.static_shaders,
+			"particles can resume while the background stays still")
+	background.button_pressed = true
+	check(not old.view.static_background, "the background can resume too")
+	particles.button_pressed = false
+	background.button_pressed = false
+	var saved := Entry.PlayerSettings.new()
+	check(not saved.moving_particles and not saved.moving_background and saved.moving_effects,
+			"both switches save without changing effects")
+	entry._toggle_panel()
 	entry._hosts.settings.session_name = "Next time"
 	await lose()
 	await advance(499)
@@ -131,6 +157,11 @@ func check_loss() -> void:
 		"lost connection asks for the assigned player before trying the original name")
 	check(entry._way.visible and entry._way.get_node("%Cancel").has_focus(), "recovery offers Leave")
 	await stream("b")
+	var replacement := (entry._attempt.host as RecoveryHost).receiver()
+	check(replacement.live_client().request_background and replacement.static_particles
+			and replacement.static_background and not replacement.static_shaders,
+			"the replacement receiver starts with the saved motion choices")
+	replacement.free()
 	check(old._done and not old.allowed and entry._way.retained == old and not entry._playing
 		and old._viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "keep only the closed picture")
 	key(KEY_P)

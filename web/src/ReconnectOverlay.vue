@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { preferences } from './join/preferences'
-import { movingEffects } from './moving-effects'
 import type { PanelMemory } from './panel-place'
 import PlayControls from './PlayControls.vue'
 import SettingsPanel from './SettingsPanel.vue'
@@ -48,9 +47,8 @@ defineExpose({ open, close, shown, unencrypted, otherPage, returning })
   <!-- The scrolling entry is inert while the panel owns focus. -->
   <Teleport to="body">
     <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted" :other-page="otherPage"
-      :stats-pill-on="preferences.stats" :awake="preferences.awake" :moving-effects="movingEffects"
-      @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event"
-      @toggle-moving-effects="movingEffects = $event">
+      :stats-pill-on="preferences.stats" :awake="preferences.awake"
+      @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event">
       <template v-if="returning" #stats>
         <button class="leave" type="button" @click="emit('leave')">Leave session</button>
       </template>

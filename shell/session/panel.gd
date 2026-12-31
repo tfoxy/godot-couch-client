@@ -6,6 +6,8 @@ signal leave
 signal resume
 signal change_rate(rate: int)
 signal change_moving_effects(on: bool)
+signal change_moving_particles(on: bool)
+signal change_moving_background(on: bool)
 signal change_sound(on: bool)
 signal change_sound_volume(percent: int)
 
@@ -65,6 +67,8 @@ func _ready() -> void:
 	%ProfileFields.choose.connect(_choose)
 	%ProfileFields.rate_chosen.connect(_set_rate)
 	%ProfileFields.moving_effects_chosen.connect(change_moving_effects.emit)
+	%ProfileFields.moving_particles_chosen.connect(change_moving_particles.emit)
+	%ProfileFields.moving_background_chosen.connect(change_moving_background.emit)
 	%ProfileFields.sound_chosen.connect(change_sound.emit)
 	%ProfileFields.sound_volume_chosen.connect(change_sound_volume.emit)
 	%ProfileFields.row_selected.connect(_show_help)
@@ -332,9 +336,7 @@ func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false
 		%SharedScreen.hide()
 		%Banner.hide()
 		%Transport.hide()
-	var effects := attempt == null or (attempt.host != null
-			and (attempt.host.host_shaders or attempt.host.shaders_refused))
-	var kept := _memory.open(attempt, effects, Sound.can_play(), device, _other_page(host))
+	var kept := _memory.open(attempt, Sound.can_play(), device, _other_page(host))
 	%ProfileFields.join_draft = draft
 	show()
 	refresh()
@@ -827,7 +829,7 @@ func refresh() -> void:
 		%ProfileFields.refresh_device(_device)
 	if _attempt == null:
 		if _device != null:
-			%ProfileFields.refresh_moving_effects(_device.moving_effects)
+			%ProfileFields.refresh_motion(_device.moving_effects, _device.moving_particles, _device.moving_background)
 			%ProfileFields.refresh_sound(_device.sound, _device.sound_volume, "")
 			_sync_nav()
 		return
@@ -844,7 +846,9 @@ func refresh() -> void:
 	else:
 		%ProfileFields.refresh(_attempt.profile, allowed)
 	if _attempt.host != null:
-		%ProfileFields.refresh_moving_effects(not _attempt.host.static_shaders, _attempt.host.shaders_refused)
+		var host := _attempt.host
+		%ProfileFields.refresh_motion(not host.static_shaders, not host.static_particles,
+				not host.static_background, host.shaders_refused)
 	%ProfileFields.refresh_sound(_attempt.sound.wanted, _attempt.sound.volume, no_sound)
 	_sync_nav()
 	if not allowed and not _pending_edit.is_empty():

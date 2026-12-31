@@ -22,8 +22,10 @@ var auto_join := false
 var extra_controls := true
 var local_prediction := true
 var keep_screen_on: bool = true
-## Whether a host's shaders move.
+## Motion on this device, independent of the host's settings.
 var moving_effects: bool = true
+var moving_particles: bool = true
+var moving_background: bool = true
 ## The choice to hear the game, and its volume from 0 to 100.
 var sound: bool = false
 var sound_volume: int = 100
@@ -48,13 +50,12 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 			session_name = _session_text(data.session_name, false)
 		elif not data.has("session_name") and player_name != _default_name:
 			session_name = trim_session_name(player_name)
-		for key: String in ["auto_join", "extra_controls", "local_prediction"]:
+		for key: String in ["auto_join", "extra_controls", "local_prediction",
+				"moving_effects", "moving_particles", "moving_background"]:
 			if data.get(key) is bool:
 				set(key, data[key])
 		if data.get("keep_screen_on") is bool:
 			keep_screen_on = data["keep_screen_on"]
-		if data.get("moving_effects") is bool:
-			moving_effects = data["moving_effects"]
 		if data.get("sound") is bool:
 			sound = data["sound"]
 		if data.get("sound_volume") is float or data.get("sound_volume") is int:
@@ -127,6 +128,14 @@ func save_moving_effects(on: bool) -> Error:
 	return _keep({"moving_effects": on})
 
 
+func save_moving_particles(on: bool) -> Error:
+	return _keep({"moving_particles": on})
+
+
+func save_moving_background(on: bool) -> Error:
+	return _keep({"moving_background": on})
+
+
 func save_sound(on: bool) -> Error:
 	return _keep({"sound": on})
 
@@ -151,7 +160,8 @@ func _save(changes: Dictionary) -> Error:
 	var values := {"session_name": session_name, "auto_join": auto_join,
 		"extra_controls": extra_controls, "local_prediction": local_prediction,
 		"player_name": player_name, "keep_screen_on": keep_screen_on,
-		"moving_effects": moving_effects, "sound": sound, "sound_volume": sound_volume}
+		"moving_effects": moving_effects, "moving_particles": moving_particles,
+		"moving_background": moving_background, "sound": sound, "sound_volume": sound_volume}
 	var unchanged := values.merged(changes, true) == values
 	if unchanged and not _unwritten:
 		return OK

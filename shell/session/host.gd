@@ -18,8 +18,10 @@ var core: RefCounted
 var other_page := ""
 # Set by the negotiated offer: the receiver runs the host's shaders.
 var host_shaders := false
-## Starts the receiver with those shaders held still.
+## Device choices to apply to each new receiver.
 var static_shaders := false
+var static_particles := false
+var static_background := false
 ## Not asked for this time, because the app ended while they started.
 var shaders_refused := false
 # Only the last verified file of each kind, for the life of this host.
@@ -89,6 +91,9 @@ func create_view(connect_timeout_ms := 0) -> View:
 	view.parameters_only = not host_shaders
 	view.reject_resource_redirects = true
 	view.static_shaders = static_shaders
+	view.static_particles = static_particles
+	# Even false requests the background group, so it can be held still later.
+	view.static_background = static_background
 	view.fit_presentation = true
 	view.live_client().origin = origin
 	return view

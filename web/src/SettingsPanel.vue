@@ -5,6 +5,7 @@ import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue 
 import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
 import { preferences, supportsMovement, supportsPrediction } from './join/preferences'
+import { movingBackground, movingEffects, movingParticles } from './moving-effects'
 import { unlockSound } from './browser-sound'
 import { shownSections, type PanelSetting } from './panel-pages'
 import type { PanelMemory } from './panel-place'
@@ -18,17 +19,16 @@ import { whileShown } from './while-shown'
 const props = withDefaults(defineProps<{
   api?: CoreAdapter; joining?: boolean; statsPillOn: boolean; awake?: boolean; unencrypted?: boolean
   otherPage?: string
-  /** Whether the host's shaders move; absent when there are none to move. */
-  movingEffects?: boolean
+  hostShaders?: boolean
   soundReason?: string
   /** A session without control of the host: nothing may be sent to it. */
   viewOnly?: boolean
   /** The host says that this player's settings also change a screen that others look at. */
   sharedScreen?: boolean
   memory?: PanelMemory
-}>(), { awake: undefined, movingEffects: undefined, viewOnly: false, sharedScreen: false, memory: undefined })
+}>(), { awake: undefined, viewOnly: false, sharedScreen: false, memory: undefined })
 const emit = defineEmits<{
-  close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]; toggleMovingEffects: [on: boolean]
+  close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]
 }>()
 const slots = useSlots()
 const api = props.api
@@ -44,9 +44,22 @@ const awakeRow: Setting = {
   key: 'shell:awake', type: 'bool', default: false, label: 'Keep screen on', group: 'display', applies: 'live',
 }
 const movingEffectsRow: Setting = {
-  key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'display', applies: 'live',
+  key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'performance', applies: 'live',
   help: 'Show motion in the game\'s visual effects. Turn off to hold them still.',
 }
+const movingParticlesRow: Setting = {
+  key: 'shell:moving_particles', type: 'bool', default: true, label: 'Moving particles', group: 'performance', applies: 'live',
+  help: 'Show moving particles such as sparks and smoke. Turn off to hold them still.',
+}
+const movingBackgroundRow: Setting = {
+  key: 'shell:moving_background', type: 'bool', default: true, label: 'Moving background', group: 'performance', applies: 'live',
+  help: 'Show motion behind the game. Turn off to hold it still and save battery.',
+}
+const motion = new Map([
+  [movingEffectsRow.key, movingEffects],
+  [movingParticlesRow.key, movingParticles],
+  [movingBackgroundRow.key, movingBackground],
+])
 const soundRow: Setting = {
   key: 'shell:sound', type: 'bool', default: false, label: 'Sound', group: 'sound', applies: 'live',
   help: "Play the game's sound on this device.",
@@ -67,8 +80,12 @@ if (supportsMovement) joinRows.push({
 if (supportsPrediction) joinRows.push({
   key: 'shell:join-prediction', type: 'bool', default: true, label: 'Local prediction', group: 'controls', applies: 'reconnect',
 })
-const shellRows = [...props.joining ? [...joinRows, soundRow, volumeRow] : [], statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
-  ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
+const shellRows: PanelSetting[] = [statsPillRow]
+if (props.awake !== undefined) shellRows.push(awakeRow)
+if (props.joining) {
+  if (!api || props.hostShaders) shellRows.push(movingEffectsRow)
+  shellRows.push(movingParticlesRow, movingBackgroundRow, ...joinRows, soundRow, volumeRow)
+}
 const sections = computed(() => {
   const rows: PanelSetting[] = [...shellRows]
   if (props.otherPage) rows.push({
@@ -165,7 +182,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   if (!setting) return { rest: [] }
   if (setting.type === 'link') return { rest: ['Opens the host’s older page in this tab.'] }
   if (setting === soundRow && props.soundReason) return { kind: settingKind(setting), rest: [props.soundReason] }
-  if (!api) return { kind: settingKind(setting), rest: [appliesText.session] }
+  if (!api) return { kind: settingKind(setting), rest: [motion.has(setting.key) ? setting.help : undefined, appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
 const sentence = (part: string) => part.replace(/\s+/g, ' ').trim().replace(/([^.!?…。])$/, '$1.')
@@ -200,8 +217,7 @@ function value(setting: PanelSetting): SettingValue {
   if (setting === volumeRow) return preferences.soundVolume
   if (setting.key === statsPillRow.key) return props.statsPillOn
   if (setting.key === awakeRow.key) return props.awake === true
-  if (setting.key === movingEffectsRow.key) return props.movingEffects === true
-  return state.value.saved[setting.key]!
+  return motion.get(setting.key)?.value ?? state.value.saved[setting.key]!
 }
 
 function change(key: string, next: SettingValue) {
@@ -221,7 +237,8 @@ function change(key: string, next: SettingValue) {
   }
   if (key === statsPillRow.key) return emit('toggleStats', next === true)
   if (key === awakeRow.key) return emit('toggleAwake', next === true)
-  if (key === movingEffectsRow.key) return emit('toggleMovingEffects', next === true)
+  const choice = motion.get(key)
+  if (choice) { choice.value = next === true; return }
   if (api) apply({ [key]: next }, confirmed => api.change_settings({ [key]: next }, confirmed))
 }
 

@@ -25,12 +25,16 @@ func legacy(value: String) -> Settings:
 func _initialize() -> void:
 	var fresh := Settings.new("Tablet")
 	check(fresh.player_name == "Tablet" and fresh.session_name == "", "no device name on first join")
+	check(fresh.moving_effects and fresh.moving_particles and fresh.moving_background, "all motion starts on")
 	check(legacy("Tablet").session_name == "", "stored device default stays out of joins")
 	var player := legacy("Alex")
 	check(player.session_name == "Alex", "import a custom name")
 	check(not fresh.auto_join and fresh.preferred_layer() == "A", "best layer, automatic join off")
 	check(player.sound and player.sound_volume == 35 and not player.keep_screen_on and not player.moving_effects,
 		"the other choices survive migration")
+	check(player.moving_particles and player.moving_background, "old shader choice leaves the new switches on")
+	check(player.save_moving_particles(false) == OK and player.save_moving_background(false) == OK,
+		"save the two new choices")
 	check(player.save_name("Pack") == OK and Settings.new("Tablet").session_name == "Alex",
 		"changing a pack name leaves the imported name alone")
 	var full := "🐈".repeat(64)
@@ -41,6 +45,12 @@ func _initialize() -> void:
 	var again := Settings.new("Tablet")
 	check(again.session_name == full and again.player_name == "Pack" and again.auto_join
 		and again.preferred_layer() == "C", "restart restores the two names, automatic join and layer")
+	check(not again.moving_effects and not again.moving_particles and not again.moving_background,
+		"later writes keep all three choices")
+	again.save_moving_particles(true)
+	var changed := Settings.new("Tablet")
+	check(changed.moving_particles and not changed.moving_background and not changed.moving_effects,
+		"changing particles leaves shaders and background alone")
 	again.save_extra_controls(true)
 	check(Settings.new("Tablet").preferred_layer() == "B", "extra controls without prediction")
 	check(Settings.trim_session_name("a".repeat(255) + "🐈") == "a".repeat(255)
