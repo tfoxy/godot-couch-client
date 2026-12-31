@@ -49,6 +49,7 @@
   "players.step2.text": "スマホで入力を求められます。",
   "players.step3.title": "スマホでプレイ",
   "players.step3.text": "自分の画面で遊べます。コントローラー不要。",
+  "players.unreached": "まだどのスマホもこのPCに接続していません。接続しようとしている人がいる場合は、「{help}」を確認してください。",
   "players.textures.title": "スマホで遊ぶなら先にこれを",
   "players.textures.text": "ゲームのバージョンごとに一度テクスチャを準備します。未準備だとスマホの画像表示が遅れることも。",
   "players.textures.prepare": "テクスチャを準備",

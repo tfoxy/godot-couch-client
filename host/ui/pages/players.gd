@@ -38,6 +38,7 @@ var _earlier: Button
 var _dropped: Label
 var _intro: VBoxContainer
 var _hint: VBoxContainer
+var _unreached: Label
 var _open_card: PanelContainer
 var _open_body: VBoxContainer
 var _open_header: HeaderButton
@@ -79,6 +80,7 @@ func _ready() -> void:
 	dialog._notice_scroll.sort_children.connect(_schedule_headers)
 	dialog._page_stack.sort_children.connect(_schedule_headers)
 	_intro = _stack(self, "Intro", ITEM_GAP)
+	_unreached = dialog._wrap_label(self, "Unreached")
 	_hint = VBoxContainer.new()
 	_hint.name = "TextureHint"
 	add_child(_hint)
@@ -140,10 +142,13 @@ func refresh(section: String = "") -> void:
 		_build_intro()
 	if section in ["", "players", "textures"]:
 		_build_hint(_intro.visible)
+	if section in ["", "players"]:
+		_build_unreached(_intro.visible)
 	for item in problems:
 		index = _put_row("problem", item, index, false)
-	move_child(_hint, index + 1)
-	index += 1
+	for extra in [_unreached, _hint]:
+		move_child(extra, index + 1)
+		index += 1
 	for item in people:
 		index = _put_row("person", item, index, false)
 	_earlier.visible = not solved.is_empty()
@@ -169,6 +174,9 @@ func refresh(section: String = "") -> void:
 	_row_language = dialog.options.language
 	_sync_detail(section)
 	_sync_timer()
+	# While the layout settles, a new line can be out of view for a moment, which stops the timer.
+	if not _clocks.is_empty() and not get_tree().process_frame.is_connected(_sync_timer):
+		get_tree().process_frame.connect(_sync_timer, CONNECT_ONE_SHOT)
 
 
 func _key(kind: String, data: Dictionary) -> String:
@@ -373,7 +381,10 @@ func _build_devices(person: Dictionary) -> void:
 		_label(lines, "Stage", device.get("line", ""), 24, "muted")
 		if _in_progress(device):
 			var timing := _label(lines, "Progress", "", 24, "muted")
-			_clocks.append({"label": timing, "device": device})
+			if device.has("since_s"):
+				_clocks.append({"label": timing, "device": device})
+			else:
+				timing.text = _progress(device)
 		elif int(device.get("steps", 0)) > 0:
 			var check: TextureRect = dialog._add_icon(row, "Complete", "ok")
 			check.set_meta("size", 30)
@@ -489,6 +500,11 @@ func _build_intro() -> void:
 	for i in range(1, 4):
 		_numbered_step(_intro, i, dialog.text("players.step%d.title" % i),
 			dialog.text("players.step%d.text" % i))
+
+
+func _build_unreached(empty: bool) -> void:
+	_unreached.visible = empty and dialog.sections.values.get("players", {}).get("unreached", false)
+	_unreached.text = dialog.text("players.unreached", {"help": dialog.text("help")})
 
 
 func _build_hint(empty: bool) -> void:
@@ -670,6 +686,7 @@ func layout() -> void:
 	_style_tree(_hint)
 	_style_tree(_detail)
 	dialog._font(_dropped, 24, "muted")
+	dialog._font(_unreached, 24, "muted")
 	_style_earlier()
 	_report_text.add_theme_font_size_override("font_size", maxi(1, roundi(24 * u)))
 	_report_text.add_theme_color_override("font_color", dialog.colours.text)

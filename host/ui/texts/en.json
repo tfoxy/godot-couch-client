@@ -53,6 +53,7 @@
   "players.step2.text": "The phone asks for it.",
   "players.step3.title": "Play on your phone",
   "players.step3.text": "Play on your own screen, no controller needed.",
+  "players.unreached": "No phone has reached this PC yet. If someone is trying, look under “{help}”.",
   "players.textures.title": "Playing on phones? Do this first",
   "players.textures.text": "Prepare the textures once per game version. Without them, pictures can appear late on phones.",
   "players.textures.prepare": "Prepare textures",

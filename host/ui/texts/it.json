@@ -53,6 +53,7 @@
   "players.step2.text": "Te lo chiede il telefono.",
   "players.step3.title": "Gioca sul telefono",
   "players.step3.text": "Gioca sul tuo schermo, senza bisogno di controller.",
+  "players.unreached": "Nessun telefono ha ancora raggiunto questo PC. Se qualcuno ci sta provando, guarda in “{help}”.",
   "players.textures.title": "Giochi su telefono? Fallo prima",
   "players.textures.text": "Prepara le texture una volta per versione del gioco. Senza di esse, le immagini potrebbero apparire in ritardo sui telefoni.",
   "players.textures.prepare": "Prepara texture",

@@ -53,6 +53,7 @@
   "players.step2.text": "Telefon adını ister.",
   "players.step3.title": "Telefonunda oyna",
   "players.step3.text": "Kendi ekranında oyna, oyun kumandası gerekmez.",
+  "players.unreached": "Henüz hiçbir telefon bu bilgisayara ulaşmadı. Deneyen biri varsa “{help}” bölümüne bak.",
   "players.textures.title": "Telefonda mı oynuyorsun? Önce bunu yap",
   "players.textures.text": "Her oyun sürümü için dokuları bir kez hazırla. Aksi halde görüntüler telefonlarda geç belirebilir.",
   "players.textures.prepare": "Dokuları hazırla",

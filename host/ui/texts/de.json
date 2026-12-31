@@ -53,6 +53,7 @@
   "players.step2.text": "Das Handy fragt danach.",
   "players.step3.title": "Spiele auf deinem Handy",
   "players.step3.text": "Dein eigener Bildschirm, kein Controller nötig.",
+  "players.unreached": "Noch kein Handy hat diesen PC erreicht. Falls es jemand versucht, sieh unter „{help}“ nach.",
   "players.textures.title": "Spielt ihr auf Handys? Bereite das zuerst vor",
   "players.textures.text": "Bereite Texturen einmal pro Spielversion vor. Sonst erscheinen Bilder auf Handys verzögert.",
   "players.textures.prepare": "Texturen vorbereiten",

@@ -19,7 +19,7 @@ const Builtins := preload("pages/builtins.gd")
 const NETWORK_ICONS := {"ethernet": "eth", "wifi": "wifi", "vpn": "vpn", "name": "name",
 	"fixed": "name", "internet": "net", "other": "net"}
 const OPTIONS := {"look": TYPE_DICTIONARY, "language": TYPE_STRING, "game": TYPE_STRING,
-	"own_input": TYPE_BOOL, "internet": TYPE_BOOL, "make_button": TYPE_CALLABLE,
+	"own_input": TYPE_BOOL, "internet": TYPE_BOOL, "make_button": TYPE_CALLABLE, "play_sound": TYPE_CALLABLE,
 	"show_tip": TYPE_CALLABLE, "report": TYPE_CALLABLE, "help": TYPE_ARRAY,
 	"solo": TYPE_BOOL, "focus": TYPE_STRING}
 
@@ -109,6 +109,7 @@ var _resize_scroll: Dictionary = {}
 var _pending_page_scroll := -1
 var _reveal_retries := 0
 var _opening := false
+var _sounding := false
 var _closing_input := ""
 var _waiting_release := ""
 var _last_activation_frame := -1
@@ -190,6 +191,7 @@ func open() -> void:
 	show()
 	retake_focus()
 	_builtin_pages.focus_after_refresh()
+	_sounding = true
 	command.emit("opened", {})
 
 
@@ -921,6 +923,8 @@ func _action_button(parent: Control, node_name: String, role: String, caption: S
 	var control := part.control
 	control.name = node_name
 	control.set_meta("button_part", part)
+	if part.builtin:
+		_connect_sound(control as BaseButton)
 	control.set_meta("button_role", role)
 	control.set_meta("button_caption", caption)
 	parent.add_child(control)
@@ -936,6 +940,24 @@ func _wire_button(button: BaseButton, handler: Callable) -> void:
 	var part := ButtonPart.new(button, "")
 	button.set_meta("button_part", part)
 	part.connect_pressed(_activate_action.bind(handler, button))
+	_connect_sound(button)
+
+
+# A button supplied by the mod makes its own sounds.
+func _connect_sound(button: BaseButton) -> void:
+	button.mouse_entered.connect(func() -> void:
+		if _pointer and not button.disabled:
+			_play_sound("hover"))
+	button.focus_entered.connect(func() -> void:
+		if not _pointer:
+			_play_sound("hover"))
+	button.set_meta("sounds", true)
+
+
+func _play_sound(kind: String) -> void:
+	var player: Callable = options.get("play_sound", Callable())
+	if player.is_valid() and _sounding and not _closed:
+		player.call(kind)
 
 
 func _activate_action(handler: Callable, control: Control) -> bool:
@@ -945,6 +967,8 @@ func _activate_action(handler: Callable, control: Control) -> bool:
 	var previous_input := _closing_input
 	if control == _native_press_target and _down.has(_native_press_id):
 		_closing_input = _native_press_id
+	if control.has_meta("sounds"):
+		_play_sound("press")
 	handler.call()
 	_closing_input = previous_input
 	return true
@@ -1175,6 +1199,9 @@ func _network_tip(entry: Dictionary) -> String:
 		return warning
 	if entry.is_empty():
 		return ""
+	var tip: String = entry.get("tip", "")
+	if not tip.is_empty():
+		return tip
 	var key: String = {"ethernet": "network.tip.ethernet", "wifi": "network.tip.wifi",
 		"vpn": "network.tip.vpn", "name": "network.tip.name", "fixed": "network.tip.fixed",
 		"internet": "network.tip.internet"}.get(entry.get("kind"), "network.tip.unknown")

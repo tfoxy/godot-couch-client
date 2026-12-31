@@ -53,6 +53,7 @@
   "players.step2.text": "Telefon cię o nią zapyta.",
   "players.step3.title": "Graj na telefonie",
   "players.step3.text": "Graj na własnym ekranie, bez kontrolera.",
+  "players.unreached": "Żaden telefon nie dotarł jeszcze do tego komputera. Jeśli ktoś próbuje, zajrzyj do „{help}”.",
   "players.textures.title": "Grasz na telefonie? Zrób to najpierw",
   "players.textures.text": "Przygotuj tekstury raz na wersję gry. Bez nich obrazy na telefonach mogą pojawiać się z opóźnieniem.",
   "players.textures.prepare": "Przygotuj tekstury",

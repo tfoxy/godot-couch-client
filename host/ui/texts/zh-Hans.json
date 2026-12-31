@@ -49,6 +49,7 @@
   "players.step2.text": "手机会提示你输入。",
   "players.step3.title": "在手机上游玩",
   "players.step3.text": "使用自己的屏幕游玩，无需控制器。",
+  "players.unreached": "还没有手机连接到这台电脑。如果有人正在尝试，请查看“{help}”。",
   "players.textures.title": "用手机玩？先完成这一步",
   "players.textures.text": "每个游戏版本只需准备一次纹理。否则手机上的画面可能会延迟显示。",
   "players.textures.prepare": "准备纹理",

@@ -53,6 +53,7 @@
   "players.step2.text": "El móvil te lo pide.",
   "players.step3.title": "Juega en tu móvil",
   "players.step3.text": "Juega en tu propia pantalla, sin necesidad de mando.",
+  "players.unreached": "Ningún móvil ha llegado todavía a este PC. Si alguien lo está intentando, mira en «{help}».",
   "players.textures.title": "¿Juegas en tu móvil? Haz esto primero",
   "players.textures.text": "Prepara las texturas una vez por versión del juego. Sin ellas, las imágenes pueden tardar en aparecer en los móviles.",
   "players.textures.prepare": "Preparar texturas",

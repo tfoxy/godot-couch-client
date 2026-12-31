@@ -49,6 +49,7 @@
   "players.step2.text": "휴대폰에 입력 요청이 표시됩니다.",
   "players.step3.title": "휴대폰으로 플레이하세요",
   "players.step3.text": "컨트롤러 없이 자신의 화면에서 플레이하세요.",
+  "players.unreached": "아직 이 PC에 연결된 휴대폰이 없습니다. 누군가 연결을 시도 중이라면 ‘{help}’를 확인하세요.",
   "players.textures.title": "휴대폰으로 플레이하나요? 먼저 준비하세요",
   "players.textures.text": "게임 버전마다 텍스처를 한 번 준비하세요. 준비하지 않으면 휴대폰에서 그림이 늦게 표시될 수 있습니다.",
   "players.textures.prepare": "텍스처 준비",

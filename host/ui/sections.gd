@@ -14,7 +14,7 @@ const PROBLEM := {
 const SHAPES := {
 	"networks": {
 		"chosen": TYPE_STRING, "entries": [{"id": TYPE_STRING, "kind": TYPE_STRING,
-			"title": TYPE_STRING, "line": TYPE_STRING, "recommended": TYPE_BOOL, "warning": TYPE_STRING}],
+			"title": TYPE_STRING, "line": TYPE_STRING, "recommended": TYPE_BOOL, "warning": TYPE_STRING, "tip": TYPE_STRING}],
 	},
 	"ways": {
 		"chosen": TYPE_STRING, "entries": [{"id": TYPE_STRING, "title": TYPE_STRING,
@@ -29,7 +29,7 @@ const SHAPES := {
 		"people": [{"id": TYPE_STRING, "name": TYPE_STRING, "icon": TYPE_STRING, "line": TYPE_STRING,
 			"warn": TYPE_BOOL, "devices": [{"id": TYPE_STRING, "label": TYPE_STRING, "kind": TYPE_STRING,
 				"line": TYPE_STRING, "step": TYPE_INT, "steps": TYPE_INT, "since_s": TYPE_FLOAT}]}],
-		"problems": [PROBLEM], "solved": [PROBLEM], "dropped": TYPE_INT,
+		"problems": [PROBLEM], "solved": [PROBLEM], "dropped": TYPE_INT, "unreached": TYPE_BOOL,
 	},
 	"textures": {
 		"available": TYPE_BOOL, "state": TYPE_STRING, "done": TYPE_INT, "total": TYPE_INT,

@@ -31,3 +31,6 @@ func refresh(_section: String = "") -> void:
 	steps.append_array(dialog.options.get("help", []))
 	for index in steps.size():
 		_numbered_step(self, index + 1, steps[index].get("title", ""), steps[index].get("text", ""))
+		# A mod's own step may be long: its number stays beside the title.
+		if index >= 5:
+			(get_child(index).get_node("Number") as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN

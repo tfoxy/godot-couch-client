@@ -53,6 +53,7 @@
   "players.step2.text": "El celular te lo pide.",
   "players.step3.title": "Juega en tu celular",
   "players.step3.text": "Juega en tu propia pantalla, sin necesidad de control.",
+  "players.unreached": "Ningún celular ha llegado a esta PC todavía. Si alguien lo está intentando, mira en “{help}”.",
   "players.textures.title": "¿Juegas en tu celular? Haz esto primero",
   "players.textures.text": "Prepara las texturas una vez por versión del juego. Sin ellas, las imágenes pueden tardar en aparecer en los celulares.",
   "players.textures.prepare": "Preparar texturas",

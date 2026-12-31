@@ -53,6 +53,7 @@ may open while the old one waits. Each opening has its own state.
 | `internet` | An option of the consuming mod, off by default. When false, entries of kind `internet` are dropped. |
 | `make_button` | Optional Callable, described below |
 | `show_tip` | Optional Callable, described below |
+| `play_sound` | Optional Callable, described below |
 | `report` | Callable taking a problem id and returning report text* |
 | `help` | Extra help steps*, each with `title` and `text` |
 | `solo` | Boolean, default `false`. Changes the title of the empty Players page. |
@@ -71,6 +72,10 @@ the shown tip's text changes, the dialog calls the kit again with the new text. 
 no call, and the kit dismisses the tip when the pointer or focus leaves. The dialog supplies
 built-in parts when the corresponding Callable is absent.
 
+`play_sound(kind: String)` lets the game make its own sounds for the dialog's built-in buttons, rows
+and switches: `hover` when the pointer or the focus reaches one, `press` when one is used. Buttons
+from `make_button` that are a dictionary make their own.
+
 ## Sections
 
 Each value is a dictionary except `notices`, which is an array. Ids and enum values are strings,
@@ -80,10 +85,10 @@ Asterisks mark localized strings supplied by the mod. The JSON examples linked b
 
 | Section | Value |
 | --- | --- |
-| `networks` | `{chosen, entries: [{id, kind, title*, line*, recommended, warning*}]}`. Kinds are `ethernet`, `wifi`, `vpn`, `name`, `fixed`, `internet`, `other`. `warning` turns the line amber and shows as the tip. The entry can still be chosen. |
+| `networks` | `{chosen, entries: [{id, kind, title*, line*, recommended, warning*, tip*}]}`. Kinds are `ethernet`, `wifi`, `vpn`, `name`, `fixed`, `internet`, `other`. `warning` turns the line amber and shows as the tip. `tip` replaces the dialog's own words about that kind. The entry can still be chosen. |
 | `ways` | `{chosen, entries: [{id, title*, icon, state, line*, enabled, reason*, setup: {text*} or null}]}`. States are `ready`, `preparing`, `setup`, `problem`, `off`. |
 | `code` | `{rows, address, copy, message*, action: {id, text*} or null, title*, text*}`. `rows` is an array of strings of 0 and 1, without a border. The dialog adds four squares of border. With no rows, it shows the title, message or text and the action in place of the code. `copy` is the text to copy. |
-| `players` | `{people: [{id, name*, icon, line*, warn, devices: [{id, label*, kind, line*, step, steps, since_s}]}], problems: [P], solved: [P], dropped}`. `icon` and device `kind` are `phone`, `tablet`, `pc`, `unknown`. An empty name shows “Choosing a name”. Set `warn` for trouble only. |
+| `players` | `{people: [{id, name*, icon, line*, warn, devices: [{id, label*, kind, line*, step, steps, since_s}]}], problems: [P], solved: [P], dropped, unreached}`. `icon` and device `kind` are `phone`, `tablet`, `pc`, `unknown`. An empty name shows “Choosing a name”. Set `warn` for trouble only. Without `since_s` a device shows no seconds. `unreached` says that no device has reached the host for a while: a quiet line below the join steps then points to the help. |
 | `textures` | `{available, state, done, total, left, failed, phones: [{name*, kind}]}`. States are `none`, `running`, `cancelling`, `ready`, `partial`, `failed`. |
 | `mods` | `{available, loaded, total, entries: [{id, name*, on, locked, line*}], ask: {text*, names*} or null, note*}`. `names` is an array of strings. |
 | `couch_play` | `{available, mode, modes: [{id, title*, text*}]}`. |

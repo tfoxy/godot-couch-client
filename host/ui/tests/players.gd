@@ -25,6 +25,14 @@ func run(parent: Control) -> void:
 	runner.check("C1-empty-join-steps", dialog.heading.text == dialog.text("players.join")
 		and page._intro.visible and page._intro.get_child_count() == 3 and page._hint.visible
 		and dialog.pages[0].value == dialog.text("players.empty") and page._rows.is_empty())
+	runner.check("unreached-hidden", not page._unreached.visible)
+	var unreached: Dictionary = runner.example("players-empty").value.duplicate(true)
+	unreached.unreached = true
+	dialog.update("players", unreached)
+	runner.check("unreached-line-below-steps", page._unreached.visible and page._intro.visible and page._unreached.text.contains(dialog.text("help"))
+		and page._intro.get_index() < page._unreached.get_index() and page._unreached.get_index() < page._hint.get_index()
+		and dialog.pages[0].value == dialog.text("players.empty"))
+	dialog.update("players", runner.example("players-empty").value)
 	dialog.setup({"solo": true})
 	runner.check("empty-solo-heading", dialog.heading.text == dialog.text("players.solo"))
 	dialog.update("textures", runner.example("textures-unavailable").value)
@@ -60,6 +68,17 @@ func run(parent: Control) -> void:
 	leo.grab_focus()
 	await runner.process_frame
 	dialog.accept()
+	for frame in 3:
+		await runner.process_frame
+	var untimed: Dictionary = playing.duplicate(true)
+	for person in untimed.people:
+		for device in person.devices:
+			device.erase("since_s")
+	dialog.update("players", untimed)
+	await runner.process_frame
+	runner.check("C6-no-seconds-without-age", page._clocks.is_empty() and page._timer.is_stopped()
+		and page._detail.find_child("Progress", true, false).text == page._progress(untimed.people[1].devices[0]))
+	dialog.update("players", playing)
 	for frame in 3:
 		await runner.process_frame
 	var clock: Label = page._clocks[0].label

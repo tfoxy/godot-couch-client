@@ -332,6 +332,8 @@ func _check_join(parent: Control) -> void:
 	check("network-tips-N10", rows[1].get_meta("tip").text != rows[2].get_meta("tip").text
 		and rows[2].get_meta("tip").text != rows[3].get_meta("tip").text)
 	rows[5].mouse_entered.emit()
+	check("network-tip-from-mod", dialog._network_tip({"kind": "other", "tip": "Pick another."}) == "Pick another."
+		and dialog._network_tip({"kind": "other", "tip": "Pick another.", "warning": "No."}) == "No.")
 	check("tip-shown-Q9", is_instance_valid(dialog._tip) and dialog._tip_owner == rows[5])
 	var tip_rect := dialog._tip.get_global_rect()
 	check("tip-inside-screen", dialog.get_global_rect().encloses(tip_rect))
@@ -864,6 +866,22 @@ func _check_releases(parent: Control, game: GameInput) -> void:
 	motion.relative = Vector2(4, 0)
 	root.push_input(motion)
 	check("pointer-returns-after-next", root.gui_get_focus_owner() == dialog)
+	var sounds: Array[String] = []
+	dialog.setup({"play_sound": func(kind: String) -> void: sounds.append(kind)})
+	dialog.network_selector.mouse_entered.emit()
+	check("sound-hover-pointer", sounds == ["hover"])
+	dialog.set_pointer(false)
+	sounds.clear()
+	dialog.next()
+	check("sound-hover-focus", sounds == ["hover"])
+	sounds.clear()
+	await process_frame
+	dialog.accept()
+	check("sound-press", sounds.front() == "press")
+	dialog.setup({"play_sound": Callable()})
+	if not dialog._list_section.is_empty():
+		dialog._close_list()
+	dialog.set_pointer(true)
 	dialog.set_pointer(false)
 	root.push_input(_key(KEY_F, true))
 	root.push_input(_key(KEY_J, true))
