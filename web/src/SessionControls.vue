@@ -22,7 +22,7 @@ const { choices, pending, status, definition } = props.profile
           :key="item.id" :data-seat-id="item.id" :disabled="pending"
           @click="profile.select('seat', item.id)">{{ item.label }}</button>
       </div>
-      <p v-else>No other seats available.</p>
+      <p v-else>No other seats available</p>
     </div>
     <p class="control-status" role="status">{{ status }}</p>
   </section>

@@ -30,7 +30,6 @@ const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
-const INSTALL_ASPECT := false
 const SHADERS_REFUSED := "Game effects are off this time. The app closed while they were starting."
 
 var _attempt: Attempt
@@ -38,6 +37,9 @@ var _safe_area := Rect2()
 var _host_name: String
 var _anchor: String
 var _previous_mode := -1
+var display := Display.new()
+var _unobscured_box := Vector2i.ZERO
+var _window_obscured := false
 var _keep_on := false
 var _suspended := false
 var _focused := true
@@ -60,6 +62,8 @@ var _guard := ShaderGuard.new()
 var _settling: Timer
 var _playing: bool = false
 var _consumed: Dictionary = {}
+## Held stick buttons by device and button. True if Settings took the press.
+var _sticks: Dictionary[Vector2i, bool] = {}
 ## What the connection check takes from the system; tests replace it.
 var check_services := ConnectionCheck.Services.new()
 var _check: ConnectionCheck
@@ -93,6 +97,8 @@ var _race: AddressRace
 
 
 func _ready() -> void:
+	_remember_window()
+	get_window().size_changed.connect(_remember_window)
 	_settling = Timer.new()
 	_settling.one_shot = true
 	_settling.timeout.connect(_guard.settled)
@@ -116,6 +122,7 @@ func _ready() -> void:
 	back_requested.connect(_toggle_panel)
 	fullscreen_requested.connect(_toggle_fullscreen)
 	_button.pressed.connect(_toggle_panel)
+	Input.joy_connection_changed.connect(_pad_connection)
 	_panel.resume.connect(_toggle_panel)
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
@@ -157,6 +164,9 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	# Dismissing the keyboard after a rotation may leave the window size unchanged.
+	if _window_obscured:
+		_remember_window()
 	_send_reports()
 	_listen()
 
@@ -443,8 +453,7 @@ func _request(host: SessionHost, since_ms: int) -> void:
 	var enabled := OS.get_environment("COUCHCLIENT_SESSION_B") != "0"
 	var installed := ["stream", "profile", "movement", "dragContinuity", "streamIdentity"] if enabled else ["stream"]
 	installed.append("players")
-	if INSTALL_ASPECT:
-		installed.append("aspect")
+	installed.append("aspect")
 	if OS.get_environment("COUCHCLIENT_HOST_SHADERS") != "0" and not host.shaders_refused:
 		installed.append("hostShaders")
 	if WebTransport.asks(host.origin):
@@ -598,9 +607,44 @@ func _choose(layer: String) -> void:
 	session_ready.emit(host, offer)
 
 
+class Display:
+	var mobile := OS.has_feature("mobile")
+
+	func screen_size(window: Window) -> Vector2i:
+		return DisplayServer.screen_get_size(window.current_screen)
+
+	func keyboard_visible() -> bool:
+		return DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) \
+			and DisplayServer.virtual_keyboard_get_height() > 0
+
+
+func _auto_fullscreen() -> bool:
+	return not display.mobile and _previous_mode < 0
+
+
+# The keyboard can already be open at join, for example after editing a name.
+func _remember_window() -> void:
+	_window_obscured = display.keyboard_visible()
+	if _window_obscured:
+		return
+	_unobscured_box = get_window().size
+	if _attempt != null:
+		_attempt.picture_resized()
+
+
+func _picture_box() -> Vector2i:
+	# The TextureRect fills the window even when settings cover part of it.
+	# Before the first desktop picture, anticipate the switch in _submitted.
+	if _auto_fullscreen():
+		return display.screen_size(get_window())
+	return _unobscured_box
+
+
 func _start(host: SessionHost, offer: Dictionary) -> void:
 	_anchor = offer.settingsAnchor
 	_attempt = Attempt.new()
+	_attempt.picture_box = _picture_box
+	_attempt.now_ms = check_services.now_ms
 	add_child(_attempt)
 	move_child(_attempt, 0)
 	_way.watch(_attempt)
@@ -661,7 +705,7 @@ func _submitted() -> void:
 	_playing = true
 	_way.finish()
 	_connecting.hide()
-	if not OS.has_feature("mobile") and _previous_mode < 0:
+	if _auto_fullscreen():
 		_previous_mode = get_window().mode
 		get_window().mode = Window.MODE_FULLSCREEN
 	DisplayServer.screen_set_keep_on(_hosts.settings.keep_screen_on)
@@ -756,6 +800,7 @@ func _leave() -> void:
 func _drop_attempt() -> void:
 	_edge_finger = -1
 	_consumed.clear()
+	_sticks.clear()
 	# A disconnect can close Settings before the player does.
 	if _panel.close():
 		_preference = ""
@@ -780,6 +825,9 @@ func _input(event: InputEvent) -> void:
 		_leave()
 		return
 	if not _playing or not _focused or _suspended:
+		return
+	if event is InputEventJoypadButton and _stick_shortcut(event):
+		get_viewport().set_input_as_handled()
 		return
 	if _hosts.edge_settings and _edge_gesture(event):
 		get_viewport().set_input_as_handled()
@@ -807,6 +855,39 @@ func _input(event: InputEvent) -> void:
 			settings_requested.emit()
 		else:
 			fullscreen_requested.emit()
+
+
+func _pad_connection(device: int, connected: bool) -> void:
+	if not connected:
+		_sticks.erase(Vector2i(device, JOY_BUTTON_LEFT_STICK))
+		_sticks.erase(Vector2i(device, JOY_BUTTON_RIGHT_STICK))
+		if _attempt != null:
+			_attempt.release_pad(device)
+
+
+## The first press goes through immediately. Opening Settings releases it
+## with the rest of the game's input. Consume the closing press here too,
+## before the newly uncovered game can receive it in _unhandled_input.
+func _stick_shortcut(event: InputEventJoypadButton) -> bool:
+	var button := event.button_index
+	if button != JOY_BUTTON_LEFT_STICK and button != JOY_BUTTON_RIGHT_STICK:
+		return false
+	var id := Vector2i(event.device, button)
+	if not event.pressed:
+		var consumed: bool = _sticks.get(id, false)
+		_sticks.erase(id)
+		return consumed
+	if _sticks.has(id):
+		return true
+	var opposite := JOY_BUTTON_RIGHT_STICK if button == JOY_BUTTON_LEFT_STICK else JOY_BUTTON_LEFT_STICK
+	var other := Vector2i(event.device, opposite)
+	if not _sticks.has(other) or _panel.confirmation.visible:
+		_sticks[id] = _panel.visible or _panel.confirmation.visible
+		return _sticks[id]
+	_sticks[id] = true
+	_sticks[other] = true
+	settings_requested.emit()
+	return true
 
 
 # Reserve a narrow strip at the safe edge on phones without a system Back event.
@@ -846,6 +927,7 @@ func _notification(what: int) -> void:
 			_focused = false
 			_edge_finger = -1
 			_consumed.clear()
+			_sticks.clear()
 			if _attempt != null:
 				_attempt.cancel_input()
 		NOTIFICATION_WM_GO_BACK_REQUEST:

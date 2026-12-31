@@ -18,16 +18,20 @@ const PAD := {
 	JOY_BUTTON_DPAD_LEFT: "dpadLeft", JOY_BUTTON_DPAD_RIGHT: "dpadRight",
 	JOY_BUTTON_LEFT_SHOULDER: "leftBumper", JOY_BUTTON_RIGHT_SHOULDER: "rightBumper",
 	JOY_BUTTON_START: "start", JOY_BUTTON_BACK: "select", JOY_BUTTON_LEFT_STICK: "stickPress",
+	JOY_BUTTON_RIGHT_STICK: "rightStickPress",
 }
 const AXES := {
 	JOY_AXIS_LEFT_X: ["stickLeft", "stickRight"],
 	JOY_AXIS_LEFT_Y: ["stickUp", "stickDown"],
+	JOY_AXIS_RIGHT_X: ["rightStickLeft", "rightStickRight"],
+	JOY_AXIS_RIGHT_Y: ["rightStickUp", "rightStickDown"],
 	JOY_AXIS_TRIGGER_LEFT: ["", "leftTrigger"],
 	JOY_AXIS_TRIGGER_RIGHT: ["", "rightTrigger"],
 }
 const BUTTONS := {MOUSE_BUTTON_LEFT: "left", MOUSE_BUTTON_RIGHT: "right", MOUSE_BUTTON_MIDDLE: "middle"}
 
 var held := {}
+var _pad_devices: Dictionary[String, int] = {}
 var _finger := -1
 
 
@@ -47,7 +51,18 @@ static func physical(event: InputEventKey) -> String:
 func release_all() -> Array:
 	var releases := held.values()
 	held.clear()
+	_pad_devices.clear()
 	_finger = -1
+	return releases
+
+
+func release_pad(device: int) -> Array[Dictionary]:
+	var releases: Array[Dictionary] = []
+	for id: String in _pad_devices.keys():
+		if _pad_devices[id] == device:
+			releases.append(held[id])
+			held.erase(id)
+			_pad_devices.erase(id)
 	return releases
 
 
@@ -62,6 +77,16 @@ func _edge(id: String, action: Dictionary, pressed: bool) -> Dictionary:
 	return action
 
 
+func _pad_edge(id: String, pressed: bool, device: int) -> Dictionary:
+	var action := _edge(id, {"kind": "pad", "input": id}, pressed)
+	if not action.is_empty():
+		if pressed:
+			_pad_devices[id] = device
+		else:
+			_pad_devices.erase(id)
+	return action
+
+
 func axis_edges(event: InputEventJoypadMotion) -> Array[Dictionary]:
 	var edges: Array[Dictionary] = []
 	if not AXES.has(event.axis):
@@ -72,10 +97,10 @@ func axis_edges(event: InputEventJoypadMotion) -> Array[Dictionary]:
 		var id: String = names[index]
 		var value := event.axis_value * (1 if index else -1)
 		if held.has(id) and value <= 0.35:
-			edges.append(_edge(id, {"kind": "pad", "input": id}, false))
+			edges.append(_pad_edge(id, false, event.device))
 	var next: String = names[1 if event.axis_value > 0 else 0]
 	if absf(event.axis_value) >= 0.55 and not next.is_empty() and not held.has(next):
-		edges.append(_edge(next, {"kind": "pad", "input": next}, true))
+		edges.append(_pad_edge(next, true, event.device))
 	return edges
 
 
@@ -87,7 +112,7 @@ func translate(event: InputEvent, image: Rect2, content: Rect2) -> Dictionary:
 		return _edge(key, {"kind": "key", "key": key}, event.pressed)
 	if event is InputEventJoypadButton:
 		var pad: String = PAD.get(event.button_index, "")
-		return _edge(pad, {"kind": "pad", "input": pad}, event.pressed)
+		return _pad_edge(pad, event.pressed, event.device)
 	if event.device == InputEvent.DEVICE_ID_EMULATION or not image.has_area():
 		return {}
 	var button := ""

@@ -65,6 +65,8 @@ class Client extends RsLiveClient:
 	var log: Array[String]
 	var descriptors: Array[Dictionary] = []
 	var refuses := false
+	var peer_code := -1
+	var peer_reason := ""
 	## Called once, at the first close().
 	var on_close := Callable()
 
@@ -77,6 +79,12 @@ class Client extends RsLiveClient:
 	func answer(outcome: String) -> void:
 		_connect_outcome = outcome
 
+	func close_code() -> int:
+		return peer_code
+
+	func close_reason() -> String:
+		return peer_reason
+
 	func close(_code: int, _reason: String) -> void:
 		log.append("close")
 		var heard := on_close
@@ -85,7 +93,7 @@ class Client extends RsLiveClient:
 			heard.call()
 
 
-class FakeView extends "res://shell/render_stream/render_stream_view.gd":
+class FakeView extends "res://shell/session/view.gd":
 	var log: Array[String] = []
 	var options: Dictionary
 	var picture := {}

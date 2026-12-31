@@ -3,8 +3,10 @@ import type { Core, CoreSession } from '../core'
 import type { Settings } from './core-api'
 import type { Descriptor, SessionHost } from './session-host'
 import type { InputResult, SessionProfile } from './session-profile'
+import { pictureShape } from './session-aspect'
 import { streamView } from './stream-view'
 
+export const seatUnavailable = 'The selected seat is unavailable. Choose a player.'
 export interface JoinTarget { name: string; seatId?: string; playerId?: string }
 
 type Effect =
@@ -22,7 +24,8 @@ type Effect =
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
-  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false) {
+  const shape = aspect ? pictureShape(value => dispatch({ type: 'aspect', aspect: value })) : undefined
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
   let profile: SessionProfile | undefined
@@ -71,7 +74,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   function fallback() {
     if (done || downgraded) return
     if (target?.seatId) {
-      message = 'The requested seat is no longer available.'
+      message = seatUnavailable
       return dispatch({ type: 'disconnect' })
     }
     profile?.cancel('fallback')
@@ -86,6 +89,10 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
       message = 'This browser cannot show the picture because WebGL 2 is unavailable.'
       return dispatch({ type: 'disconnect' })
     }
+    // The receiver can draw a replacement before control delivers ending.
+    // Close the old generation through the core in either order.
+    const replaced = 'type' in event && event.type === 'presentation'
+    if (replaced) event = { type: 'disconnect' }
     const { effects, error } = JSON.parse(session.call('session_event', JSON.stringify({ viewGeneration, event })))
     if (error) {
       if (streamIdentity && 'type' in event && event.type === 'submitted') dispatch({ type: 'disconnect' })
@@ -144,6 +151,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
                 if (target) switchSeat?.({ name: target.name, seatId })
               }, sharedScreen, streamIdentity)
             view.access(allowed)
+            shape?.stream()
           } catch {
             message = 'The host stream is unavailable. Check the seat relay and browser support.'
             return dispatch({ type: 'disconnect' })
@@ -163,7 +171,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         case 'result':
           inFlight--
           if (profile?.changingSeat?.requestId === effect.requestId && effect.outcome !== 'ok') {
-            message = 'The host declined the requested seat.'
+            message = seatUnavailable
             return dispatch({ type: 'disconnect' })
           }
           profile?.result(effect)
@@ -190,12 +198,14 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         case 'close':
           clearDeadlines()
           done = true
+          shape?.stop()
           socket?.close()
-          const retry = (effect.reason === 'disconnected' || effect.reason === 'presentation') && playing && !message
+          const reason = replaced ? 'presentation' : effect.reason
+          const retry = (reason === 'presentation' || (reason === 'disconnected' && playing)) && !message
           try {
             if (pictureFailure) closed(pictureFailure, message)
-            else if (refusal) closed(effect.reason, message, undefined, refusal)
-            else closed(effect.reason, message, retry ? target : undefined)
+            else if (refusal) closed(reason, message, undefined, refusal)
+            else closed(reason, message, retry ? target : undefined)
           } finally {
             if (!retained) dispose()
           }
@@ -225,7 +235,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     join(name: string, selected?: SessionProfile, seatId?: string, playerId?: string) {
       if (done || socket) return
       if (seatId && !selected) {
-        message = 'Cannot join the requested seat without its controls.'
+        message = seatUnavailable
         return dispatch({ type: 'disconnect' })
       }
       target = playerId ? { name, playerId } : { name, seatId }
@@ -235,7 +245,9 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         answerTimer = setTimeout(timeout, 30_000)
         streamTimer = setTimeout(timeout, 120_000)
         socket = new WebSocket(host.control)
-        socket.onopen = () => dispatch({ type: 'join', name, seatId, playerId })
+        socket.onopen = () => {
+          if (!done) dispatch({ type: 'join', name, seatId, playerId, aspect: shape?.join() })
+        }
         socket.onmessage = ({ data }) => receive(data)
         socket.onclose = socket.onerror = () => dispatch({ type: 'disconnect' })
       } catch { dispatch({ type: 'disconnect' }) }

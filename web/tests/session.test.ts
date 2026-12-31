@@ -1,7 +1,8 @@
 import { nextTick } from 'vue'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { createRenderStreamClient, type RenderStreamClient } from '@scenewire/render-stream-client'
 import { SessionHost } from '../src/session-host'
+import { menuGamepad } from '../src/menu-gamepad'
 import { play } from '../src/session'
 import { core, live_sessions } from './test-core'
 import { IntersectionDouble } from './intersection-double'
@@ -23,6 +24,181 @@ class Control extends EventTarget {
   receive(record: object) { this.onmessage({ data: JSON.stringify({ viewGeneration: 1, ...record }) }) }
 }
 
+function playingPad() {
+  IntersectionDouble.install()
+  vi.stubGlobal('WebSocket', Control)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false }))
+  const axes = [0, 0, 0, 0]
+  let connected = true
+  Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () =>
+    connected ? [{ mapping: 'standard', buttons, axes }] : [] })
+  const entry = document.createElement('main')
+  entry.hidden = true
+  menuGamepad(entry)
+  vi.mocked(createRenderStreamClient).mockReturnValue({
+    connect: vi.fn(), dispose: vi.fn(),
+  } as unknown as RenderStreamClient)
+  const session = core.createSession()
+  // Settings remember the last focused row per host, including across sessions.
+  const host = new SessionHost('https://gamepad.example')
+  const offer = JSON.stringify({ sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false,
+    streamVersions: [24], layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }],
+      fallback: 'Stream required', requires: ['stream'] }] })
+  const { viewGeneration, settingsAnchor } = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed: ['stream'] })))
+  const closed = vi.fn()
+  const attempt = play(core, session, host, viewGeneration, settingsAnchor, vi.fn(), vi.fn(), closed)
+  onTestFinished(() => {
+    attempt.leave()
+    session.free()
+    window.dispatchEvent(new Event('pagehide'))
+    document.body.classList.remove('pad-focus')
+    Reflect.deleteProperty(navigator, 'getGamepads')
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  attempt.join('Alex')
+  const socket = Control.current
+  socket.onopen()
+  socket.receive({ type: 'seat', seatId: 'one' })
+  socket.receive({ type: 'access', allowed: true })
+  const resourceBase = '/render-stream/' + 'a'.repeat(32)
+  socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
+    protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', presentation: [800, 600],
+  } })
+  vi.mocked(createRenderStreamClient).mock.lastCall![0].onPresentation!([800, 600], 'view')
+  async function frame(...down: number[]) {
+    buttons.forEach((button, index) => { button.pressed = down.includes(index) })
+    vi.advanceTimersToNextFrame()
+    await nextTick()
+  }
+  return { axes, frame, socket, closed, disconnect: () => { connected = false },
+    actions: () => socket.sent.filter(m => m.type === 'input').map(m => m.action),
+    panel: () => document.querySelector('#settings-panel') }
+}
+
+const padEdge = (input: string, pressed: boolean) => ({ kind: 'pad', input, pressed })
+const pressAndRelease = (input: string) => [padEdge(input, true), padEdge(input, false)]
+
+it('sends every pad name, releasing each stick direction before its opposite', async () => {
+  const { axes, frame, actions } = playingPad()
+  const buttons = ['faceSouth', 'faceEast', 'faceWest', 'faceNorth', 'leftBumper', 'rightBumper',
+    'leftTrigger', 'rightTrigger', 'select', 'start', 'stickPress', 'rightStickPress', 'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight']
+  for (const index of buttons.keys()) {
+    await frame(index)
+    await frame()
+  }
+  const directions = ['stickRight', 'stickLeft', 'stickDown', 'stickUp',
+    'rightStickRight', 'rightStickLeft', 'rightStickDown', 'rightStickUp']
+  for (const index of axes.keys()) {
+    for (const value of [0.54, 0.55, 0.4, -1, -0.36, -0.35]) {
+      axes[index] = value
+      await frame()
+    }
+  }
+  expect(actions()).toEqual([...buttons, ...directions].flatMap(pressAndRelease))
+})
+
+it('holds both sticks through the dead band and releases them on disconnect', async () => {
+  const { axes, frame, actions, disconnect } = playingPad()
+  axes[0] = axes[3] = -0.54
+  await frame()
+  expect(actions()).toEqual([])
+  axes[0] = axes[3] = -0.55
+  await frame()
+  axes[0] = axes[3] = -0.36
+  await frame()
+  const held = ['stickLeft', 'rightStickUp']
+  expect(actions()).toEqual(held.map(input => padEdge(input, true)))
+  axes[0] = -0.35
+  await frame()
+  expect(actions().at(-1)).toEqual(padEdge('stickLeft', false))
+  disconnect()
+  await frame()
+  expect(actions()).toEqual([true, false].flatMap(pressed => held.map(input => padEdge(input, pressed))))
+})
+
+it('keeps playing after the host refuses rightStickPress', async () => {
+  const { frame, socket, actions, panel, closed } = playingPad()
+  await frame(11)
+  expect(actions()).toEqual([padEdge('rightStickPress', true)])
+  socket.receive({ type: 'result', requestId: socket.sent.at(-1)!.requestId, outcome: 'refused', hostFrame: 12 })
+  await frame(11)
+  await frame()
+  await frame(0, 4, 5, 10)
+  await frame()
+  const more = ['faceSouth', 'leftBumper', 'rightBumper', 'stickPress']
+  expect(actions()).toEqual([...pressAndRelease('rightStickPress'),
+    ...[true, false].flatMap(pressed => more.map(input => padEdge(input, pressed)))])
+  expect(closed).not.toHaveBeenCalled()
+  expect(panel()).toBeNull()
+})
+
+it.each([10, 11])('toggles settings once per chord with button %i first, consuming both until released', async first => {
+  const { axes, frame, actions, panel } = playingPad()
+  const input = first === 10 ? 'stickPress' : 'rightStickPress'
+  await frame(first)
+  expect(actions()).toEqual([padEdge(input, true)])
+  expect(panel()).toBeNull()
+  await frame(10, 11)
+  expect(panel()).not.toBeNull()
+  expect(actions()).toEqual(pressAndRelease(input))
+  await frame(10, 11)
+  expect(panel()).not.toBeNull()
+  await frame()
+  axes[2] = 1
+  await frame(first)
+  expect(panel()).not.toBeNull()
+  await frame(10, 11)
+  expect(panel()).toBeNull()
+  await frame(10, 11)
+  await frame(first)
+  expect(actions()).toEqual(pressAndRelease(input))
+  axes[2] = 0
+  await frame()
+  await frame(first)
+  expect(actions()).toEqual([...pressAndRelease(input), padEdge(input, true)])
+  // Swapping buttons in one frame has no overlap, in either order.
+  await frame(first === 10 ? 11 : 10)
+  expect(panel()).toBeNull()
+  expect(actions().at(-1)).toEqual(first === 10 ? padEdge('rightStickPress', true) : padEdge('rightStickPress', false))
+})
+
+it('ignores a chord first seen without focus until both sticks are released', async () => {
+  const { frame, actions, panel } = playingPad()
+  vi.mocked(document.hasFocus).mockReturnValue(false)
+  window.dispatchEvent(new Event('blur'))
+  await frame(10, 11)
+  expect(actions()).toEqual([])
+  vi.mocked(document.hasFocus).mockReturnValue(true)
+  window.dispatchEvent(new Event('focus'))
+  await frame(10, 11)
+  expect(actions()).toEqual([])
+  expect(panel()).toBeNull()
+  await frame()
+  await frame(10, 11)
+  expect(panel()).not.toBeNull()
+  expect(actions()).toEqual(pressAndRelease('stickPress'))
+})
+
+it('sends and balances only the first press of a chord sampled in one frame', async () => {
+  const { frame, actions, panel, socket } = playingPad()
+  await frame(10, 11)
+  expect(panel()).not.toBeNull()
+  expect(actions()).toEqual(pressAndRelease('stickPress'))
+  // The menu still works with no access to the game.
+  socket.receive({ type: 'access', allowed: false })
+  await frame()
+  await frame(10, 11)
+  expect(panel()).toBeNull()
+  await frame()
+  await frame(10, 11)
+  expect(panel()).not.toBeNull()
+  expect(actions()).toEqual(pressAndRelease('stickPress'))
+})
+
 it('binds draws, input, metrics and cleanup to one view', async () => {
   IntersectionDouble.install()
   vi.stubGlobal('WebSocket', Control)
@@ -32,11 +208,6 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
     setStaticShaders: vi.fn(), cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
   }
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
-  let padDown = true
-  Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () =>
-    [{ mapping: 'standard', buttons: Array.from({ length: 12 }, (_, i) => ({ pressed: padDown && [0, 4, 5, 10, 11].includes(i) })) }] })
-  let tick!: FrameRequestCallback
-  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { tick = fn; return 1 })
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   host.hostShaders = true
@@ -61,17 +232,12 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
       protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', inputEcho: true, presentation: [800, 600],
     } })
     expect(receiver.connect).toHaveBeenCalledOnce()
-    const options = vi.mocked(createRenderStreamClient).mock.calls[0][0]
+    const options = vi.mocked(createRenderStreamClient).mock.lastCall![0]
     expect(socket.sent).toHaveLength(1)
     expect(options.pacingObserver!.onPresent).toBeUndefined()
     options.onPresentation!([800, 600], 'view')
     expect(ready).toHaveBeenCalledOnce()
     expect(socket.sent[1]).toMatchObject({ type: 'firstFrame', attemptId: 'first' })
-    tick(1)
-    padDown = false
-    tick(2)
-    expect(socket.sent.slice(2).map(m => m.action)).toEqual([true, false].flatMap(pressed =>
-      ['faceSouth', 'leftBumper', 'rightBumper', 'stickPress'].map(input => ({ kind: 'pad', input, pressed }))))
     const canvas = options.canvas
     canvas.setPointerCapture = vi.fn()
     canvas.hasPointerCapture = () => false
@@ -167,7 +333,6 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
   } finally {
     attempt.leave()
     session.free()
-    Reflect.deleteProperty(navigator, 'getGamepads')
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }

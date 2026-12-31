@@ -1,4 +1,4 @@
-export function standardPad() {
+function standardPad() {
   try {
     return navigator.getGamepads?.().find(pad => pad?.mapping === 'standard')
   } catch {
@@ -7,12 +7,21 @@ export function standardPad() {
   }
 }
 
-// A press that closed a menu or joined the host must be released before it
-// counts as input in the picture.
-const consumed = new Set<number>()
-export function gameButton(index: number, down: boolean) {
-  if (!down) consumed.delete(index)
-  return down && !consumed.has(index)
+const buttons = ['faceSouth', 'faceEast', 'faceWest', 'faceNorth', 'leftBumper', 'rightBumper',
+  'leftTrigger', 'rightTrigger', 'select', 'start', 'stickPress', 'rightStickPress', 'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight']
+const axes = [
+  ['stickLeft', 'stickRight'], ['stickUp', 'stickDown'],
+  ['rightStickLeft', 'rightStickRight'], ['rightStickUp', 'rightStickDown'],
+]
+const l3 = 10, r3 = 11
+
+// One sample drives the menus and the active picture. A second frame callback
+// could send the second stick press before the menu had seen the chord.
+type GameInput = (input: string, pressed: boolean) => void
+let game: GameInput | undefined
+export function listenToGamepad(input: GameInput) {
+  game = input
+  return () => { if (game === input) game = undefined }
 }
 
 function navigate(root: HTMLElement, button: number) {
@@ -51,39 +60,59 @@ function navigate(root: HTMLElement, button: number) {
   }
 }
 
-/** Only a connected pad needs frames. During play the right stick button
- * (unused by the stream) opens settings. All other controls stay with the game. */
+/** Only a connected pad needs frames. */
 export function menuGamepad(entry: HTMLElement) {
   let frame = 0
-  const held = new Set<number>()
-  function sample() {
-    frame = 0
-    const pad = standardPad()
-    if (!pad) {
-      held.clear()
-      consumed.clear()
+  const held = new Set<string>()
+  // A menu or background press must be released before it counts in the picture.
+  const consumed = new Set<string>()
+
+  function press(input: string, pad?: Gamepad | null, index?: number) {
+    held.add(input)
+    if (!document.hasFocus()) {
+      consumed.add(input)
       return
     }
-    frame = requestAnimationFrame(sample)
-    for (const [index, button] of pad.buttons.entries()) {
-      if (!button.pressed) {
-        held.delete(index)
-        consumed.delete(index)
-        continue
-      }
-      if (held.has(index)) continue
-      held.add(index)
-      if (!document.hasFocus()) continue
-      const menu = document.querySelector<HTMLElement>('dialog[open]') ??
-        document.querySelector<HTMLElement>('#settings-panel') ?? (entry.hidden ? null : entry)
-      if (menu) {
-        consumed.add(index)
+    const dialog = document.querySelector<HTMLElement>('dialog[open]')
+    const panel = document.querySelector<HTMLElement>('#settings-panel')
+    const menu = dialog ?? panel ?? (entry.hidden ? null : entry)
+    const other = index === l3 ? r3 : index === r3 ? l3 : undefined
+    // The other button must have been seen already and still be down.
+    // For simultaneous presses button order decides which reaches the game.
+    if (entry.hidden && !dialog && other !== undefined && held.has(buttons[other]) && pad?.buttons[other]?.pressed) {
+      consumed.add(input)
+      consumed.add(buttons[other])
+      document.body.classList.add('pad-focus')
+      // Opening settings releases the first press with the rest of the input.
+      document.querySelector<HTMLButtonElement>(panel ? '.panel-resume' : '.settings-button')?.click()
+    } else if (menu) {
+      consumed.add(input)
+      if (index !== undefined) {
         document.body.classList.add('pad-focus')
         navigate(menu, index)
-      } else if (index === 11) {
-        document.body.classList.add('pad-focus')
-        document.querySelector<HTMLButtonElement>('.settings-button')?.click()
       }
+    }
+  }
+
+  function update(input: string, down: boolean, pad?: Gamepad | null, index?: number) {
+    if (!down) {
+      if (!held.delete(input)) return
+      consumed.delete(input)
+    } else if (!held.has(input)) press(input, pad, index)
+    game?.(input, down && !consumed.has(input))
+  }
+
+  function sample() {
+    const pad = standardPad()
+    frame = pad ? requestAnimationFrame(sample) : 0
+    for (const [index, input] of buttons.entries())
+      update(input, !!pad?.buttons[index]?.pressed, pad, index)
+    for (const [index, [negative, positive]] of axes.entries()) {
+      const value = pad?.axes?.[index] ?? 0
+      // Release the opposite direction first, even across a single-frame jump.
+      const next = value < 0 ? negative : positive
+      update(value < 0 ? positive : negative, false)
+      update(next, held.has(next) ? Math.abs(value) > 0.35 : Math.abs(value) >= 0.55)
     }
   }
   function start() {

@@ -12,16 +12,17 @@ class Clock extends Entry.ConnectionCheck.Services:
 		return now
 
 
+class Screen extends Entry.Display:
+	var keyboard := false
+
+	func screen_size(_window: Window) -> Vector2i:
+		return Vector2i(1920, 1080)
+
+	func keyboard_visible() -> bool:
+		return keyboard
+
+
 class RecoveryHost extends Host:
-	var with_aspect := false
-	var installed: Array
-
-	func start(wanted: Array = ["stream"], preference: String = "C", current := Callable()) -> Dictionary:
-		installed = wanted.duplicate()
-		if with_aspect:
-			wanted.append("aspect")
-		return await super.start(wanted, preference, current)
-
 	func create_view(_timeout := 0) -> View:
 		return Transport.FakeView.new({} as Dictionary[String, String])
 
@@ -73,28 +74,27 @@ func submit() -> void:
 	attempt.submitted.emit()
 
 
-func stream(id := "a") -> void:
+func stream(id := "a", allowed := true, width := 1280) -> void:
 	send({"type": "attempt", "attemptId": "fixture"})
 	send({"type": "seat", "seatId": "01", "playerId": id})
-	send({"type": "access", "allowed": true})
+	send({"type": "access", "allowed": allowed})
 	var base := "/render-stream/" + "a".repeat(32)
 	send({"type": "stream", "presentationRevision": 5, "descriptor": {
 		"protocol": 24, "url": base + "/ws", "resourceBase": base,
-		"token": "fixture", "presentation": [1280, 720]}})
+		"token": "fixture", "presentation": [width, 720]}})
 	await until_true(func() -> bool: return entry._attempt != null and entry._attempt.view != null,
 		"host assigns a player and a stream")
-	check(entry._attempt.player_id == id and entry._attempt.allowed, "player ID from seat")
+	check(entry._attempt.player_id == id and entry._attempt.allowed == allowed, "player ID and access from host")
 
 
-func prepare(manual := false, aspect := false) -> void:
+func prepare(manual := false) -> void:
 	setup("Alex", true)
 	entry.check_services = clock
+	entry.display = Screen.new()
 	entry._host_name = "Fixture"
 	inputs.clear()
 	hold_offer = false
 	unavailable = false
-	var host := entry._host as RecoveryHost
-	host.with_aspect = aspect
 	offer.aspect = true
 	if manual:
 		entry._hosts.settings.extra_controls = true
@@ -104,11 +104,10 @@ func prepare(manual := false, aspect := false) -> void:
 		icons["/client/session/profile.json?minor=1"] = {"body": PROFILE.to_utf8_buffer(), "mime": "application/json"}
 
 
-func play(manual := false, aspect := false) -> void:
-	prepare(manual, aspect)
+func play(manual := false) -> void:
+	prepare(manual)
 	await entry._fetch(entry._host)
 	await until_true(func() -> bool: return joins.size() == 1, "first join")
-	check("aspect" not in (entry._host as RecoveryHost).installed and not joins[0].has("aspect"), "no shipped aspect or shape")
 	await stream()
 	submit()
 	check(entry._playing, "first picture submitted")
@@ -164,17 +163,186 @@ func check_reload() -> void:
 	check(joins[1].name == "Alex" and not joins[1].has("playerId"), "legacy host joins by name")
 
 
-func check_ending() -> void:
-	await play(false, true)
+func check_shape() -> void:
+	prepare()
+	entry.display.mobile = true
+	root.size = Vector2i(2400, 1080)
+	(entry.display as Screen).keyboard = true
+	root.size = Vector2i(2400, 700)
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "landscape join")
+	check(is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080), "join reports landscape box")
+	(entry.display as Screen).keyboard = false
+	root.size = Vector2i(1080, 2400)
+	await advance(500)
+	check(aspects.is_empty() and entry._attempt != null, "a settled rotation waits for the stream")
+	await stream("a", false)
+	await advance(0)
+	check(aspects.size() == 1 and is_equal_approx(aspects[0].aspect, 1080.0 / 2400),
+		"portrait box sent after stream before first picture")
+	submit()
+	entry._toggle_panel()
+	(entry.display as Screen).keyboard = true
+	root.size = Vector2i(1080, 1500)
+	await advance(500)
+	(entry.display as Screen).keyboard = false
+	root.size = Vector2i(1080, 2400)
+	entry._toggle_panel()
+	await advance(500)
+	check(aspects.size() == 1, "settings and keyboard leave the box alone")
+	(entry.display as Screen).keyboard = true
+	root.size = Vector2i(2400, 1080)
+	await advance(500)
+	(entry.display as Screen).keyboard = false
+	await advance(0)
+	await advance(399)
+	check(aspects.size() == 1, "wait from keyboard dismissal even without another resize")
+	await advance(1)
+	check(aspects.size() == 2 and is_equal_approx(aspects[1].aspect, 2400.0 / 1080),
+		"send rotation 400 ms after keyboard dismissal")
+	await advance(500)
+	check(aspects.size() == 2, "send the uncovered box once")
+
+	prepare()
+	root.size = Vector2i(1024, 768)
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "desktop join")
+	check(is_equal_approx(joins[0].get("aspect", 0.0), 1920.0 / 1080), "join anticipates full screen")
+	await stream()
+	submit()
+	root.size = Vector2i(1920, 1080)
+	await advance(500)
+	check(aspects.is_empty(), "automatic full screen needs no correction")
+	root.size = Vector2i(1024, 768)
+	await advance(399)
+	root.size = Vector2i(1280, 800)
+	await advance(399)
+	check(aspects.is_empty(), "wait from the last window change")
+	await advance(1)
+	check(aspects.size() == 1 and is_equal_approx(aspects[-1].aspect, 1.6), "settled desktop window")
+	root.size = Vector2i(1440, 900)
+	await advance(400)
+	root.size = Vector2i(1600, 300)
+	await advance(400)
+	root.size = Vector2i(250, 1100)
+	await advance(400)
+	check(aspects.size() == 1, "skip same ratio and out-of-range shapes")
+	root.size = Vector2i(300, 1200)
+	await advance(400)
+	root.size = Vector2i(2000, 400)
+	await advance(400)
+	check(aspects.size() == 3 and aspects[1].aspect == 0.25 and aspects[2].aspect == 5,
+		"send both inclusive limits")
+
+	prepare()
+	entry.display.mobile = true
+	root.size = Vector2i(2000, 300)
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "join outside the limits")
+	check(not joins[0].has("aspect"), "omit out-of-range join")
+	root.size = Vector2i(800, 600)
+	await advance(399)
+	await stream()
+	check(aspects.is_empty(), "stream waits for the box to settle")
+	await advance(1)
+	check(aspects.size() == 1 and is_equal_approx(aspects[0].aspect, 4.0 / 3), "first valid box after join")
+
+	prepare()
+	offer.erase("aspect")
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "join without negotiation")
+	await stream()
+	submit()
+	root.size = Vector2i(1280, 720)
+	await advance(500)
+	check(not joins[0].has("aspect") and aspects.is_empty(), "no shape without negotiation")
+
+
+func check_keyboard_rotation() -> void:
+	prepare()
+	var screen := entry.display as Screen
+	screen.mobile = true
+	root.size = Vector2i(1080, 2400)
+	screen.keyboard = true
+	root.size = Vector2i(2400, 1080)
+	screen.keyboard = false
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "join after keyboard closes")
+	check(is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080), "join sees rotation under keyboard")
+
+
+func close_stream(attempt: Entry.Attempt, code: int, reason: String) -> void:
+	var client := attempt.view.live_client() as Transport.Client
+	client.peer_code = code
+	client.peer_reason = reason
+	attempt.view._quit(1)
+
+
+func check_stream_loss(code: int, reason: String) -> void:
+	await play()
+	close_stream(entry._attempt, code, reason)
+	await until_true(func() -> bool: return entry._attempt == null, "stream closed")
+	await advance(499)
+	check(joins.size() == 1 and not entry._way.visible, "ordinary stream loss waits")
+	await advance(1)
+	await until_true(func() -> bool: return joins.size() == 2, "rejoin after ordinary stream loss")
+	check(entry._way.visible, "ordinary stream loss dims after 500 ms")
+
+
+func change_presentation(attempt: Entry.Attempt, by_close := false) -> void:
+	if by_close:
+		close_stream(attempt, 4000, "presentation")
+		return
+	# What the adapter returned after accepting the next stream declaration.
+	attempt.view._begin_session({"errors": PackedStringArray(), "kind": "session",
+		"record": {"meta": {"session_id": "fixture", "viewport": {"presentation_size": [1600, 720]}}}})
+
+
+func check_ending(size_first: bool, by_close := false) -> void:
+	root.size = Vector2i(1280, 720)
+	await play()
+	var old := entry._attempt
 	var reasons: Array[String] = []
-	entry._attempt.closed.connect(func(reason: String, _text: String) -> void: reasons.append(reason))
-	send({"type": "ending", "reason": "presentation"})
+	old.closed.connect(func(reason: String, _text: String) -> void: reasons.append(reason))
+	root.size = Vector2i(1200, 900)
+	await advance(200)
+	if size_first:
+		change_presentation(old, by_close)
+	else:
+		send({"type": "ending", "reason": "presentation"})
 	await until_true(func() -> bool: return joins.size() == 2, "immediate presentation attempt")
-	check(reasons == ["presentation"] and joins[1].get("playerId") == "a", "core handled ending")
+	if joins.size() != 2:
+		return
+	if size_first:
+		old.event({"type": "receive", "text": JSON.stringify({"type": "ending",
+			"viewGeneration": old.generation, "reason": "presentation"})})
+	else:
+		change_presentation(old, by_close)
+	await advance(0)
+	check(reasons == ["presentation"] and joins[1].get("playerId") == "a", "one presentation close")
+	check(entry._way.retained == old and not old.allowed and not entry._playing
+		and old._viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "freeze the old picture")
+	check(is_equal_approx(joins[1].get("aspect", 0.0), 1200.0 / 900), "rejoin measures the current window")
 	await advance(1999)
 	check(not entry._way.visible and not entry._connecting.visible, "presentation stays undimmed")
 	await advance(1)
 	check(entry._way.visible and entry._way.get_node("%Message").text == "Reconnecting…", "two second delay")
+	check(aspects.is_empty(), "no pending resize survives recovery")
+	if size_first:
+		await stream("b")
+		var second := entry._attempt
+		change_presentation(second, by_close)
+		await until_true(func() -> bool: return joins.size() == 3, "size changed before a replacement drew")
+		check(not is_instance_valid(second) and entry._way.retained == old and joins[-1].get("playerId") == "b",
+			"keep the last drawn picture and retry the latest player")
+		await stream("c", true, 1600)
+		key(KEY_P)
+		await advance(1)
+		check(inputs.is_empty() and entry._way.retained == old, "no input until the replacement draws")
+		submit()
+		await advance(1)
+		check(not is_instance_valid(old) and entry._playing, "replace on submission")
+		return
 	entry._way.get_node("%Cancel").pressed.emit()
 	await advance(30000)
 	check(entry._hosts.visible and entry._host == null and joins.size() == 2, "Leave stops recovery")
@@ -556,7 +724,167 @@ func check_unconfirmed_layer(empty: bool) -> void:
 		await expect_join("Draft")
 
 
+func stick(button: JoyButton, pressed: bool, device := 0) -> void:
+	var event := InputEventJoypadButton.new()
+	event.device = device
+	event.button_index = button
+	event.pressed = pressed
+	root.push_input(event)
+
+
+func check_pad_actions(names: Array[String]) -> void:
+	# The final Start release follows every earlier action on the control socket.
+	pad(JOY_BUTTON_START)
+	await until_true(func() -> bool:
+		return not inputs.is_empty() and inputs.back().action.input == "start" and not inputs.back().action.pressed,
+		"last gamepad release")
+	var expected: Array[Dictionary] = []
+	for id: String in names + ["start"]:
+		for pressed: bool in [true, false]:
+			expected.append({"kind": "pad", "input": id, "pressed": pressed})
+	var actions := inputs.map(func(message: Dictionary) -> Dictionary: return message.action)
+	check(actions == expected, "gamepad presses and releases in order for %s" % [names])
+
+
+func check_pad() -> void:
+	await play()
+	for button: JoyButton in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_DPAD_UP,
+			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_LEFT_SHOULDER,
+			JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_BACK, JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK]:
+		pad(button)
+	var motion := InputEventJoypadMotion.new()
+	for axis: JoyAxis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y,
+			JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]:
+		motion.axis = axis
+		for value: float in [0.54, 0.55, 0.4, -1.0, -0.36, -0.35]:
+			motion.axis_value = value
+			root.push_input(motion)
+	await check_pad_actions(["faceSouth", "faceEast", "faceWest", "faceNorth", "dpadUp", "dpadDown",
+		"dpadLeft", "dpadRight", "leftBumper", "rightBumper", "select", "stickPress", "rightStickPress",
+		"leftTrigger", "rightTrigger", "stickRight", "stickLeft", "stickDown", "stickUp",
+		"rightStickRight", "rightStickLeft", "rightStickDown", "rightStickUp"])
+
+
+func check_pad_removal() -> void:
+	await play()
+	var held_key := InputEventKey.new()
+	held_key.keycode = KEY_P
+	held_key.pressed = true
+	root.push_input(held_key)
+	stick(JOY_BUTTON_RIGHT_STICK, true)
+	var motion := InputEventJoypadMotion.new()
+	motion.axis = JOY_AXIS_RIGHT_X
+	motion.axis_value = 1.0
+	root.push_input(motion)
+	var pending := entry._attempt._pending
+	Input.joy_connection_changed.emit(1, false)
+	check(entry._attempt._pending == pending and
+		entry._attempt.controls.held.keys() == ["KeyP", "rightStickPress", "rightStickRight"],
+		"removing an idle pad sends nothing and leaves the other pad held")
+	Input.joy_connection_changed.emit(0, false)
+	check(entry._attempt.controls.held.keys() == ["KeyP"], "removing the pad releases only pad controls")
+	pad(JOY_BUTTON_RIGHT_STICK)
+	held_key.pressed = false
+	root.push_input(held_key)
+	await until_true(func() -> bool:
+		return not inputs.is_empty() and inputs.back().action.kind == "key" and not inputs.back().action.pressed,
+		"key released after pad replacement")
+	var actions := inputs.map(func(message: Dictionary) -> Dictionary: return message.action)
+	check(actions == [
+		{"kind": "key", "key": "KeyP", "pressed": true},
+		{"kind": "pad", "input": "rightStickPress", "pressed": true},
+		{"kind": "pad", "input": "rightStickRight", "pressed": true},
+		{"kind": "pad", "input": "rightStickPress", "pressed": false},
+		{"kind": "pad", "input": "rightStickRight", "pressed": false},
+		{"kind": "pad", "input": "rightStickPress", "pressed": true},
+		{"kind": "pad", "input": "rightStickPress", "pressed": false},
+		{"kind": "key", "key": "KeyP", "pressed": false},
+	], "balance each held pad action once and forward a fresh press")
+
+	await play()
+	motion.device = 1
+	motion.axis = JOY_AXIS_TRIGGER_LEFT
+	root.push_input(motion)
+	motion.device = 0
+	root.push_input(motion)
+	Input.joy_connection_changed.emit(0, false)
+	check(entry._attempt.controls.held.has("leftTrigger"), "a duplicate trigger press cannot change its owner")
+	Input.joy_connection_changed.emit(1, false)
+	check(entry._attempt.controls.held.is_empty(), "the original pad releases the trigger on removal")
+	await check_pad_actions(["leftTrigger"])
+
+
+func check_refused_press() -> void:
+	await play(true)
+	var attempt := entry._attempt
+	stick(JOY_BUTTON_RIGHT_STICK, true)
+	await until_true(func() -> bool: return inputs.size() == 1, "R3 alone reaches the host immediately")
+	if inputs.is_empty():
+		return
+	check(inputs[0].action.input == "rightStickPress" and inputs[0].action.pressed, "right stick press")
+	send({"type": "result", "requestId": inputs[0].requestId, "hostFrame": 1, "outcome": "refused"})
+	await until_true(func() -> bool: return attempt._pending == 0, "refused R3 answered")
+	check(entry._playing and entry._attempt == attempt and attempt.player_id == "a"
+		and attempt.allowed and not entry._panel.visible,
+		"refused R3 keeps the same player in the game")
+	stick(JOY_BUTTON_RIGHT_STICK, false)
+	pad(JOY_BUTTON_A)
+	await check_pad_actions(["rightStickPress", "faceSouth"])
+
+
+func check_chord() -> void:
+	for first: JoyButton in [JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK]:
+		var left := first == JOY_BUTTON_LEFT_STICK
+		var second := JOY_BUTTON_RIGHT_STICK if left else JOY_BUTTON_LEFT_STICK
+		var id := "stickPress" if left else "rightStickPress"
+		await play()
+		stick(first, true)
+		check(entry._attempt.controls.held.has(id) and not entry._panel.visible, id + " goes straight to the game")
+		stick(second, true)
+		check(entry._panel.visible and entry._attempt.controls.held.is_empty(), id + " released on opening Settings")
+		stick(second, true)
+		check(entry._panel.visible, "holding both sticks cannot close Settings")
+		stick(first, false)
+		stick(second, false)
+		stick(second, true)
+		stick(first, true)
+		check(not entry._panel.visible, "both sticks close Settings")
+		stick(first, true)
+		stick(second, true)
+		check(not entry._panel.visible and entry._attempt.controls.held.is_empty(), "held chord stays out of play")
+		stick(first, false)
+		stick(second, false)
+		pad(first)
+		pad(second)
+		await check_pad_actions([id, id, "rightStickPress" if left else "stickPress"])
+	await play()
+	stick(JOY_BUTTON_LEFT_STICK, true)
+	stick(JOY_BUTTON_RIGHT_STICK, true, 1)
+	check(not entry._panel.visible, "two different gamepads cannot form a chord")
+	entry.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	entry.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	pad(JOY_BUTTON_RIGHT_STICK)
+	check(not entry._panel.visible, "focus loss forgets held sticks")
+	send({"type": "access", "allowed": false})
+	await until_true(func() -> bool: return not entry._attempt.allowed, "input access revoked")
+	stick(JOY_BUTTON_LEFT_STICK, true)
+	Input.joy_connection_changed.emit(0, false)
+	pad(JOY_BUTTON_RIGHT_STICK)
+	check(not entry._panel.visible, "a replacement gamepad cannot complete an old chord")
+	stick(JOY_BUTTON_LEFT_STICK, true)
+	stick(JOY_BUTTON_RIGHT_STICK, true)
+	check(entry._panel.visible, "Settings still opens without input access")
+
+
 func check_manual() -> void:
+	const NOTICE := "The selected seat is unavailable. Choose a player."
+	await request_seat()
+	offer.autoSeat = false
+	offer.refusal = {"code": "place-taken", "text": "That place is taken."}
+	send({"type": "result", "requestId": inputs[0].requestId, "hostFrame": 1, "outcome": "ok"})
+	await until_true(func() -> bool: return entry._selection.visible, "manual seat refused in offer")
+	check(entry._selection.player.visible and entry._selection.get_node("%Message").text == NOTICE
+		and joins.size() == 1 and entry._selected_seat.is_empty(), "manual offer refusal explains how to choose again")
 	for mode: String in ["interrupted", "denied", "place-taken", "refused", "downgraded", "stream only"]:
 		await request_seat()
 		if mode == "interrupted":
@@ -567,7 +895,7 @@ func check_manual() -> void:
 			send({"type": "result", "requestId": inputs[0].requestId, "hostFrame": 1,
 				"outcome": "refused" if mode == "refused" else "ok"})
 		if mode in ["refused", "stream only"]:
-			await selection(Entry.Attempt.SEAT_UNAVAILABLE, 1)
+			await selection(NOTICE, 1)
 			continue
 		await until_true(func() -> bool: return joins.size() == 2, "seat join after " + mode)
 		check(joins[1].get("seatId") == "02" and not joins[1].has("playerId") and joins[1].name == "Alex",
@@ -577,10 +905,10 @@ func check_manual() -> void:
 			await selection("Not available", 2)
 		elif mode == "place-taken":
 			send({"type": "denied", "code": mode, "text": "That place is taken."})
-			await selection(Entry.Attempt.SEAT_UNAVAILABLE, 2)
+			await selection(NOTICE, 2)
 		elif mode == "downgraded":
 			entry._attempt.fallback()
-			await selection(Entry.Attempt.SEAT_UNAVAILABLE, 2)
+			await selection(NOTICE, 2)
 		else:
 			await stream("b")
 			submit()
@@ -591,9 +919,20 @@ func check_manual() -> void:
 
 
 func run() -> void:
+	await check_pad()
+	await check_pad_removal()
+	await check_refused_press()
+	await check_chord()
 	await check_loss()
 	await check_reload()
-	await check_ending()
+	await check_shape()
+	await check_keyboard_rotation()
+	await check_ending(false)
+	await check_ending(true)
+	await check_ending(false, true)
+	await check_ending(true, true)
+	await check_stream_loss(4001, "presentation")
+	await check_stream_loss(4000, "other")
 	await check_taken()
 	await check_close_while_typing()
 	await check_access()

@@ -1,8 +1,6 @@
 import { reactive, watch } from 'vue'
 import type { Layer } from './offer'
 
-// Enable only once the shell can report its picture shape.
-export const supportsAspect: boolean = false
 export const supportsMovement = import.meta.env.VITE_COUCHCLIENT_SESSION_B !== '0'
 export const supportsPrediction = supportsMovement && import.meta.env.VITE_COUCHCLIENT_SESSION_A !== '0'
 

@@ -24,6 +24,7 @@ const list = { revision: 1, nameEntry: true, players: [{ id: 'new', name: 'Alex'
 let response: object | undefined
 let offers: number
 const sockets: Control[] = []
+const relays: Control[] = []
 const receivers: { dispose: ReturnType<typeof vi.fn> }[] = []
 const control = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
@@ -33,21 +34,21 @@ class Control {
   static OPEN = 1
   readyState = Control.OPEN
   onopen!: () => void
-  onclose!: () => void
+  onclose!: (event?: { code: number; reason: string }) => void
   onmessage!: (event: { data: string }) => void
   sent: Record<string, unknown>[] = []
-  constructor() { sockets.push(this) }
+  constructor(_url: string, protocols?: string[]) { (protocols ? relays : sockets).push(this) }
   send(raw: string) { this.sent.push(JSON.parse(raw)) }
   close() { this.readyState = 3 }
   receive(record: object) {
     this.onmessage({ data: JSON.stringify({ viewGeneration: this.sent[0].viewGeneration, ...record }) })
   }
-  stream(playerId = 'assigned') {
+  stream(playerId = 'assigned', allowed = true, presentation = [640, 360]) {
     this.receive({ type: 'seat', seatId: 'one', playerId })
-    this.receive({ type: 'access', allowed: true })
+    this.receive({ type: 'access', allowed })
     const resourceBase = '/render-stream/' + 'a'.repeat(32)
     this.receive({ type: 'stream', presentationRevision: 7, descriptor: {
-      protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360],
+      protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation,
     } })
   }
 }
@@ -58,7 +59,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', Control)
   vi.spyOn(binding, 'loadCore').mockResolvedValue(core)
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
-  sockets.length = receivers.length = offers = 0
+  sockets.length = relays.length = receivers.length = offers = 0
   response = offer
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.endsWith('/players.json')) return Response.json(list)
@@ -102,8 +103,224 @@ async function play() {
   return first
 }
 
-it.each(['lost control', 'host reload', 'presentation'])('keeps a picture and blocks input throughout %s', async reason => {
-  if (reason === 'presentation') vi.spyOn(choices, 'supportsAspect', 'get').mockReturnValue(true)
+function resize(width: number, height: number) {
+  vi.stubGlobal('innerWidth', width)
+  vi.stubGlobal('innerHeight', height)
+  window.dispatchEvent(new Event('resize'))
+}
+
+const updates = (socket: Control) => socket.sent.filter(m => m.type === 'aspect')
+
+it('reports the fitting box once after the last resize, including before the first draw', async () => {
+  resize(2400, 1080)
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  expect(first.sent[0].aspect).toBe(2400 / 1080)
+  resize(1080, 2200)
+  await tick(399)
+  resize(1080, 2400)
+  first.stream()
+  await tick(399)
+  expect(updates(first)).toEqual([])
+  await tick(1)
+  expect(updates(first)).toEqual([{ type: 'aspect', aspect: 1080 / 2400, viewGeneration: 1 }])
+  options(0).onPresentation!([640, 360], 'first')
+  resize(540, 1200)
+  await tick(400)
+  resize(540, 1080)
+  await tick(399)
+  resize(540, 1200)
+  await tick(400)
+  expect(updates(first)).toHaveLength(1)
+})
+
+it('waits for the stream when the box has already settled, even without access', async () => {
+  resize(0, 0)
+  await createJoin(document.querySelector('form')!).start(origin)
+  const first = open(0)
+  expect(first.sent[0]).not.toHaveProperty('aspect')
+  resize(800, 600)
+  await tick(401)
+  expect(updates(first)).toEqual([])
+  first.stream('assigned', false)
+  expect(updates(first)).toEqual([{ type: 'aspect', aspect: 800 / 600, viewGeneration: 1 }])
+})
+
+it('drops pending changes outside the limits and accepts both endpoints', async () => {
+  resize(100, 401)
+  const first = await play()
+  expect(first.sent[0]).not.toHaveProperty('aspect')
+  for (const [width, height] of [[100, 400], [500, 100], [501, 100], [100, 401], [100, 0]]) {
+    resize(640, 480)
+    await tick(399)
+    resize(width, height)
+    await tick(400)
+  }
+  expect(updates(first).map(m => m.aspect)).toEqual([0.25, 5])
+})
+
+it('ignores settings and the keyboard, then follows the window again', async () => {
+  resize(1080, 2400)
+  const first = await play()
+  control('[aria-label=Settings]').click()
+  await tick()
+  const field = document.createElement('input')
+  field.type = 'text'
+  control('#settings-panel').append(field)
+  field.focus()
+  resize(1080, 1500)
+  await tick(500)
+  field.blur()
+  resize(1080, 2400)
+  await tick(500)
+  expect(updates(first)).toEqual([])
+  field.focus()
+  resize(1080, 2300)
+  field.blur()
+  await tick(400)
+  expect(updates(first).map(m => m.aspect)).toEqual([1080 / 2300])
+})
+
+async function joinAfterEdit(height: number) {
+  resize(1080, 2400)
+  choices.preferences.automatic = false
+  const form = document.querySelector('form')!
+  await createJoin(form).start(origin)
+  const player = control('#player')
+  player.focus()
+  resize(1080, height)
+  form.requestSubmit()
+  player.blur()
+  await tick(250)
+  const first = open(0)
+  first.stream()
+  return first
+}
+
+it('joins with the uncovered box while the name keyboard is closing', async () => {
+  const first = await joinAfterEdit(1500)
+  expect(first.sent[0].aspect).toBe(1080 / 2400)
+  await tick(200)
+  resize(1080, 2400)
+  await tick(500)
+  expect(updates(first)).toEqual([])
+})
+
+it('allows a persistent resize from the name edit to settle starting at join', async () => {
+  const first = await joinAfterEdit(2200)
+  expect(first.sent[0].aspect).toBe(1080 / 2400)
+  await tick(399)
+  expect(updates(first)).toEqual([])
+  await tick(1)
+  expect(updates(first).map(m => m.aspect)).toEqual([1080 / 2200])
+})
+
+it('keeps the uncovered box across attempts during a text edit', async () => {
+  resize(1080, 2400)
+  const first = await play()
+  control('[aria-label=Settings]').click()
+  await tick()
+  control('[data-tab=controls]').click()
+  await tick()
+  const field = control('#settings-panel input[type=text]')
+  field.focus()
+  resize(1080, 1500)
+  first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  expect(document.activeElement).toBe(field)
+  const next = open(1)
+  expect(next.sent[0].aspect).toBe(1080 / 2400)
+  next.stream()
+  field.blur()
+  resize(1080, 2400)
+  await tick(500)
+  expect(updates(next)).toEqual([])
+})
+
+it.each(['blur', 'focus retained'])('waits for the keyboard after rotation with %s', async mode => {
+  resize(1080, 2400)
+  const first = await play()
+  control('[aria-label=Settings]').click()
+  await tick()
+  control('[data-tab=controls]').click()
+  await tick()
+  const field = control('#settings-panel input[type=text]')
+  field.focus()
+  resize(1080, 1500)
+  resize(2400, 700)
+  await tick(500)
+  expect(updates(first)).toEqual([])
+  first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  const next = open(1)
+  expect(next.sent[0].aspect).toBe(1080 / 2400)
+  next.stream()
+  await tick(500)
+  expect(document.activeElement).toBe(field)
+  if (mode === 'blur') field.blur()
+  resize(2400, 1080)
+  await tick(399)
+  expect(updates(next)).toEqual([])
+  await tick(1)
+  expect(updates(next).map(m => m.aspect)).toEqual([2400 / 1080])
+})
+
+it('discards a waiting change and samples again at the next join', async () => {
+  resize(1280, 720)
+  const first = await play()
+  resize(1024, 768)
+  await tick(399)
+  first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 1000)
+  const next = open(1)
+  expect(next.sent[0].aspect).toBe(1.6)
+  next.stream()
+  await tick(500)
+  expect(updates(first)).toEqual([])
+  expect(updates(next)).toEqual([])
+  vi.stubGlobal('innerHeight', 800)
+  document.dispatchEvent(new Event('fullscreenchange'))
+  await tick(400)
+  expect(updates(next)).toEqual([{ type: 'aspect', aspect: 2, viewGeneration: 2 }])
+})
+
+it('does not report a box without negotiation', async () => {
+  response = { ...offer, aspect: false }
+  const first = await play()
+  expect(first.sent[0]).not.toHaveProperty('aspect')
+  resize(1080, 2400)
+  await tick(500)
+  expect(updates(first)).toEqual([])
+})
+
+function openRelay() {
+  const { transport, endpoint } = options(0)
+  const close = vi.fn()
+  transport!(endpoint, 'render-stream.24', { open() {}, message() {}, close })
+  expect(relays).toHaveLength(1)
+  return close
+}
+
+it.each([[4000, 'reload'], [4001, 'presentation']] as const)('forwards relay close %i %s to the receiver', async (code, reason) => {
+  await play()
+  const close = openRelay()
+  relays[0].onclose({ code, reason })
+  await tick()
+  expect(close).toHaveBeenCalledExactlyOnceWith(code, reason)
+  expect(sockets).toHaveLength(1)
+})
+
+it.each([
+  { reason: 'lost control' },
+  { reason: 'host reload' },
+  { reason: 'ending first', signal: 'size', endingFirst: true },
+  { reason: 'size first', signal: 'size', endingFirst: false },
+  { reason: 'ending before relay close', signal: 'close', endingFirst: true },
+  { reason: 'relay close before ending', signal: 'close', endingFirst: false },
+])('keeps a picture and blocks input throughout $reason', async ({ reason, signal, endingFirst }) => {
+  const presentation = signal !== undefined
   const first = await play()
   const inputs = () => sockets.flatMap(socket => socket.sent.filter(message => message.type === 'input'))
   const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX', bubbles: true }))
@@ -119,16 +336,27 @@ it.each(['lost control', 'host reload', 'presentation'])('keeps a picture and bl
     requestAnimationFrame(sample)
   }
   requestAnimationFrame(sample)
-  if (reason === 'presentation') first.receive({ type: 'ending', reason })
-  else if (reason === 'host reload') options(0).onStatus!({ kind: 'ended' })
+  if (presentation) {
+    const close = signal === 'close' ? openRelay() : undefined
+    const ending = () => first.receive({ type: 'ending', reason: 'presentation' })
+    const resized = () => close ? relays[0].onclose({ code: 4000, reason: 'presentation' })
+      : options(0).onPresentation!([800, 360], 'first')
+    const [before, after] = endingFirst ? [ending, resized] : [resized, ending]
+    before()
+    await tick()
+    expect(sockets).toHaveLength(2)
+    after()
+    if (close) expect(close).not.toHaveBeenCalled()
+  } else if (reason === 'host reload') options(0).onStatus!({ kind: 'ended' })
   else first.onclose()
   await tick()
   expect(first.readyState).toBe(3)
   expect(receivers[0].dispose).not.toHaveBeenCalled()
   const next = open(1)
   expect(next.sent[0]).toMatchObject({ playerId: 'assigned', viewGeneration: 2 })
-  next.stream('replacement')
-  const delay = reason === 'presentation' ? 2000 : 500
+  const replacement: [number, number] = presentation ? [800, 360] : [640, 360]
+  next.stream('replacement', true, replacement)
+  const delay = presentation ? 2000 : 500
   await tick(delay - 1)
   expect(document.querySelector('.reconnect')!.textContent).toBe('')
   expect(document.querySelector('.reconnect.dimmed')).toBeNull()
@@ -137,10 +365,11 @@ it.each(['lost control', 'host reload', 'presentation'])('keeps a picture and bl
   expect(receivers[0].dispose).not.toHaveBeenCalled()
   expect(inputs()).toHaveLength(1)
   drawn.add(options(1).canvas)
-  options(1).onPresentation!([640, 360], 'next')
+  options(1).onPresentation!(replacement, 'next')
   await tick(32)
   expect(frames).toBeGreaterThan(30)
   expect(blank).toBe(0)
+  if (signal === 'close') expect(relays).toHaveLength(1)
   expect(receivers[0].dispose).toHaveBeenCalledOnce()
   expect(options(0).canvas.isConnected).toBe(false)
   expect(document.querySelector('.reconnect')).toBeNull()
@@ -149,6 +378,24 @@ it.each(['lost control', 'host reload', 'presentation'])('keeps a picture and bl
   next.onclose()
   await tick()
   expect(open(2).sent[0]).toMatchObject({ playerId: 'replacement' })
+})
+
+it('keeps the original picture if the replacement changes size before its first matching draw', async () => {
+  const first = await play()
+  first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  open(1).stream('second')
+  options(1).onPresentation!([800, 360], 'second')
+  await tick()
+  const next = open(2)
+  expect(next.sent[0].playerId).toBe('second')
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  expect(receivers[1].dispose).toHaveBeenCalledOnce()
+  expect(options(0).canvas.isConnected).toBe(true)
+  next.stream('third', true, [800, 360])
+  options(2).onPresentation!([800, 360], 'third')
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(options(2).canvas.isConnected).toBe(true)
 })
 
 it.each(['name-unknown', 'place-taken'])('tries the last name once before selection on %s', async code => {

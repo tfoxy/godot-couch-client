@@ -34,6 +34,7 @@ var icons := {}
 var paths: Array[String] = []
 var inputs: Array[Dictionary] = []
 var joins: Array[Dictionary] = []
+var aspects: Array[Dictionary] = []
 var passed := 0
 var failed := 0
 
@@ -67,6 +68,8 @@ func _process(_delta: float) -> bool:
 			var message: Dictionary = JSON.parse_string(socket.get_packet().get_string_from_utf8())
 			if message.type == "join":
 				joins.append(message)
+			elif message.type == "aspect":
+				aspects.append(message)
 			elif message.type == "input":
 				inputs.append(message)
 	return false
@@ -121,6 +124,7 @@ func setup(name := "", automatic := false) -> void:
 		entry.free()
 	paths.clear()
 	joins.clear()
+	aspects.clear()
 	invalid.clear()
 	socket = null
 	offer = {"sessionVersion": 1, "minor": 1, "gameId": "fixture", "streamVersions": [24],

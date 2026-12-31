@@ -3,7 +3,7 @@ extends Node
 
 const HostOrigin = preload("res://shell/net/host_origin.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
-const View = preload("res://shell/render_stream/render_stream_view.gd")
+const View = preload("res://shell/session/view.gd")
 const ROUTES := {"offer": "/client/session/offer.json", "profile": "/client/session/profile.json",
 	"predictor": "/client/session/predictor.wasm", "players": "/client/session/players.json"}
 const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288, "players": 65536}

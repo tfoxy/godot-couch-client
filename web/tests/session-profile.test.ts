@@ -546,14 +546,14 @@ it('ends a refused seat switch without trying another seat', () => {
   socket.receive({ type: 'choices', seats: ['01'], actions: [], revision: 1 })
   profile.select('seat', '01')
   socket.receive({ type: 'result', requestId: 1, outcome: 'refused', hostFrame: frame })
-  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', 'The host declined the requested seat.', undefined)
+  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', 'The selected seat is unavailable. Choose a player.', undefined)
   expect(changed).not.toHaveBeenCalled()
 })
 
 it('never substitutes automatic assignment when an explicitly chosen seat loses B support', () => {
   const { socket, attempt, closed } = start('01')
   attempt.fallback()
-  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', expect.stringMatching(/requested seat/), undefined)
+  expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', 'The selected seat is unavailable. Choose a player.', undefined)
   expect(socket.sent.filter(m => m.type === 'join' || m.type === 'fallback')).toEqual([
     expect.objectContaining({ type: 'join', seatId: '01', layer: 'B' }),
   ])

@@ -57,6 +57,11 @@ var _viewport: SubViewport
 var _peer := WebSocketPeer.new()
 var _joined := false
 var _stream_identity := false
+var picture_box: Callable
+var now_ms: Callable = Time.get_ticks_msec
+var _aspect := false
+var _box := Vector2i.ZERO
+var _aspect_due := -1
 var _name: String
 var _reason := ""
 var _started: int
@@ -64,6 +69,7 @@ var _deadline: int
 var _done := false
 ## How long a host may take to answer at all.
 const ANSWER_MS := 30000
+const ASPECT_QUIET_MS := 400
 ## From the start until the stream is described. A host may first have to start a game for
 ## this player. It gives up on that itself and says why, so this is longer than its usual limits.
 const JOIN_MS := 120000
@@ -96,6 +102,7 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	transport.note = WebTransport.remembered(host.origin)
 	generation = offer.viewGeneration
 	_stream_identity = offer.selected != "C" and offer.get("streamIdentity", false)
+	_aspect = offer.get("aspect", false)
 	_name = player
 	sound.offered = offer.get("audio", false)
 	sound.asked.connect(func(on: bool) -> void: event({"type": "audio", "on": on}))
@@ -112,7 +119,37 @@ func _join_event() -> Dictionary:
 		join.seatId = _seat
 	elif not player_id.is_empty():
 		join.playerId = player_id
+	if _aspect:
+		_box = picture_box.call()
+		_include_aspect(join)
 	return join
+
+
+func _include_aspect(message: Dictionary) -> void:
+	if _box.y > 0:
+		var ratio := float(_box.x) / _box.y
+		if ratio >= 0.25 and ratio <= 5.0:
+			message.aspect = ratio
+
+
+func picture_resized() -> void:
+	if _done or not _joined or not _aspect:
+		return
+	var size: Vector2i = picture_box.call()
+	if _box != size:
+		_box = size
+		_aspect_due = now_ms.call() + ASPECT_QUIET_MS
+
+
+func _flush_aspect() -> void:
+	if _done or _aspect_due < 0 or _descriptor.is_empty() or now_ms.call() < _aspect_due:
+		return
+	_aspect_due = -1
+	var update := {"type": "aspect"}
+	_include_aspect(update)
+	if update.has("aspect"):
+		# The core suppresses repeats, including the value sent in join.
+		event(update)
 
 
 func _process(_delta: float) -> void:
@@ -131,6 +168,7 @@ func _process(_delta: float) -> void:
 		var text := bytes.get_string_from_utf8()
 		if profile == null or not profile.route(text):
 			event({"type": "receive", "text": text})
+	_flush_aspect()
 	_poll_transport()
 	sound.poll()
 	_flush_motion()
@@ -148,6 +186,10 @@ func _process(_delta: float) -> void:
 func event(data: Dictionary, token: int = 0) -> void:
 	if _done:
 		return
+	# Retire the generation through the core even if the receiver heard first.
+	var replaced: bool = data.type == "presentation"
+	if replaced:
+		data = {"type": "disconnect"}
 	var request := {"viewGeneration": generation, "event": data}
 	var reply: Dictionary = host.core.call(&"call_value", "session_event", JSON.stringify(request))
 	if reply.has("error"):
@@ -252,7 +294,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 				if not seat_failed and not _next_seat.is_empty() and effect.reason in ["disconnected", "presentation"]:
 					seat_selected.emit(_next_seat)
 				else:
-					closed.emit(effect.reason, _reason)
+					closed.emit("presentation" if replaced else effect.reason, _reason)
 
 
 ## Starts the stream's close before `leave` is sent and before control closes, since a
@@ -322,6 +364,7 @@ func _start_view(direct := false) -> void:
 		else:
 			_no_relay()
 		return
+	view.expected_presentation = Vector2i(_descriptor.presentation[0], _descriptor.presentation[1])
 	if _viewport == null:
 		_add_picture()
 	view.stream_submitted.connect(_submitted.bind(revision), CONNECT_DEFERRED)
@@ -345,7 +388,7 @@ func _add_picture() -> void:
 	image = TextureRect.new()
 	_viewport.disable_3d = true
 	_viewport.gui_disable_input = true
-	_viewport.size = Vector2i(_descriptor.presentation[0], _descriptor.presentation[1])
+	_viewport.size = view.expected_presentation
 	add_child(_viewport)
 	# A stream may change the default clear colour. Keep local bars independent.
 	var bars := ColorRect.new()
@@ -418,9 +461,15 @@ func _submitted(stream_id: String, bound_revision: int) -> void:
 
 
 func _finished(_code: int) -> void:
+	if _done:
+		return
+	var client := view.live_client()
+	if view.presentation_changed or (client.close_code() == 4000 and client.close_reason() == "presentation"):
+		event({"type": "presentation"})
+		return
 	# A connection that opened and was lost reconnects like any other.
-	if transport.waiting and not _done and view.live_client().connect_outcome != "open":
-		_use_relay(view.live_client().connect_outcome)
+	if transport.waiting and client.connect_outcome != "open":
+		_use_relay(client.connect_outcome)
 		return
 	event({"type": "disconnect"})
 
@@ -468,6 +517,11 @@ func _flush_motion() -> void:
 
 func _send_input(action: Dictionary) -> void:
 	event({"type": "input", "displayedRevision": revision, "action": action})
+
+
+func release_pad(device: int) -> void:
+	for release: Dictionary in controls.release_pad(device):
+		send_action(release)
 
 
 func cancel_input(reason := "cancel") -> void:

@@ -2918,7 +2918,8 @@ func nothing_reaches_the_game() -> void:
 	attempt.forwarded.clear()
 
 	# Also one that began in a dialog, and a trigger's, each on its own gamepad.
-	for axis: JoyAxis in [JOY_AXIS_LEFT_Y, JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+	for axis: JoyAxis in [JOY_AXIS_LEFT_Y, JOY_AXIS_LEFT_X, JOY_AXIS_RIGHT_Y, JOY_AXIS_RIGHT_X,
+			JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
 		for asked: String in ["panel", "leave", "none"]:
 			if asked == "leave":
 				push_key(KEY_ESCAPE, true)

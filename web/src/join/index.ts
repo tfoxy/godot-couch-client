@@ -4,8 +4,8 @@ import { createApp, watch } from 'vue'
 import ReconnectOverlay from '../ReconnectOverlay.vue'
 import { icons } from '../icons'
 import { menuGamepad } from '../menu-gamepad'
-import { preferences, preferredLayer, supportsAspect, supportsMovement, supportsPrediction, validName } from './preferences'
-import { play, type JoinTarget } from '../session'
+import { preferences, preferredLayer, supportsMovement, supportsPrediction, validName } from './preferences'
+import { play, seatUnavailable, type JoinTarget } from '../session'
 import { recoveryView } from './recovery'
 import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
@@ -275,11 +275,11 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     }
     if (code === 'place-taken') {
       const choice = options.reconnect ?? options.resume
-      if (choice?.playerId) {
+      if (choice?.playerId && !choice.seatId) {
         retryByName(origin, choice, options.maximum)
         return
       }
-      text = ''
+      text = choice?.seatId ? seatUnavailable : ''
     }
     if (current || recovery) reset()
     settings.otherPage = otherPage
@@ -378,8 +378,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     status.textContent = accessText ?? (reconnect ? 'Reconnecting…' : 'Checking host…')
     try {
       const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
-      installed.push('hostShaders', 'players')
-      if (supportsAspect) installed.push('aspect')
+      installed.push('hostShaders', 'players', 'aspect')
       if (supportsPrediction) installed.push('prediction')
       const tier = maximum ?? preferredLayer()
       // Both kinds of retry stay with the host that answered the original check.
@@ -435,7 +434,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           if (reason === 'denied') {
             if (code === 'place-taken') {
               if (connection.joinedById && choice && !choice.seatId) retryByName(host.origin, choice, selected)
-              else selection(host.origin, '')
+              else selection(host.origin, choice?.seatId ? seatUnavailable : '')
             } else if (choice?.seatId || code === 'name-unknown') {
               selection(host.origin, message)
             } else {
@@ -461,7 +460,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         layer => {
           if (attempt.signal.aborted) return
           selected = layer
-        }, offer.streamIdentity)
+        }, offer.streamIdentity, offer.aspect)
       current = connection
       status.textContent = ''
       begin = async choice => {
@@ -490,7 +489,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           return
         }
         if (!profile && seatId) {
-          selection(host.origin, 'The requested seat is no longer available.')
+          selection(host.origin, seatUnavailable)
           return
         }
         if (offer.selected !== 'C' && !profile) {

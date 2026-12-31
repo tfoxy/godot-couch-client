@@ -33,7 +33,7 @@ class IdentityClient extends RsLiveClient:
 		return OK
 
 
-class IdentityView extends "res://shell/render_stream/render_stream_view.gd":
+class IdentityView extends "res://shell/session/view.gd":
 	func _init(args: Dictionary[String, String]) -> void:
 		super(args)
 		_client = IdentityClient.new()

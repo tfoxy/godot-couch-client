@@ -1,6 +1,6 @@
 import type { RenderStreamClient } from '@scenewire/render-stream-client'
 import type { SessionProfile } from './session-profile'
-import { gameButton, standardPad } from './menu-gamepad'
+import { listenToGamepad } from './menu-gamepad'
 
 type Point = { x: number; y: number }
 type Mark = { pointer?: 'touch' }
@@ -19,8 +19,6 @@ const mark = ({ pointerType }: PointerEvent): Mark =>
   pointerType === 'touch' || pointerType === 'pen' ? { pointer: 'touch' } : {}
 
 const buttons = ['left', 'middle', 'right']
-const controls = ['faceSouth', 'faceEast', 'faceWest', 'faceNorth', 'leftBumper', 'rightBumper',
-  'leftTrigger', 'rightTrigger', 'select', 'start', 'stickPress', null, 'dpadUp', 'dpadDown', 'dpadLeft', 'dpadRight']
 
 export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClient,
   transmit: (action: Action, tapMs?: number) => void, signal: AbortSignal, canSample: () => boolean, profile?: SessionProfile) {
@@ -29,6 +27,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   let held: { id: number; button: string; point: Point; mark: Mark } | undefined
   const keys = new Set<string>()
   const pad = new Set<string>()
+  let stopPad: (() => void) | undefined
   const options = { signal }
 
   // Reinsert the newest sample so interleaved moves and wheel ticks keep their order.
@@ -67,6 +66,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   function reset(balance: boolean) {
     enabled = false
     cancelAnimationFrame(frame)
+    stopPad?.()
     samples.clear()
     if (balance) {
       profile?.cancel('blocked')
@@ -87,17 +87,14 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     // Existing input frames drive optional work, independently of metrics.
     if (profile?.predicting) profile.predictionFrame()
     if (!enabled) return
-    const device = standardPad()
-    for (const [index, input] of controls.entries()) {
-      if (!input) continue
-      const pressed = gameButton(index, !!device?.buttons[index]?.pressed)
-      if (pressed === pad.has(input)) continue
-      if (pressed) pad.add(input)
-      else pad.delete(input)
-      send({ kind: 'pad', input, pressed })
-      if (!enabled) return
-    }
     frame = requestAnimationFrame(onFrame)
+  }
+
+  function gameButton(input: string, pressed: boolean) {
+    if (pressed === pad.has(input)) return
+    if (pressed) pad.add(input)
+    else pad.delete(input)
+    send({ kind: 'pad', input, pressed })
   }
 
   canvas.addEventListener('contextmenu', event => event.preventDefault(), options)
@@ -179,6 +176,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     if (!active) reset(balance)
     else {
       enabled = true
+      stopPad = listenToGamepad(gameButton)
       frame = requestAnimationFrame(onFrame)
     }
   }

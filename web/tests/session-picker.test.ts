@@ -1348,7 +1348,7 @@ it('keeps typed text and checkbox focus as name entry changes', async () => {
   expect(document.activeElement).toBe(automatic())
 })
 
-it.each(['A', 'B', 'C'])('keeps the chosen player on layer %s and leaves picture shape off', async layer => {
+it.each(['A', 'B', 'C'])('joins layer %s with the chosen player and the current picture box', async layer => {
   offered = layer === 'A' ? 3 : layer === 'B' ? 2 : 1
   offerExtra = { minor: 1, players: true, aspect: true }
   snapshot = list
@@ -1357,9 +1357,11 @@ it.each(['A', 'B', 'C'])('keeps the chosen player on layer %s and leaves picture
   await vi.waitFor(() => expect(rows()).toHaveLength(2))
   rows()[0].click()
   await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+  vi.stubGlobal('innerWidth', 2400)
+  vi.stubGlobal('innerHeight', 1080)
   const socket = openSocket()
   expect(socket.sent[0]).toMatchObject({ name: 'Alex', playerId: 'one', layer })
-  expect(socket.sent[0]).not.toHaveProperty('aspect')
+  expect(socket.sent[0]).toHaveProperty('aspect', 2400 / 1080)
   socket.receive({ type: 'seat', seatId: 'seat', playerId: 'one' })
   socket.receive({ type: 'progress', text: 'Preparing the picture.' })
   expect(statusText()).toBe('Preparing the picture.')
@@ -1415,8 +1417,8 @@ it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost befo
       }
     }
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
-    if (failure === 'denied') expect(document.querySelector('.join-notice')).toBeNull()
-    else expect(document.querySelector('.join-notice')!.textContent).toMatch(/seat/i)
+    expect(document.querySelector('.join-notice')?.textContent).toBe(failure === 'lost before drawing'
+      ? 'That seat is taken.' : 'The selected seat is unavailable. Choose a player.')
     for (const socket of Control.sockets.slice(1)) {
       expect(socket.sent[0]).toMatchObject({ name: 'Alex', seatId: 'two', layer: 'B' })
       expect(socket.sent[0]).not.toHaveProperty('playerId')
@@ -1424,6 +1426,21 @@ it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost befo
     }
     expect(Control.sockets).toHaveLength(failure === 'lost before drawing' ? 3 : missing || offered === 1 ? 1 : 2)
   })
+
+it('explains a place-taken offer for a manual seat without retrying by name', async () => {
+  offered = 2
+  offerExtra = { minor: 1 }
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
+  await import('../src/main')
+  button().click()
+  await socketAt(0, 'B')
+  offerExtra = { minor: 1, ...refused('place-taken') }
+  vi.mocked(streamView).mock.lastCall![11]('two')
+  await vi.waitFor(() => expect(hidden(player())).toBe(false))
+  expect(document.querySelector('.join-notice')?.textContent).toBe('The selected seat is unavailable. Choose a player.')
+  expect(Control.sockets).toHaveLength(1)
+  expect(requests.filter(path => path === offerPath)).toHaveLength(2)
+})
 
 it('retries the timed-out manual seat even with automatic join enabled', async () => {
   offered = 2

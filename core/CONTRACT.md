@@ -451,6 +451,11 @@ may update it after `stream`. The core drops repeated values. The host's
 `ending` record closes the negotiated attempt with reason `presentation` or
 `disconnected`. See [picture shape](../docs/session.md#picture-shape).
 
+For [pad input](../docs/session.md#input-and-recovery), the core checks the
+ID syntax and forwards the ID unchanged. Only the host knows which controls
+it supports. A `refused` result retires that request and leaves the session
+open.
+
 ## Data profiles and movement
 
 Use a separate session handle per selected B view. Drop it on fallback,

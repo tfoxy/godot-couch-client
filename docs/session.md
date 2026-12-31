@@ -103,8 +103,8 @@ requests a fresh offer from the same origin. It keeps the last picture
 visible without sending input until the replacement has drawn. After 0.5 s
 the picture dims behind **Reconnecting…** and **Leave**. A
 [`presentation` close](#control) allows 2 s before showing that message.
-The web client does not yet advertise [picture shape](#picture-shape), so
-hosts currently signal a change by closing the connection.
+The same delay applies when the receiver reports a new picture size
+before the host's control message arrives.
 
 The client tries the last `playerId` when available, then the player's name
 if the ID is stale, then player selection if the name is refused. A
@@ -582,8 +582,9 @@ Only an ID sent in the join permits this retry. An ID assigned by a
 subsequent `seat` record is for reconnecting.
 If a join by name gets `place-taken`, return to player selection even with
 automatic join enabled or an empty list. For a manually chosen `seatId`,
-return to player selection, where the app says that the seat is unavailable,
-and never retry by name. See [choices and selections](#choices-and-selections).
+both clients return to player selection and say “The selected seat is
+unavailable. Choose a player.” Neither retries by name. See
+[choices and selections](#choices-and-selections).
 
 ### Picture shape
 
@@ -595,10 +596,16 @@ The negotiation lasts through a downgrade.
 
 With negotiated `aspect`, the `join` event and wire message may include an
 `aspect` number. It is the width divided by the height of the box in which the
-shell draws the picture, a finite number from 0.25 through 5. The shell includes
-the ratio in `join` whenever it knows the box, and otherwise sends it after the
-first `stream`. The host chooses the picture size and supplies it in the stream
-descriptor. The client never derives the host's size from the ratio.
+shell fits the picture, a finite number from 0.25 through 5. Include any
+letterboxing in the box. The web client uses the layout viewport. A client
+that automatically enters full screen after the first picture uses the
+screen size at join. Opening the client's keyboard, menus or settings does
+not change the box.
+
+The shell includes the ratio in `join` whenever it knows the box, and
+otherwise sends it after the first `stream`. Omit values outside the limits.
+The host chooses the picture size and supplies it in the stream descriptor.
+The client never derives the host's size from the ratio.
 
 From the first `stream` record on, the shell may send another `aspect` event
 with the same numeric field, and the core sends
@@ -606,8 +613,9 @@ with the same numeric field, and the core sends
 one sent in the attempt, including in `join`. This needs no control access.
 The shell waits for 400 ms of quiet after a change before sending it. During
 a cold launch the shell holds a pending change until that quiet period has
-passed and a stream has arrived. The core has no clock. It refuses an aspect
-event before `stream`, or without the negotiation.
+passed and a stream has arrived. Discard any pending change with the attempt
+and measure again at the next join. The core has no clock. It refuses an
+aspect event before `stream`, or without the negotiation.
 
 The host treats `aspect` as negotiated for an attempt once it has received a
 valid `aspect` from the client in that attempt, in `join` or in an `aspect`
@@ -969,7 +977,11 @@ reason cannot carry this signal across all relays and clients. The core
 returns release and close effects with reason `presentation`. An unknown
 reason is a lost connection. Until the host receives a valid ratio for this
 attempt it sends no `ending` and closes control as before. Without `ending`,
-the shell handles link loss as a disconnection.
+the shell handles link loss as a disconnection. If the receiver reports a
+change of picture size or a stream close with code `4000` and reason
+`presentation` first, the shell immediately takes the same way back as for
+`ending` with reason `presentation`. The later signal from that attempt has
+no effect.
 
 The shell starts a fresh attempt immediately after `presentation` and keeps
 the last picture visible until the new one is drawn. It accepts no input in
@@ -1089,7 +1101,18 @@ Actions are closed objects with `kind` and the following additional fields.
 | `key` | `key` (physical key ID using KeyboardEvent.code), `pressed` (boolean) |
 | `pad` | `input` (device-neutral control ID such as `faceSouth` or `dpadUp`), `pressed` (boolean) |
 
-The host maps pad IDs to game actions and refuses unsupported controls.
+The pad IDs are
+
+* `faceSouth`, `faceEast`, `faceWest`, `faceNorth`
+* `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`
+* `leftBumper`, `rightBumper`, `leftTrigger`, `rightTrigger`
+* `select`, `start`
+* `stickUp`, `stickDown`, `stickLeft`, `stickRight`, `stickPress` for the left stick
+* `rightStickUp`, `rightStickDown`, `rightStickLeft`, `rightStickRight`, `rightStickPress` for the right stick.
+
+The host maps pad IDs to game actions. For an unknown or unsupported ID
+it returns a `result` with outcome `refused` and continues the session.
+The client needs to take no further action on that result.
 
 Pointer marks tell the host that a touch made an action, and who decided it.
 `move` and `button` may have `pointer`: `touch` for a touch that the shell

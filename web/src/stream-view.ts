@@ -82,9 +82,20 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
     ...options, canvas, pacingObserver: observer, staticShaders: !movingEffects.value,
-    transport(...args) {
+    transport(endpoint, subprotocol, on) {
       signal.throwIfAborted()
-      relay = open(...args)
+      relay = open(endpoint, subprotocol, {
+        ...on,
+        close(code, reason) {
+          // The next attempt owns the new relay. Do not let the receiver
+          // reopen this one, even if control already delivered ending.
+          if (code === 4000 && reason === 'presentation') {
+            if (!signal.aborted) dispatch({ type: 'presentation' })
+            return
+          }
+          on.close(code, reason)
+        },
+      })
       return relay
     },
     extensions: movement ? [movement] : undefined,
@@ -98,7 +109,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       if (signal.aborted) return
       if (presented || size.some((n, index) => n !== descriptor.presentation[index])) {
         presented = false
-        queueMicrotask(() => dispatch({ type: 'disconnect' }))
+        queueMicrotask(() => dispatch({ type: 'presentation' }))
         return
       }
       presented = true
