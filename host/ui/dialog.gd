@@ -1963,7 +1963,7 @@ func _focusables(node: Node) -> Array[Control]:
 		if child is Control and (child as Control).is_visible_in_tree():
 			if _can_focus(child):
 				order.append(child)
-			if not child.has_meta("button_part") or child in _list_entries:
+			if not child.has_meta("button_part") or (child is Button and child in _list_entries):
 				order.append_array(_focusables(child))
 	return order
 

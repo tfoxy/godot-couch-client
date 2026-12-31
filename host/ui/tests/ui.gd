@@ -968,6 +968,14 @@ func _check_custom_accept(parent: Control, game: GameInput) -> void:
 	await process_frame
 	await _click(control.get_global_rect().get_center())
 	check("custom-mouse-accept", sent == ["opened", "code_action", "code_action"])
+	# With an open list the engine logs an error if a plain Control is looked up in it; the runner refuses any.
+	dialog.update("players", example("players-problem").value)
+	dialog._open_list("networks")
+	await process_frame
+	check("custom-page-order", not dialog._list_entries.is_empty() and dialog._page_order().any(
+		func(entry: Control) -> bool: return entry is KitControl and dialog.page_body.is_ancestor_of(entry)))
+	dialog.cancel()
+	await process_frame
 	dialog.close_button.grab_focus()
 	await process_frame
 	root.push_input(_key(KEY_K, true))
