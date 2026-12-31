@@ -1,0 +1,15 @@
+{
+  "section": "code",
+  "value": {
+    "rows": [],
+    "address": "",
+    "copy": "",
+    "message": "",
+    "action": {
+      "id": "enable_couch_play",
+      "text": "Turn on Couch play"
+    },
+    "title": "Play on your phone or tablet",
+    "text": "Nobody can connect while Couch play is off."
+  }
+}

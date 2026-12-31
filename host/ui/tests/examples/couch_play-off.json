@@ -1,0 +1,24 @@
+{
+  "section": "couch_play",
+  "value": {
+    "available": true,
+    "mode": "off",
+    "modes": [
+      {
+        "id": "off",
+        "title": "Off",
+        "text": "Nobody can connect."
+      },
+      {
+        "id": "solo",
+        "title": "Solo screens",
+        "text": "Your single player runs, with pause and settings."
+      },
+      {
+        "id": "all",
+        "title": "Every screen",
+        "text": "Everything, the main menu too."
+      }
+    ]
+  }
+}

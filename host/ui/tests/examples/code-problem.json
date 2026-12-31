@@ -1,0 +1,11 @@
+{
+  "section": "code",
+  "value": {
+    "address": "",
+    "copy": "",
+    "message": "The chosen connection is unavailable.",
+    "action": null,
+    "title": "No address available",
+    "text": "Choose another network."
+  }
+}

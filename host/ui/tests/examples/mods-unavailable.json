@@ -1,0 +1,11 @@
+{
+  "section": "mods",
+  "value": {
+    "available": false,
+    "loaded": 0,
+    "total": 0,
+    "entries": [],
+    "ask": null,
+    "note": ""
+  }
+}

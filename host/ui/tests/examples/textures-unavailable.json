@@ -1,0 +1,12 @@
+{
+  "section": "textures",
+  "value": {
+    "available": false,
+    "state": "none",
+    "done": 0,
+    "total": 0,
+    "left": 0,
+    "failed": 0,
+    "phones": []
+  }
+}

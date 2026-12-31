@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run every host test: the Rust tests, the Linux library file and the glibc it needs, a load,
-# call and unload in each engine, the C# file against the same library, and a type check of the macOS
+# call and unload in each engine, the C# file against the same library, the dialog pack and
+# supported UI engines, and a type check of the macOS
 # code for each Apple target that rustc has; the last line names one it has not.
 #   usage: host/scripts/test.sh
 # The engines are HOST_ENGINES_DIR/<version>/godot (default: .local/engines of the main checkout).
@@ -99,6 +100,18 @@ csharp() {
     timeout 300 dotnet run --project "$host/csharp/test" --artifacts-path "$out/artifacts"
 }
 
+ui_pack() {
+  local pack="$work/couch_host_ui.pck" duplicate="$work/couch_host_ui-second.pck"
+  python3 "$host/scripts/build-ui.py" --out "$pack"
+  python3 "$host/scripts/build-ui.py" --out "$pack" --check
+  python3 "$host/scripts/build-ui.py" --out "$duplicate"
+  cmp "$pack" "$duplicate"
+}
+
+ui_engines() {
+  env -u HOST_UI_ENGINE HOST_UI_ENGINES="$engines" "$host/ui/tests/run.sh" "$@"
+}
+
 check rust rust
 check linux-library linux_library
 note="engines ${versions[*]}"
@@ -108,6 +121,19 @@ else
   for version in "${versions[@]}"; do check "engine-$version" engine "$version"; done
 fi
 check csharp csharp
+check ui-pack ui_pack
+missing_ui_engines=()
+for version in "${versions[@]}"; do
+  if [[ ! -x "$engines/$version/godot" ]]; then missing_ui_engines+=("$version"); fi
+done
+if [[ "${HOST_ENGINES:-}" == skip ]]; then
+  note+='; HOST UI ENGINES SKIPPED (HOST_ENGINES=skip)'
+elif (( ${#missing_ui_engines[@]} > 0 )); then
+  note+="; HOST UI ENGINES SKIPPED (missing ${missing_ui_engines[*]})"
+else
+  check ui-loose ui_engines
+  check ui-packed ui_engines --packed "$work/couch_host_ui.pck"
+fi
 for arch in aarch64 x86_64; do
   if compgen -G "$(rustc --print target-libdir --target "$arch-apple-darwin")/libstd-*.rlib" >/dev/null; then
     check "macos-$arch" macos "$arch-apple-darwin"

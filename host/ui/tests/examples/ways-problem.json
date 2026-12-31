@@ -1,0 +1,60 @@
+{
+  "section": "ways",
+  "value": {
+    "chosen": "site",
+    "entries": [
+      {
+        "id": "direct",
+        "title": "Direct address",
+        "icon": "link",
+        "state": "ready",
+        "line": "Works without setup",
+        "enabled": true,
+        "reason": "",
+        "setup": null
+      },
+      {
+        "id": "domain",
+        "title": "Domain name",
+        "icon": "name",
+        "state": "preparing",
+        "line": "Preparing…",
+        "enabled": true,
+        "reason": "Waiting for a certificate.",
+        "setup": null
+      },
+      {
+        "id": "secure",
+        "title": "Secure address",
+        "icon": "lock",
+        "state": "setup",
+        "line": "Needs setup on each device",
+        "enabled": true,
+        "reason": "",
+        "setup": {
+          "text": "Set up"
+        }
+      },
+      {
+        "id": "site",
+        "title": "Website",
+        "icon": "site",
+        "state": "problem",
+        "line": "Connection unavailable",
+        "enabled": false,
+        "reason": "This network cannot reach the website.",
+        "setup": null
+      },
+      {
+        "id": "disabled",
+        "title": "Other connection",
+        "icon": "net",
+        "state": "off",
+        "line": "Turned off",
+        "enabled": false,
+        "reason": "Not available.",
+        "setup": null
+      }
+    ]
+  }
+}

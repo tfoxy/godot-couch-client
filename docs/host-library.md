@@ -8,6 +8,10 @@ in [`host/`](../host).
 This page is the contract between the library and its callers. The interface has ABI version 1.
 Readers ignore JSON members they do not know.
 
+The [shared host dialog](host-dialog.md) is a script-only UI for consuming mods. It takes the
+mod’s values and emits commands for it to handle. Build its separate resource pack with
+`python3 host/scripts/build-ui.py --out couch_host_ui.pck`; it works in Godot 4.1.1 through 4.7.2.
+
 ## Files
 
 `host/scripts/build.sh --target linux|windows|macos --out DIR` puts one stripped library,

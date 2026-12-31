@@ -1,0 +1,29 @@
+{
+  "section": "players",
+  "value": {
+    "people": [],
+    "problems": [
+      {
+        "id": "blocked",
+        "title": "A phone could not connect",
+        "line": "192.168.1.22, 2 min ago",
+        "tone": "warn",
+        "text": "A firewall may be blocking the connection.",
+        "advice": "Allow the game through the firewall.",
+        "outcome": "",
+        "actions": [
+          {
+            "id": "allow",
+            "text": "Allow through firewall",
+            "main": true,
+            "busy": true
+          }
+        ],
+        "report": true,
+        "dismiss": true
+      }
+    ],
+    "solved": [],
+    "dropped": 0
+  }
+}

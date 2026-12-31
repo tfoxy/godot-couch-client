@@ -1,0 +1,23 @@
+{
+  "section": "notices",
+  "value": [
+    {
+      "id": "error",
+      "tone": "error",
+      "title": "Connection notice",
+      "text": "Check the selected network.",
+      "actions": [
+        {
+          "id": "continue",
+          "text": "Continue",
+          "main": true
+        },
+        {
+          "id": "dismiss",
+          "text": "Dismiss",
+          "main": false
+        }
+      ]
+    }
+  ]
+}

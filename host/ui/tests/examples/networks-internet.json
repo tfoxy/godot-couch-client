@@ -1,0 +1,64 @@
+{
+  "section": "networks",
+  "value": {
+    "chosen": "internet",
+    "entries": [
+      {
+        "id": "fixed",
+        "kind": "fixed",
+        "title": "Fixed address",
+        "line": "192.168.1.20",
+        "recommended": false,
+        "warning": ""
+      },
+      {
+        "id": "lan",
+        "kind": "ethernet",
+        "title": "Ethernet",
+        "line": "192.168.1.20",
+        "recommended": true,
+        "warning": ""
+      },
+      {
+        "id": "wifi",
+        "kind": "wifi",
+        "title": "Wi-Fi",
+        "line": "192.168.1.22",
+        "recommended": false,
+        "warning": ""
+      },
+      {
+        "id": "vpn",
+        "kind": "vpn",
+        "title": "Home VPN",
+        "line": "10.8.0.2",
+        "recommended": false,
+        "warning": ""
+      },
+      {
+        "id": "other",
+        "kind": "other",
+        "title": "Other adapter",
+        "line": "192.168.2.2",
+        "recommended": false,
+        "warning": ""
+      },
+      {
+        "id": "name",
+        "kind": "name",
+        "title": "PC name",
+        "line": "gamepc.local",
+        "recommended": false,
+        "warning": "The name did not answer the check."
+      },
+      {
+        "id": "internet",
+        "kind": "internet",
+        "title": "Internet",
+        "line": "For friends outside your home",
+        "recommended": false,
+        "warning": ""
+      }
+    ]
+  }
+}

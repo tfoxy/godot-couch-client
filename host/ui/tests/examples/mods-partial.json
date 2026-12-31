@@ -1,0 +1,33 @@
+{
+  "section": "mods",
+  "value": {
+    "available": true,
+    "loaded": 2,
+    "total": 3,
+    "entries": [
+      {
+        "id": "letters",
+        "name": "Better Fonts",
+        "on": false,
+        "locked": false,
+        "line": "Off"
+      },
+      {
+        "id": "maps",
+        "name": "Map Notes",
+        "on": true,
+        "locked": false,
+        "line": "On, needed by Better Fonts"
+      },
+      {
+        "id": "levels",
+        "name": "Extra Levels",
+        "on": true,
+        "locked": true,
+        "line": "Changes the game, so everybody needs it"
+      }
+    ],
+    "ask": null,
+    "note": ""
+  }
+}

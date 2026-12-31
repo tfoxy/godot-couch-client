@@ -1,0 +1,21 @@
+{
+  "section": "textures",
+  "value": {
+    "available": true,
+    "state": "ready",
+    "done": 4032,
+    "total": 4032,
+    "left": 0,
+    "failed": 0,
+    "phones": [
+      {
+        "name": "Leo",
+        "kind": "phone"
+      },
+      {
+        "name": "Marta",
+        "kind": "tablet"
+      }
+    ]
+  }
+}

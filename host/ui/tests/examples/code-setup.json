@@ -1,0 +1,15 @@
+{
+  "section": "code",
+  "value": {
+    "rows": [],
+    "address": "",
+    "copy": "",
+    "message": "",
+    "action": {
+      "id": "setup",
+      "text": "Set up secure address"
+    },
+    "title": "Secure address",
+    "text": "Follow the setup steps on your device."
+  }
+}

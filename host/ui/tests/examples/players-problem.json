@@ -1,0 +1,93 @@
+{
+  "section": "players",
+  "value": {
+    "people": [
+      {
+        "id": "marta",
+        "name": "Marta",
+        "icon": "tablet",
+        "line": "2 devices, playing",
+        "warn": false,
+        "devices": [
+          {
+            "id": "tablet",
+            "label": "Tablet",
+            "kind": "tablet",
+            "line": "Playing",
+            "step": 6,
+            "steps": 6,
+            "since_s": 72
+          },
+          {
+            "id": "other",
+            "label": "Other device",
+            "kind": "unknown",
+            "line": "Playing",
+            "step": 6,
+            "steps": 6,
+            "since_s": 69
+          }
+        ]
+      },
+      {
+        "id": "leo",
+        "name": "Leo",
+        "icon": "phone",
+        "line": "Starting the game",
+        "warn": true,
+        "devices": [
+          {
+            "id": "phone",
+            "label": "Phone",
+            "kind": "phone",
+            "line": "Starting the game",
+            "step": 3,
+            "steps": 6,
+            "since_s": 10.5
+          }
+        ]
+      },
+      {
+        "id": "new",
+        "name": "",
+        "icon": "pc",
+        "line": "Joining",
+        "warn": false,
+        "devices": [
+          {
+            "id": "pc",
+            "label": "Computer",
+            "kind": "pc",
+            "line": "Choosing a name",
+            "step": 1,
+            "steps": 6,
+            "since_s": 2
+          }
+        ]
+      }
+    ],
+    "problems": [
+      {
+        "id": "blocked",
+        "title": "A phone could not connect",
+        "line": "192.168.1.22, 2 min ago",
+        "tone": "warn",
+        "text": "A firewall may be blocking the connection.",
+        "advice": "Allow the game through the firewall.",
+        "outcome": "",
+        "actions": [
+          {
+            "id": "allow",
+            "text": "Allow through firewall",
+            "main": true,
+            "busy": false
+          }
+        ],
+        "report": true,
+        "dismiss": true
+      }
+    ],
+    "solved": [],
+    "dropped": 0
+  }
+}
