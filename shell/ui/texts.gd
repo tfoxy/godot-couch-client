@@ -16,6 +16,12 @@ static var _placeholder := RegEx.create_from_string("\\{([a-zA-Z_][a-zA-Z0-9_]*)
 static var _sentence_end := RegEx.create_from_string("[.!?…。！？]$")
 
 
+## System fonts draw some characters by language, such as the Japanese full stop. The engine would
+## take the device's first language, which can be one the shell has no words for.
+static func _static_init() -> void:
+	TranslationServer.set_locale(language)
+
+
 static func _preferences() -> PackedStringArray:
 	var preferred := OS.get_preferred_locales()
 	# Godot exposes the platform's list where it has one. On Unix, LANGUAGE

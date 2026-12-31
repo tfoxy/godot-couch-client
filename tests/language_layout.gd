@@ -232,9 +232,13 @@ func pages() -> void:
 
 
 ## A category's name is one line wherever the rail has room for it, also where the
-## language lets a line break between any two characters.
+## language lets a line break between any two characters. A tab that never wraps
+## only has to be as wide as its text.
 func category_lines(at: String) -> void:
 	for button: Button in panel.get_node("%Nav").get_children():
+		if button.autowrap_mode == TextServer.AUTOWRAP_OFF:
+			check(button.size.x >= button.get_minimum_size().x, "%s category '%s' is cut off" % [at, button.text])
+			continue
 		var available := button.size.x - button.get_theme_stylebox("normal").get_minimum_size().x
 		if button.icon != null and button.icon_alignment != HORIZONTAL_ALIGNMENT_CENTER:
 			var limit := button.get_theme_constant("icon_max_width")

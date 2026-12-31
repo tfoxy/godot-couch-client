@@ -22,6 +22,11 @@ func check(ok: bool, description: String) -> void:
 		printerr("FAIL: " + description)
 
 
+func check_engine_language() -> void:
+	check(TranslationServer.get_locale() == TranslationServer.standardize_locale(Texts.language),
+		"the engine draws characters for the language shown")
+
+
 func check_host_screens() -> void:
 	var original := Texts.language
 	for tag: String in Texts.LANGUAGES:
@@ -75,6 +80,7 @@ func _run() -> void:
 	check(Texts.plural("join.devices", 1) == "1 device", "singular")
 	check(Texts.plural("join.devices", 2) == "2 devices", "plural")
 	check_numbers()
+	check_engine_language()
 	check_host_screens()
 	var scene := HostScreen.instantiate()
 	root.add_child(scene)
