@@ -38,7 +38,8 @@ def check(label, command, extensions):
     result = subprocess.run([*command, "--headless", "--", "--self-check"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
     lines = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-    expected = {"extensions": extensions, "main_scene": True, "ok": ok, "version": metadata["app_version"]}
+    expected = {"extensions": extensions, "main_scene": True, "line_breaks": True, "ok": ok,
+                "version": metadata["app_version"]}
     if result.returncode != (0 if ok else 1) or lines != [expected]:
         print(f"FAIL {label} exit={result.returncode}\n{result.stdout}", flush=True)
         return False

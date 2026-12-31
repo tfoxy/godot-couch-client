@@ -301,6 +301,8 @@ PYMETA
 unzip -Z1 "$OUT/shell.apk" > "$OUT/apk-files.txt"
 grep -Fx 'lib/arm64-v8a/librs_core_ext.so' "$OUT/apk-files.txt"
 grep -Fx 'lib/arm64-v8a/libcouch_core_ext.so' "$OUT/apk-files.txt"
+# ICU's line breaking data: without it Thai, Japanese and Chinese cannot break inside a sentence.
+grep -Fx 'assets/icudt_godot.dat' "$OUT/apk-files.txt" || { echo 'APK lacks the line breaking data' >&2; exit 1; }
 if [[ "$mode" = release ]] && grep -F 'assets/shell/scan/camera_check' "$OUT/apk-files.txt"; then
   echo 'release APK carries the debug camera check' >&2; exit 1
 fi

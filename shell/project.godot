@@ -17,6 +17,10 @@ window/handheld/orientation=6
 ; Keep A/B frame pacing comparable; choose a Swappy mode deliberately later.
 window/frame_pacing/android/enable_frame_pacing=false
 
+[internationalization]
+; ICU's data in every export (about 4 MB): without it Thai, Japanese and Chinese lines are cut inside words.
+locale/include_text_server_data=true
+
 [rendering]
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="gl_compatibility"

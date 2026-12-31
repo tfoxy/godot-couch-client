@@ -92,7 +92,8 @@ where FUSE is unavailable. The test script uses that option in four digest-pinne
 No extra packages are installed in the containers.
 
 Both desktop exports take `COUCHCLIENT_VERSION_NAME`, defaulting to `0.0.0-dev+<short commit>`.
-Pass `--headless -- --self-check` to the application to check the main scene and both extensions.
+Pass `--headless -- --self-check` to the application to check the main scene, both extensions and
+the line breaking data for languages written without spaces.
 The JSON result includes the application version. A missing component gives a nonzero exit code.
 For a reproducibility check, repeat the Linux build with the same inputs and tools and compare
 `appimage_sha256` in `build/linux/build.json`. Only staged Linux scenes get deterministic node IDs.

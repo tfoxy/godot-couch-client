@@ -17,6 +17,8 @@ for (const path of entry === "shell/shell.gd" ? ["shell.gd"] : ["shell.gd", entr
 }
 for (const path of [
   "project.binary",
+  // ICU's line breaking data: without it Thai, Japanese and Chinese cannot break inside a sentence.
+  "icudt_godot.dat",
   "shell.gd",
   "self_check.gd",
   "ext/rs_core.gdextension",

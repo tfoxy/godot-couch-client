@@ -74,7 +74,8 @@ cmp "$OUT/export/godot-couch" "$template"
 cmp "$OUT/export/librs_core_ext.so" "$RS/receiver/ext/build/librs_core_ext.so"
 cmp "$OUT/export/libcouch_core_ext.so" "$REPO/shell/core_ext/build/libcouch_core_ext.so"
 for legal in "${LEGAL_FILES[@]}"; do cmp "$OUT/export/legal/$legal" "$OUT/shell/legal/$legal"; done
-XDG_DATA_HOME="$REPO/.local/linux-export-check" timeout 30 "$OUT/export/godot-couch" --headless -- --self-check > "$OUT/self-check.log" 2>&1
+XDG_DATA_HOME="$REPO/.local/linux-export-check" timeout 30 "$OUT/export/godot-couch" --headless -- --self-check > "$OUT/self-check.log" 2>&1 ||
+  { cat "$OUT/self-check.log" >&2; exit 1; }
 "$REPO/scripts/package-linux-shell.sh"
 python3 - "$OUT" "$template" "$version" <<'PY'
 from pathlib import Path
@@ -85,7 +86,7 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 check = [json.loads(line) for line in (out / 'self-check.log').read_text().splitlines() if line.startswith('{')]
 assert check == [{'ok': True, 'version': os.environ['COUCHCLIENT_VERSION_NAME'],
-                  'extensions': ['CouchCore', 'RsCore'], 'main_scene': True}], check
+                  'extensions': ['CouchCore', 'RsCore'], 'main_scene': True, 'line_breaks': True}], check
 metadata = {
     'entry': 'layered', 'schema': 'linux-shell-build/1', 'godot_version': sys.argv[3],
     'appimage_sha256': digest(out / 'godot-couch-x86_64.AppImage'),
