@@ -187,6 +187,8 @@ export default {
   "sound.own_screen": "호스트의 자체 화면이므로 여기서는 소리가 나지 않습니다.",
   "sound.unavailable": "지금은 호스트가 소리를 전송할 수 없습니다. 다시 시도하려면 ‘소리’를 껐다가 켜세요.",
   "sound.unlock": "탭하여 소리 켜기",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "업데이트",
   "update.close_windows": "다른 Couch Client 창을 닫고 다시 시도하세요.",
   "update.failed": "업데이트할 수 없습니다. 다시 시도하세요.",

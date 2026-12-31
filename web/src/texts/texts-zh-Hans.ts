@@ -187,6 +187,8 @@ export default {
   "sound.own_screen": "这里没有音频，因为这是主机自己的屏幕。",
   "sound.unavailable": "主机暂时无法发送音频。请将“音频”关闭后再开启以重试。",
   "sound.unlock": "点按以播放音频",
+  "text.sentence": "{text}。",
+  "text.sentences": "{first}{second}",
   "update.action": "更新",
   "update.close_windows": "请关闭其他 Couch Client 窗口，然后重试。",
   "update.failed": "无法更新。请重试。",

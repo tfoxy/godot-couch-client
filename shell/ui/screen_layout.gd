@@ -31,6 +31,17 @@ static func longest_word(control: Control, text: String) -> float:
 	return ceilf(widest)
 
 
+## The width of the widest of a name's words, where a line may break at a space and nowhere
+## else. The engine's line breaking also finds places inside a Japanese or Thai word.
+static func longest_spaced_word(control: Control, text: String) -> float:
+	var widest := 0.0
+	for word: String in text.split(" ", false):
+		var line := TextLine.new()
+		line.add_string(word, control.get_theme_font("font"), control.get_theme_font_size("font_size"))
+		widest = maxf(widest, line.get_line_width())
+	return ceilf(widest)
+
+
 static func safe_rect(screen: Control) -> Rect2:
 	var available := Rect2(Vector2.ZERO, screen.size)
 	if safe_override.has_area():

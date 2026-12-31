@@ -187,6 +187,8 @@ export default {
   "sound.own_screen": "ホスト自身の画面のため、ここでは音が出ません。",
   "sound.unavailable": "現在ホストは音声を送信できません。「音声」を一度オフにしてからオンにして、もう一度お試しください。",
   "sound.unlock": "タップして音声を再生",
+  "text.sentence": "{text}。",
+  "text.sentences": "{first}{second}",
   "update.action": "更新",
   "update.close_windows": "ほかのCouch Clientのウィンドウを閉じて、もう一度お試しください。",
   "update.failed": "更新できませんでした。もう一度お試しください。",

@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}: {value}",
+  "accessibility.list": "{first} {second}",
   "accessibility.next": "ถัดไป",
   "accessibility.off": "ปิด",
   "accessibility.on": "เปิด",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}: {value} เลือกแล้ว",
   "accessibility.stepper": "{name}: {direction} ตอนนี้ {value}",
   "accessibility.switch": "{name} {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "แพ็กไคลเอนต์เรียกใช้โค้ดบนอุปกรณ์นี้ได้ อนุมัติเฉพาะผู้เผยแพร่ที่คุณไว้วางใจ",
   "approve.approve": "อนุมัติ",
   "approve.host_origin": "ต้นทางของโฮสต์",
@@ -408,6 +410,8 @@
   "sound.own_screen": "ที่นี่ไม่มีเสียงเพราะเป็นหน้าจอของโฮสต์เอง",
   "sound.unavailable": "ตอนนี้โฮสต์ส่งเสียงไม่ได้ ปิดแล้วเปิด “เสียง” เพื่อลองอีกครั้ง",
   "sound.unlock": "แตะเพื่อเปิดเสียง",
+  "text.sentence": "{text}",
+  "text.sentences": "{first} {second}",
   "update.action": "อัปเดต",
   "update.close_windows": "ปิดหน้าต่างอื่นของ Couch Client แล้วลองอีกครั้ง",
   "update.failed": "อัปเดตไม่ได้ ลองอีกครั้ง",

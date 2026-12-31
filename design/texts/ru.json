@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}: {value}",
+  "accessibility.list": "{first}, {second}",
   "accessibility.next": "далее",
   "accessibility.off": "выключено",
   "accessibility.on": "включено",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}: {value}, выбрано",
   "accessibility.stepper": "{name}: {direction}, сейчас {value}",
   "accessibility.switch": "{name}, {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "Пакет клиента может выполнять код на этом устройстве. Одобряйте только тех издателей, которым доверяете.",
   "approve.approve": "Одобрить",
   "approve.host_origin": "Источник хоста",
@@ -414,6 +416,8 @@
   "sound.own_screen": "Здесь нет звука, так как это экран самого хоста.",
   "sound.unavailable": "Сейчас хост не может передавать звук. Выключите и снова включите «Звук», чтобы повторить попытку.",
   "sound.unlock": "Коснитесь, чтобы включить звук",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Обновить",
   "update.close_windows": "Закройте остальные окна Couch Client и попробуйте ещё раз.",
   "update.failed": "Не удалось обновить. Попробуйте ещё раз.",

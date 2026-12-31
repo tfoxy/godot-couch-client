@@ -187,6 +187,8 @@ export default {
   "sound.own_screen": "ที่นี่ไม่มีเสียงเพราะเป็นหน้าจอของโฮสต์เอง",
   "sound.unavailable": "ตอนนี้โฮสต์ส่งเสียงไม่ได้ ปิดแล้วเปิด “เสียง” เพื่อลองอีกครั้ง",
   "sound.unlock": "แตะเพื่อเปิดเสียง",
+  "text.sentence": "{text}",
+  "text.sentences": "{first} {second}",
   "update.action": "อัปเดต",
   "update.close_windows": "ปิดหน้าต่างอื่นของ Couch Client แล้วลองอีกครั้ง",
   "update.failed": "อัปเดตไม่ได้ ลองอีกครั้ง",

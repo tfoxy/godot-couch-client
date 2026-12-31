@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}: {value}",
+  "accessibility.list": "{first}, {second}",
   "accessibility.next": "weiter",
   "accessibility.off": "aus",
   "accessibility.on": "an",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}: {value}, ausgewählt",
   "accessibility.stepper": "{name}: {direction}, jetzt {value}",
   "accessibility.switch": "{name}, {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "Ein Clientpaket kann auf diesem Gerät Code ausführen. Lass nur Herausgeber zu, denen du vertraust.",
   "approve.approve": "Zulassen",
   "approve.host_origin": "Hostursprung",
@@ -410,6 +412,8 @@
   "sound.own_screen": "Hier gibt es keinen Ton, da dies der eigene Bildschirm des Hosts ist.",
   "sound.unavailable": "Der Host kann gerade keinen Ton senden. Schalte „Spielton“ aus und wieder ein, um es erneut zu versuchen.",
   "sound.unlock": "Tippe, um den Ton zu starten",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Aktualisieren",
   "update.close_windows": "Schließe die anderen Fenster von Couch Client und versuche es erneut.",
   "update.failed": "Aktualisierung fehlgeschlagen. Versuche es erneut.",

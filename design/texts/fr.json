@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name} : {value}",
+  "accessibility.list": "{first}, {second}",
   "accessibility.next": "suivant",
   "accessibility.off": "désactivé",
   "accessibility.on": "activé",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name} : {value}, sélectionné",
   "accessibility.stepper": "{name} : {direction}, valeur actuelle : {value}",
   "accessibility.switch": "{name}, {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "Un paquet client peut exécuter du code sur cet appareil. N’autorisez que les éditeurs de confiance.",
   "approve.approve": "Autoriser",
   "approve.host_origin": "Origine de l’hôte",
@@ -412,6 +414,8 @@
   "sound.own_screen": "Pas de son ici, car c’est l’écran de l’hôte lui-même.",
   "sound.unavailable": "L’hôte ne peut pas transmettre de son pour le moment. Désactivez puis réactivez « Son » pour réessayer.",
   "sound.unlock": "Touchez pour activer le son",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Mettre à jour",
   "update.close_windows": "Fermez les autres fenêtres de Couch Client et réessayez.",
   "update.failed": "Échec de la mise à jour. Réessayez.",

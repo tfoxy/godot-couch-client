@@ -193,6 +193,8 @@ export default {
   "sound.own_screen": "Здесь нет звука, так как это экран самого хоста.",
   "sound.unavailable": "Сейчас хост не может передавать звук. Выключите и снова включите «Звук», чтобы повторить попытку.",
   "sound.unlock": "Коснитесь, чтобы включить звук",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Обновить",
   "update.close_windows": "Закройте остальные окна Couch Client и попробуйте ещё раз.",
   "update.failed": "Не удалось обновить. Попробуйте ещё раз.",

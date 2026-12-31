@@ -189,6 +189,8 @@ export default {
   "sound.own_screen": "Hier gibt es keinen Ton, da dies der eigene Bildschirm des Hosts ist.",
   "sound.unavailable": "Der Host kann gerade keinen Ton senden. Schalte „Spielton“ aus und wieder ein, um es erneut zu versuchen.",
   "sound.unlock": "Tippe, um den Ton zu starten",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Aktualisieren",
   "update.close_windows": "Schließe die anderen Fenster von Couch Client und versuche es erneut.",
   "update.failed": "Aktualisierung fehlgeschlagen. Versuche es erneut.",

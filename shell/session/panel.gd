@@ -153,7 +153,7 @@ func _opening_help_height(width: float) -> float:
 	var font_size: int = %HelpText.get_theme_font_size("normal_font_size")
 	var text_width: float = width - %Help.get_theme_stylebox("panel").get_minimum_size().x \
 			- _size("icon_small") - _size("space_2")
-	var height := font.get_multiline_string_size(" ".join(_help_of(row, focused)), HORIZONTAL_ALIGNMENT_LEFT,
+	var height := font.get_multiline_string_size(Texts.sentences(_help_of(row, focused)), HORIZONTAL_ALIGNMENT_LEFT,
 			text_width, font_size, -1, TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND
 			| TextServer.BREAK_ADAPTIVE).y
 	var lines := roundi(height / font.get_height(font_size))
@@ -183,7 +183,9 @@ func _help_of(row: Fields.Row, focused: Control) -> PackedStringArray:
 	if not about.help.is_empty():
 		parts.append(about.help)
 	parts.append(APPLIES.get(about.applies, ""))
-	return PackedStringArray(["%s." % Kinds.KINDS[about.affects].name, " ".join(parts)])
+	for index: int in parts.size():
+		parts[index] = Texts.sentence(parts[index])
+	return PackedStringArray([Texts.sentence(Kinds.KINDS[about.affects].name), Texts.sentences(parts)])
 
 
 ## Who the setting affects comes first, in its own colour.
@@ -195,7 +197,8 @@ func _show_help(row: Fields.Row) -> void:
 	if not help.is_empty():
 		var color := get_theme_color("all_seats" if row.affects == Kinds.ALL_SEATS else "text", "Couch")
 		# The host's words are shown as they are, not read as markup.
-		text = "[color=#%s]%s[/color] %s" % [color.to_html(false), help[0], help[1].replace("[", "[lb]")]
+		text = Texts.sentences(PackedStringArray(["[color=#%s]%s[/color]" % [color.to_html(false), help[0]],
+				help[1].replace("[", "[lb]")]))
 	%HelpText.text = text
 	%HelpIcon.visible = not text.is_empty()
 	%HelpScroll.scroll_vertical = 0
@@ -266,14 +269,14 @@ func _place_columns() -> void:
 
 
 ## The rail widens to the longest word of its names, which differs by language,
-## but only into width that the page's rows can spare. Where enlarged text leaves
-## none, a long name wraps inside the word.
+## but only into width that the page's rows can spare. A name breaks only at a
+## space; where enlarged text leaves no width, a long word wraps inside.
 func _rail_width() -> float:
 	var width := float(_size("rail"))
 	var buttons: Array[Node] = %Nav.get_children()
 	buttons.append(%Resume)
 	for button: Button in buttons:
-		var needed: float = Layout.longest_word(button, button.text) \
+		var needed: float = Layout.longest_spaced_word(button, button.text) \
 				+ button.get_theme_stylebox("normal").get_minimum_size().x
 		if button.icon != null and button.icon_alignment != HORIZONTAL_ALIGNMENT_CENTER:
 			var limit := button.get_theme_constant("icon_max_width")

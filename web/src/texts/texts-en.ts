@@ -189,6 +189,8 @@ export default {
   "sound.own_screen": "No sound here: this is the host's own screen.",
   "sound.unavailable": "The host cannot send sound now. Turn Sound off and on to try again.",
   "sound.unlock": "Tap to start the sound",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Update",
   "update.close_windows": "Close the other Couch Client windows and try again.",
   "update.failed": "Could not update. Try again.",

@@ -116,7 +116,7 @@ func opened() -> void:
 		words.append(UNVERIFIED)
 	if port != _origin.get_slice(":", _origin.get_slice_count(":") - 1).to_int():
 		words.append(Texts.t("session.udp_port", {"port": port}))
-	note = " ".join(words)
+	note = Texts.sentences(words)
 
 
 ## The connection did not open: `outcome` is the client's, or "failed".

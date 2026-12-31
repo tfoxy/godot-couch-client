@@ -892,7 +892,7 @@ describe('settings panel', () => {
     expect(help()).toBe('This device. Only here. Takes effect now.')
     element('.panel-resume').focus()
     await nextTick()
-    expect([mark(), help()]).toEqual([undefined, ' '])
+    expect([mark(), help()]).toEqual([undefined, ''])
     preset('ours')!.focus()
     await nextTick()
     expect(mark()).toBe('All seats')

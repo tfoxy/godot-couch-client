@@ -60,7 +60,11 @@ class Row extends Button:
 		details.visible = not notes.is_empty()
 		reason.text = Layout.display_text(item.get("reason", "")) if disabled else ""
 		reason.visible = not reason.text.is_empty()
-		accessibility_name = " ".join([label.text, details.text, reason.text]).strip_edges()
+		var said := ""
+		for part: String in [label.text, details.text, reason.text]:
+			if not part.is_empty():
+				said = part if said.is_empty() else Texts.t("accessibility.words", {"first": said, "second": part})
+		accessibility_name = said.strip_edges()
 		path = item.get("icon", "")
 
 	func set_icon_texture(texture: Texture2D) -> void:

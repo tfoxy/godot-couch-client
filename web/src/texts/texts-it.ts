@@ -191,6 +191,8 @@ export default {
   "sound.own_screen": "Qui non c’è audio perché è lo schermo dell’host stesso.",
   "sound.unavailable": "Al momento l’host non può inviare audio. Disattiva e riattiva «Audio» per riprovare.",
   "sound.unlock": "Tocca per attivare l’audio",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Aggiorna",
   "update.close_windows": "Chiudi le altre finestre di Couch Client e riprova.",
   "update.failed": "Impossibile aggiornare. Riprova.",

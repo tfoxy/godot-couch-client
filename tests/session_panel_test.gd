@@ -1334,7 +1334,7 @@ func help_strip() -> void:
 		var rows := fields.page_rows()
 		var expected := {
 			1: "All seats. Limits how many times per second the game updates. Takes effect now.",
-			2: "This device. [b]Fast [color=red] Reconnects the stream.",
+			2: "This device. [b]Fast [color=red]. Reconnects the stream.",
 			3: "This device. Takes effect next session.",
 		}
 		for index: int in expected:

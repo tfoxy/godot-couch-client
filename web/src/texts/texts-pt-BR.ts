@@ -191,6 +191,8 @@ export default {
   "sound.own_screen": "Não há áudio aqui porque esta é a tela do próprio host.",
   "sound.unavailable": "O host não pode enviar áudio agora. Desative e reative “Áudio” para tentar novamente.",
   "sound.unlock": "Toque para ativar o áudio",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Atualizar",
   "update.close_windows": "Feche as outras janelas do Couch Client e tente novamente.",
   "update.failed": "Não foi possível atualizar. Tente novamente.",

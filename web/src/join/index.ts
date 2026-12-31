@@ -53,6 +53,17 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const check = page?.check ?? directOffer
   let lastOrigin: string | undefined
 
+  // The button is also Connect, Cancel and Retry. Only Join waits for a name, as in the app.
+  let asksName = false
+  function checkName() {
+    button.disabled = Boolean(page?.updating) || (asksName && !player.value.trim())
+  }
+  function submitAs(label: string, needsName = false) {
+    button.textContent = label
+    asksName = needsName
+    checkName()
+  }
+
   const automatic = form.querySelector<HTMLInputElement>('#automatic')
   const hosted = !automatic
   const identity = form.querySelector<HTMLElement>('#identity')!
@@ -71,13 +82,17 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     const offered = form.classList.contains('offered')
     identity.hidden = button.hidden || (!hasHosts && !preferences.name && !offered && !identity.contains(document.activeElement))
   }
-  player.oninput = () => { preferences.name = player.value }
+  player.oninput = () => {
+    preferences.name = player.value
+    checkName()
+  }
   if (automatic) {
     automatic.onchange = () => { preferences.automatic = automatic.checked }
     watch(() => preferences.automatic, on => { automatic.checked = on }, { immediate: true, flush: 'sync' })
   }
   watch(() => preferences.name, name => {
     if (player.value !== name) player.value = name
+    checkName()
     showIdentity()
   }, { immediate: true, flush: 'sync' })
 
@@ -195,7 +210,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     showIdentity()
     page?.reset()
     joining = false
-    button.textContent = t('hosts.connect')
+    submitAs(t('hosts.connect'))
     status.textContent = ''
     entry.hidden = false
     page?.update()
@@ -223,7 +238,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         const last = current?.target ?? target ?? choice
         reset()
         status.textContent = t('session.reconnect_failed')
-        button.textContent = t('common.retry')
+        submitAs(t('common.retry'))
         retry = () => { void start(origin, { resume: last }) }
         button.focus()
       })
@@ -290,7 +305,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         older.onclick = () => location.assign(otherPage)
         status.after(older)
       }
-      button.textContent = t('common.retry')
+      submitAs(t('common.retry'))
       retry = () => { void start(origin, options) }
     } else if (code === 'name-unknown' || code === 'place-taken') {
       // A refused offer negotiated no switches. A new name needs a fresh offer.
@@ -301,7 +316,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       status.textContent = ''
       if (text) showNotice(text)
       if (!settings.shown) player.focus()
-      button.textContent = t('join.submit')
+      submitAs(t('join.submit'), true)
       retry = () => {
         const name = player.value.trim()
         if (validName(name)) void start(origin, { resume: { name } })
@@ -318,7 +333,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     function load() {
       retry = cancelSelection
       cancel.hidden = true
-      button.textContent = t('common.cancel')
+      submitAs(t('common.cancel'))
       status.textContent = t('join.loading_players')
       return picker!.refresh()
     }
@@ -334,7 +349,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       nameEntry(canType)
       if (retry) {
         retry = undefined
-        button.textContent = t('join.submit')
+        submitAs(t('join.submit'), true)
         cancel.hidden = !page
         status.textContent = ''
       }
@@ -352,7 +367,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       const held = document.activeElement?.closest('#players')
       nameEntry(true)
       cancel.hidden = !page
-      button.textContent = t('common.retry')
+      submitAs(t('common.retry'))
       status.textContent = text
       retry = () => { void load() }
       if (held || document.activeElement === document.body) button.focus()
@@ -502,7 +517,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       }
       warning.hidden = host.secure
       settings.unencrypted = !host.secure
-      button.textContent = t('join.submit')
+      submitAs(t('join.submit'), true)
       showSelection()
       if (options.notice) showNotice(options.notice)
       if (reconnect) join(reconnect.name)
@@ -545,7 +560,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     cancel.hidden = true
     joining = true
     page?.update()
-    button.textContent = t('common.cancel')
+    submitAs(t('common.cancel'))
     status.textContent = t('join.joining')
     if (pickedRow) button.focus()
     void begin?.(target)
@@ -568,7 +583,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   form.onsubmit = event => {
     event.preventDefault()
     if (page?.updating) return
-    if (button.hidden) return
+    // Enter in the empty name field starts nothing, however the form was submitted.
+    if (button.hidden || button.disabled) return
     if (retry) retry()
     else if (joining) cancelSelection()
     else if (current) pick()

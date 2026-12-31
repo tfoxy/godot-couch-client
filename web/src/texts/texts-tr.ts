@@ -189,6 +189,8 @@ export default {
   "sound.own_screen": "Bu, sunucunun kendi ekranı olduğu için burada ses yok.",
   "sound.unavailable": "Sunucu şu anda ses gönderemiyor. Tekrar denemek için “Ses” ayarını kapatıp aç.",
   "sound.unlock": "Sesi başlatmak için dokun",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Güncelle",
   "update.close_windows": "Diğer Couch Client pencerelerini kapatıp tekrar dene.",
   "update.failed": "Güncellenemedi. Tekrar dene.",

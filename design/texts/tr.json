@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}: {value}",
+  "accessibility.list": "{first}, {second}",
   "accessibility.next": "sonraki",
   "accessibility.off": "kapalı",
   "accessibility.on": "açık",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}: {value}, seçili",
   "accessibility.stepper": "{name}: {direction}, şu an {value}",
   "accessibility.switch": "{name}, {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "İstemci paketi bu cihazda kod çalıştırabilir. Yalnızca güvendiğin yayıncıları onayla.",
   "approve.approve": "Onayla",
   "approve.host_origin": "Sunucu kaynağı",
@@ -410,6 +412,8 @@
   "sound.own_screen": "Bu, sunucunun kendi ekranı olduğu için burada ses yok.",
   "sound.unavailable": "Sunucu şu anda ses gönderemiyor. Tekrar denemek için “Ses” ayarını kapatıp aç.",
   "sound.unlock": "Sesi başlatmak için dokun",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Güncelle",
   "update.close_windows": "Diğer Couch Client pencerelerini kapatıp tekrar dene.",
   "update.failed": "Güncellenemedi. Tekrar dene.",

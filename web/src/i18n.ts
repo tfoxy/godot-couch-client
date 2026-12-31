@@ -58,6 +58,29 @@ export function plural(key: PluralKey, count: number, args: Args = {}): string {
   return interpolate(catalogue[form] ?? catalogue[fallback] ?? english[fallback], { count: numberText(count), ...args })
 }
 
+const sentenceEnd = /[.!?…。！？]$/
+
+/** A part of a line as a sentence: ended as the language ends one, unless it already ends.
+ * The app's `Texts.sentence` is the same rule. */
+export function sentence(part: string): string {
+  const text = part.replace(/\s+/g, ' ').trim()
+  return !text || sentenceEnd.test(text) ? text : t('text.sentence', { text })
+}
+
+/** Sentences one after another, parted as the language parts them. */
+export function sentences(parts: string[]): string {
+  return parts.filter(Boolean).reduce((first, second) => first ? t('text.sentences', { first, second }) : second, '')
+}
+
+/** What stands between two sentences, for markup that sets one of them apart. */
+export const sentenceGap = t('text.sentences', { first: '', second: '' })
+
+/** A Thai word has places a browser would break it at, and no style turns them off: a word
+ * joiner between its letters does. CSS `word-break: keep-all` covers Chinese, Japanese and Korean. */
+export function keepWords(name: string): string {
+  return name.replace(/([\u0E00-\u0E7F])(?=[\u0E00-\u0E7F])(?![\p{M}\u0E33])/gu, '$1\u2060')
+}
+
 /** The entry HTML has generated English text so it also reads before JS runs. */
 export function localizeDocument(doc = document): void {
   doc.documentElement.lang = language

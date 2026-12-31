@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t } from './i18n'
+import { keepWords, sentence, sentenceGap, sentences, t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, provide, ref, useSlots, watch } from 'vue'
 import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
@@ -186,10 +186,9 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   if (!api) return { kind: settingKind(setting), rest: [motion.has(setting.key) ? setting.help : undefined, appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
-const sentence = (part: string) => part.replace(/\s+/g, ' ').trim().replace(/([^.!?…。])$/, '$1.')
 // Who the change reaches comes first and is set apart.
 const helpKind = computed(() => help.value.kind ? sentence(help.value.kind.name) : '')
-const helpRest = computed(() => help.value.rest.filter(Boolean).map(part => sentence(part!)).join(' '))
+const helpRest = computed(() => sentences(help.value.rest.map(part => sentence(part ?? ''))))
 // A strip that has to scroll must be reachable without a pointer.
 const helpStrip = ref<HTMLElement | null>(null)
 const helpScrolls = ref(false)
@@ -467,7 +466,7 @@ onBeforeUnmount(() => {
           :aria-selected="tab === item.id" aria-controls="settings-list" :tabindex="tab === item.id ? 0 : -1"
           :aria-label="item.name" @click="openTab(item.id)">
           <PanelIcon :name="item.icon" />
-          <span class="tab-name">{{ item.name }}</span>
+          <span class="tab-name">{{ keepWords(item.name) }}</span>
         </button>
       </div>
       <div class="panel-stats"><slot name="stats"><span v-if="!api" class="panel-title">{{ t('settings.title') }}</span></slot></div>
@@ -498,11 +497,11 @@ onBeforeUnmount(() => {
       </div>
       <p v-show="!onSession" :id="HELP" ref="helpStrip" class="panel-help" :tabindex="helpScrolls ? 0 : undefined">
         <PanelIcon name="info" />
-        <span><b :class="{ 'all-seats': help.kind?.marked }">{{ helpKind }}</b> {{ helpRest }}</span>
+        <span><b :class="{ 'all-seats': help.kind?.marked }">{{ helpKind }}</b>{{ helpKind && helpRest ? sentenceGap : '' }}{{ helpRest }}</span>
       </p>
       <button ref="resumeButton" class="panel-resume" type="button" :aria-label="api ? t('settings.resume') : t('common.close')" @click="close">
         <PanelIcon :name="api ? 'resume' : 'close'" />
-        <span class="resume-name">{{ api ? t('settings.resume') : t('common.close') }}</span>
+        <span class="resume-name">{{ keepWords(api ? t('settings.resume') : t('common.close')) }}</span>
       </button>
       <button v-if="!wide" class="panel-close" type="button" :aria-label="t('settings.close')" @click="close">
         <PanelIcon name="close" />
@@ -536,6 +535,8 @@ button { display: flex; flex: none; align-items: center; justify-content: center
 button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 .panel-tabs button { gap: var(--size-space-1); }
 .wide .panel-tabs button { justify-content: flex-start; padding: var(--size-space-1) var(--size-space-2); text-align: left; overflow-wrap: break-word; }
+/* A name breaks only at a space, also in Japanese and Chinese; without room, `break-word` still breaks it. */
+.panel-tabs button, .panel-resume { word-break: keep-all; }
 .wide .panel-tabs button[aria-selected="true"] { background: var(--color-selected); color: var(--color-accent); }
 .tall .panel-tabs button { flex: 1 0 auto; padding: var(--size-space-1); border-radius: 0; }
 /* Keep the full set of categories in view on a portrait phone. */

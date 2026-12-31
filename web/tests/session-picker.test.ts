@@ -281,6 +281,7 @@ it.each(['prediction', 'movement'])('joins B without prediction on HTTP when A r
   expect(button().textContent).toBe('Join')
   expect(warning.hidden).toBe(false)
   name.value = 'Alex'
+  name.dispatchEvent(new Event('input'))
   button().click()
   const first = await socketAt(0, 'B')
   // An automatic recheck must keep the checked origin even if the field has changed.
@@ -1171,6 +1172,7 @@ it.each(['place-taken', 'name-unknown'])('retries a missing picked player once b
 it('does not retry a typed name after seat and place-taken', async () => {
   await selectPlayer()
   player().value = 'Charlie'
+  player().dispatchEvent(new Event('input'))
   button().click()
   const socket = openSocket()
   expect(socket.sent[0]).not.toHaveProperty('playerId')
@@ -1536,8 +1538,65 @@ it.each([true, false])('checks a profile on a plain HTTP page without SubtleCryp
   await join.start(location.origin)
   expect(button().textContent).toBe('Join')
   player().value = 'Alex'
+  player().dispatchEvent(new Event('input'))
   button().click()
   const socket = await socketAt(0, matches ? 'B' : 'C')
   expect(socket.url).toBe('ws://game.local:1234/client/session/control')
   expect(requests).toEqual([offerPath, profilePath])
+})
+
+// The submit button is also Connect, Cancel and Retry: only Join waits for a name.
+it('waits for a name before Join, on the address page', async () => {
+  await import('../src/main')
+  expect(button().textContent).toBe('Connect')
+  expect(button().disabled).toBe(false)
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  await expectJoinWaitsForName()
+})
+
+it('waits for a name before Join, on the host’s page', async () => {
+  vi.stubEnv('MODE', 'hosted')
+  vi.stubGlobal('location', new URL('http://game.local:1234/'))
+  const html = readFileSync(join(import.meta.dirname, '../hosted.html'), 'utf8')
+  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  await import('../src/hosted')
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  await expectJoinWaitsForName()
+})
+
+async function expectJoinWaitsForName() {
+  const form = document.querySelector<HTMLFormElement>('#hosts')!
+  const write = (value: string) => {
+    player().value = value
+    player().dispatchEvent(new Event('input'))
+  }
+  const before = document.querySelector('output')!.textContent
+  expect(button().disabled).toBe(true)
+  for (const value of ['', '   ']) {
+    write(value)
+    expect(button().disabled).toBe(true)
+    // Enter in the field: no browser submits past a disabled button, and the form starts nothing either.
+    form.requestSubmit()
+    expect(document.querySelector('output')!.textContent).toBe(before)
+    expect(Control.sockets).toHaveLength(0)
+  }
+  // Join trims the name, so a pasted tab at its edge does not stop it.
+  for (const value of ['Alex\t', '\tAlex', 'Alex']) {
+    write(value)
+    expect(button().disabled).toBe(false)
+  }
+  write('')
+  expect(button().disabled).toBe(true)
+  write('Alex')
+  button().click()
+  expect(button().textContent).toBe('Cancel')
+  expect(button().disabled).toBe(false)
+}
+
+it('leaves Try again enabled without a name when the player list fails', async () => {
+  await selectPlayer('unreadable')
+  expect(button().textContent).toBe('Try again')
+  expect(player().value).toBe('')
+  expect(button().disabled).toBe(false)
 })

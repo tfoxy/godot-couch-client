@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}：{value}",
+  "accessibility.list": "{first}，{second}",
   "accessibility.next": "下一个",
   "accessibility.off": "关闭",
   "accessibility.on": "开启",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}：{value}，已选择",
   "accessibility.stepper": "{name}：{direction}，当前为{value}",
   "accessibility.switch": "{name}，{state}",
+  "accessibility.words": "{first}，{second}",
   "approve.a_client_pack_can_run_code_on": "客户端包可以在本设备上运行代码。请只批准你信任的发布者。",
   "approve.approve": "批准",
   "approve.host_origin": "主机来源",
@@ -408,6 +410,8 @@
   "sound.own_screen": "这里没有音频，因为这是主机自己的屏幕。",
   "sound.unavailable": "主机暂时无法发送音频。请将“音频”关闭后再开启以重试。",
   "sound.unlock": "点按以播放音频",
+  "text.sentence": "{text}。",
+  "text.sentences": "{first}{second}",
   "update.action": "更新",
   "update.close_windows": "请关闭其他 Couch Client 窗口，然后重试。",
   "update.failed": "无法更新。请重试。",

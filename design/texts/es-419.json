@@ -1,5 +1,6 @@
 {
   "accessibility.choice": "{name}: {value}",
+  "accessibility.list": "{first}, {second}",
   "accessibility.next": "siguiente",
   "accessibility.off": "desactivado",
   "accessibility.on": "activado",
@@ -7,6 +8,7 @@
   "accessibility.selected": "{name}: {value}, seleccionado",
   "accessibility.stepper": "{name}: {direction}, ahora {value}",
   "accessibility.switch": "{name}, {state}",
+  "accessibility.words": "{first} {second}",
   "approve.a_client_pack_can_run_code_on": "Un paquete del cliente puede ejecutar código en este dispositivo. Autoriza solo a editores de confianza.",
   "approve.approve": "Autorizar",
   "approve.host_origin": "Origen del anfitrión",
@@ -412,6 +414,8 @@
   "sound.own_screen": "Aquí no hay audio porque esta es la pantalla del propio anfitrión.",
   "sound.unavailable": "El anfitrión no puede enviar audio ahora. Desactiva y vuelve a activar “Audio” para intentarlo de nuevo.",
   "sound.unlock": "Toca para activar el audio",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Actualizar",
   "update.close_windows": "Cierra las demás ventanas de Couch Client y vuelve a intentarlo.",
   "update.failed": "No se pudo actualizar. Vuelve a intentarlo.",

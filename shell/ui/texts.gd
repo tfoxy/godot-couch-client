@@ -13,6 +13,7 @@ static var _choices := language_choices(OS.get_environment("COUCHCLIENT_LANG"), 
 static var language: String = _choices[0] if not _choices.is_empty() else "en"
 static var _catalogues := Catalogue.MESSAGES
 static var _placeholder := RegEx.create_from_string("\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}")
+static var _sentence_end := RegEx.create_from_string("[.!?…。！？]$")
 
 
 static func _preferences() -> PackedStringArray:
@@ -128,6 +129,22 @@ static func t(key: String, args := {}, in_english := false) -> String:
 static func number(value: Variant) -> String:
 	var text := str(value)
 	return text.replace(".", ",") if language in DECIMAL_COMMA else text
+
+
+## A part of a line as a sentence: ended as the language ends one, unless it already ends.
+## The web client's `sentence` is the same rule.
+static func sentence(part: String) -> String:
+	var text := part.strip_edges()
+	return text if text.is_empty() or _sentence_end.search(text) != null else t("text.sentence", {"text": text})
+
+
+## Sentences one after another, parted as the language parts them.
+static func sentences(parts: PackedStringArray) -> String:
+	var joined := ""
+	for part: String in parts:
+		if not part.is_empty():
+			joined = part if joined.is_empty() else t("text.sentences", {"first": joined, "second": part})
+	return joined
 
 
 ## Cardinal forms for the integer counts shown by the shell.

@@ -9,6 +9,7 @@ const Help = preload("res://shell/ui/connection_help.gd")
 const Hosts = preload("res://shell/ui/hosts_screen.gd")
 const Picker = preload("res://shell/session/player_selection.gd")
 const Scan = preload("res://shell/ui/scan_screen.gd")
+const WebTransport = preload("res://shell/session/web_transport.gd")
 const ADDRESS := "http://192.168.1.5:13337"
 
 class OfflineDiscovery extends "res://shell/net/discovery.gd":
@@ -127,7 +128,11 @@ func first() -> void:
 	screen.get_node("%Lists").show()
 	screen.get_node("%Player").show()
 	screen.get_node("%Saved").show()
-	screen._add_host(screen.get_node("%Saved"), ADDRESS, "Alex", true)
+	var saved_host := screen._add_host(screen.get_node("%Saved"), ADDRESS, "Alex", true)
+	var list_mark: String = {"ja": "、", "zh-Hans": "，", "th": " "}.get(Texts.language, ", ")
+	var choose: Button = saved_host.get_child(0)
+	check(choose.accessibility_name == "Alex" + list_mark + ADDRESS,
+			prefix + "a saved host is read as '%s'" % choose.accessibility_name)
 	await inspect(screen, "hosts")
 	screen._status.text = Texts.t("hosts.cannot_start_a_session_check_the_address")
 	screen.offer_retry(ADDRESS, "Alex")
@@ -158,6 +163,10 @@ func players() -> void:
 	host.other_page = "https://example.test"
 	picker.present(settings, host, true, "")
 	await inspect(picker, "players")
+	var word_mark: String = {"ja": "、", "zh-Hans": "，"}.get(Texts.language, " ")
+	var listed: Button = picker.rows.get_child(0)
+	check(listed.accessibility_name == "Alex" + word_mark + Texts.plural("join.devices", 2),
+			prefix + "a player is read as '%s'" % listed.accessibility_name)
 	picker.refused(settings, host, "picture-unsupported", Texts.t("join.picture_unsupported"))
 	await inspect(picker, "refusal")
 	picker.hide()
@@ -201,6 +210,7 @@ func pages() -> void:
 		panel.show_page(page)
 		panel._focus_tab(page)
 		await inspect(panel, "settings-" + page)
+		category_lines(prefix + "settings-" + page)
 	panel.show_page("performance")
 	edit(fields, "speed", 6)
 	await inspect(panel.confirmation, "change")
@@ -217,6 +227,65 @@ func pages() -> void:
 	attempt.host.free()
 	done(attempt)
 	panel.free()
+	await help_sentences()
+	joined_texts()
+
+
+## A category's name is one line wherever the rail has room for it, also where the
+## language lets a line break between any two characters.
+func category_lines(at: String) -> void:
+	for button: Button in panel.get_node("%Nav").get_children():
+		var available := button.size.x - button.get_theme_stylebox("normal").get_minimum_size().x
+		if button.icon != null and button.icon_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			var limit := button.get_theme_constant("icon_max_width")
+			available -= (minf(limit, button.icon.get_width()) if limit > 0 else float(button.icon.get_width())) \
+					+ button.get_theme_constant("h_separation")
+		var paragraph := TextParagraph.new()
+		paragraph.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND \
+				| TextServer.BREAK_ADAPTIVE | button.autowrap_trim_flags
+		paragraph.width = available
+		paragraph.add_string(button.text, button.get_theme_font("font"), button.get_theme_font_size("font_size"))
+		check(paragraph.get_line_count() == 1,
+				"%s category '%s' takes %d lines" % [at, button.text, paragraph.get_line_count()])
+
+
+## The help strip ends each sentence, and parts two, as the language writes.
+func help_sentences() -> void:
+	panel = PanelScene.instantiate()
+	root.add_child(panel)
+	var data := short_definitions()
+	data.settings[0].help = "Help words"
+	data.settings[0].applies = "session"
+	var attempt := attempt_for(data)
+	var fields := await open(attempt)
+	fields.select(fields.page_rows()[1])
+	await process_frame
+	var end: String = {"ja": "。", "zh-Hans": "。", "th": ""}.get(Texts.language, ".")
+	var gap := "" if Texts.language in ["ja", "zh-Hans"] else " "
+	var parts := PackedStringArray()
+	for part: String in [Texts.t("settings.all_seats"), "Help words", Texts.t("settings.next_session")]:
+		parts.append(part if part.right(1) in [".", "。"] else part + end)
+	check(help_line() == gap.join(parts), prefix + "help '%s', not '%s'" % [help_line(), gap.join(parts)])
+	done(attempt)
+	panel.free()
+
+
+## Sentences and numbers that the shell puts together are parted as the language parts them.
+func joined_texts() -> void:
+	var transport := WebTransport.new()
+	transport._origin = "http://192.168.1.5:13337"
+	transport.port = 13440
+	transport.opened()
+	var gap := "" if Texts.language in ["ja", "zh-Hans"] else " "
+	var note := WebTransport.UNVERIFIED + gap + Texts.t("session.udp_port", {"port": 13440})
+	check(transport.note == note, prefix + "transport note '%s'" % transport.note)
+	var report := {"code": "timeout", "origin": "http://192.168.1.5:13337", "attempt": {},
+			"check": {"facts": {"discovery": [{"port": 13338}, {"port": 13340}]}}}
+	var mark: String = {"ja": "、", "zh-Hans": "，", "th": " "}.get(Texts.language, ", ")
+	check("\n".join(Help.evidence(report)).contains("13338" + mark + "13340"),
+			prefix + "ports in the evidence: %s" % [Help.evidence(report)])
+	check("\n".join(Help.evidence(report, true)).contains("13338, 13340"),
+			prefix + "ports in the report: %s" % [Help.evidence(report, true)])
 
 
 func packs() -> void:

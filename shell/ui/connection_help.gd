@@ -207,7 +207,10 @@ static func evidence(of: Dictionary, for_report := false) -> PackedStringArray:
 		lines.append(_tcp(facts.tcp.get("result", ""), for_report))
 	if facts.has("discovery"):
 		var ports: Array = facts.discovery.map(func(reply: Dictionary) -> String: return str(int(reply.port)))
-		var port_args := {"ports": ", ".join(ports)}
+		var listed := ""
+		for port: String in ports:
+			listed = port if listed.is_empty() else Texts.t("accessibility.list", {"first": listed, "second": port}, for_report)
+		var port_args := {"ports": listed}
 		if ports.is_empty():
 			lines.append(Texts.t("help.search_empty_old", {}, for_report) if old else Texts.t("help.search_empty", {}, for_report))
 		else:
@@ -414,7 +417,7 @@ func _show_comparison() -> void:
 		if part >= 0:
 			numbers[part] = "[color=#%s][b]%s[/b][/color]" % [colour, numbers[part]]
 		(row[0] as RichTextLabel).text = ".".join(numbers)
-		var said := "%s %s" % [row[1], row[2]]
+		var said := Texts.t("accessibility.words", {"first": row[1], "second": row[2]})
 		if part >= 0:
 			said += [Texts.t("help.first_differs"), Texts.t("help.second_differs"), Texts.t("help.third_differs")][part]
 		(row[0] as RichTextLabel).accessibility_name = said

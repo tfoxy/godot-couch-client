@@ -409,7 +409,8 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 	var show_title: bool = not title.is_empty() and title != address
 	choose.theme_type_variation = &"CouchRailButton"
 	choose.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	choose.accessibility_name = "%s, %s" % [title, address] if show_title else address
+	choose.accessibility_name = Texts.t("accessibility.list", {"first": title, "second": address}) if show_title \
+			else address
 	choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	choose.pressed.connect(_select.bind(origin, host_name))
 	row.add_child(choose)

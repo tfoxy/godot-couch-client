@@ -95,6 +95,15 @@ async function measure(selector: string) {
         faults.add(`${name(element)} text overlaps ${name(other)} text`)
     }
   })
+  // A category's name is one line wherever the rail has room for it, also where the language
+  // lets a line break between any two characters.
+  for (const category of root.querySelectorAll<HTMLElement>('.panel-tabs .tab-name')) {
+    if (!shown(category)) continue
+    const range = document.createRange()
+    range.selectNodeContents(category)
+    const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0.5).map(rect => Math.round(rect.top)))
+    if (lines.size > 1) faults.add(`category "${category.textContent}" takes ${lines.size} lines`)
+  }
   for (const control of controls) {
     fragments.push([control, control.getBoundingClientRect()])
     if (control instanceof HTMLInputElement && control.placeholder && !control.value) {
@@ -155,6 +164,7 @@ async function controls(browser: Browser) {
     ['overlap', /overlaps (cover|under)/, '<button id="under" style="display:block">Underneath</button><button id="cover" style="display:block;margin-top:-20px">On top</button>'],
     ['text over text', /text overlaps/, '<p id="one">The first line</p><p id="two" style="margin-top:-36px">The second line</p>'],
     ['broken word', /breaks the word "Performances"/, '<div id="narrow" style="width:60px;overflow-wrap:anywhere">Performances</div>'],
+    ['category on two lines', /category "パフォーマンス" takes 2 lines/, '<div class="panel-tabs"><span class="tab-name" style="display:block;width:6.5em">パフォーマンス</span></div>'],
     ['sideways scroll', /tabs scrolls sideways/, '<div id="tabs" style="width:80px;overflow-x:auto;white-space:nowrap">Performances et contrôles</div>'],
     // A category wider than the whole row never shows in full, however far the row scrolls.
     ['unreachable category', /cannot scroll to its last category/, '<div class="tall"><div class="panel-tabs" style="width:80px;overflow-x:auto;white-space:nowrap"><button>Performances et contrôles</button></div></div>'],

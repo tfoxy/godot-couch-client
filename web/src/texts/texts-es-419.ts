@@ -191,6 +191,8 @@ export default {
   "sound.own_screen": "Aquí no hay audio porque esta es la pantalla del propio anfitrión.",
   "sound.unavailable": "El anfitrión no puede enviar audio ahora. Desactiva y vuelve a activar “Audio” para intentarlo de nuevo.",
   "sound.unlock": "Toca para activar el audio",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Actualizar",
   "update.close_windows": "Cierra las demás ventanas de Couch Client y vuelve a intentarlo.",
   "update.failed": "No se pudo actualizar. Vuelve a intentarlo.",

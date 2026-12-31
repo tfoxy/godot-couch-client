@@ -191,6 +191,8 @@ export default {
   "sound.own_screen": "Pas de son ici, car c’est l’écran de l’hôte lui-même.",
   "sound.unavailable": "L’hôte ne peut pas transmettre de son pour le moment. Désactivez puis réactivez « Son » pour réessayer.",
   "sound.unlock": "Touchez pour activer le son",
+  "text.sentence": "{text}.",
+  "text.sentences": "{first} {second}",
   "update.action": "Mettre à jour",
   "update.close_windows": "Fermez les autres fenêtres de Couch Client et réessayez.",
   "update.failed": "Échec de la mise à jour. Réessayez.",
