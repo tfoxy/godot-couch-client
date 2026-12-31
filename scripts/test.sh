@@ -16,6 +16,7 @@ tests=(
   test-core-ext.sh
   test-core-api.sh
   test-session-boundary.sh
+  test-session-return.sh
   test-scan.sh
   test-core.sh
   test-signed-packs.sh
