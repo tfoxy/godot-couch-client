@@ -199,6 +199,48 @@ it('sends and balances only the first press of a chord sampled in one frame', as
   expect(actions()).toEqual(pressAndRelease('stickPress'))
 })
 
+it('gives the images of a returned picture their time past the 30 s for a first one', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('WebSocket', Control)
+  vi.mocked(createRenderStreamClient).mockReturnValue({
+    connect: vi.fn(), dispose: vi.fn(), stats: () => ({ deferredPayloads: 1 }),
+  } as unknown as RenderStreamClient)
+  const session = core.createSession()
+  const offer = JSON.stringify({ sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false,
+    streamVersions: [24], layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }],
+      fallback: 'Stream required', requires: ['stream'] }] })
+  const { viewGeneration, settingsAnchor } = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed: ['stream'] })))
+  const ready = vi.fn()
+  const closed = vi.fn()
+  const attempt = play(core, session, new SessionHost('https://host.example'), viewGeneration, settingsAnchor, vi.fn(), ready,
+    closed, undefined, undefined, false, false, false, true)
+  onTestFinished(() => {
+    attempt.leave()
+    session.free()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  attempt.join('Alex')
+  const socket = Control.current
+  socket.onopen()
+  socket.receive({ type: 'seat', seatId: 'one' })
+  socket.receive({ type: 'attempt', attemptId: 'first' })
+  const resourceBase = '/render-stream/' + 'a'.repeat(32)
+  socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
+    protocol: 24, token: 'a'.repeat(64), resourceBase, url: resourceBase + '/ws', presentation: [800, 600],
+  } })
+  await vi.advanceTimersByTimeAsync(29_999)
+  vi.mocked(createRenderStreamClient).mock.lastCall![0].onPresentation!([800, 600], 'view')
+  await vi.advanceTimersByTimeAsync(1999)
+  expect(ready).not.toHaveBeenCalled()
+  expect(closed).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(ready).toHaveBeenCalledOnce()
+  expect(socket.sent.filter(m => m.type === 'firstFrame')).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(closed).not.toHaveBeenCalled()
+})
+
 it('binds draws, input, metrics and cleanup to one view', async () => {
   IntersectionDouble.install()
   vi.stubGlobal('WebSocket', Control)

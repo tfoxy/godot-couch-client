@@ -13,6 +13,7 @@ export function createRenderStreamClient({ transport, endpoint, onPresentation }
   })
   return {
     connect() {},
+    stats: () => ({ deferredPayloads: 0 }),
     dispose() { relay.close(1000, 'Closed') },
     cssToPresentation: () => ({ x: 100, y: 100 }),
   }

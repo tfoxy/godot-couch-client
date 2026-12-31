@@ -83,7 +83,8 @@ afterEach(() => {
 })
 
 function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinuity = false,
-  { data = definition, minor, early, streamIdentity = false }: { data?: string; minor?: number; early?: object; streamIdentity?: boolean } = {}) {
+  { data = definition, minor, early, streamIdentity = false, replacing = false }:
+    { data?: string; minor?: number; early?: object; streamIdentity?: boolean; replacing?: boolean } = {}) {
   const session = core.createSession()
   const host = new SessionHost('https://host.example')
   const installed = ['stream', 'profile', 'movement']
@@ -119,12 +120,14 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   const receiver = {
     connect: vi.fn(), dispose: vi.fn(), nextTapEcho: vi.fn(),
     cssToPresentation: (x: number, y: number) => ({ x, y }),
+    stats: vi.fn(() => ({ deferredPayloads: 0 })),
   }
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
   const changed = vi.fn()
   const closed = vi.fn()
   const ready = vi.fn()
-  const attempt = play(core, session, host, viewGeneration, 'top-center', vi.fn(), ready, closed, changed, undefined, negotiated.streamIdentity)
+  const attempt = play(core, session, host, viewGeneration, 'top-center', vi.fn(), ready, closed, changed, undefined, negotiated.streamIdentity,
+    false, false, replacing)
   cleanup = () => { attempt.leave(); session.free() }
   if (layer === 'A') profile.enablePrediction(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
   if (layer === 'missing') attempt.disablePrediction()
@@ -197,6 +200,33 @@ it('receipts each drawn stream in one capture session with metrics and input ech
   await Promise.resolve()
   expect(receipts()).toHaveLength(2)
   expect(options.pacingObserver?.onPresent).toBeUndefined()
+})
+
+it('receipts the stream drawn when a held picture is replaced, not the first one', async () => {
+  const { socket, options, ready, receiver } = start(undefined, 'B', false, { streamIdentity: true, replacing: true })
+  const receipts = () => socket.sent.filter(m => m.type === 'firstFrame')
+  const stream = (id: string): ExtensionSession => ({
+    sessionId: 'view', streamId: id, presentation: [1280, 720],
+    itemMeta: { fields: ['instance_id', 'mouse_filter'], groups: [], metaKeys: [] },
+    requestRedraw: vi.fn(), mouseFilter: vi.fn(), pickOrder: vi.fn(),
+  })
+  const extension = options.extensions![0]
+  const draw = (seqs: number[]) => options.pacingObserver!.onPresent!({ seqs, newestSeq: 1, tMs: 1 })
+  receiver.stats.mockReturnValue({ deferredPayloads: 1 })
+  extension.onSession!(stream('a'.repeat(32)))
+  options.onPresentation!([1280, 720], 'view')
+  draw([1])
+  await Promise.resolve()
+  extension.onSession!(stream('b'.repeat(32)))
+  draw([2])
+  await Promise.resolve()
+  expect(receipts()).toEqual([])
+  expect(ready).not.toHaveBeenCalled()
+  receiver.stats.mockReturnValue({ deferredPayloads: 0 })
+  draw([])
+  await Promise.resolve()
+  expect(receipts()).toEqual([{ type: 'firstFrame', viewGeneration, attemptId: 'first', streamId: 'b'.repeat(32) }])
+  expect(ready).toHaveBeenCalledOnce()
 })
 
 it.each(['A'.repeat(32), ''])('closes on a drawn invalid stream ID (%j)', async streamId => {

@@ -1,9 +1,12 @@
 import { t } from '../i18n'
 import { reactive } from 'vue'
 
+/** A normal return after a change of the screen's shape takes less, so it shows no cover. */
+export const shapeQuietMs = 4000
+
 /** Keep the picture across offers and sockets. Only unanswered attempts
  * share a deadline. After an answer the control connection owns its limits. */
-export function recoveryView(anchor: string, disposePicture: () => void, quiet: number, expired: () => void) {
+export function recoveryView(anchor: string, disposePicture: (() => void) | undefined, quiet: number, expired: () => void) {
   const overlay = reactive({ anchor, text: '' })
   let progress = ''
   const connecting = () => { overlay.text = progress || t('session.reconnecting') }
@@ -23,6 +26,8 @@ export function recoveryView(anchor: string, disposePicture: () => void, quiet: 
 
   return {
     overlay,
+    /** An old picture stands behind this return. */
+    holdsPicture: disposePicture !== undefined,
     connecting() {
       if (overlay.text) connecting()
     },
@@ -56,7 +61,7 @@ export function recoveryView(anchor: string, disposePicture: () => void, quiet: 
       clearTimeout(timer)
       clearTimeout(dim)
       clearTimeout(deadline)
-      disposePicture()
+      disposePicture?.()
     },
   }
 }

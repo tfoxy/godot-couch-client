@@ -27,7 +27,8 @@ let response: object | undefined
 let offers: number
 const sockets: Control[] = []
 const relays: Control[] = []
-const receivers: { dispose: ReturnType<typeof vi.fn> }[] = []
+const receivers: ReturnType<typeof receiver>[] = []
+const receiver = () => ({ connect() {}, dispose: vi.fn(), stats: vi.fn((): { deferredPayloads?: number } => ({})) })
 const control = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const options = (index: number) => vi.mocked(createRenderStreamClient).mock.calls[index][0]
@@ -70,7 +71,7 @@ beforeEach(() => {
     return Response.json(response)
   })
   vi.mocked(createRenderStreamClient).mockImplementation(() => {
-    const client = { connect() {}, dispose: vi.fn() }
+    const client = receiver()
     receivers.push(client)
     return client as unknown as RenderStreamClient
   })
@@ -383,7 +384,7 @@ it.each([
   expect(next.sent[0]).toMatchObject({ playerId: 'assigned', viewGeneration: 2 })
   const replacement: [number, number] = presentation ? [800, 360] : [640, 360]
   next.stream('replacement', true, replacement)
-  const delay = presentation ? 2000 : 500
+  const delay = presentation ? 4000 : 500
   await tick(delay - 1)
   expect(document.querySelector('.reconnect')!.textContent).toBe('')
   expect(document.querySelector('.reconnect.dimmed')).toBeNull()
@@ -423,6 +424,139 @@ it('keeps the original picture if the replacement changes size before its first 
   options(2).onPresentation!([800, 360], 'third')
   expect(receivers[0].dispose).toHaveBeenCalledOnce()
   expect(options(2).canvas.isConnected).toBe(true)
+})
+
+// A change of the screen's shape, up to a first draw of the new picture that misses images.
+async function returnLoading(drawnAfter = 0) {
+  const first = await play()
+  first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  const next = open(1)
+  next.receive({ type: 'attempt', attemptId: 'second' })
+  next.stream('second')
+  await tick(drawnAfter)
+  receivers[1].stats.mockReturnValue({ deferredPayloads: 2 })
+  options(1).onPresentation!([640, 360], 'second')
+  await tick()
+  return next
+}
+
+/** A late image drew again. */
+function lateImage(index: number, left?: number) {
+  receivers[index].stats.mockReturnValue({ deferredPayloads: left })
+  options(index).pacingObserver!.onPresent?.({ seqs: [], newestSeq: 1, tMs: 1 })
+  return tick()
+}
+
+/** What the host is told of this attempt's picture. */
+const receipts = (socket: Control) => socket.sent.filter(m => m.type === 'firstFrame')
+const hidden = (index: number) => Boolean(options(index).canvas.closest('[style*="visibility: hidden"]'))
+const inputs = () => sockets.flatMap(socket => socket.sent.filter(message => message.type === 'input'))
+const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyX', bubbles: true }))
+
+it('shows the returned picture only once its images are there', async () => {
+  const next = await returnLoading()
+  const waits = () => {
+    press()
+    expect(inputs()).toHaveLength(0)
+    expect(receipts(next)).toEqual([])
+    expect(receivers[0].dispose).not.toHaveBeenCalled()
+    expect(options(0).canvas.isConnected).toBe(true)
+    expect(hidden(1)).toBe(true)
+  }
+  waits()
+  await lateImage(1, 1)
+  waits()
+  await lateImage(1)
+  expect(receipts(next)).toHaveLength(1)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(hidden(1)).toBe(false)
+  press()
+  expect(inputs()).toHaveLength(1)
+  expect(options(1).pacingObserver!.onPresent).toBeUndefined()
+  await tick(5000)
+  expect(receipts(next)).toHaveLength(1)
+})
+
+it('shows the returned picture 2 s after its first draw, also in a hidden page', async () => {
+  const next = await returnLoading()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await tick(1999)
+  expect(receipts(next)).toEqual([])
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  await tick(1)
+  expect(receipts(next)).toHaveLength(1)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(hidden(1)).toBe(false)
+  expect(options(1).pacingObserver!.onPresent).toBeUndefined()
+  expect(document.querySelector('.reconnect')).toBeNull()
+})
+
+it.each(['a first join', 'a return after a drop before any picture'])('does not wait for images on %s', async kind => {
+  await createJoin(document.querySelector('form')!).start(origin)
+  let socket = open(0)
+  let index = 0
+  socket.receive({ type: 'attempt', attemptId: 'first' })
+  socket.stream()
+  if (kind !== 'a first join') {
+    socket.onclose()
+    await tick()
+    socket = open(index = 1)
+    socket.receive({ type: 'attempt', attemptId: 'second' })
+    socket.stream()
+  }
+  receivers[index].stats.mockReturnValue({ deferredPayloads: 2 })
+  options(index).onPresentation!([640, 360], 'view')
+  expect(receipts(socket)).toHaveLength(1)
+  expect(hidden(index)).toBe(false)
+  expect(options(index).pacingObserver!.onPresent).toBeUndefined()
+})
+
+it('ends the wait for images when the player leaves', async () => {
+  // Late enough for the cover, which holds Leave, to come during the wait.
+  const next = await returnLoading(2500)
+  await tick(1500)
+  expect(receipts(next)).toEqual([])
+  control('.reconnect .leave').click()
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+  expect(receivers[1].dispose).toHaveBeenCalledOnce()
+  await tick(5000)
+  await lateImage(1)
+  expect(receipts(next)).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it.each(['change of shape', 'lost connection'])('keeps the old picture through another %s during the wait', async cause => {
+  const next = await returnLoading()
+  await tick(1000)
+  if (cause === 'change of shape') options(1).onPresentation!([800, 360], 'second')
+  else next.onclose()
+  await tick(500)
+  const third = open(2)
+  await tick(5000)
+  await lateImage(1)
+  expect(receipts(next)).toEqual([])
+  expect(receivers[1].dispose).toHaveBeenCalledOnce()
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  expect(options(0).canvas.isConnected).toBe(true)
+  third.receive({ type: 'attempt', attemptId: 'third' })
+  third.stream('third')
+  options(2).onPresentation!([640, 360], 'third')
+  await tick()
+  expect(receipts(third)).toHaveLength(1)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+})
+
+it('keeps the old picture when a drawn change of shape needs no more images', async () => {
+  const next = await returnLoading()
+  // The receiver queues the new size before it reports the same draw.
+  receivers[1].stats.mockReturnValue({ deferredPayloads: 0 })
+  queueMicrotask(() => options(1).onPresentation!([800, 360], 'second'))
+  options(1).pacingObserver!.onPresent!({ seqs: [2], newestSeq: 2, tMs: 0 })
+  await tick()
+  expect(receipts(next)).toEqual([])
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  expect(options(0).canvas.isConnected).toBe(true)
 })
 
 it.each(['name-unknown', 'place-taken'])('tries the last name once before selection on %s', async code => {

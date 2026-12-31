@@ -431,10 +431,10 @@ func check_ending(size_first: bool, by_close := false) -> void:
 	check(entry._way.retained == old and not old.allowed and not entry._playing
 		and old._viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "freeze the old picture")
 	check(is_equal_approx(joins[1].get("aspect", 0.0), 1200.0 / 900), "rejoin measures the current window")
-	await advance(1999)
+	await advance(3999)
 	check(not entry._way.visible and not entry._connecting.visible, "presentation stays undimmed")
 	await advance(1)
-	check(entry._way.visible and entry._way.get_node("%Message").text == "Reconnecting…", "two second delay")
+	check(entry._way.visible and entry._way.get_node("%Message").text == "Reconnecting…", "four second delay")
 	check(aspects.is_empty(), "no pending resize survives recovery")
 	if size_first:
 		await stream("b")

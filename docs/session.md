@@ -104,9 +104,11 @@ If the connection drops or the host reloads, the web client immediately
 requests a fresh offer from the same origin. It keeps the last picture
 visible without sending input until the replacement has drawn. After 0.5 s
 the picture dims behind **Reconnecting…** and **Leave**. A
-[`presentation` close](#control) allows 2 s before showing that message.
+[`presentation` close](#control) allows 4 s before showing that message.
 The same delay applies when the receiver reports a new picture size
 before the host's control message arrives.
+The web client replaces a kept picture only when the new one has its images,
+or 2 s after its first draw, and reports `submitted` at that swap.
 
 A connection lost after the host assigned a stream, but before its first
 picture, comes back the same way in both clients. There is no picture to keep,

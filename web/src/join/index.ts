@@ -8,7 +8,7 @@ import { menuGamepad } from '../menu-gamepad'
 import { preferences, preferredLayer, supportsMovement, supportsPrediction, validName } from './preferences'
 import { play, seatUnavailable, type JoinTarget } from '../session'
 import { supportsSound, unlockSound } from '../browser-sound'
-import { recoveryView } from './recovery'
+import { recoveryView, shapeQuietMs } from './recovery'
 import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
 import { directOffer, offerSession, type HostPage, type Layer } from './offer'
@@ -230,15 +230,15 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function recover(origin: string, choice: JoinTarget, maximum: Layer, presentation = false, dropped = false) {
     if (!recovery) {
-      const dispose = current?.retainPicture() ?? (dropped ? () => {} : undefined)
-      if (!current || !dispose) {
+      const dispose = current?.retainPicture()
+      if (!current || (!dispose && !dropped)) {
         // A layer can also change while the initial join is still loading.
         void start(origin, { resume: choice, maximum })
         return
       }
       form.hidden = true
       entry.hidden = false
-      recovery = recoveryView(current.anchor, dispose, dropped ? 0 : presentation ? 2000 : 500, () => {
+      recovery = recoveryView(current.anchor, dispose, dropped ? 0 : presentation ? shapeQuietMs : 500, () => {
         const last = current?.target ?? target ?? choice
         reset()
         status.textContent = t('session.reconnect_failed')
@@ -489,7 +489,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         layer => {
           if (attempt.signal.aborted) return
           selected = layer
-        }, offer.streamIdentity, offer.aspect, offer.audio)
+        }, offer.streamIdentity, offer.aspect, offer.audio, recovery?.holdsPicture)
       current = connection
       status.textContent = ''
       begin = async choice => {

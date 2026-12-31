@@ -4,6 +4,8 @@ extends "res://shell/ui/connecting_view.gd"
 
 const Entry = preload("res://shell/session/entry.gd")
 const LIMIT_MS := 30000
+## A normal return after a change of the screen's shape takes less, so it shows no cover.
+const SHAPE_COVER_MS := 4000
 const PAUSES_MS := [500, 1000, 2000]
 ## A host that assigns a stream answers, so LIMIT_MS never runs out while each one is lost
 ## before its first picture: those are counted instead.
@@ -127,7 +129,7 @@ func _begin(reason: String) -> void:
 	if not active:
 		active = true
 		_pause = 0
-		_show_at = _now() + (2000 if reason == "presentation" else 500)
+		_show_at = _now() + (SHAPE_COVER_MS if reason == "presentation" else 500)
 		_deadline = _now() + LIMIT_MS
 		if shell._playing and shell._attempt != null and shell._attempt.image != null:
 			retained = shell._attempt

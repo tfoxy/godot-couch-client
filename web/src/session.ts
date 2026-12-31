@@ -28,7 +28,8 @@ type Effect =
 
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
-  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false) {
+  switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false,
+  replacing = false) {
   const lang = host.lang
   const shape = aspect ? pictureShape(value => dispatch({ type: 'aspect', aspect: value })) : undefined
   let socket: WebSocket | undefined
@@ -166,7 +167,9 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
               () => { clearDeadlines(); playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
                 if (target) switchSeat?.({ name: target.name, seatId })
-              }, sharedScreen, streamIdentity, sound)
+              }, sharedScreen, streamIdentity, sound, undefined,
+              // A drawn picture met its limit, also while it still waits for images.
+              replacing, () => clearTimeout(streamTimer))
             view.access(allowed)
             shape?.stream()
           } catch {

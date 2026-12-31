@@ -14,6 +14,9 @@ import { followMotion, motionOptions } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
 
+/** How long a finished old picture stays in front of one that still misses images. */
+const imageWaitMs = 2000
+
 const manifest: SettingsManifest = {
   settings: [
     forThisSeat({ key: 'refresh_rate', label: t('settings.frame_limit'), type: 'range', min: 4, max: 60, step: 1, default: 60,
@@ -27,7 +30,8 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   ready: () => void, canSample: () => boolean, profile: SessionProfile | undefined,
   fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
   sharedScreen: Ref<boolean> = ref(false), streamIdentity = false,
-  sound?: ReturnType<typeof viewSound>, createReceiver = createRenderStreamClient) {
+  sound?: ReturnType<typeof viewSound>, createReceiver = createRenderStreamClient,
+  replacing = false, drawn: () => void = () => {}) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -42,6 +46,10 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   let streamId = ''
   let scheduledStream: string | undefined
   let blocked = false
+  // Set while the first picture is drawn and waits for its images behind the old one.
+  let imageWait: ReturnType<typeof setTimeout> | undefined
+  let waitingStream: string | undefined
+  signal.addEventListener('abort', () => clearTimeout(imageWait))
   let focused = document.hasFocus()
   let run = 0
   const observer: NonNullable<RenderStreamClientOptions['pacingObserver']> = {}
@@ -65,16 +73,39 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     ready()
     refresh()
   }
+  /** A picture was drawn. It replaces a held one only once its images are there, or after the wait. */
+  function picture(stream?: string) {
+    if (signal.aborted) return
+    if (submitted || !replacing) return submit(stream)
+    waitingStream = stream
+    if (imageWait === undefined) {
+      drawn()
+      imageWait = setTimeout(reveal, imageWaitMs)
+      observePresent()
+    }
+    revealComplete()
+  }
+  function revealComplete() {
+    if (!signal.aborted && presented && !submitted && !client.stats().deferredPayloads) reveal()
+  }
+  function reveal() {
+    clearTimeout(imageWait)
+    imageWait = undefined
+    submit(waitingStream)
+    observePresent()
+  }
   function observePresent() {
-    observer.onPresent = streamIdentity || run ? ({ tMs, seqs }) => {
+    observer.onPresent = streamIdentity || run || imageWait !== undefined ? ({ tMs, seqs }) => {
       if (streamIdentity && streamId !== scheduledStream && seqs.length) {
         const drawnStream = streamId
         scheduledStream = drawnStream
         // Let the receiver finish the draw's accounting and presentation check.
         queueMicrotask(() => {
-          if (!signal.aborted && presented) submit(drawnStream)
+          if (!signal.aborted && presented) picture(drawnStream)
         })
       }
+      // A late image draws again, without a new transaction.
+      if (imageWait !== undefined) queueMicrotask(revealComplete)
       if (run) api.report_draw(run, Math.round(tMs * 1000))
     } : undefined
   }
@@ -127,7 +158,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         return
       }
       presented = true
-      if (!streamIdentity) submit()
+      if (!streamIdentity) picture()
     },
     onInputPresented(id, _seq, tap, present, basis) {
       if (run && run === id) api.reportTap(id, tap, present, basis)
