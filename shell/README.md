@@ -64,6 +64,50 @@ The Android demo replay through `scripts/check-device.sh` requires a debug APK t
 arguments, because the app ignores arguments passed at launch. Build it with
 `COUCHCLIENT_LAYERED=0 COUCHCLIENT_ANDROID_ARGS='-- --connect=http://127.0.0.1:8765 --auto-approve-for-test' scripts/build-android-shell.sh --debug`.
 
+## Linux AppImage
+
+Build Godot Couch for x86-64 with the layered client and the official Godot 4.8 template.
+Use the same Scenewire checkout for the adapter and the export. Set `COUCHCLIENT_SCENEWIRE_ROOT`
+to select a checkout. The adapter needs g++ 12 on Ubuntu 22.04 or Docker elsewhere. The export
+uses binutils, desktop-file-utils and squashfs-tools with zstd. It also checks AppStream metadata
+when `appstreamcli` is installed.
+
+```sh
+scripts/build-core-ext.sh
+scripts/build-linux-adapter.sh
+scripts/build-linux-shell.sh
+scripts/test-linux-shell.sh
+```
+
+The build checks the template and the static type-2 runtime (release 20251108) by SHA-256,
+downloading them on a cache miss. It rejects dependencies outside the system library list or
+above GLIBC 2.35, GLIBCXX 3.4.30 or CXXABI 1.3.13. If your local Scenewire adapter needs newer
+symbols, run `scripts/build-linux-adapter.sh` again. The AppImage relies on the system C++
+runtime and graphics drivers. It starts in fullscreen with Vulkan Forward+ and Godot's OpenGL
+fallback.
+
+Run `build/linux/godot-couch-x86_64.AppImage` directly or add `--appimage-extract-and-run`
+where FUSE is unavailable. The test script uses that option in four digest-pinned Docker images
+(Ubuntu 22.04, Debian 12, Fedora 43 and Arch Linux) and tests each missing extension separately.
+No extra packages are installed in the containers.
+
+Both desktop exports take `COUCHCLIENT_VERSION_NAME`, defaulting to `0.0.0-dev+<short commit>`.
+Pass `--headless -- --self-check` to the application to check the main scene and both extensions.
+The JSON result includes the application version. A missing component gives a nonzero exit code.
+For a reproducibility check, repeat the Linux build with the same inputs and tools and compare
+`appimage_sha256` in `build/linux/build.json`. Only staged Linux scenes get deterministic node IDs.
+The build compares their instantiated trees before and after export.
+
+Run `scripts/check-linux-shell.sh` after building to capture the Hosts screen at 1280×800
+in private headless gamescope. It checks the fullscreen window and class on Xwayland, then
+hides the Vulkan drivers from the app to exercise the OpenGL fallback. It uses gamescopectl,
+inotify-tools, ImageMagick, xdotool, xprop and xwininfo. Screenshots and logs go in
+`artifacts/linux/`. When the standalone test host and capture fixture used by
+`scripts/test-session-native.sh` are available, it also joins a live view over the local relay.
+Set `SESSION_HOST_DLL` to the built host DLL and `SESSION_CAPTURE_ROOT` to the directory
+containing Scenewire's `capture/` and `fixtures/` to use separately built test inputs.
+The runner lists any missing join inputs.
+
 ## Windows export
 
 Build the Windows adapter in Scenewire with `render-stream/scripts/build-rs-core-ext-windows.sh`,
@@ -79,7 +123,8 @@ run `scripts/prepare-native.sh --debug` for a debug APK or omit the argument for
 The existing Android keystore and certificate checks apply. Check the recorded signer before any
 distribution. A local release-mode build may still use a development key.
 
-`build/native/` contains the arm64 APK, Windows x86-64 ZIP, two build reports and SHA256SUMS.
+`build/native/` contains the arm64 APK, Windows x86-64 ZIP, Linux x86-64 AppImage, three build
+reports (`android.json`, `windows.json`, `linux.json`) and SHA256SUMS.
 Verify with `(cd build/native && sha256sum -c SHA256SUMS)`. Keep the Windows executable, application
 resources, DLLs and notices together. The application resource file `shell.pck` belongs to the shell.
 Layered builds do not generate, download or mount an executable demo pack. An older legacy build

@@ -175,6 +175,27 @@ def main():
                     print(f"  exit {result.returncode}: {result.stderr.strip()}")
                 passed += ok
                 cases.append((label, None))
+        for platform in ("linux", "windows"):
+            project = fixture / f"desktop-export-{platform}"
+            result = subprocess.run([sys.executable, stage, receiver, project,
+                                     "--core-target", platform, "--desktop-export"],
+                                    capture_output=True, text=True, timeout=20,
+                                    env={**os.environ, "COUCHCLIENT_VERSION_NAME": "1.2.3-test"})
+            ok = result.returncode == 0
+            if ok:
+                settings = (project / "project.godot").read_text()
+                ok = ('config/version="1.2.3-test"' in settings
+                      and 'run/main_scene="res://desktop_boot.tscn"' in settings
+                      and (project / "self_check.gd").is_file()
+                      and (project / "shell.tscn").read_bytes() == (fixture / "shell/session/entry.tscn").read_bytes())
+                brand = "Godot Couch" if platform == "linux" else "Couch Client"
+                ok = ok and f'"{brand} %s"' in (project / "shell/ui/connection_help.gd").read_text()
+            label = f"{platform} desktop export staging"
+            print(f"{'PASS ' if ok else 'FAIL '} {label}")
+            if not ok:
+                print(f"  exit {result.returncode}: {result.stderr.strip()}")
+            passed += ok
+            cases.append((label, None))
         for name, mode, flags, entry in [
             ("default", None, [], "session/entry"),
             ("legacy environment", "0", [], "shell"),

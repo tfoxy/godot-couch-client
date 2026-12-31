@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Godot Couch
+Comment=Join a game on your local network
+Exec=godot-couch
+Icon=io.github.tfoxy.godotcouch
+StartupWMClass=io.github.tfoxy.godotcouch
+Terminal=false
+Categories=Game;

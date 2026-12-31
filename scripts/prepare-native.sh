@@ -9,6 +9,7 @@ export COUCHCLIENT_LAYERED=1
 }
 scripts/build-android-shell.sh "$@"
 scripts/build-windows-shell.sh
+scripts/build-linux-shell.sh
 python3 - <<'PY'
 import hashlib
 import json
@@ -33,7 +34,9 @@ with tempfile.TemporaryDirectory(dir=root) as scratch:
             if notice.is_file():
                 archive.write(notice, notice.relative_to(windows))
         members = sorted(archive.namelist())
-    for source, name in [(root, "android"), (windows, "windows")]:
+    linux = root / "linux"
+    shutil.copy(linux / "godot-couch-x86_64.AppImage", folder)
+    for source, name in [(root, "android"), (windows, "windows"), (linux, "linux")]:
         report = json.loads((source / "build.json").read_text())
         if report["entry"] != "layered":
             raise SystemExit(f"Unexpected {name} entry")

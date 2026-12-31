@@ -11,12 +11,12 @@ from pathlib import Path
 import re
 import resource
 import signal
-import socket
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/lib"))
+from session_fixture import free_port, hub, process, read_until, timed_out
 from session_http import before_join, check_key_edges, native_http, probe_offers, requests
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -35,36 +35,6 @@ subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-da
                 "-keyout", key, "-out", cert], stderr=subprocess.PIPE, check=True)
 with (project / "project.godot").open("a") as config:
     config.write('\n[network]\ntls/certificate_bundle_override="res://test.crt"\n')
-
-
-@contextlib.contextmanager
-def process(command, **env):
-    with subprocess.Popen(command, env=dict(os.environ, **env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True, start_new_session=True) as child:
-        try:
-            yield child
-        finally:
-            if child.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(child.pid, signal.SIGTERM)
-                try:
-                    child.wait(5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-
-
-def read_until(child, log, pattern):
-    for line in child.stdout:
-        log.write(line)
-        log.flush()
-        match = re.search(pattern, line)
-        if match:
-            return match
-    raise RuntimeError(f"Missing {pattern} in {log.name}")
-
-
-def timed_out(*_):
-    raise TimeoutError("Native session fixture exceeded its deadline")
 
 
 def play(size, logdir, args, fixture_line):
@@ -184,35 +154,6 @@ def run(size, late, port, evidence, *, http=False):
     print(f"{size} late={late} checks={passed} receipts={len(receipts)} packs=0", flush=True)
 
 
-@contextlib.contextmanager
-def hub(port, directory, **env):
-    """A capture fixture that serves `port`, and its evidence folder."""
-    evidence = directory / "evidence"
-    evidence.mkdir(parents=True)
-    # The fixture host connects its relay from this origin too.
-    os.environ["GRC_LIVE_ALLOWED_ORIGINS"] = f"http://127.0.0.1:{port}"
-    binary = Path.home() / ".cache/godot-render-stream/templates/4.5.1-stable/linux_release.x86_64"
-    signal.alarm(40)
-    try:
-        with process([binary, "--headless", "--max-fps", "30", "--path", rs / "fixtures/capture-scale"],
-                     RS_FIXTURE_ARM="born", RS_FIXTURE_QUIT_FRAME="9000", RS_SCALE_TEXTURES="12",
-                     RS_SCALE_TEX_W="128", RS_SCALE_TEX_H="128", RS_SCALE_FLOAT_TEXTURES="0",
-                     RS_SCALE_ITEMS="500", RS_SCALE_MATERIALS="20", RS_SCALE_MESHES="8",
-                     GRC_EXTENSION=str(rs / "capture/build/render_stream_capture.gdextension"),
-                     GRC_CALIBRATION=str(rs / "calibration/godot-4.5.1-stable-linux-release.json"),
-                     GRC_MODE="arm", GRC_ADOPT="arm", GRC_EVIDENCE_DIR=str(evidence),
-                     GRC_UNKNOWN_ITEM="skip", GRC_TEXTURE_DECODE="engine", GRC_TEXTURE_WORKERS="2",
-                     GRC_STREAM_VERSION="24", GRC_SHADER_POLICY="parametersOnly",
-                     GRC_ROOT_SIZE="presentation:1920x1080", GRC_LIVE_AUTH="token",
-                     GRC_LIVE_LISTEN=f"127.0.0.1:{port}", **env) as child, (directory / "hub.log").open("w") as log:
-            read_until(child, log, r"live: listening")
-            yield evidence
-    finally:
-        signal.alarm(0)
-        (evidence / "resources.jsonl").unlink(missing_ok=True)
-        (evidence / "live-token").unlink(missing_ok=True)
-
-
 def carried(evidence, expected, unused):
     """The hub's counts once the `expected` carrier has served files, and the seconds that took.
     `unused` never connected."""
@@ -236,7 +177,7 @@ def carried(evidence, expected, unused):
 
 
 def run_relay(port):
-    with hub(port, out) as evidence:
+    with hub(rs, port, out) as evidence:
         for size in ("1280x720", "2400x1080", "1080x2400"):
             signal.alarm(75)
             run(size, size == "2400x1080", port, evidence)
@@ -249,7 +190,7 @@ def run_transport(port, *, closed):
     name = "wt-closed" if closed else "wt"
     directory = out / name
     directory.mkdir()
-    with hub(port, directory, GRC_LIVE_CARRIERS="ws,wt") as evidence:
+    with hub(rs, port, directory, GRC_LIVE_CARRIERS="ws,wt") as evidence:
         signal.alarm(75)
         env = {"COUCHCOOP_SESSION_WEBTRANSPORT": "shared",
                "SESSION_HOST_WT_HASH": (evidence / "live-cert-sha256").read_text().strip()}
@@ -277,20 +218,6 @@ def run_transport(port, *, closed):
     print(f"HTTP C native {name} checks={passed} joins=1 receipts=1 carrier={served['name']} "
           f"sessions={served['sessions']} resource_gets={served['resource_gets']} settled_ms={waited} "
           f"counted_after_s={counted:.2f}", flush=True)
-
-
-def free_port():
-    """A port free for TCP and UDP alike, held until both sockets close."""
-    while True:
-        tcp, udp = socket.socket(), socket.socket(type=socket.SOCK_DGRAM)
-        tcp.bind(("127.0.0.1", 0))
-        try:
-            udp.bind(("127.0.0.1", tcp.getsockname()[1]))
-        except OSError:
-            tcp.close()
-            udp.close()
-            continue
-        return tcp.getsockname()[1], tcp, udp
 
 
 signal.signal(signal.SIGALRM, timed_out)

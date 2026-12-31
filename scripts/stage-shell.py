@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 
 
 def valid_fingerprints(values):
@@ -46,7 +47,7 @@ def stage_legal(sources, target):
             shutil.copy2(path, target / folder / name)
 
 
-def stage_core_extension(source, project, target):
+def stage_core_extension(source, project, target, desktop_export=False):
     """Stage the extension for the editor or a single export target."""
     core = project / "core_ext"
     core.mkdir(parents=True, exist_ok=True)
@@ -60,20 +61,21 @@ def stage_core_extension(source, project, target):
     library_path = Path(library_paths[target])
     library = source / library_path
     notices = library.with_name("THIRD_PARTY_LICENSES.txt")
-    if target == "linux":
+    if target == "linux" and not desktop_export:
         shutil.copy2(descriptor, staged_descriptor)
         if not library.is_file():
             return
     else:
         for path in (library, notices):
             if not path.is_file():
-                raise SystemExit(f"Missing {path}: run scripts/build-core-ext-{target}.sh")
+                build = "build-core-ext.sh" if target == "linux" else f"build-core-ext-{target}.sh"
+                raise SystemExit(f"Missing {path}: run scripts/{build}")
         # Export the target library without loading the desktop extension in the editor.
         other_platforms = tuple(f"{platform}." for platform in library_paths if platform != target)
         staged_descriptor.write_text("\n".join(
             line for line in descriptor.read_text().splitlines()
             if not line.startswith(other_platforms)
-        ) + "\n", encoding="utf-8")
+        ).replace("linux.x86_64", "linux.release.x86_64") + "\n", encoding="utf-8")
     destination = core / library_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, destination)
@@ -81,7 +83,7 @@ def stage_core_extension(source, project, target):
         legal = project / "legal/core_ext"
         legal.mkdir(parents=True, exist_ok=True)
         shutil.copy2(notices, legal / notices.name)
-    if target == "linux":
+    if target == "linux" and not desktop_export:
         # On a fresh project, Godot must load gdext at startup rather than during its editor scan.
         # Seed the same extension list that Godot writes on import.
         cache = project / ".godot"
@@ -97,6 +99,39 @@ def add_camera_check(project):
         text + '\n[autoload]\nCameraCheck="*res://shell/scan/camera_check_boot.gd"\n', encoding="utf-8")
 
 
+def stage_desktop_export(source, project, target):
+    version = os.getenv("COUCHCLIENT_VERSION_NAME") or (
+        "0.0.0-dev+" + subprocess.check_output(
+            ["git", "-C", str(source.parent), "rev-parse", "--short", "HEAD"], text=True
+        ).strip()
+    )
+    if not re.fullmatch(r"[0-9A-Za-z.+-]+", version):
+        raise SystemExit(f"Invalid version name: {version}")
+    settings = project / "project.godot"
+    text = settings.read_text().replace('config/version="0.0.0"', f'config/version="{version}"')
+    text = text.replace('run/main_scene="res://shell.tscn"', 'run/main_scene="res://desktop_boot.tscn"')
+    # Godot opens its desktop log before any scene script runs. Self-check must leave
+    # existing user data alone, even when launched directly from an export template.
+    text += "\n[debug]\nfile_logging/enable_file_logging.pc=false\n"
+    if target == "linux":
+        report = project / "shell/ui/connection_help.gd"
+        report.write_text(report.read_text().replace("Couch Client %s", "Godot Couch %s"))
+        # The engine uses config/name verbatim for both X11 WM_CLASS and Wayland app_id.
+        text = text.replace('config/name="Couch Client"',
+                            'config/name="io.github.tfoxy.godotcouch"\n'
+                            'config/use_custom_user_dir=true\nconfig/custom_user_dir_name="Godot Couch"')
+        for key in ("window/size/mode", "renderer/rendering_method", "rendering_device/driver"):
+            line = next(line for line in text.splitlines() if line.startswith(key + ".windows="))
+            text = text.replace(line, line + "\n" + line.replace(".windows=", ".linuxbsd="))
+    settings.write_text(text)
+    shutil.copy2(source / "self_check.gd", project / "self_check.gd")
+    (project / "desktop_boot.tscn").write_text(
+        '[gd_scene load_steps=2 format=3]\n\n'
+        '[ext_resource type="Script" path="res://self_check.gd" id="1"]\n\n'
+        '[node name="DesktopBoot" type="Node"]\nscript = ExtResource("1")\n'
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receiver", type=Path)
@@ -107,11 +142,16 @@ def main():
     entry.add_argument("--legacy", dest="layered", action="store_false")
     parser.add_argument("--debug-checks", action="store_true",
                         help="add the device checks a debug build starts from its user arguments")
+    parser.add_argument("--desktop-export", action="store_true", help="stage a versioned desktop release")
     mode = os.getenv("COUCHCLIENT_LAYERED", "1")
     if mode not in ("0", "1"):
         parser.error("COUCHCLIENT_LAYERED must be 0 or 1")
     parser.set_defaults(layered=mode == "1")
     args = parser.parse_args()
+    if args.desktop_export and (args.core_target == "android" or args.debug_checks):
+        parser.error("--desktop-export requires a desktop target without device checks")
+    if args.desktop_export and args.core_target == "linux" and not args.layered:
+        parser.error("Linux exports require the layered client")
     source = Path(__file__).resolve().parents[1] / "shell"
     receiver, project = args.receiver, args.project
     # Keep the build-time schema aligned with the shell's TrustStore.
@@ -143,7 +183,9 @@ def main():
     else:
         for path in (project / "shell/scan").glob("camera_check*"):
             path.unlink()
-    stage_core_extension(source / "core_ext", project, args.core_target)
+    stage_core_extension(source / "core_ext", project, args.core_target, args.desktop_export)
+    if args.desktop_export:
+        stage_desktop_export(source, project, args.core_target)
     hashes = {}
     for script in sorted(receiver.glob("*.gd")):
         copy = project / "shell/render_stream" / script.name

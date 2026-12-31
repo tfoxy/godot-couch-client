@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tfoxy.godotcouch</id>
+  <name>Godot Couch</name>
+  <summary>Join a game on your local network</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <description>
+    <p>Godot Couch finds compatible game hosts on your network. Choose a host or enter its address to play from another computer.</p>
+    <p>This independent project is not affiliated with the Godot Foundation.</p>
+  </description>
+  <launchable type="desktop-id">io.github.tfoxy.godotcouch.desktop</launchable>
+  <provides><binary>godot-couch</binary></provides>
+  <url type="homepage">https://github.com/tfoxy/godot-couch-client</url>
+</component>

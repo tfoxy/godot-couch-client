@@ -15,6 +15,8 @@ OUT="$REPO/build/windows"
 cd "$REPO"
 EDITOR="$("$REPO/scripts/lib/godot-editor.sh" --pinned)"
 version="$("$EDITOR" --version)"
+export COUCHCLIENT_VERSION_NAME="${COUCHCLIENT_VERSION_NAME:-0.0.0-dev+$(git -C "$REPO" rev-parse --short HEAD)}"
+unset DISPLAY WAYLAND_DISPLAY
 bash "$REPO/scripts/fetch-windows-template.sh"
 template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.8-stable/windows_release_x86_64.exe}"
 mkdir -p "$OUT"
@@ -30,7 +32,7 @@ for name in ['shell', 'pack', 'legal'] if legacy else ['shell', 'legal']:
     shutil.rmtree(out / name, ignore_errors=True)
     (out / name).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
-                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'windows'], check=True)
+                str(rs / 'receiver'), str(out / 'shell'), '--core-target', 'windows', '--desktop-export'], check=True)
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
@@ -58,7 +60,7 @@ PY
 run_editor() {
   local project="$1" log="$2"
   shift 2
-  if ! env -u DISPLAY -u WAYLAND_DISPLAY timeout 300 "$EDITOR" --headless --path "$project" "$@" > "$OUT/$log" 2>&1; then
+  if ! env -u DISPLAY -u WAYLAND_DISPLAY XDG_DATA_HOME="$REPO/.local/windows-export-data" timeout 300 "$EDITOR" --headless --path "$project" "$@" > "$OUT/$log" 2>&1; then
     tail -n 50 "$OUT/$log" >&2
     return 1
   fi
@@ -82,6 +84,8 @@ run_editor "$OUT/shell" windows-export.log --export-release 'Windows Desktop' "$
 mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" > "$OUT/shell-files.json"
 run_editor "$OUT/shell" windows-settings.log --main-pack "$OUT/shell.pck" \
   --script "$REPO/shell/check-windows-settings.gd"
+run_editor "$OUT/shell" desktop-settings.log --main-pack "$OUT/shell.pck" \
+  --script "$REPO/scripts/check-desktop-settings.gd" -- windows
 cmp "$OUT/rs_core_ext.dll" "$RS/receiver/ext/build/windows/x86_64/rs_core_ext.dll"
 cmp "$OUT/couch_core_ext.dll" "$REPO/shell/core_ext/build/windows/x86_64/couch_core_ext.dll"
 for legal in "${LEGAL_FILES[@]}"; do cmp "$OUT/legal/$legal" "$OUT/shell/legal/$legal"; done
@@ -97,6 +101,7 @@ assert (out / 'shell.pck').stat().st_size > 0
 metadata = {
     'entry': 'legacy' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'layered',
     'schema': 'windows-shell-build/1', 'godot_version': sys.argv[3],
+    'app_version': os.environ['COUCHCLIENT_VERSION_NAME'],
     'template': str(template), 'template_sha256': digest(template),
     'shell_sha256': digest(out / 'shell.exe'), 'pck_sha256': digest(out / 'shell.pck'),
     'adapter_sha256': digest(out / 'rs_core_ext.dll'),
