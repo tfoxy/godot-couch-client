@@ -3,6 +3,8 @@ extends VBoxContainer
 ## at a time. Controls are stable for one session, so an incoming revision cannot
 ## erase a focused row or slider edit, and a size change keeps the selection.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal edit(method: String, args: Dictionary)
 signal choose(kind: String, id: String, revision: int)
 ## Live view only: the player chose a frame limit.
@@ -30,7 +32,7 @@ const SESSION := "session"
 ## The single page that holds every setting when they all fit.
 const SETTINGS := "settings"
 const RATES: Array[int] = [30, 60]
-const SOUND_HELP := "Play the game's sound on this device."
+static var SOUND_HELP := Texts.t("settings.sound_help")
 const VOLUME_STEP := 5
 ## Enum options this short, and at most this many, are shown side by side.
 const SEGMENT_LABEL := 12
@@ -125,7 +127,7 @@ func build(profile: Profile, motion := Motion.NONE, sound := false,
 			_build_session(profile.definitions)
 			_build_settings(profile)
 		# Leave is below this, so that it is not one more game button.
-		_session.append(_heading("Session", false))
+		_session.append(_heading(Texts.t("session.title"), false))
 	if motion != Motion.NONE:
 		_build_motion(motion == Motion.ALL)
 	if sound:
@@ -138,9 +140,9 @@ func set_other_page(open: Callable) -> bool:
 	var changed := _open_page.is_valid() != open.is_valid()
 	_open_page = open
 	if open.is_valid() and _other_page == null:
-		_other_page = _row("Open the older page", Kinds.DEVICE, "OtherPage")
+		_other_page = _row(Texts.t("hosts.other_page"), Kinds.DEVICE, "OtherPage")
 		_other_page.group = "advanced"
-		_other_page.help = "Opens the host’s older page in your browser."
+		_other_page.help = Texts.t("settings.opens_the_host_s_older_page_in")
 		_other_page.add_link(func() -> void:
 			if _open_page.is_valid():
 				_open_page.call())
@@ -148,7 +150,7 @@ func set_other_page(open: Callable) -> bool:
 
 
 func _build_device(device: PlayerSettings) -> void:
-	var player := _device_row("Player name", "SessionName", "controls")
+	var player := _device_row(Texts.t("join.name"), "SessionName", "controls")
 	player.applies = "session"
 	player.add_name(PlayerSettings.SESSION_NAME_BYTES)
 	player.changed.connect(func(value: String) -> void:
@@ -159,21 +161,21 @@ func _build_device(device: PlayerSettings) -> void:
 			join_draft.player_name = device.session_name
 		(player.control as LineEdit).text = device.session_name)
 	_join_rows.append(player)
-	var automatic := _device_switch("Join automatically next time", "AutoJoin")
+	var automatic := _device_switch(Texts.t("join.automatic"), "AutoJoin")
 	automatic.changed.connect(func(on: bool) -> void:
 		device.save_auto_join(on)
 		if join_draft != null:
 			join_draft.auto_join = on)
-	var extra := _device_switch("Extra controls", "ExtraControls")
-	var prediction := _device_switch("Local prediction", "LocalPrediction")
+	var extra := _device_switch(Texts.t("settings.extra_controls"), "ExtraControls")
+	var prediction := _device_switch(Texts.t("settings.prediction"), "LocalPrediction")
 	extra.applies = "reconnect"
 	prediction.applies = "reconnect"
-	prediction.help = "Requires extra controls and HTTPS."
+	prediction.help = Texts.t("settings.requires_extra_controls_and_https")
 	extra.changed.connect(func(on: bool) -> void:
 		device.save_extra_controls(on)
 		prediction.show_value(on and device.local_prediction, on))
 	prediction.changed.connect(device.save_local_prediction)
-	var keep := _device_switch("Keep screen on", "KeepScreenOn")
+	var keep := _device_switch(Texts.t("settings.awake"), "KeepScreenOn")
 	keep.group = "display"
 	keep.changed.connect(func(on: bool) -> void:
 		device.save_keep_screen_on(on)
@@ -202,16 +204,16 @@ func refresh_device(device: PlayerSettings) -> void:
 func _build_session(data: Dictionary) -> void:
 	var grid: GridContainer
 	if not data.actions.is_empty():
-		_session.append(_heading("Game controls", false))
+		_session.append(_heading(Texts.t("session.game_controls"), false))
 		grid = _grid("Actions")
 	for item: Dictionary in data.actions:
 		var action := _button(grid, item.label, "Action%d" % _actions.size())
 		action.pressed.connect(_select.bind("action", item.id))
 		_actions[item.id] = action
 	if not data.seats.is_empty():
-		_seat_heading = _heading("Change seat", false)
+		_seat_heading = _heading(Texts.t("session.change_seat"), false)
 		_session.append(_seat_heading)
-		_no_seats = _heading("No other seats available", false)
+		_no_seats = _heading(Texts.t("session.no_seats"), false)
 		_no_seats.theme_type_variation = &"CouchMutedLabel"
 		_session.append(_no_seats)
 		_seat_grid = _grid("Seats")
@@ -233,16 +235,16 @@ func _build_settings(profile: Profile) -> void:
 		_preset_values.append(preset.values)
 		named.append_array(items)
 	if not _presets.is_empty():
-		_preset_row = _row("Preset", Kinds.widest(named), "Presets")
+		_preset_row = _row(Texts.t("settings.preset"), Kinds.widest(named), "Presets")
 		var labels := PackedStringArray()
 		for preset: Dictionary in _presets:
 			labels.append(Layout.display_text(preset.label))
 		if labels.size() == 1:
-			_preset_row.add_toggle(labels[0], "Custom")
+			_preset_row.add_toggle(labels[0], Texts.t("settings.custom"))
 		elif labels.size() <= SEGMENTS:
-			_preset_row.add_segments(labels, "Custom")
+			_preset_row.add_segments(labels, Texts.t("settings.custom"))
 		else:
-			_preset_row.add_stepper(labels, "Custom")
+			_preset_row.add_stepper(labels, Texts.t("settings.custom"))
 		_preset_row.changed.connect(_apply_preset)
 		for button: Button in _preset_row.control.find_children("*", "Button", true, false):
 			button.focus_entered.connect(_describe_presets)
@@ -300,9 +302,9 @@ func opening_row() -> Row:
 static func value_text(item: Dictionary, value: Variant) -> String:
 	match item.type:
 		"bool":
-			return "On" if value else "Off"
+			return Texts.t("common.on") if value else Texts.t("common.off")
 		"range":
-			return _fixed(Schema.range_value(item, roundf(Schema.range_ticks(item, value))), _decimals(item))
+			return Texts.number(_fixed(Schema.range_value(item, roundf(Schema.range_ticks(item, value))), _decimals(item)))
 	for option: Dictionary in item.options:
 		if option.value == value:
 			return Layout.display_text(option.label)
@@ -343,17 +345,17 @@ func describe_changes(profile: Profile, method: String, args: Dictionary) -> Pac
 	for item: Dictionary in Kinds.named({"values": patch}, profile.definitions.settings):
 		var saved: Variant = profile.state.saved.get(item.key)
 		if Kinds.kind(item) == Kinds.ALL_SEATS and not Kinds.same(item, saved, patch[item.key]):
-			lines.append("%s: %s → %s" % [Layout.display_text(item.label), value_text(item, saved),
-					value_text(item, patch[item.key])])
+			lines.append(Texts.t("settings.change_description", {"name": Layout.display_text(item.label),
+				"from": value_text(item, saved), "to": value_text(item, patch[item.key])}))
 	return lines
 
 
 func _build_frame_limit() -> void:
-	_frame_row = _row("Frame limit", Kinds.SEAT, "Setting0")
+	_frame_row = _row(Texts.t("settings.frame_limit"), Kinds.SEAT, "Setting0")
 	_frame_row.group = Kinds.GROUPS.keys()[0]
 	var labels := PackedStringArray()
 	for rate: int in RATES:
-		labels.append("%d FPS" % rate)
+		labels.append(Texts.t("metrics.fps_ready", {"value": Texts.number(rate)}))
 	_frame_row.add_segments(labels)
 	_frame_row.applies = "live"
 	_frame_row.changed.connect(func(index: int) -> void: rate_chosen.emit(RATES[index]))
@@ -367,12 +369,12 @@ func _build_frame_limit() -> void:
 
 func _build_motion(effects: bool) -> void:
 	if effects:
-		_effects_row = _motion_switch("Moving effects", "MovingEffects",
-				"Show motion in the game's visual effects. Turn off to hold them still.", moving_effects_chosen)
-	_particles_row = _motion_switch("Moving particles", "MovingParticles",
-			"Show moving particles such as sparks and smoke. Turn off to hold them still.", moving_particles_chosen)
-	_background_row = _motion_switch("Moving background", "MovingBackground",
-			"Show motion behind the game. Turn off to hold it still and save battery.", moving_background_chosen)
+		_effects_row = _motion_switch(Texts.t("settings.moving_effects"), "MovingEffects",
+				Texts.t("settings.moving_effects_help"), moving_effects_chosen)
+	_particles_row = _motion_switch(Texts.t("settings.moving_particles"), "MovingParticles",
+			Texts.t("settings.moving_particles_help"), moving_particles_chosen)
+	_background_row = _motion_switch(Texts.t("settings.moving_background"), "MovingBackground",
+			Texts.t("settings.moving_background_help"), moving_background_chosen)
 
 
 func _motion_switch(text: String, node_name: String, help: String, chosen: Signal) -> Row:
@@ -384,12 +386,12 @@ func _motion_switch(text: String, node_name: String, help: String, chosen: Signa
 
 
 func _build_sound() -> void:
-	_sound_row = _device_row("Sound", "Sound", "sound")
+	_sound_row = _device_row(Texts.t("settings.sound"), "Sound", "sound")
 	_sound_row.help = SOUND_HELP
 	_sound_row.add_switch()
 	_sound_row.changed.connect(func(on: bool) -> void: sound_chosen.emit(on))
-	_volume_row = _device_row("Sound volume", "SoundVolume", "sound")
-	_volume_row.add_slider(100.0 / VOLUME_STEP, func(tick: float) -> String: return str(roundi(tick) * VOLUME_STEP))
+	_volume_row = _device_row(Texts.t("settings.sound_volume"), "SoundVolume", "sound")
+	_volume_row.add_slider(100.0 / VOLUME_STEP, func(tick: float) -> String: return Texts.number(roundi(tick) * VOLUME_STEP))
 	_volume_row.changed.connect(func(tick: float) -> void: sound_volume_chosen.emit(roundi(tick) * VOLUME_STEP))
 
 
@@ -698,7 +700,7 @@ func refresh_motion(effects: bool, particles: bool, background: bool, refused :=
 	if _effects_row == null:
 		return
 	if refused:
-		_effects_row.help = "Off this time, because the app closed while the game's effects were starting. Leave and join again to retry."
+		_effects_row.help = Texts.t("settings.off_this_time_because_the_app_closed")
 		_effects_row.applies = ""
 	_effects_row.show_value(effects and not refused, not refused)
 

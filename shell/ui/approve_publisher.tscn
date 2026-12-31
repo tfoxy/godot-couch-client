@@ -40,6 +40,7 @@ theme_override_constants/separation = 12
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "Trust this publisher?"
+metadata/text_key = "approve.trust_this_publisher"
 
 [node name="Details" type="VBoxContainer" parent="SafeArea/Margin/Layout"]
 layout_mode = 2
@@ -72,6 +73,7 @@ theme_override_constants/separation = 10
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72, 0.78, 0.86, 1)
 text = "Publisher ID"
+metadata/text_key = "approve.publisher_id"
 
 [node name="PublisherId" type="Label" parent="SafeArea/Margin/Layout/Details/Identity"]
 unique_name_in_owner = true
@@ -85,6 +87,7 @@ autowrap_mode = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72, 0.78, 0.86, 1)
 text = "Key fingerprint"
+metadata/text_key = "approve.key_fingerprint"
 
 [node name="Fingerprint" type="Label" parent="SafeArea/Margin/Layout/Details"]
 unique_name_in_owner = true
@@ -101,6 +104,7 @@ theme_override_constants/separation = 10
 layout_mode = 2
 theme_override_colors/font_color = Color(0.72, 0.78, 0.86, 1)
 text = "Host origin"
+metadata/text_key = "approve.host_origin"
 
 [node name="Origin" type="Label" parent="SafeArea/Margin/Layout/Details/Host"]
 unique_name_in_owner = true
@@ -115,6 +119,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.83, 0.61, 1)
 text = "A client pack can run code on this device. Approve only publishers you trust."
+metadata/text_key = "approve.a_client_pack_can_run_code_on"
 autowrap_mode = 3
 
 [node name="Actions" type="HBoxContainer" parent="SafeArea/Margin/Layout"]
@@ -127,9 +132,11 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(108, 44)
 layout_mode = 2
 text = "Cancel"
+metadata/text_key = "common.cancel"
 
 [node name="Approve" type="Button" parent="SafeArea/Margin/Layout/Actions"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(108, 44)
 layout_mode = 2
 text = "Approve"
+metadata/text_key = "approve.approve"

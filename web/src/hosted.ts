@@ -1,6 +1,9 @@
+import { language, localizeDocument } from './i18n'
 import { createJoin } from './join'
 import { preferences, validName } from './join/preferences'
 import './style.css'
+
+localizeDocument()
 
 const name = new URLSearchParams(location.search).get('name')
 if (name !== null && validName(name)) preferences.name = name.trim()
@@ -13,7 +16,7 @@ window.addEventListener('pageshow', event => {
 })
 
 if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {
+  void navigator.serviceWorker.register(language === 'en' ? '/sw.js' : `/sw.js?lang=${language}`, { updateViaCache: 'none' }).catch(() => {
     // The offline message is optional. The live page works without storage.
   })
 }

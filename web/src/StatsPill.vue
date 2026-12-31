@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed } from 'vue'
 import type { CoreAdapter } from './core-api'
 import { metricReady, metricText } from './metric-display'
@@ -10,7 +11,7 @@ const { surface, snapshot } = useMetrics(props.api)
 const fps = computed(() => {
   const metric = snapshot.value?.fps
   const text = metricText('fps', metric)
-  return metricReady(metric) ? `${text} FPS` : `FPS ${text}`
+  return metricReady(metric) ? t('metrics.fps_ready', { value: text }) : t('metrics.fps_waiting', { value: text })
 })
 const input = computed(() => metricText('input', snapshot.value?.input))
 defineExpose({ focus: () => surface.value?.focus({ preventScroll: true }) })
@@ -18,10 +19,10 @@ defineExpose({ focus: () => surface.value?.focus({ preventScroll: true }) })
 
 <template>
   <button ref="surface" type="button" class="stats-pill" :data-level="snapshot?.health.level"
-    :aria-label="`Connection health, ${fps}, Input ${input}`" :aria-expanded="open" aria-controls="health-card"
+    :aria-label="t('metrics.pill_label', { fps, input })" :aria-expanded="open" aria-controls="health-card"
     @click="emit('toggle')">
     <span class="health-dot" aria-hidden="true"></span>
-    <span>{{ fps }}</span><span class="pill-divider" aria-hidden="true">·</span><span>Input {{ input }}</span>
+    <span>{{ fps }}</span><span class="pill-divider" aria-hidden="true">·</span><span>{{ t('metrics.input_reading', { value: input }) }}</span>
   </button>
 </template>
 

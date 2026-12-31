@@ -166,7 +166,7 @@ test('reads the photographed code, checks the host and leaves Join to the player
   await expect(page.getByLabel('Player name')).toBeFocused()
   await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
   await expect(page.getByText('Unencrypted local connection')).toBeVisible()
-  expect(requests).toEqual(['http://192.168.0.1/client/session/offer.json?minor=1'])
+  expect(requests).toEqual(['http://192.168.0.1/client/session/offer.json?minor=1&lang=en'])
   expect(loaded.filter(path => /scan-worker|qr_decoder/.test(path))).toHaveLength(2)
   const { vibrations } = await recorded(page)
   expect(vibrations).toBe(1)
@@ -549,7 +549,7 @@ test('ignores a wrong machine that answers first', async () => {
   const { page, requests, release } = await openUnreachable({
     up: [second], wrong: front, hold: address => address === second,
   })
-  const wrong = page.waitForResponse(gameAt(front) + '/client/session/offer.json?minor=1')
+  const wrong = page.waitForResponse(gameAt(front) + '/client/session/offer.json?minor=1&lang=en')
   await scanButton(page).click()
   await (await wrong).finished()
   release()

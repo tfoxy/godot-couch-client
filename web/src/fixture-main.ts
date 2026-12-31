@@ -1,3 +1,4 @@
+import { localizeDocument } from './i18n'
 import { createApp } from 'vue'
 import type { createRenderStreamClient, RenderStreamClient } from '@scenewire/render-stream-client'
 import App from './App.vue'
@@ -12,6 +13,8 @@ import { SessionHost } from './session-host'
 import { SessionProfile } from './session-profile'
 import { streamView } from './stream-view'
 import './style.css'
+
+localizeDocument()
 
 const query = new URLSearchParams(location.search)
 const core = await loadCore(wasmUrl)
@@ -55,8 +58,13 @@ function sessionFixture(core: Core) {
   }) as typeof createRenderStreamClient
 
   const definition = sessionFixtureProfile(query)
+  const readable = query.has('readability')
   const profile = query.get('session') === 'live' ? undefined
-    : new SessionProfile(core, 1, JSON.stringify(definition))
+    : new SessionProfile(core, 1, JSON.stringify(readable ? {
+      ...definition,
+      settings: [...definition.settings, { key: 'contrast_large', type: 'bool', label: 'Large text',
+        default: false, group: 'readability', applies: 'live' }],
+    } : definition), false, readable ? 1 : undefined)
   // Everything the view asked the control connection to send, for the browser checks.
   const sent: object[] = []
   Object.assign(window, { fixtureSent: sent })

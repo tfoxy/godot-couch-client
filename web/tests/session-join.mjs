@@ -65,8 +65,8 @@ async function verify(port, local) {
   await page.goto(origin)
   const button = name => page.getByRole('button', { name, exact: true })
   const gear = page.locator('.shell .settings-button')
-  const offerUrl = address + '/client/session/offer.json?minor=1'
-  const playersUrl = address + '/client/session/players.json'
+  const offerUrl = address + '/client/session/offer.json?minor=1&lang=en'
+  const playersUrl = address + '/client/session/players.json?lang=en'
   async function connect() {
     await page.getByLabel('Host address').fill(address)
     const failedOffer = unbound && page.waitForEvent('requestfailed', {

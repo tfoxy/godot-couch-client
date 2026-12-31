@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { nextTick, ref } from 'vue'
 import { preferences } from './join/preferences'
 import type { PanelMemory } from './panel-place'
@@ -42,7 +43,7 @@ defineExpose({ open, close, shown, unencrypted, otherPage, returning })
   <div v-if="returning" class="reconnect" :class="{ dimmed: returning.text }">
     <PlayControls ref="controls" :anchor="returning.anchor" @settings="open" />
     <strong role="status">{{ returning.text }}</strong>
-    <button v-if="returning.text" class="leave" type="button" @click="emit('leave')">Leave</button>
+    <button v-if="returning.text" class="leave" type="button" @click="emit('leave')">{{ t('session.leave_short') }}</button>
   </div>
   <!-- The scrolling entry is inert while the panel owns focus. -->
   <Teleport to="body">
@@ -50,7 +51,7 @@ defineExpose({ open, close, shown, unencrypted, otherPage, returning })
       :stats-pill-on="preferences.stats" :awake="preferences.awake"
       @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event">
       <template v-if="returning" #stats>
-        <button class="leave" type="button" @click="emit('leave')">Leave session</button>
+        <button class="leave" type="button" @click="emit('leave')">{{ t('session.leave') }}</button>
       </template>
     </SettingsPanel>
   </Teleport>

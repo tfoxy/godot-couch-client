@@ -47,7 +47,9 @@ unique_name_in_owner = true
 theme_type_variation = &"CouchMainButton"
 autowrap_mode = 3
 text = "Resume"
+metadata/text_key = "settings.resume"
 accessibility_name = "Resume"
+metadata/accessibility_name_key = "settings.resume"
 
 [node name="Main" type="VBoxContainer" parent="SafeArea/Card"]
 unique_name_in_owner = true
@@ -69,6 +71,7 @@ theme_type_variation = &"CouchMutedLabel"
 [node name="Close" type="Button" parent="SafeArea/Card/Main/Header/Row"]
 unique_name_in_owner = true
 accessibility_name = "Close"
+metadata/accessibility_name_key = "common.close"
 theme_type_variation = &"CouchArrowButton"
 icon = ExtResource("4")
 icon_alignment = 1
@@ -79,6 +82,7 @@ visible = false
 theme_type_variation = &"CouchMutedLabel"
 autowrap_mode = 3
 text = "Your settings also change the shared screen."
+metadata/text_key = "settings.shared_screen"
 
 [node name="Banner" type="Label" parent="SafeArea/Card/Main"]
 unique_name_in_owner = true
@@ -86,6 +90,7 @@ visible = false
 theme_type_variation = &"CouchBanner"
 autowrap_mode = 3
 text = "View only. The host has not given you control."
+metadata/text_key = "settings.view_only"
 
 [node name="ProfileScroll" type="ScrollContainer" parent="SafeArea/Card/Main"]
 unique_name_in_owner = true
@@ -105,6 +110,7 @@ unique_name_in_owner = true
 visible = false
 autowrap_mode = 3
 text = "Unencrypted local connection. Prediction needs HTTPS."
+metadata/text_key = "session.unencrypted_local_connection_prediction_needs_https"
 
 [node name="Transport" type="Label" parent="SafeArea/Card/Main/ProfileScroll/ListMargin/List"]
 unique_name_in_owner = true
@@ -122,7 +128,9 @@ theme_type_variation = &"CouchDangerButton"
 autowrap_mode = 3
 mouse_filter = 1
 text = "Leave session"
+metadata/text_key = "session.leave"
 accessibility_name = "Leave session"
+metadata/accessibility_name_key = "session.leave"
 
 [node name="Help" type="PanelContainer" parent="SafeArea/Card/Main"]
 unique_name_in_owner = true

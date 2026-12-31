@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed } from 'vue'
 import type { CoreAdapter, Metric, MetricKey } from './core-api'
 import { metricReady, metricText } from './metric-display'
@@ -6,7 +7,7 @@ import { useMetrics } from './use-metrics'
 
 const props = defineProps<{ api: CoreAdapter }>()
 const { surface, snapshot } = useMetrics(props.api)
-const labels: Record<MetricKey, string> = { fps: 'FPS', network: 'Network', game: 'Game', input: 'Input' }
+const labels: Record<MetricKey, string> = { fps: t('metrics.fps'), network: t('metrics.network'), game: t('common.game'), input: t('metrics.input') }
 const metrics = computed(() => (Object.keys(labels) as MetricKey[])
   .map(key => ({ key, label: labels[key], metric: snapshot.value?.[key] })))
 // One word for the line until a first number arrives.
@@ -20,11 +21,11 @@ function reading(key: MetricKey, metric: Metric | undefined): string {
 
 <template>
   <!-- A metric that will not come reads as a dash, so that the line stays one line. -->
-  <section ref="surface" class="stats-strip" aria-label="Performance readout">
-    <span v-if="waiting">Measuring…</span>
+  <section ref="surface" class="stats-strip" :aria-label="t('metrics.readout')">
+    <span v-if="waiting">{{ t('metrics.measuring') }}</span>
     <template v-else>
       <span v-for="{ key, label, metric } in metrics" :key="key" class="metric" :data-metric="key"
-        :data-state="metric?.state ?? 'measuring'"><span class="metric-label">{{ label }}</span> <template v-if="metric?.state === 'unavailable'"><b aria-hidden="true">—</b><span class="visually-hidden">Unavailable</span></template><b v-else>{{ reading(key, metric) }}</b></span>
+        :data-state="metric?.state ?? 'measuring'"><span class="metric-label">{{ label }}</span> <template v-if="metric?.state === 'unavailable'"><b aria-hidden="true">—</b><span class="visually-hidden">{{ t('metrics.unavailable') }}</span></template><b v-else>{{ reading(key, metric) }}</b></span>
     </template>
   </section>
 </template>

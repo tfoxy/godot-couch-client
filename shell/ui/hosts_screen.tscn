@@ -42,6 +42,7 @@ vertical_alignment = 1
 layout_mode = 2
 theme_type_variation = &"CouchTitle"
 text = "Hosts"
+metadata/text_key = "hosts.title"
 
 [node name="Scroll" type="ScrollContainer" parent="SafeArea/Margin/Body"]
 layout_mode = 2
@@ -66,6 +67,7 @@ visible = false
 layout_mode = 2
 theme_type_variation = &"CouchMainButton"
 text = "Scan QR code"
+metadata/text_key = "scan.title"
 
 [node name="Manual" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
 unique_name_in_owner = true
@@ -75,23 +77,29 @@ layout_mode = 2
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
 text = "Host address"
+metadata/text_key = "hosts.address"
 
-[node name="Entry" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual"]
+[node name="Entry" type="BoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual"]
 layout_mode = 2
 
 [node name="Address" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual/Entry"]
 unique_name_in_owner = true
+focus_neighbor_right = NodePath("../Connect")
 accessibility_name = "Host address"
+metadata/accessibility_name_key = "hosts.address"
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "host or host:port"
+metadata/placeholder_text_key = "hosts.host_or_host_port"
 virtual_keyboard_type = 7
 
 [node name="Connect" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Manual/Entry"]
 unique_name_in_owner = true
+focus_neighbor_left = NodePath("../Address")
 layout_mode = 2
 theme_type_variation = &"CouchMainButton"
 text = "Connect"
+metadata/text_key = "hosts.connect"
 
 [node name="Status" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
 unique_name_in_owner = true
@@ -104,6 +112,7 @@ unique_name_in_owner = true
 visible = false
 layout_mode = 2
 text = "Try again"
+metadata/text_key = "common.retry"
 
 [node name="Player" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
 unique_name_in_owner = true
@@ -113,6 +122,7 @@ layout_mode = 2
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
 text = "Player name"
+metadata/text_key = "join.name"
 
 [node name="Identity" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player"]
 unique_name_in_owner = true
@@ -120,6 +130,7 @@ unique_name_in_owner = true
 [node name="PlayerName" type="LineEdit" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player/Identity"]
 unique_name_in_owner = true
 accessibility_name = "Player name"
+metadata/accessibility_name_key = "join.name"
 layout_mode = 2
 
 [node name="AutoJoin" type="CheckButton" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Player/Identity"]
@@ -127,6 +138,7 @@ unique_name_in_owner = true
 visible = false
 layout_mode = 2
 text = "Join automatically next time"
+metadata/text_key = "join.automatic"
 autowrap_mode = 3
 
 [node name="Options" type="HBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Form"]
@@ -137,12 +149,14 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Keep screen on"
+metadata/text_key = "settings.awake"
 autowrap_mode = 3
 
 [node name="Packs" type="Button" parent="SafeArea/Margin/Body/Scroll/Sections/Form/Options"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Packs"
+metadata/text_key = "hosts.packs"
 
 [node name="Lists" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
@@ -157,6 +171,7 @@ layout_mode = 2
 layout_mode = 2
 theme_type_variation = &"CouchHeading"
 text = "On this network"
+metadata/text_key = "hosts.on_this_network"
 autowrap_mode = 3
 
 [node name="NoNearby" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Lists/Nearby"]
@@ -164,6 +179,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
 text = "No hosts found yet"
+metadata/text_key = "hosts.no_hosts_found_yet"
 autowrap_mode = 3
 
 [node name="Saved" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections/Lists"]
@@ -174,6 +190,7 @@ layout_mode = 2
 layout_mode = 2
 theme_type_variation = &"CouchHeading"
 text = "Saved hosts"
+metadata/text_key = "hosts.saved"
 autowrap_mode = 3
 
 [node name="NoSaved" type="Label" parent="SafeArea/Margin/Body/Scroll/Sections/Lists/Saved"]
@@ -181,6 +198,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"CouchMutedLabel"
 text = "No saved hosts"
+metadata/text_key = "hosts.no_saved_hosts"
 autowrap_mode = 3
 
 [node name="ScanScreen" parent="." instance=ExtResource("2")]

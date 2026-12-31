@@ -1,6 +1,8 @@
 extends ColorRect
 ## Ask for a name or share a listed player’s screen.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal join(player_id: String)
 signal retry
 signal cancelled
@@ -40,7 +42,8 @@ func _ready() -> void:
 	for side: String in ["left", "top", "right", "bottom"]:
 		%Margin.add_theme_constant_override("margin_" + side, gap)
 	%Form.add_theme_constant_override("separation", gap)
-	%Header.add_theme_constant_override("separation", get_theme_constant("space_2", "Couch"))
+	for side: String in ["h_separation", "v_separation"]:
+		%Header.add_theme_constant_override(side, get_theme_constant("space_2", "Couch"))
 	%NameField.add_theme_constant_override("separation", get_theme_constant("space_2", "Couch"))
 	for control: Control in [player, automatic, %Join, %Cancel, %Retry, %OtherPage]:
 		control.custom_minimum_size.y = get_theme_constant("touch", "Couch")
@@ -67,6 +70,8 @@ func _open(settings: Settings, host: Host, notice: String) -> void:
 		_draft.auto_join = settings.auto_join
 	_host = host
 	%LocalWarning.visible = not host.is_secure()
+	# Beside the title while its words fit there, else on a line of its own.
+	%LocalWarning.custom_minimum_size.x = Layout.longest_word(%LocalWarning, %LocalWarning.text)
 	%Title.size_flags_horizontal = SIZE_FILL if %LocalWarning.visible else SIZE_EXPAND_FILL
 	%Retry.hide()
 	%OtherPage.hide()
@@ -103,18 +108,18 @@ func present(settings: Settings, host: Host, listed: bool, notice: String, resum
 	_notice = notice
 	_listed = listed
 	_first = not resuming
-	%Title.text = "Choose a player" if listed else "Player name"
+	%Title.text = Texts.t("join.title") if listed else Texts.t("join.name")
 	_form(not listed, not listed)
 	focus_default()
 	if listed:
-		_message("Loading players…" if notice.is_empty() else notice)
+		_message(Texts.t("join.loading_players") if notice.is_empty() else notice)
 		_refresh()
 
 
 ## An unavailable offer has no generation. Try again needs a fresh offer.
 func refused(settings: Settings, host: Host, code: String, text: String) -> void:
 	_open(settings, host, text)
-	%Title.text = "Cannot join"
+	%Title.text = Texts.t("join.cannot_join")
 	_form(false, false)
 	%Retry.visible = code == "picture-unsupported"
 	%OtherPage.visible = %Retry.visible and not host.other_page.is_empty()
@@ -166,7 +171,7 @@ func _retry() -> void:
 		retry.emit()
 		return
 	%Retry.hide()
-	_message("Loading players…")
+	_message(Texts.t("join.loading_players"))
 	focus_default()
 	_next_list = maxi(_last_request + 1000, 1)
 
@@ -207,7 +212,7 @@ func _refresh() -> void:
 		_players[item.id] = item
 	rows.display(_host, snapshot.players)
 	_form(empty or snapshot.nameEntry, true)
-	%Title.text = "Player name" if empty else "Choose a player"
+	%Title.text = Texts.t("join.name") if empty else Texts.t("join.title")
 	if restoring:
 		_message(_notice)
 	if restoring or get_viewport().gui_get_focus_owner() == null:
@@ -320,3 +325,7 @@ func _input(event: InputEvent) -> void:
 	if visible and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		cancelled.emit()
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

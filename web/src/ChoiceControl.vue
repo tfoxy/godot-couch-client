@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PanelIcon from './PanelIcon.vue'
 
@@ -98,12 +99,12 @@ function step(next: { value: string } | undefined) {
 <template>
   <div ref="root" class="choice">
     <div v-if="stepping" class="stepper" role="group" :aria-labelledby="labelledby">
-      <button type="button" aria-label="Previous" :aria-describedby="describedby" :aria-disabled="!before"
+      <button type="button" :aria-label="t('common.previous')" :aria-describedby="describedby" :aria-disabled="!before"
         :disabled="unusable" @click="step(before)">
         <PanelIcon name="left" />
       </button>
-      <output aria-live="polite" :data-preset-id="preset ? shown?.value : undefined">{{ shown?.label ?? 'Custom' }}</output>
-      <button type="button" aria-label="Next" :aria-describedby="describedby" :aria-disabled="!after"
+      <output aria-live="polite" :data-preset-id="preset ? shown?.value : undefined">{{ shown?.label ?? t('settings.custom') }}</output>
+      <button type="button" :aria-label="t('common.next')" :aria-describedby="describedby" :aria-disabled="!after"
         :disabled="unusable" @click="step(after)">
         <PanelIcon name="right" />
       </button>
@@ -114,7 +115,7 @@ function step(next: { value: string } | undefined) {
           :data-preset-id="preset ? option.value : undefined" :data-value="option.value" :aria-describedby="describedby"
           :disabled="option.disabled" @click="emit('choose', option.value)"><span>{{ option.label }}</span></button>
       </div>
-      <span v-if="preset && !selected.length" class="custom">Custom</span>
+      <span v-if="preset && !selected.length" class="custom">{{ t('settings.custom') }}</span>
     </template>
     <template v-if="measures">
       <div class="segment-measure" aria-hidden="true">

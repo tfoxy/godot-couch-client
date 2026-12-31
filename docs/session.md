@@ -77,9 +77,9 @@ you scroll it out of view, the first press of Enter or the gamepad's confirm
 button reveals it. Press again to choose it.
 
 If a picked player has left, the client tries the name on the row.
-If the host does not recognise that name, its explanation appears
-above the refreshed selection. An
-unreadable list offers **Try again**. **Cancel**, Back or Escape stops the
+If the host does not recognise that name, the client explains why
+above the refreshed selection. An unreadable list offers **Try again**.
+**Cancel**, Back or Escape stops the
 refresh and returns focus to the chosen host or the address field.
 
 The same **Settings** panel opens from **Hosts**, **Choose a player**,
@@ -118,8 +118,8 @@ the client returns to **Hosts** with **Try again**. A `progress` or `stream`
 record switches the attempt to the [control deadlines](#control). Progress
 appears over the last picture. If that attempt drops, a fresh 30 s wait
 begins. **Leave** stops recovery.
-For an [access refusal](#refusals) (`access-off`), the client shows the
-host's text and asks again every 2 s until access returns. A failed check
+For an [access refusal](#refusals) (`access-off`), the client explains
+the restriction and asks again every 2 s until access returns. A failed check
 or a layer change keeps the pending player choice. An unsupported
 picture offers **Try again**. An unknown refusal shows the host's text.
 
@@ -405,7 +405,7 @@ with a 2048-byte limit. The wire uses camelCase keys except inside the existing 
 ## Offer
 
 GET `/client/session/offer.json` before each attempt, with the
-[session minor](#session-minor) query. For example,
+[session minor](#session-minor) and [language](#host-language) queries. For example,
 
 ```json
 {
@@ -462,6 +462,53 @@ changing the limit during play uses [the way back](#the-way-back). A fallback
 leaves the stored preference unchanged. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
+
+### Host language
+
+The first offer request always names the client's language, including on
+a probe. For example, `GET /client/session/offer.json?minor=1&lang=es-419`.
+Hosts ignore unknown query keys. With a minor, a host that can localize
+its own text may include `"languages":["en","es-419","zh-Hans"]` beside
+`"minor":1` in the offer. A missing or unsupported request language selects
+the host's default. Clients that omit the query can still join.
+
+`languages` holds 1 to 64 distinct tags, compared without regard to ASCII
+case. Each is at most 64 bytes, starting with 2 to 8 ASCII letters, followed
+by zero or more hyphen-separated subtags of 1 to 8 ASCII letters or digits.
+Use standard language tags. Unknown languages are allowed. A malformed list
+or a list without a minor is `invalid_offer`, as for the adjacent switches.
+On success `session_start` returns the validated list when present.
+
+Both clients try the device preferences in order, using the same
+[locale rules](../design/locale-cases.json) as for their own text. For each
+supported preference, prefer its canonical tag, then the first equivalent
+tag in the list. Use the host's exact spelling. With no match or no list,
+omit `lang` from all further requests and from `join`. When another tag
+matches, fetch the offer once more with that tag before using its layers.
+If the client fell back to English, the host offers English and no device
+preference matches, request the offer again without `lang` for the host's
+default profile. Use the new offer and omit the tag if the host no longer
+offers it.
+
+For a match, use that same tag on the following requests and message.
+
+* `GET /client/session/profile.json?minor=1&lang=es-419`
+* `GET /client/session/players.json?lang=es-419` on every refresh
+* `{"type":"join","viewGeneration":1,"sessionVersion":1,"streamVersion":24,"shaderMode":"parametersOnly","layer":"C","minor":1,"name":"Alex","lang":"es-419"}`
+
+The offer's layer B `bytes` and `sha256` describe the exact profile served
+with the same minor and language. An unsupported language describes the
+same profile as an omitted language. Keep all existing query fields.
+Predictors, icons and the control socket URL are unchanged. The optional
+`lang` on the shell's `join` event is valid in every layer, including after
+downgrade. The core accepts only an exact member of this attempt's list
+and copies it to the wire. Otherwise supplying it is `invalid_input`. See
+the [language vectors](vectors/session/languages.json).
+
+The host supplies setting labels and help, preset and action names,
+disabled-player reasons and join progress. Display them verbatim. The
+client uses its own catalogue for core errors such as `invalid_players`
+and for [known refusals](#refusals). Player and game names stay unchanged.
 
 ### Older page
 
@@ -572,8 +619,10 @@ With a negotiated minor, `denied` may include a `code` alongside `text`, using
 the same words. The core passes a known code and the text to the shell in the
 denied effect, and leaves an unknown code out. The effect is followed by the
 usual release and close with reason `denied`. Without the minor, the host
-sends the original `denied` record. The shell displays the text, except for
-`place-taken`.
+sends the original `denied` record. For both offers and denials the shell
+explains `name-unknown`, `access-off` and `picture-unsupported` in its own
+language. Show the host's text for unknown or absent codes. Without a
+refusal text the client explains the unavailable seat itself.
 
 Clients never show `place-taken` or its text, whether received in an offer or
 in `denied`. For a join with `playerId`, immediately try once more by name
@@ -885,11 +934,13 @@ sound failure ends the attempt.
 A minor lets a later host add to session 1 without ending the attempt of a
 client that does not know the addition. This version speaks minor 1.
 
-A client requests `/client/session/offer.json?minor=1`. A host that predates
-minors ignores the query and answers without `minor`. A host that has one adds
+A client requests `/client/session/offer.json?minor=1&lang=en` for English.
+A host that predates minors ignores the query and answers without `minor`.
+A host that has one adds
 top-level `minor: 1`, and layer B's `bytes` and `sha256` then describe the
 profile at `/client/session/profile.json?minor=1`, which the client requests
-instead of the plain path.
+instead of the plain path. With a [host language](#host-language), append
+`&lang=` and the matching tag to the profile query.
 
 * The offer's `minor` is a positive counter. Zero, a fraction or a value that
   is not a number is `invalid_offer`. A client accepts any higher minor and
@@ -973,7 +1024,7 @@ The server echoes it even before allocating an attempt ID.
 
 | Shell event | Additional fields | Action |
 | --- | --- | --- |
-| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change, or `playerId` with negotiated [player selection](#player-selection) in any layer. With negotiated [aspect](#picture-shape) optionally include `aspect`. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
+| `join` | `name` (display string) | Optionally include `seatId` on a B or A seat change, or `playerId` with negotiated [player selection](#player-selection) in any layer. Optionally include the [host language](#host-language) `lang` and, with negotiated [aspect](#picture-shape), `aspect`. Once after opening, send `join` with name, selected `layer`, `sessionVersion:1`, `streamVersion:24`, `shaderMode`, and the negotiated `minor` if any. The mode is `parametersOnly`, or `host` with negotiated [host shaders](#host-shaders). Both receivers must enforce this shader mode. With negotiated [WebTransport](#webtransport), also send `webTransport:true`. With negotiated [sound](#sound), also send `audio:true`. |
 | `receive` | `text` | Decode one raw host record below after join. |
 | `submitted` | `displayedRevision`, `streamId` with negotiated [stream identity](#optional-stream-identity) | Report actual receiver submission for this stream with its exact presentation revision. |
 | `input` | `displayedRevision`, `action`, optional `inputEcho` | With access and a matching submission, send `input` with those fields plus `sequence` and `requestId`. |
@@ -1259,7 +1310,7 @@ The complete profile is at most 65,536 bytes. For example,
   holds on this screen. A `default` alone never makes a client send a value.
 * The key `still_particles` is reserved for one meaning in every game: a `bool`
   of scope `seat` that applies `live` and holds the particles which the game
-  computes on its CPU, to save work on the host. The host warms them and then
+  computes on its CPU, so the stream sends less data. The host warms them and then
   shows them without movement; particles that play once still end. Offering it
   is optional. It is on from the start in a game without a window and off in
   one with a window. It says nothing about effects that a device draws itself.

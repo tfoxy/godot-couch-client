@@ -1,6 +1,8 @@
 extends RefCounted
 ## Validates the signed envelope without deciding which publishers to trust.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const SettingsSchema = preload("res://shell/packs/settings_schema.gd")
 const PckCheck = preload("res://shell/packs/pck_check.gd")
 
@@ -9,7 +11,7 @@ const PckCheck = preload("res://shell/packs/pck_check.gd")
 const FORMAT: int = 2
 const INNER_FORMATS: Array[int] = [2, 3]
 const MAX_PACK_SIZE: int = 268435456
-const NEWER_APP: String = "This host needs a newer app"
+static var NEWER_APP: String = Texts.t("packs.this_host_needs_a_newer_app")
 const UNSUPPORTED_API: String = "unsupported coreApi range"
 const PUBLIC_KEY_START: String = "-----BEGIN PUBLIC KEY-----"
 const PUBLIC_KEY_END: String = "-----END PUBLIC KEY-----"
@@ -29,31 +31,31 @@ const INNER_KEYS_3: Array[String] = [
 static func verify(envelope_bytes: PackedByteArray, api_min: int, api_max: int) -> Dictionary:
 	var outer: Variant = _parse_json(envelope_bytes)
 	if not outer is Dictionary:
-		return {"error": "invalid manifest envelope JSON"}
+		return {"error": Texts.t("packs.invalid_manifest_envelope_json")}
 	if outer.has("format") and not _is_format(outer["format"]):
 		return {"error": NEWER_APP}
 	if not _has_keys(outer, ["format", "manifest", "signature", "publicKeyPem"]):
-		return {"error": "invalid manifest envelope fields"}
+		return {"error": Texts.t("packs.invalid_manifest_envelope_fields")}
 	for field: String in ["manifest", "signature", "publicKeyPem"]:
 		if not outer[field] is String:
-			return {"error": "invalid manifest envelope fields"}
+			return {"error": Texts.t("packs.invalid_manifest_envelope_fields")}
 
 	var inner_bytes: PackedByteArray = _decode_base64(outer["manifest"])
 	var signature: PackedByteArray = _decode_base64(outer["signature"])
 	var pem: String = outer["publicKeyPem"]
 	var der: PackedByteArray = _pem_der(pem)
 	if not _has_rsa_minimum(der):
-		return {"error": "publisher key must be RSA with at least 3072 bits"}
+		return {"error": Texts.t("packs.publisher_key_must_be_rsa_with_at")}
 	var key := CryptoKey.new()
 	if key.load_from_string(pem.strip_edges() + "\n", true) != OK:
-		return {"error": "invalid publisher public key"}
+		return {"error": Texts.t("packs.invalid_publisher_public_key")}
 	if inner_bytes.is_empty() or signature.is_empty() or not Crypto.new().verify(
 			HashingContext.HASH_SHA256, sha256(inner_bytes), signature, key):
-		return {"error": "invalid manifest signature"}
+		return {"error": Texts.t("packs.invalid_manifest_signature")}
 
 	var inner: Variant = _parse_json(inner_bytes)
 	if not inner is Dictionary:
-		return {"error": "invalid signed manifest JSON"}
+		return {"error": Texts.t("packs.invalid_signed_manifest_json")}
 	if inner.has("format") and not _is_inner_format(inner["format"]):
 		return {"error": NEWER_APP}
 	var error: String = _validate_inner(inner, api_min, api_max)
@@ -71,39 +73,39 @@ static func verify(envelope_bytes: PackedByteArray, api_min: int, api_max: int) 
 static func _validate_inner(inner: Dictionary, api_min: int, api_max: int) -> String:
 	var format: int = int(inner.get("format", 0))
 	if not _has_keys(inner, INNER_KEYS_3 if format == 3 else INNER_KEYS):
-		return "invalid signed manifest fields"
+		return Texts.t("packs.invalid_signed_manifest_fields")
 	if not _short_string(inner["game"]) or not _short_string(inner["packVersion"]):
-		return "invalid game or pack version"
+		return Texts.t("packs.invalid_game_or_pack_version")
 	if not _matches(inner["packId"], "[a-z0-9][a-z0-9-]{0,31}"):
-		return "invalid pack ID"
+		return Texts.t("packs.invalid_pack_id")
 	if not _matches(inner["sha256"], "[0-9a-f]{64}"):
-		return "invalid pack sha256"
+		return Texts.t("packs.invalid_pack_sha256")
 	if not _is_integer(inner["size"]) or inner["size"] < 1 or inner["size"] > MAX_PACK_SIZE:
-		return "invalid pack size"
+		return Texts.t("packs.invalid_pack_size")
 	var entry: Variant = inner["entry"]
 	if not entry is String or not PckCheck.is_pack_path(entry, inner["packId"]) \
 			or not entry.ends_with(".tscn"):
-		return "entry scene is outside the pack prefix or is not a .tscn"
+		return Texts.t("packs.entry_scene_is_outside_the_pack_prefix")
 	var api: Variant = inner["coreApi"]
 	if not api is Dictionary or not _has_keys(api, ["min", "max"]) \
 			or not _is_integer(api["min"]) or not _is_integer(api["max"]) or api["min"] > api["max"]:
-		return "invalid coreApi range"
+		return Texts.t("packs.invalid_coreapi_range")
 	if api["min"] > api_max or api["max"] < api_min:
 		return UNSUPPORTED_API
 	if not inner["renderStream"] is Array:
-		return "invalid renderStream array"
+		return Texts.t("packs.invalid_renderstream_array")
 	for protocol: Variant in inner["renderStream"]:
 		if not protocol is String:
-			return "invalid renderStream array"
+			return Texts.t("packs.invalid_renderstream_array")
 	if not SettingsSchema.valid_settings(inner["settings"], format):
-		return "invalid manifest settings"
+		return Texts.t("packs.invalid_manifest_settings")
 	if format == 3 and not SettingsSchema.valid_presets(inner["presets"], inner["settings"]):
-		return "invalid manifest presets"
+		return Texts.t("packs.invalid_manifest_presets")
 	var publisher: Variant = inner["publisher"]
 	if not publisher is Dictionary or not _has_keys(publisher, ["id", "name"]) \
 			or not _matches(publisher["id"], "[a-z0-9][a-z0-9-]{0,63}") \
 			or not _short_string(publisher["name"]):
-		return "invalid publisher"
+		return Texts.t("packs.invalid_publisher")
 	return ""
 
 

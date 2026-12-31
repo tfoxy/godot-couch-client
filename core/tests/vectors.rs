@@ -236,6 +236,15 @@ fn session_aspect() {
 }
 
 #[test]
+fn session_languages() {
+    replay(
+        "session/languages",
+        include_str!("../../docs/vectors/session/languages.json"),
+        true,
+    );
+}
+
+#[test]
 fn session_profile() {
     replay(
         "session/profile",

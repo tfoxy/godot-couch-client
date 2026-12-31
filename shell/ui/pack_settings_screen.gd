@@ -1,12 +1,17 @@
 extends Control
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal closed
 
 const PackSettings = preload("res://shell/storage/pack_settings.gd")
 const SettingsSchema = preload("res://shell/packs/settings_schema.gd")
 const ScreenLayout = preload("screen_layout.gd")
 
-const IMPACT_LABELS: Dictionary = {"fps": "FPS", "delay": "Delay", "sharpness": "Sharpness", "battery": "Battery"}
+static var GROUP_LABELS := {"performance": Texts.t("settings.performance"),
+	"display": Texts.t("settings.display"), "readability": Texts.t("settings.readability"),
+	"controls": Texts.t("settings.controls"), "sound": Texts.t("settings.sound")}
+static var IMPACT_LABELS: Dictionary = {"fps": Texts.t("metrics.fps"), "delay": Texts.t("pack.delay"), "sharpness": Texts.t("pack.sharpness"), "battery": Texts.t("pack.battery")}
 const MUTED: Color = Color(0.68, 0.75, 0.83)
 
 var _pack_settings: PackSettings
@@ -141,7 +146,7 @@ func _render() -> void:
 	%Note.visible = _format != 3
 	_sidebar.visible = _format == 3
 	if _values.is_empty():
-		_fields.add_child(_label("This pack has no settings."))
+		_fields.add_child(_label(Texts.t("pack.this_pack_has_no_settings")))
 	if _format == 3:
 		_render_groups()
 		_render_presets()
@@ -197,12 +202,12 @@ func _group(group: String) -> VBoxContainer:
 	if group == "advanced":
 		var toggle := Button.new()
 		toggle.name = "Toggle"
-		toggle.text = "Show advanced"
+		toggle.text = Texts.t("pack.show_advanced")
 		toggle.custom_minimum_size.y = 44
 		toggle.pressed.connect(_toggle_advanced)
 		section.add_child(toggle)
 	else:
-		var title: Label = _label(group.capitalize())
+		var title: Label = _label(GROUP_LABELS[group])
 		title.add_theme_font_size_override("font_size", 20)
 		section.add_child(title)
 	var rows := VBoxContainer.new()
@@ -232,9 +237,9 @@ func _setting_row(item: Dictionary) -> Control:
 	for impact: String in item.get("impact", []):
 		tags.add_child(_chip(IMPACT_LABELS[impact]))
 	if item.get("scope", "device") == "host":
-		tags.add_child(_chip("Everyone"))
+		tags.add_child(_chip(Texts.t("pack.everyone")))
 	if item.get("applies", "session") != "session":
-		tags.add_child(_chip(String(item["applies"]).capitalize()))
+		tags.add_child(_chip(Texts.t("pack.live") if item["applies"] == "live" else Texts.t("pack.reconnect")))
 	if tags.get_child_count() > 0:
 		details.add_child(tags)
 	else:
@@ -320,7 +325,7 @@ func _refresh_visibility() -> void:
 	if _groups.has("advanced"):
 		var advanced: Control = _groups["advanced"]
 		advanced.get_node("Rows").visible = _advanced_open
-		advanced.get_node("Toggle").text = "Hide advanced" if _advanced_open else "Show advanced"
+		advanced.get_node("Toggle").text = Texts.t("pack.hide_advanced") if _advanced_open else Texts.t("pack.show_advanced")
 
 
 func _refresh_presets() -> void:
@@ -350,7 +355,7 @@ func _sync_controls() -> void:
 				_select_option(control as OptionButton, item)
 			"range":
 				(control as HSlider).set_value_no_signal(roundf(SettingsSchema.range_ticks(item, _values[key])))
-				_range_numbers[key].text = String.num_scientific(_values[key])
+				_range_numbers[key].text = Texts.number(String.num_scientific(_values[key]))
 
 
 func _toggle(item: Dictionary) -> CheckButton:
@@ -387,7 +392,7 @@ func _select_option(options: OptionButton, item: Dictionary) -> void:
 
 
 func _number_label(item: Dictionary) -> Label:
-	var number: Label = _label(String.num_scientific(_values[item["key"]]))
+	var number: Label = _label(Texts.number(String.num_scientific(_values[item["key"]])))
 	# Keep the value readable even when the setting's label gives way.
 	number.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -411,7 +416,7 @@ func _select(index: int, item: Dictionary) -> void:
 
 func _slide(ticks: float, item: Dictionary, label: Label) -> void:
 	var value: float = SettingsSchema.range_value(item, ticks)
-	label.text = String.num_scientific(value)
+	label.text = Texts.number(String.num_scientific(value))
 	_change(value, item["key"])
 
 
@@ -434,7 +439,7 @@ func _edit(method: String, input: Dictionary, reset: bool = false) -> void:
 		_refresh_presets()
 	elif reset or not result.get("ok", false):
 		_render()
-	_status.text = "" if result.get("ok", false) else "Could not save pack settings."
+	_status.text = "" if result.get("ok", false) else Texts.t("pack.could_not_save_pack_settings")
 	_status.visible = _format != 3 or not _status.text.is_empty()
 
 
@@ -487,3 +492,7 @@ static func _chip(text: String) -> Label:
 	style.content_margin_bottom = 2
 	label.add_theme_stylebox_override("normal", style)
 	return label
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

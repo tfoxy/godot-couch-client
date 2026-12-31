@@ -1,5 +1,7 @@
 extends Control
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal decided(approved: bool)
 
 const ScreenLayout = preload("screen_layout.gd")
@@ -84,3 +86,7 @@ func _submit(approved: bool) -> void:
 	if is_visible_in_tree():
 		hide()
 		decided.emit(approved)
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

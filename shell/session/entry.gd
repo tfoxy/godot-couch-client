@@ -1,6 +1,8 @@
 extends Node
 ## The layered launch scene has no pack or publisher lifecycle.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal session_ready(host: SessionHost, offer: Dictionary)
 signal settings_requested
 signal fullscreen_requested
@@ -30,7 +32,7 @@ const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
-const SHADERS_REFUSED := "Game effects are off this time. The app closed while they were starting."
+static var SHADERS_REFUSED := Texts.t("join.game_effects_are_off_this_time_the")
 
 var _attempt: Attempt
 var _safe_area := Rect2()
@@ -360,7 +362,7 @@ func _still_trying(report: Dictionary) -> void:
 	elif report.elsewhere:
 		_help.present(report, _host_name, true)
 		return
-	_cause = "Still trying. " + ConnectionHelp.cause(report)
+	_cause = Texts.t("help.still_trying", {"cause": ConnectionHelp.cause(report)})
 	_warn(WebTransport.remembered(_host.origin))
 
 
@@ -433,7 +435,7 @@ func _warn(note: String) -> void:
 	if not _cause.is_empty():
 		warnings.append(_cause)
 	if not _host.is_secure():
-		warnings.append("Unencrypted local connection")
+		warnings.append(Texts.t("hosts.unencrypted"))
 	if _host.shaders_refused:
 		warnings.append(SHADERS_REFUSED)
 	if not note.is_empty():
@@ -484,7 +486,8 @@ func _request(host: SessionHost, since_ms: int) -> void:
 		if offer.get("error") == "seat_unavailable" and (offer.has("text") or offer.has("otherPage") or _way.active):
 			_drop_check()
 			_help.dismiss()
-			_way.refused(offer.get("code", ""), offer.get("text", message))
+			var code: String = offer.get("code", "")
+			_way.refused(code, SessionHost.refusal_text(code, offer.get("text", message)))
 			return
 		if _way.active:
 			_drop_check()
@@ -591,7 +594,7 @@ func _choose(layer: String) -> void:
 	var host := _host
 	_preference = layer
 	if layer != "C":
-		_connecting.report("Loading controls…")
+		_connecting.report(Texts.t("join.loading_controls"))
 		var minor := int(offer.get("minor", 0))
 		var controls := Download.new()
 		var prediction := Download.new()
@@ -609,7 +612,7 @@ func _choose(layer: String) -> void:
 			active.free()
 			active = null
 		elif layer == "A":
-			_connecting.report("Loading prediction…")
+			_connecting.report(Texts.t("join.loading_prediction"))
 			# Cancelling an HTTPRequest does not resume the suspended coroutine.
 			# Keep ownership explicit through cancellation and tree exit.
 			_profile = active
@@ -619,7 +622,7 @@ func _choose(layer: String) -> void:
 				return
 			if prediction.result.has("error") or not active.enable_prediction(prediction.result.bytes):
 				_preference = "B"
-				_connecting.report("Joining with extra controls…")
+				_connecting.report(Texts.t("join.extra"))
 		_downloads.clear()
 		_profile = active
 	if not _selected_seat.is_empty() and (_profile == null or not _profile.has_seat(_selected_seat)):
@@ -635,11 +638,11 @@ func _choose(layer: String) -> void:
 		var reply: Dictionary = host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": offer.viewGeneration, "event": {"type": "fallback", "layer": _preference}}))
 		if not reply.get("ok", false):
-			return_to_hosts("Cannot start live view.")
+			return_to_hosts(Texts.t("join.cannot_start_live_view"))
 			return
 		offer.selected = _preference
 		if _preference == "C":
-			_connecting.report("Joining with live view only…")
+			_connecting.report(Texts.t("join.view"))
 	_offered_generation = 0
 	session_ready.emit(host, offer)
 
@@ -1039,3 +1042,7 @@ func _exit_tree() -> void:
 	if _profile != null:
 		_profile.free()
 		_profile = null
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

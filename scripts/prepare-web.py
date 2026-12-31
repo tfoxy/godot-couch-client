@@ -16,6 +16,9 @@ SHARED_ASSETS = (
     "guest_validator.js", "guest_validator_bg.wasm", "predictor-worker.js",
     "client.js", "webtransport.js",
 )
+# The entry bundles English. Other catalogues are optional script chunks, one
+# per supported language; the hosted offline pages are self-contained HTML.
+TEXT_LANGUAGES = ("zh-Hans", "de", "es-419", "es-ES", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "th", "tr")
 SOUND_ASSETS = ("audio.js", "transport.worker.js", "mixer.worklet.js")
 ASSETS = ("index.js", "index.css", "scan-worker.js", "qr_decoder_bg.wasm", *SHARED_ASSETS)
 HOSTED_ASSETS = ("hosted.js", "hosted.css", *SHARED_ASSETS)
@@ -96,11 +99,25 @@ def check_dist(dist, hosted=False, replacing=False):
             script = (dist / path).read_text(encoding="utf-8")
             if f"/{receiver}/" not in script or (hosted and build not in script):
                 raise ValueError("Entry module does not reference the staged receiver")
-            if hosted and any(text in script for text in ("Join automatically next time", "getUserMedia", "couch-client.saved-hosts")):
+            if hosted and any(text in script for text in ("getUserMedia", "couch-client.saved-hosts")):
                 raise ValueError("Address or scanner controls in the hosted script")
         if hosted and ext == "css" and re.search(r"\.scanner|#scan\b|#address\b|#saved-hosts", (dist / path).read_text()):
             raise ValueError("Address or scanner styles in the hosted page")
         expected.add(path)
+    # Vite can split the dynamic-import preload helper out of the entry. Older
+    # builds keep it inline; when split, the entry preloads the hashed script.
+    helpers = asset_paths(files, "preload-helper.js")
+    referenced_helpers = set(re.findall(r'"/(assets/preload-helper-[A-Za-z0-9_-]+\.js)"', html))
+    if len(helpers) > 1 or set(helpers) != referenced_helpers:
+        raise ValueError("Expected the preload helper referenced by the entry")
+    expected.update(helpers)
+    for language in TEXT_LANGUAGES:
+        chunks = asset_paths(files, f"texts-{language}.js")
+        if len(chunks) > 1:
+            raise ValueError(f"Multiple catalogue scripts for {language}")
+        expected.update(chunks)
+        if hosted and chunks:
+            expected.add(f"offline-{language}.html")
     if files != expected:
         raise ValueError(f"Unexpected or missing site files: {sorted(files ^ expected)}")
     for path in files:

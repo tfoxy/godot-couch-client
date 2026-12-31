@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watchEffect, type Ref } from 'vue'
 import { preferences } from './join/preferences'
 import PlayControls from './PlayControls.vue'
@@ -127,8 +128,8 @@ async function closeSettings() {
           <template v-if="profile || !pack" #session>
             <SessionControls v-if="profile" :profile="profile" />
             <template v-if="!pack">
-              <h3>Session</h3>
-              <button class="leave" type="button" @click="api.leave('left')">Leave session</button>
+              <h3>{{ t('session.title') }}</h3>
+              <button class="leave" type="button" @click="api.leave('left')">{{ t('session.leave') }}</button>
             </template>
           </template>
         </SettingsPanel>

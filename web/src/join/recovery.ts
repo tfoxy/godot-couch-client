@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { reactive } from 'vue'
 
 /** Keep the picture across offers and sockets. Only unanswered attempts
@@ -5,7 +6,7 @@ import { reactive } from 'vue'
 export function recoveryView(anchor: string, disposePicture: () => void, presentation: boolean, expired: () => void) {
   const overlay = reactive({ anchor, text: '' })
   let progress = ''
-  const connecting = () => { overlay.text = progress || 'Reconnecting…' }
+  const connecting = () => { overlay.text = progress || t('session.reconnecting') }
   let delay = 500
   let timer: ReturnType<typeof setTimeout> | undefined
   const dim = setTimeout(connecting, presentation ? 2000 : 500)

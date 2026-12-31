@@ -1,3 +1,4 @@
+import { localizeNumber, t } from './i18n'
 // Who a setting reaches and which category holds it. This module is the only
 // reader of a setting's scope and group.
 import { groups, type Preset, type Setting, type SettingGroup, type Settings, type SettingValue } from './core-api'
@@ -14,9 +15,9 @@ export interface Kind {
 }
 
 export const kinds = {
-  device: { name: 'This device', marked: false, toHost: false, width: 0 },
-  seat: { name: 'This seat', marked: false, toHost: true, width: 1 },
-  allSeats: { name: 'All seats', marked: true, toHost: true, width: 2 },
+  device: { name: t('common.device'), marked: false, toHost: false, width: 0 },
+  seat: { name: t('settings.this_seat'), marked: false, toHost: true, width: 1 },
+  allSeats: { name: t('settings.all_seats'), marked: true, toHost: true, width: 2 },
 } as const satisfies Record<string, Kind>
 
 const scopeKinds: Record<NonNullable<Setting['scope']>, Kind> = {
@@ -24,12 +25,12 @@ const scopeKinds: Record<NonNullable<Setting['scope']>, Kind> = {
 }
 
 export const groupInfo: Record<SettingGroup, { name: string; icon: IconName }> = {
-  performance: { name: 'Performance', icon: 'performance' },
-  display: { name: 'Display', icon: 'display' },
-  readability: { name: 'Readability', icon: 'readability' },
-  controls: { name: 'Controls', icon: 'controls' },
-  sound: { name: 'Sound', icon: 'sound' },
-  advanced: { name: 'Advanced', icon: 'advanced' },
+  performance: { name: t('settings.performance'), icon: 'performance' },
+  display: { name: t('settings.display'), icon: 'display' },
+  readability: { name: t('settings.readability'), icon: 'readability' },
+  controls: { name: t('settings.controls'), icon: 'controls' },
+  sound: { name: t('settings.sound'), icon: 'sound' },
+  advanced: { name: t('settings.advanced'), icon: 'advanced' },
 }
 
 type Classification = Pick<Setting, 'scope' | 'group'>
@@ -137,7 +138,7 @@ function decimalsOf(range: Range): number {
 
 /** A range's number as the panel writes it, by the native client's rule. */
 export function rangeText(range: Range, value: number): string {
-  return fixed(tickValue(range, tickOf(range, value)), decimalsOf(range))
+  return localizeNumber(fixed(tickValue(range, tickOf(range, value)), decimalsOf(range)))
 }
 
 /** Range values are equal when they are the same selectable tick, as in the core. */

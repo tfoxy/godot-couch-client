@@ -6,6 +6,8 @@ extends Control
 ## Neither a scanned text nor an address is ever logged.
 
 ## `others` are the further origins that the link lists for the same game.
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal found(origin: String, others: Array[String])
 signal cancelled
 
@@ -21,20 +23,20 @@ const DECODER_CLASS: StringName = &"CouchQr"
 ## Between two samples; a little under a fifth of a second, so that five a second are read.
 const SAMPLE_SECONDS := 0.18
 ## The warnings over the picture: what happened, and what to do.
-const NOT_A_LINK_TITLE := "This isn't a game code"
-const NOT_A_LINK_ADVICE := "Scan the code shown on the game's screen."
-const NOT_FOUND_TITLE := "Can't find that computer"
+static var NOT_A_LINK_TITLE := Texts.t("scan.not_game_code")
+static var NOT_A_LINK_ADVICE := Texts.t("scan.game_code_advice")
+static var NOT_FOUND_TITLE := Texts.t("scan.can_t_find_that_computer")
 # The word joiner keeps "Wi-Fi" from being split over two lines.
-const NOT_FOUND_ADVICE := "Check that this phone is on the same Wi-\u2060Fi as the game."
+static var NOT_FOUND_ADVICE := Texts.t("scan.same_wifi_phone")
 const WARNING_SECONDS := 3.0
 const NOT_FOUND_SECONDS := 5.0
 ## A code that was warned about is warned about again once it was out of view this long.
 const GONE_SECONDS := 2.0
 ## For a pasted name, on the screen that has the address box.
-const NOT_FOUND := "That name was not found on this network"
-const LOOKING := "Looking for the host…"
-const DENIED := "The camera is not allowed. Allow it in the phone's settings, or enter the address instead."
-const FAILED := "The camera did not start. Enter the address instead."
+static var NOT_FOUND := Texts.t("scan.that_name_was_not_found_on_this")
+static var LOOKING := Texts.t("scan.looking_for_the_host")
+static var DENIED := Texts.t("scan.the_camera_is_not_allowed_allow_it")
+static var FAILED := Texts.t("scan.camera_failed")
 
 # Tests replace the camera's device and the resolver before the screen is ready.
 var camera := Camera.new()
@@ -381,3 +383,7 @@ func _outline_colour() -> Color:
 
 func _size(value: String) -> int:
 	return get_theme_constant(value, "Couch")
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

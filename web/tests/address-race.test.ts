@@ -55,7 +55,7 @@ async function begin(state: PermissionState = 'granted', origins = [front, secon
 
 it('starts every bounded offer together and lets the front address win within 300 ms', async () => {
   const { requests, ended } = await begin('granted', [front, second, third])
-  expect(requests.map(r => r.url)).toEqual([front, second, third].map(o => o + '/client/session/offer.json?minor=1'))
+  expect(requests.map(r => r.url)).toEqual([front, second, third].map(o => o + '/client/session/offer.json?minor=1&lang=en'))
   for (const request of requests) expect(request.options).toMatchObject({
     credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
   })

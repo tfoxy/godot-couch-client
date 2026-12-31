@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:https'
 import { networkInterfaces } from 'node:os'
@@ -30,13 +31,57 @@ const recovery = join(out, 'recovery')
 const releases = new Map([site, next, headersOnly, recovery].map(root => [root, inventory(root)]))
 const assets = releases.get(site)
 const policies = new Map([...releases.keys()].map(root => [root, siteHeaders(join(root, '_headers'))]))
+const web = join(import.meta.dirname, '..')
+const languageScript = (files, tag) => [...files.keys()].find(path => new RegExp(`^/assets/texts-${tag}-[\\w-]+\\.js$`).test(path))
+
+// Until the real translations land, build two distinguishable catalogues from
+// a copy of the production source under the test's temporary directory. The
+// normal dist and source tree never contain these fixtures.
+function languageRelease() {
+  const messages = new Map()
+  const fixtures = new Map([
+    ['de', { 'hosts.title': 'Test: Gastgeber', 'hosts.connect': 'Test: Verbinden' }],
+    ['tr', { 'hosts.title': 'Test: Sunucular', 'hosts.connect': 'Test: Bağlan' }],
+  ])
+  const english = JSON.parse(readFileSync(join(web, '../design/texts/en.json')))
+  let root = site
+  for (const [tag, overrides] of fixtures) {
+    if (languageScript(assets, tag)) {
+      messages.set(tag, JSON.parse(readFileSync(join(web, `../design/texts/${tag}.json`))))
+    } else {
+      messages.set(tag, { ...english, ...overrides })
+      root = join(out, 'languages/build/web')
+    }
+  }
+  if (root !== site) {
+    const fixture = join(out, 'languages')
+    const copy = join(fixture, 'web')
+    mkdirSync(copy, { recursive: true })
+    for (const path of ['src', 'core', 'public', 'deploy', 'package.json', 'index.html', 'vite.config.ts', 'receiver-version.ts']) {
+      cpSync(join(web, path), join(copy, path), { recursive: true })
+    }
+    symlinkSync(join(web, 'node_modules'), join(copy, 'node_modules'), 'dir')
+    for (const [tag, catalogue] of messages) {
+      if (!languageScript(assets, tag)) {
+        writeFileSync(join(copy, `src/texts/texts-${tag}.ts`), `export default ${JSON.stringify(catalogue)}\n`)
+      }
+    }
+    execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: copy, stdio: 'inherit' })
+    mkdirSync(join(fixture, 'scripts'))
+    cpSync(join(web, '../scripts/prepare-web.py'), join(fixture, 'scripts/prepare-web.py'))
+    execFileSync('python3', [join(fixture, 'scripts/prepare-web.py')], { stdio: 'inherit' })
+    releases.set(root, inventory(root))
+    policies.set(root, siteHeaders(join(root, '_headers')))
+  }
+  return { root, messages }
+}
 const siteRequests = []
 const icon = '/icons/icon-512.png'
 let stalledIcon
 let corruptPath
 let unavailable = false
 let current = site
-const offerPath = '/client/session/offer.json?minor=1'
+const offerPath = '/client/session/offer.json?minor=1&lang=en'
 const controlPath = '/client/session/control'
 const offer = JSON.stringify({
   sessionVersion: 1, gameId: 'example', streamVersions: [24], autoSeat: true, hostLobby: false,
@@ -193,6 +238,54 @@ async function verifyEntry(browser, mode, origin, hostOrigin, hostTraffic) {
     console.log(`Distribution ${mode}: 2 QR opens, 1 confirmed offer fetch, 1 confirmed control attempt, 0 host script requests`)
   } finally {
     await context.close()
+  }
+}
+
+// A new browser requests only the selected language script even though the
+// Website worker installs all languages for a later offline start.
+async function verifyLanguage(launch, origin) {
+  const { root, messages } = languageRelease()
+  const files = releases.get(root)
+  const profile = join(out, 'language-profile')
+  const options = { ...launch, channel: 'chromium', locale: 'tr-TR', env: { ...process.env, TMPDIR: '/tmp' } }
+  async function check(page, language) {
+    const catalogue = messages.get(language)
+    await expect(page.locator('html')).toHaveAttribute('lang', language)
+    await expect(page.locator('h1')).toHaveText(catalogue['hosts.title'])
+    await expect(page.getByRole('button', { name: catalogue['hosts.connect'], exact: true })).toBeVisible()
+    const scripts = await page.evaluate(() => [...new Set(performance.getEntriesByType('resource')
+      .map(entry => new URL(entry.name).pathname).filter(path => /\/assets\/texts-[\w-]+\.js$/.test(path)))])
+    assert(languageScript(files, language), `Missing script for ${language}`)
+    assert.deepEqual(scripts, [languageScript(files, language)])
+  }
+  current = root
+  try {
+    const install = await chromium.launchPersistentContext(profile, options)
+    try {
+      const first = install.pages()[0]
+      assert(!(await first.goto(origin + '/?lang=de')).fromServiceWorker())
+      await check(first, 'de')
+      await first.waitForFunction(() => !!navigator.serviceWorker.controller)
+      await verifyCache(first, root)
+    } finally {
+      await install.close()
+    }
+    const offline = await chromium.launchPersistentContext(profile, options)
+    try {
+      await offline.setOffline(true)
+      const page = offline.pages()[0]
+      assert((await page.goto(origin + '/?lang=de')).fromServiceWorker())
+      await check(page, 'de')
+      // The other catalogue was cached at installation, never loaded by the
+      // first page. It must be available when the preferred language changes.
+      assert((await page.goto(origin)).fromServiceWorker())
+      await check(page, 'tr')
+    } finally {
+      await offline.close()
+    }
+    console.log('Distribution language: de first load, de and tr offline in a new browser process, one language script per page')
+  } finally {
+    current = site
   }
 }
 
@@ -703,6 +796,7 @@ try {
   const options = { headless: true, args: ['--ignore-certificate-errors-spki-list=' + pin] }
   await verifyLocalHost(options, origin)
   browser = await chromium.launch(options)
+  await verifyLanguage(options, origin)
   for (const mode of ['clean', 'returning']) await verifyEntry(browser, mode, origin, hostOrigin, hostTraffic)
   for (const release of [site, next]) await verifyEviction(browser, origin, hostOrigin, release)
   await verifyStalledRequest(browser, origin)
@@ -711,7 +805,7 @@ try {
   await verifyUpdates(browser, origin)
   await verifyServerError(browser, origin, hostOrigin)
   await verifyOffline(options, server, origin, hostOrigin, hostTraffic)
-  console.log(`Distribution: 18 passed, 0 failed, 0 skipped; ${assets.size} staged files and 2 missing paths checked`)
+  console.log(`Distribution: 19 passed, 0 failed, 0 skipped; ${assets.size} staged files and 2 missing paths checked`)
 } finally {
   await browser?.close()
   await Promise.all(servers.filter(server => server.listening).map(server => new Promise(resolve => server.close(resolve))))

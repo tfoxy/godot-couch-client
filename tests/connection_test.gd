@@ -1938,9 +1938,9 @@ func check_other_network() -> void:
 		return {"code": "other_network", "certain": false, "origin": "http://192.168.0.2:13337", "attempt": {},
 			"check": reply}
 	var wifi: Dictionary = of.call(elsewhere())
-	check(Help.title(wifi) == "You're probably on a different Wi-Fi than the game" and Help.advice(wifi)
-		== "This device and the game's computer must use the same home network. Check which Wi-Fi the computer uses, "
-		+ "then join it here. Guest Wi-Fi and mobile data won't work.", "on Wi-Fi: %s" % Help.advice(wifi))
+	check(Help.title(wifi) == "You’re probably on a different Wi-Fi than the game" and Help.advice(wifi)
+		== "This device and the game’s computer must use the same home network. Check which Wi-Fi the computer uses, "
+		+ "then join it here. Guest Wi-Fi and mobile data won’t work.", "on Wi-Fi: %s" % Help.advice(wifi))
 	check(Help.compared(wifi) == {"device": "192.168.1.154", "game": "192.168.0.2", "part": 2}, "the third number")
 	var cable: Dictionary = of.call(elsewhere("192.168.1.154", "ethernet"))
 	check(Help.title(cable) == "You're probably on a different network than the game"

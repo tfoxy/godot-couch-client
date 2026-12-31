@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import ConfirmDialog from './ConfirmDialog.vue'
 import type { SettingChange } from './setting-kinds'
 
@@ -14,7 +15,7 @@ const emit = defineEmits<{ cancel: []; confirm: [] }>()
   <ConfirmDialog v-if="confirming" :changes="changes" :fallback="fallback"
     @cancel="emit('cancel')" @confirm="emit('confirm')" />
   <p v-if="error" class="settings-banner settings-error" role="alert">{{ error }}</p>
-  <p v-else-if="viewOnly" class="settings-banner view-only" role="status">View only. The host has not given you control.</p>
+  <p v-else-if="viewOnly" class="settings-banner view-only" role="status">{{ t('settings.view_only') }}</p>
 </template>
 
 <style scoped>

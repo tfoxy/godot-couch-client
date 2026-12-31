@@ -1,3 +1,4 @@
+import { plural, t } from '../i18n'
 import type { Core } from '../../core'
 import type { Player, PlayerList, SessionHost } from '../session-host'
 
@@ -36,8 +37,8 @@ function playerRow(host: SessionHost, pick: (player: Player) => void) {
     button.onclick = () => pick(player)
     name.textContent = player.name
     detail.textContent = [
-      player.host && 'Host',
-      player.devices >= 2 && player.devices + ' devices',
+      player.host && t('common.host'),
+      player.devices >= 2 && plural('join.devices', player.devices),
       !player.joinable && player.reason,
     ].filter(Boolean).join(' · ')
     if (icon !== player.icon) {
@@ -66,10 +67,10 @@ export function playerPicker(core: Core, host: SessionHost, status: HTMLOutputEl
   const list = document.createElement('div')
   list.id = 'players'
   list.setAttribute('role', 'group')
-  list.setAttribute('aria-label', 'Players')
+  list.setAttribute('aria-label', t('common.players'))
   const title = document.createElement('h2')
   title.id = 'players-title'
-  title.textContent = 'Players'
+  title.textContent = t('common.players')
   title.hidden = true
   status.after(title, list)
   const rows = new Map<string, ReturnType<typeof playerRow>>()
@@ -149,7 +150,7 @@ export function playerPicker(core: Core, host: SessionHost, status: HTMLOutputEl
       snapshot = await host.players(core, signal)
     } catch (error) {
       if (signal.aborted) return
-      failed(error instanceof Error && !(error instanceof TypeError) ? error.message : 'Could not read the player list.')
+      failed(error instanceof Error && !(error instanceof TypeError) ? error.message : t('join.players_failed'))
       clear()
       return
     }

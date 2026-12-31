@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 
-OFFER = "/client/session/offer.json?minor=1"
+OFFER = "/client/session/offer.json?minor=1&lang=en"
 PROFILE = "/client/session/profile.json?minor=1"
 PREDICTOR = "/client/session/predictor.wasm"
 # The gesture profile of the movement fixture.

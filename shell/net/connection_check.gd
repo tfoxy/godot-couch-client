@@ -4,6 +4,8 @@ extends Node
 
 ## The cause while the attempt is still running: at the deadline, or sooner for a
 ## host that is elsewhere. The report's `elsewhere` says which host is.
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal interim(report: Dictionary)
 ## The cause of a failed attempt, once.
 signal finished(report: Dictionary)
@@ -25,7 +27,7 @@ const PROBE_MS := 4500
 ## The probes stop this long before the deadline, so that their reply is read in time.
 const MARGIN_MS := 100
 
-const GENERIC := "Cannot start a session. Check the address or update the host."
+static var GENERIC := Texts.t("hosts.cannot_start_a_session_check_the_address")
 
 enum State { WAITING, RESOLVING, PROBING, SETTLED }
 
@@ -114,9 +116,9 @@ var _over := false
 static func kept_message(attempt: Dictionary) -> String:
 	match str(attempt.get("error", "")):
 		"legacy":
-			return "Use the previous client or update the host."
+			return Texts.t("hosts.update_host")
 		"seat_unavailable":
-			return "The host needs a seat choice before joining."
+			return Texts.t("join.seat_choice")
 		"unavailable", "refused":
 			return ""
 		"invalid_offer":

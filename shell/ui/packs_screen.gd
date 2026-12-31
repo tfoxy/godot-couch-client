@@ -1,5 +1,7 @@
 extends Control
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal closed
 signal settings_requested(manifest: Dictionary)
 
@@ -60,35 +62,37 @@ func _refresh() -> void:
 	_clear(_cached)
 	var packs: Array[Dictionary] = pack_index.list_packs()
 	if packs.is_empty():
-		_cached.add_child(_label("No cached packs"))
+		_cached.add_child(_label(Texts.t("packs.no_cached_packs")))
 	for pack: Dictionary in packs:
 		var row := VBoxContainer.new()
 		_cached.add_child(row)
 		row.add_child(_label("%s %s" % [pack["packId"], pack["packVersion"]]))
-		var date: String = Time.get_date_string_from_unix_time(int(pack["lastUsedUnix"]))
-		row.add_child(_label("%s · %.2f MB · Last used %s" % [pack["publisherName"], pack["size"] / 1e6, date]))
+		var parts := Time.get_date_string_from_unix_time(int(pack["lastUsedUnix"])).split("-")
+		var date := Texts.t("packs.date", {"year": parts[0], "month": parts[1], "day": parts[2]})
+		row.add_child(_label(Texts.t("packs.details", {"publisher": pack["publisherName"],
+			"size": Texts.number("%.2f" % (pack["size"] / 1e6)), "date": date})))
 		var actions := HBoxContainer.new()
 		row.add_child(actions)
-		actions.add_child(_button("Settings", _open_settings.bind(pack["packId"])))
-		actions.add_child(_button("Remove", _remove.bind(pack["packId"], pack["sha256"])))
+		actions.add_child(_button(Texts.t("settings.title"), _open_settings.bind(pack["packId"])))
+		actions.add_child(_button(Texts.t("packs.remove"), _remove.bind(pack["packId"], pack["sha256"])))
 
 	_clear(_trusted)
 	var approvals: Array[Dictionary] = TrustStore.new().approvals()
 	if approvals.is_empty():
-		_trusted.add_child(_label("No publisher approvals"))
+		_trusted.add_child(_label(Texts.t("packs.no_publisher_approvals")))
 	for approval: Dictionary in approvals:
 		var row := HBoxContainer.new()
 		_trusted.add_child(row)
 		var label: Label = _label("%s (%s)" % [approval["name"], approval["id"]])
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(label)
-		row.add_child(_button("Forget", _ask_forget.bind(approval["id"], label.text)))
+		row.add_child(_button(Texts.t("packs.forget"), _ask_forget.bind(approval["id"], label.text)))
 
 
 func _open_settings(pack_id: String) -> void:
 	var manifest: Dictionary = pack_index.newest_manifest(pack_id)
 	if manifest.is_empty():
-		_status.text = "Could not read pack settings."
+		_status.text = Texts.t("packs.could_not_read_pack_settings")
 		return
 	settings_requested.emit(manifest)
 
@@ -96,9 +100,9 @@ func _open_settings(pack_id: String) -> void:
 func _remove(pack_id: String, sha: String) -> void:
 	var result: Error = pack_index.remove(pack_id, sha, mounted_sha)
 	if result == ERR_BUSY:
-		_status.text = "In use"
+		_status.text = Texts.t("packs.in_use")
 	elif result != OK:
-		_status.text = "Could not remove pack."
+		_status.text = Texts.t("packs.could_not_remove_pack")
 		print("[shell] could not remove cached pack %s/%s: %s" % [pack_id, sha, error_string(result)])
 	else:
 		_status.text = ""
@@ -117,7 +121,7 @@ func _forget() -> void:
 	if publisher_id.is_empty():
 		return
 	if TrustStore.new().forget(publisher_id) != OK:
-		_status.text = "Could not forget publisher."
+		_status.text = Texts.t("packs.could_not_forget_publisher")
 	else:
 		_status.text = ""
 		_refresh()
@@ -143,3 +147,7 @@ static func _button(title: String, action: Callable) -> Button:
 	button.custom_minimum_size.y = 44
 	button.pressed.connect(action)
 	return button
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

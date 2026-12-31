@@ -9,3 +9,5 @@ bash "$repo/scripts/lib/ensure-core.sh" wasm
 mise exec -- pnpm --dir web build
 mise exec -- pnpm --dir web test
 mise exec -- pnpm --dir web screenshots
+# Each language at three window sizes, in headless Chromium.
+mise exec -- node web/tests/language-layout.ts

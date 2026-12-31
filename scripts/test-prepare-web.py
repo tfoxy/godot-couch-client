@@ -109,6 +109,51 @@ class WebSite(unittest.TestCase):
                 self.stage(False)
                 (self.dist / "assets" / name).write_bytes(contents)
 
+    def test_catalogue_scripts_are_in_the_offline_inventory(self):
+        language = self.dist / "assets/texts-de-abc.js"
+        language.write_text('export default {"hosts.title":"Hosts"}')
+        self.stage()
+        self.assertIn('"/assets/texts-de-abc.js"', (self.site / "sw.js").read_text())
+        for name in ("texts-de-old.js", "texts-de-abc.json", "texts-xx-abc.js"):
+            extra = language.with_name(name)
+            with self.subTest(name=name):
+                extra.write_text("extra")
+                self.stage(False)
+                extra.unlink()
+
+    def test_preload_helper_matches_entry(self):
+        helper = self.dist / "assets/preload-helper-abc.js"
+        entry = self.dist / "index.html"
+        link = '<link rel="modulepreload" href="/assets/preload-helper-abc.js">'
+        for hosted in (False, True):
+            with self.subTest(hosted=hosted):
+                if hosted:
+                    script = self.make_hosted()
+                    script.write_text(script.read_text() + '; const buildUrl = receiver + "build.txt"')
+                check = self.check_hosted if hosted else self.stage
+                original = entry.read_text()
+                helper.write_text("export {}")
+                check(False)
+                entry.write_text(original + link)
+                check(True)
+                duplicate = helper.with_name("preload-helper-other.js")
+                duplicate.write_text("export {}")
+                check(False)
+                duplicate.unlink()
+                helper.unlink()
+                check(False)
+                entry.write_text(original)
+
+    def test_hosted_language_script_and_offline_page(self):
+        script = self.make_hosted()
+        script.write_text(script.read_text() + '; const buildUrl = receiver + "build.txt"')
+        (self.dist / "assets/texts-de-abc.js").write_text('export default {}')
+        self.check_hosted(False)
+        (self.dist / "offline-de.html").write_text('<html lang="de">')
+        self.check_hosted(True)
+        (self.dist / "assets/texts-fr-abc.json").write_text('{}')
+        self.check_hosted(False)
+
     def check_hosted(self, valid, *options):
         result = subprocess.run(["python3", self.script.with_suffix(".py"), "--check-hosted", self.dist, *options],
                                 capture_output=True, text=True, timeout=10)

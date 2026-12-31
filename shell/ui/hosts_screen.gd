@@ -1,5 +1,7 @@
 extends Control
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal host_selected(origin: String, host_name: String)
 signal packs_requested
 
@@ -14,7 +16,7 @@ const ConnectingView = preload("connecting_view.gd")
 const Prompt = preload("confirm_dialog.gd")
 const ScanScreen = preload("scan_screen.gd")
 const Resolver = preload("res://shell/scan/resolver.gd")
-const UNENCRYPTED := "Unencrypted local connection"
+static var UNENCRYPTED := Texts.t("hosts.unencrypted")
 
 var layered: bool = false
 var mobile_controls := OS.has_feature("mobile")
@@ -76,7 +78,7 @@ func _ready() -> void:
 		(_auto_join if layered else _keep_screen_on).grab_focus())
 	_auto_join.toggled.connect(func(on: bool) -> void:
 		if settings.save_auto_join(on) != OK:
-			_status.text = "Could not save automatic join.")
+			_status.text = Texts.t("hosts.could_not_save_automatic_join"))
 	_address.text_submitted.connect(func(_value: String) -> void: _connect_address())
 	%Connect.pressed.connect(_connect_address)
 	%RetryHost.pressed.connect(func() -> void:
@@ -85,6 +87,7 @@ func _ready() -> void:
 		retrying = false)
 	%Packs.pressed.connect(_open_packs)
 	_keep_screen_on.toggled.connect(_save_keep_screen_on)
+	_address.get_parent().resized.connect(_fit_address)
 	resized.connect(_fit)
 	_fit()
 
@@ -165,7 +168,8 @@ func present(reason: String) -> void:
 	%RetryHost.hide()
 	var returned: bool = not reason.is_empty()
 	%Packs.visible = not layered
-	_address.placeholder_text = "192.168.1.5 or https://host" if layered else "host or host:port"
+	_address.placeholder_text = Texts.t("hosts.address_example") if layered else Texts.t("hosts.host_or_host_port")
+	_fit_address()
 	if layered and %Player.get_parent() != %Lists:
 		# The pack screen keeps its original form. Sessions put the name and
 		# remembered hosts first, with discovery below manual entry.
@@ -263,6 +267,21 @@ func _on_resolved(origin: String) -> void:
 	_select(origin, origin, _looking_others)
 
 
+## Keep both address examples visible when the translated action needs more room.
+func _fit_address() -> void:
+	var row := _address.get_parent() as BoxContainer
+	var needed: float = _hint_width() + row.get_theme_constant("separation") + %Connect.get_combined_minimum_size().x
+	row.vertical = needed > row.size.x
+	# Leave room for the return message above the focused button at large text sizes.
+	%Form.add_theme_constant_override("separation", _size("space_2" if row.vertical else "space_3"))
+
+
+func _hint_width() -> float:
+	var hint := _address.get_theme_font("font").get_string_size(_address.placeholder_text,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, _address.get_theme_font_size("font_size"))
+	return hint.x + _address.get_theme_stylebox("normal").get_minimum_size().x
+
+
 func _fit() -> void:
 	ScreenLayout.fit_phone(self, _area)
 	_arrange()
@@ -309,7 +328,7 @@ func _arrange() -> void:
 func _column_width() -> float:
 	var warning: float = get_theme_font("font", "CouchMutedLabel").get_string_size(UNENCRYPTED,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_font_size("font_size", "CouchMutedLabel")).x
-	return maxf(%Form.get_combined_minimum_size().x,
+	return maxf(maxf(_hint_width(), %Form.get_combined_minimum_size().x),
 		warning + _size("space_3") * 2 + _size("space_2") + _size("touch"))
 
 
@@ -412,7 +431,7 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 			forget.add_theme_color_override("icon_%s_color" % state, get_theme_color("muted", "Couch"))
 		forget.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		forget.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		forget.accessibility_name = "Forget %s" % address
+		forget.accessibility_name = Texts.t("hosts.forget", {"address": address})
 		forget.custom_minimum_size = Vector2(_size("touch"), _size("touch"))
 		forget.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		forget.pressed.connect(_forget.bind(origin))
@@ -491,7 +510,7 @@ func _connect_address() -> void:
 		origin = target.origin
 		address = origin
 	if origin.is_empty():
-		_status.text = "Use private IPv4 or start with https://" if layered else "Enter a host or host:port."
+		_status.text = Texts.t("hosts.invalid_address") if layered else Texts.t("hosts.enter_a_host_or_host_port")
 		return
 	# An accepted join link gives way to the host it named.
 	if address != entered:
@@ -521,7 +540,7 @@ func _save_name() -> void:
 		return
 	var result := settings.save_session_name(_player_name.text) if layered else settings.save_name(_player_name.text)
 	if result != OK:
-		_status.text = "Could not save your name."
+		_status.text = Texts.t("hosts.could_not_save_your_name")
 		return
 	_player_name.text = settings.session_name if layered else settings.player_name
 
@@ -534,4 +553,8 @@ func _open_packs() -> void:
 func _save_keep_screen_on(on: bool) -> void:
 	if settings.save_keep_screen_on(on) != OK:
 		_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
-		_status.text = "Could not save the screen setting."
+		_status.text = Texts.t("hosts.could_not_save_the_screen_setting")
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

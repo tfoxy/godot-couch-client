@@ -5,9 +5,11 @@ extends RefCounted
 ## stays on its WebSocket, and the relay is what every failure goes back to.
 
 ## The name lookup and the connect together.
+const Texts = preload("res://shell/ui/texts.gd")
+
 const WAIT_MS := 3000
 const PREFIX_DOMAIN := "couch-webtransport/1:"
-const UNVERIFIED := "The picture and files are encrypted, but the host is not verified. Controls, names and settings are not encrypted."
+static var UNVERIFIED := Texts.t("session.the_picture_and_files_are_encrypted_but")
 
 ## The adapter's class. A receiver without it cannot connect this way.
 static var adapter_class := &"RsWebTransport"
@@ -113,16 +115,16 @@ func opened() -> void:
 	if _origin.begins_with("http://"):
 		words.append(UNVERIFIED)
 	if port != _origin.get_slice(":", _origin.get_slice_count(":") - 1).to_int():
-		words.append("This game also uses UDP port %d." % port)
+		words.append(Texts.t("session.udp_port", {"port": port}))
 	note = " ".join(words)
 
 
 ## The connection did not open: `outcome` is the client's, or "failed".
 func missed(outcome: String) -> void:
 	cancel()
-	var what := "UDP port %d did not answer." if outcome == "no_answer" else "The connection on UDP port %d failed."
-	note = what % port + (" Using the host's HTTPS connection." if _origin.begins_with("https://")
-			else " Using the unencrypted connection.")
+	var what := Texts.t("session.udp_no_answer", {"port": port}) if outcome == "no_answer" else Texts.t("session.udp_failed", {"port": port})
+	note = what + (Texts.t("session.using_the_host_s_https_connection") if _origin.begins_with("https://")
+			else Texts.t("session.using_the_unencrypted_connection"))
 	_failed[_origin] = note
 
 

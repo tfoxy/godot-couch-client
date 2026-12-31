@@ -1,5 +1,6 @@
+import { t } from '../i18n'
 import type { Core } from '../../core'
-import type { SessionHost } from '../session-host'
+import { refusalText, type SessionHost } from '../session-host'
 import { createApp, watch } from 'vue'
 import ReconnectOverlay from '../ReconnectOverlay.vue'
 import { icons } from '../icons'
@@ -12,8 +13,7 @@ import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
 import { directOffer, offerSession, type HostPage, type Layer } from './offer'
 
-const localConnectionHelp = 'Cannot reach this host. Allow local network access in your browser, ' +
-  'or use an HTTPS address, the native client or the game’s own address.'
+const localConnectionHelp = t('join.local_help')
 
 interface StartOptions {
   reconnect?: JoinTarget
@@ -36,7 +36,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const older = document.createElement('button')
   older.type = 'button'
   older.className = 'other-page'
-  older.textContent = 'Open the older page'
+  older.textContent = t('hosts.other_page')
   let pending: AbortController | undefined
   let current: ReturnType<typeof play> | undefined
   let joining = false
@@ -60,7 +60,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const cancel = document.createElement('button')
   cancel.type = 'button'
   cancel.className = 'cancel-selection'
-  cancel.textContent = 'Cancel'
+  cancel.textContent = t('common.cancel')
   cancel.hidden = true
   action.after(cancel)
   let hasHosts = false
@@ -141,7 +141,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   }
 
   function showSelection() {
-    if (title) title.textContent = 'Choose a player'
+    if (title) title.textContent = t('join.title')
     form.classList.add('offered')
     const focused = document.activeElement
     action.before(identity)
@@ -188,14 +188,14 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     warning.hidden = true
     settings.unencrypted = false
     player.readOnly = false
-    if (title) title.textContent = hosted ? 'Choose a player' : 'Hosts'
+    if (title) title.textContent = hosted ? t('join.title') : t('hosts.title')
     cancel.hidden = true
     if (!home.contains(identity)) home.prepend(identity)
     form.classList.remove('offered')
     showIdentity()
     page?.reset()
     joining = false
-    button.textContent = 'Connect'
+    button.textContent = t('hosts.connect')
     status.textContent = ''
     entry.hidden = false
     page?.update()
@@ -203,9 +203,9 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function leave() {
     settings.close()
-    if (hosted && lastOrigin) return selection(lastOrigin, 'Left session.')
+    if (hosted && lastOrigin) return selection(lastOrigin, t('session.left'))
     reset()
-    status.textContent = 'Left session.'
+    status.textContent = t('session.left')
     title?.focus()
   }
 
@@ -222,8 +222,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       recovery = recoveryView(current.anchor, dispose, presentation, () => {
         const last = current?.target ?? target ?? choice
         reset()
-        status.textContent = 'Could not reconnect to the host.'
-        button.textContent = 'Try again'
+        status.textContent = t('session.reconnect_failed')
+        button.textContent = t('common.retry')
         retry = () => { void start(origin, { resume: last }) }
         button.focus()
       })
@@ -290,7 +290,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         older.onclick = () => location.assign(otherPage)
         status.after(older)
       }
-      button.textContent = 'Try again'
+      button.textContent = t('common.retry')
       retry = () => { void start(origin, options) }
     } else if (code === 'name-unknown' || code === 'place-taken') {
       // A refused offer negotiated no switches. A new name needs a fresh offer.
@@ -301,7 +301,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       status.textContent = ''
       if (text) showNotice(text)
       if (!settings.shown) player.focus()
-      button.textContent = 'Join'
+      button.textContent = t('join.submit')
       retry = () => {
         const name = player.value.trim()
         if (validName(name)) void start(origin, { resume: { name } })
@@ -318,8 +318,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     function load() {
       retry = cancelSelection
       cancel.hidden = true
-      button.textContent = 'Cancel'
-      status.textContent = 'Loading players…'
+      button.textContent = t('common.cancel')
+      status.textContent = t('join.loading_players')
       return picker!.refresh()
     }
 
@@ -334,7 +334,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       nameEntry(canType)
       if (retry) {
         retry = undefined
-        button.textContent = 'Join'
+        button.textContent = t('join.submit')
         cancel.hidden = !page
         status.textContent = ''
       }
@@ -352,7 +352,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       const held = document.activeElement?.closest('#players')
       nameEntry(true)
       cancel.hidden = !page
-      button.textContent = 'Try again'
+      button.textContent = t('common.retry')
       status.textContent = text
       retry = () => { void load() }
       if (held || document.activeElement === document.body) button.focus()
@@ -376,7 +376,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     page?.update()
     const attempt = new AbortController()
     pending = attempt
-    status.textContent = accessText ?? (reconnect ? 'Reconnecting…' : 'Checking host…')
+    status.textContent = accessText ?? (reconnect ? t('session.reconnecting') : t('hosts.checking'))
     try {
       const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
       installed.push('hostShaders', 'players', 'aspect')
@@ -404,7 +404,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       accessWait = undefined
       if (!offer.ok) {
         pending = undefined
-        refused(host, offer.code, offer.text ?? 'The host needs a seat choice before joining.', options)
+        refused(host, offer.code, refusalText(offer.code, offer.text ?? t('join.seat_choice')), options)
         return
       }
       settings.otherPage = host.otherPage
@@ -457,7 +457,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           reset()
           if (message) status.textContent = message
           else if (!host.secure && reason === 'disconnected') status.textContent = localConnectionHelp
-          else status.textContent = 'Session ended. Check the host and try again.'
+          else status.textContent = t('session.ended')
         }, choice => { if (!attempt.signal.aborted) recover(host.origin, choice, selected) },
         layer => {
           if (attempt.signal.aborted) return
@@ -482,7 +482,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           } catch {
             if (!attempt.signal.aborted) {
               connection.disablePrediction()
-              status.textContent = 'Joining with extra controls.'
+              status.textContent = t('join.extra')
             }
           }
         }
@@ -496,13 +496,13 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         }
         if (offer.selected !== 'C' && !profile) {
           connection.fallback()
-          status.textContent = 'Joining with live view only.'
+          status.textContent = t('join.view')
         }
         connection.join(choice.name, profile, seatId, offer.players ? choice.playerId : undefined)
       }
       warning.hidden = host.secure
       settings.unencrypted = !host.secure
-      button.textContent = 'Join'
+      button.textContent = t('join.submit')
       showSelection()
       if (options.notice) showNotice(options.notice)
       if (reconnect) join(reconnect.name)
@@ -518,7 +518,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       if (!attempt.signal.aborted) {
         pending = undefined
         if (recovery || accessWait) tryAgain(origin, options)
-        else status.textContent = error instanceof Error ? error.message : 'Could not check the host.'
+        else status.textContent = error instanceof Error ? error.message : t('hosts.check_failed')
       }
     }
   }
@@ -531,7 +531,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   function join(name = player.value.trim(), playerId?: string) {
     if (page?.updating) return
     if (!validName(name)) {
-      status.textContent = 'Enter a player name to join.'
+      status.textContent = t('join.enter_name')
       player.focus()
       return
     }
@@ -545,8 +545,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     cancel.hidden = true
     joining = true
     page?.update()
-    button.textContent = 'Cancel'
-    status.textContent = 'Joining…'
+    button.textContent = t('common.cancel')
+    status.textContent = t('join.joining')
     if (pickedRow) button.focus()
     void begin?.(target)
   }

@@ -1,6 +1,8 @@
 extends RefCounted
 ## Applies publisher trust to a verified manifest and persists local approvals.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const AtomicFile = preload("res://shell/storage/atomic_file.gd")
 const PINNED = preload("res://shell/trust/pinned.json")
 const REVOKED = preload("res://shell/trust/revoked.json")
@@ -30,17 +32,17 @@ func _init(pinned: JSON = PINNED, revoked: JSON = REVOKED) -> void:
 
 func decide(publisher_id: String, _publisher_name: String, fingerprint: String) -> Dictionary:
 	if not _builtins_valid:
-		return {"verdict": "refuse", "reason": "invalid built-in publisher trust lists"}
+		return {"verdict": "refuse", "reason": Texts.t("packs.invalid_built_in_publisher_trust_lists")}
 	if fingerprint in _revoked:
-		return {"verdict": "refuse", "reason": "This publisher's key was revoked"}
+		return {"verdict": "refuse", "reason": Texts.t("packs.this_publisher_s_key_was_revoked")}
 	if _pinned.has(publisher_id):
 		if fingerprint in _pinned[publisher_id]["fingerprints"]:
 			return {"verdict": "accept", "reason": ""}
-		return {"verdict": "refuse", "reason": "Publisher key does not match"}
+		return {"verdict": "refuse", "reason": Texts.t("packs.publisher_key_does_not_match")}
 	if _approved.has(publisher_id):
 		if fingerprint == _approved[publisher_id]["fingerprint"]:
 			return {"verdict": "accept", "reason": ""}
-		return {"verdict": "refuse", "reason": "Publisher key changed since you approved it"}
+		return {"verdict": "refuse", "reason": Texts.t("packs.publisher_key_changed_since_you_approved_it")}
 	if not _development_fingerprint.is_empty() and fingerprint == _development_fingerprint:
 		return {"verdict": "accept", "reason": ""}
 	return {"verdict": "ask", "reason": ""}

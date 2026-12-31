@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { createApp, ref, type Ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
 import { carrierTransport } from '@scenewire/render-stream-client/transport'
@@ -15,8 +16,8 @@ import { panelMemory } from './panel-place'
 
 const manifest: SettingsManifest = {
   settings: [
-    forThisSeat({ key: 'refresh_rate', label: 'Frame limit', type: 'range', min: 4, max: 60, step: 1, default: 60,
-      scope: 'host', applies: 'live', help: 'Changes the frame limit for this seat.' }),
+    forThisSeat({ key: 'refresh_rate', label: t('settings.frame_limit'), type: 'range', min: 4, max: 60, step: 1, default: 60,
+      scope: 'host', applies: 'live', help: t('settings.frame_limit_help') }),
   ],
   presets: [],
 }

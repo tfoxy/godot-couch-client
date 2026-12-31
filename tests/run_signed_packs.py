@@ -206,8 +206,11 @@ def main():
     project = scratch / "project"
     shutil.copytree(repo / "shell/packs", project / "shell/packs", ignore=shutil.ignore_patterns("*.uid"))
     shutil.copy2(repo / "tests/signed_packs_test.gd", project / "signed_packs_test.gd")
+    (project / "shell/ui").mkdir()
+    for name in ("texts.gd", "text_catalogues.gd"):
+        shutil.copy2(repo / "shell/ui" / name, project / "shell/ui" / name)
     (project / "project.godot").write_text("config_version=5\n")
-    env = dict(os.environ, XDG_DATA_HOME=str(scratch / "user-data"))
+    env = dict(os.environ, XDG_DATA_HOME=str(scratch / "user-data"), COUCHCLIENT_LANG="en")
     for name in ("DISPLAY", "WAYLAND_DISPLAY"):
         env.pop(name, None)
     godot_ok = True

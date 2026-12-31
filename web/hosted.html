@@ -14,16 +14,16 @@
     <main class="entry">
       <form id="hosts" class="hosted">
         <header>
-          <h1 tabindex="-1">Choose a player</h1>
-          <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
-          <button class="entry-gear" type="button" aria-label="Settings"></button>
+          <h1 tabindex="-1" data-text="join.title">Choose a player</h1>
+          <strong id="unencrypted" role="alert" hidden data-text="hosts.unencrypted">Unencrypted local connection</strong>
+          <button class="entry-gear" type="button" aria-label="Settings" data-text-aria-label="settings.title"></button>
         </header>
         <div id="identity" hidden>
-          <label for="player">Player name</label>
-          <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
+          <label for="player" data-text="join.name">Player name</label>
+          <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" data-text-placeholder="join.name_placeholder" />
         </div>
         <div id="action">
-          <button type="submit">Connect</button>
+          <button type="submit" data-text="hosts.connect">Connect</button>
         </div>
         <output aria-live="polite"></output>
       </form>

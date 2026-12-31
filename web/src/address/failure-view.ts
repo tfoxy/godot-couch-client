@@ -1,6 +1,7 @@
+import { t } from '../i18n'
 import type { Failure } from './check-failure'
 
-const ordinals = ['first', 'second', 'third']
+const differences = [t('help.first_differs'), t('help.second_differs'), t('help.third_differs')]
 
 function line(className: string, ...content: (Node | string)[]) {
   const element = document.createElement('span')
@@ -19,7 +20,7 @@ function address(value: string, part: number) {
     differs.textContent = number
     marked.push(differs)
   })
-  marked.push(line('unseen', `. The ${ordinals[part]} number differs.`))
+  marked.push(line('unseen', differences[part]))
   return line('compare-address', ...marked)
 }
 
@@ -27,9 +28,9 @@ function address(value: string, part: number) {
 export function showFailure(status: HTMLElement, { title, advice, compared }: Failure, note?: string) {
   const parts: Node[] = [line('failure-title', title)]
   if (compared) parts.push(line('failure-compare',
-    line('compare-name', 'This device'), ' ', address(compared.device, compared.part), ' ',
-    line('compare-name', 'Game'), ' ', address(compared.game, compared.part),
-    line('compare-same', 'These should start the same.')))
+    line('compare-name', t('common.device')), ' ', address(compared.device, compared.part), ' ',
+    line('compare-name', t('common.game')), ' ', address(compared.game, compared.part),
+    line('compare-same', t('help.same_prefix'))))
   if (advice.length === 1) parts.push(line('failure-advice', advice[0]))
   else if (advice.length) {
     const list = line('failure-checks', ...advice.map(text => {

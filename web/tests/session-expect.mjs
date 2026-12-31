@@ -13,9 +13,9 @@ export function expectation(env = process.env) {
   return { minor: Number(minor), scope }
 }
 
-/** The offer is always asked for minor 1; the profile only where the host has it. */
-export const offerPath = '/client/session/offer.json?minor=1'
-export const profilePath = ({ minor }) => '/client/session/profile.json' + (minor ? '?minor=1' : '')
+/** The offer is always asked for minor 1 and a language; the profile only where the host has them. */
+export const offerPath = '/client/session/offer.json?minor=1&lang=en'
+export const profilePath = ({ minor }) => '/client/session/profile.json' + (minor ? '?minor=1&lang=en' : '')
 
 export function checkJoin(join, { minor }) {
   assert(join, 'Missing join')

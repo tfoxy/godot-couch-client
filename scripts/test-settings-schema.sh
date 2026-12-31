@@ -24,11 +24,13 @@ printf 'res://core_ext/couch_core.gdextension\n' > "$project/.godot/extension_li
 cp "$repo/shell/packs/settings_schema.gd" "$project/shell/packs/"
 cp "$repo/shell/net/json_document.gd" "$project/shell/net/"
 cp "$repo/shell/storage/"{atomic_file,pack_settings}.gd "$project/shell/storage/"
-cp "$repo/shell/ui/"{pack_settings_screen.gd,pack_settings_screen.tscn,screen_layout.gd} "$project/shell/ui/"
+cp "$repo/shell/ui/"{pack_settings_screen.gd,pack_settings_screen.tscn,screen_layout.gd,texts.gd,text_catalogues.gd} \
+  "$project/shell/ui/"
 cp "$repo/tests/"{settings_schema_test,pack_settings_screen_test}.gd "$project/tests/"
 cp "$repo/docs/vectors/"{settings,settings-3}.json "$project/docs/vectors/"
 cp "$repo/scripts/demo-pack-fields.json" "$project/scripts/"
 editor="$("$repo/scripts/lib/godot-editor.sh")"
+export COUCHCLIENT_LANG=en
 echo "Settings schema logs: $scratch"
 status=0
 python3 "$repo/tests/test_settings_schema.py" | tee "$scratch/python.log" || status=1

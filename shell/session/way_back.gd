@@ -6,7 +6,7 @@ const Entry = preload("res://shell/session/entry.gd")
 const LIMIT_MS := 30000
 const PAUSES_MS := [500, 1000, 2000]
 const ACCESS_MS := 2000
-const TIMEOUT := "The host did not answer for 30 seconds."
+static var TIMEOUT := Texts.t("session.the_host_did_not_answer_for_30")
 
 @onready var shell: Entry = get_parent()
 @onready var _notice: Label = $SafeArea/Margin/Center/Notice
@@ -24,8 +24,8 @@ var _seat_retry: Dictionary[String, String] = {}
 func _ready() -> void:
 	super()
 	$Background.color = get_theme_color("dim", "Couch")
-	%Cancel.text = "Leave"
-	%Message.text = "Reconnecting…"
+	%Cancel.text = Texts.t("session.leave_short")
+	%Message.text = Texts.t("session.reconnecting")
 	cancelled.connect(shell._leave)
 	back_requested.connect(shell._leave)
 
@@ -100,7 +100,7 @@ func _resume_limit() -> void:
 	if _answered_at >= 0:
 		_deadline += _now() - _answered_at
 		_answered_at = -1
-		report("Reconnecting…")
+		report(Texts.t("session.reconnecting"))
 
 
 func finish() -> void:
@@ -184,7 +184,7 @@ func change_layer() -> void:
 func closed(reason: String, message: String) -> void:
 	var attempt := shell._attempt
 	if reason == "left":
-		shell.return_to_hosts("You left the session.")
+		shell.return_to_hosts(Texts.t("session.left"))
 	elif reason == "denied" or attempt.refusal_code == "picture-unsupported":
 		refused(attempt.refusal_code, message)
 	elif attempt.seat_failed:
@@ -198,7 +198,7 @@ func closed(reason: String, message: String) -> void:
 	elif not message.is_empty():
 		shell.return_to_hosts(message)
 	elif reason in ["disconnected", "invalid_control", "overflow"]:
-		shell.return_to_hosts("The session ended. Try connecting again.")
+		shell.return_to_hosts(Texts.t("session.ended"))
 	else:
 		shell.return_to_hosts(reason)
 

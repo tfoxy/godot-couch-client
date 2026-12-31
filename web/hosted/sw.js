@@ -5,7 +5,14 @@ const offline = '/offline.html'
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName)
-    await cache.add(new Request(offline, { cache: 'no-store', redirect: 'error' }))
+    const language = new URL(self.location.href).searchParams.get('lang')
+    const selected = language && /^[a-z]{2}(?:-[A-Za-z0-9]+)?$/.test(language)
+      ? `/offline-${language}.html` : offline
+    const fetchPage = path => fetch(new Request(path, { cache: 'no-store', redirect: 'error' }))
+    let response = await fetchPage(selected)
+    if (!response.ok && selected !== offline) response = await fetchPage(offline)
+    if (!response.ok) throw new Error('Offline page unavailable')
+    await cache.put(offline, response)
     await self.skipWaiting()
   })())
 })

@@ -324,6 +324,7 @@ struct Attempt {
     audio_stream: bool,
     // Last ratio sent to the host, including in the join.
     last_aspect: Option<f64>,
+    languages: Vec<Value>,
     minor: Option<u32>,
     seated: bool,
     allowed: bool,
@@ -372,6 +373,7 @@ impl Control {
                     players: result["players"] == true,
                     aspect: result["aspect"] == true,
                 },
+                languages: result["languages"].as_array().cloned().unwrap_or_default(),
                 minor: number(&result["minor"]),
                 ..Attempt::default()
             });
@@ -456,6 +458,13 @@ impl Attempt {
                         return Err("invalid_input");
                     }
                 }
+                let lang = event.get("lang");
+                if let Some(tag) = lang {
+                    fields.push("lang");
+                    if !self.languages.contains(tag) {
+                        return Err("invalid_input");
+                    }
+                }
                 let aspect = if let Some(value) = event.get("aspect") {
                     fields.push("aspect");
                     if !self.extensions.aspect {
@@ -474,6 +483,9 @@ impl Attempt {
                 let shaders = if self.host_shaders { "host" } else { "parametersOnly" };
                 let mut message = json!({"type":"join","sessionVersion":1,"viewGeneration":generation,
                     "name":name,"layer":TIERS[self.selected],"streamVersion":24,"shaderMode":shaders});
+                if let Some(tag) = lang {
+                    message["lang"] = tag.clone();
+                }
                 if let Some(minor) = self.minor {
                     message["minor"] = minor.into();
                 }

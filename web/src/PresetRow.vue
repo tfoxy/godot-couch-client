@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed, ref, watch } from 'vue'
 import type { Preset } from './core-api'
 import { segmented } from './choice-rule'
@@ -34,12 +35,12 @@ function focusOut(event: FocusEvent) {
   <div class="preset-row" :class="{ selected }" data-row="presets" :data-selected="selected || undefined"
     @click="emit('select')" @focusin="focusIn" @focusout="focusOut">
     <div class="preset-copy">
-      <span id="presets-label" class="preset-label">Preset</span>
+      <span id="presets-label" class="preset-label">{{ t('settings.preset') }}</span>
       <span v-if="kind?.marked" class="kind-mark">{{ kind.name }}</span>
     </div>
     <div class="preset-control">
       <ChoiceControl ref="choice" preset :options="options" :selected="active" :current="current" :stepper="stepper" labelledby="presets-label"
-        :describedby="describedby" label="Preset" :mark="mark" @choose="emit('apply', $event)" />
+        :describedby="describedby" :label="t('settings.preset')" :mark="mark" @choose="emit('apply', $event)" />
     </div>
   </div>
 </template>

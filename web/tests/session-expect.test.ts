@@ -21,7 +21,7 @@ it('fails a movement run whose join or scope differs from what the runner expect
   expect(() => checkQuestion('refresh_rate', true, seat)).toThrow('question')
   expect(() => checkQuestion('refresh_rate', false, old)).toThrow('question')
   expect([profilePath(seat), profilePath(old)])
-    .toEqual(['/client/session/profile.json?minor=1', '/client/session/profile.json'])
+    .toEqual(['/client/session/profile.json?minor=1&lang=en', '/client/session/profile.json'])
   expect(() => expectation({ SESSION_EXPECT_SCOPE: 'device' })).toThrow('SESSION_EXPECT_SCOPE')
 })
 

@@ -44,12 +44,14 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 30
 text = "Packs"
+metadata/text_key = "hosts.packs"
 
 [node name="Back" type="Button" parent="SafeArea/Margin/Body/Header"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(80, 44)
 layout_mode = 2
 text = "Back"
+metadata/text_key = "connection.back"
 
 [node name="Status" type="Label" parent="SafeArea/Margin/Body"]
 unique_name_in_owner = true
@@ -71,6 +73,7 @@ theme_override_constants/separation = 12
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Cached packs"
+metadata/text_key = "packs.cached_packs"
 
 [node name="Cached" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
@@ -81,6 +84,7 @@ theme_override_constants/separation = 8
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Trusted publishers"
+metadata/text_key = "packs.trusted_publishers"
 
 [node name="Trusted" type="VBoxContainer" parent="SafeArea/Margin/Body/Scroll/Sections"]
 unique_name_in_owner = true
@@ -89,4 +93,6 @@ theme_override_constants/separation = 8
 
 [node name="ForgetPublisher" parent="." instance=ExtResource("2")]
 message = "Forget this publisher? Its packs will ask for approval again."
+metadata/message_key = "packs.forget_this_publisher_its_packs_will_ask"
 ok_text = "Forget"
+metadata/ok_text_key = "packs.forget"

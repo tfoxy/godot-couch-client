@@ -1,6 +1,8 @@
 extends Control
 ## Measures the camera wrapper on a device and prints one JSON line per result.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal finished
 
 const Camera = preload("res://shell/scan/camera.gd")
@@ -52,7 +54,7 @@ func _run() -> void:
 		_preview.hide()
 		await _cycle()
 	_report("done", {})
-	_status.text = "Camera check done"
+	_status.text = Texts.t("scan.camera_check_done")
 	finished.emit()
 
 
@@ -93,7 +95,7 @@ func _show_preview() -> void:
 
 
 func _measure() -> void:
-	_status.text = "Sampling the camera"
+	_status.text = Texts.t("scan.sampling_the_camera")
 	var times: Array[float] = []
 	var last := {}
 	var empty := 0
@@ -142,7 +144,7 @@ func _save(sample: Dictionary) -> void:
 
 ## Each cycle counts as live only when new frames follow the opening.
 func _cycle() -> void:
-	_status.text = "Opening and closing the camera"
+	_status.text = Texts.t("scan.opening_and_closing_the_camera")
 	var times: Array[float] = []
 	var live := 0
 	for index in cycle_count:
@@ -173,3 +175,7 @@ func _report(result: String, values: Dictionary) -> void:
 	line.merge(values)
 	results.append(line)
 	print(JSON.stringify(line))
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

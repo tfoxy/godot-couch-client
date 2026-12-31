@@ -41,7 +41,7 @@ test('dedicated entry requests the offer without loading the host application', 
   await page.getByLabel('Host address').fill('https://host.example')
   await page.getByRole('button', { name: 'Connect' }).click()
   await expect(page.locator('h1')).toHaveText('Choose a player')
-  expect(requests).toEqual(['https://host.example/client/session/offer.json?minor=1'])
+  expect(requests).toEqual(['https://host.example/client/session/offer.json?minor=1&lang=en'])
   await page.screenshot({ path: fileURLToPath(new URL('../../artifacts/web/entry-' + info.project.name + '.png', import.meta.url)) })
 })
 
@@ -69,7 +69,7 @@ test('submits bare local addresses with and without a port', async ({ page }, in
     await expect(join).toBeVisible()
     await expect(warning).toBeVisible()
   }
-  expect(requests).toEqual([13337, 13338].map(port => 'http://192.168.1.5:' + port + '/client/session/offer.json?minor=1'))
+  expect(requests).toEqual([13337, 13338].map(port => 'http://192.168.1.5:' + port + '/client/session/offer.json?minor=1&lang=en'))
   const capture = (suffix: string) => page.screenshot({
     path: fileURLToPath(new URL('../../artifacts/web/entry-http-' + info.project.name + suffix + '.png', import.meta.url)),
   })
@@ -571,7 +571,7 @@ test('settings show the local warning and recheck a changed layer without automa
   await panel.getByRole('switch', { name: 'Join automatically next time' }).click()
   const extra = panel.getByLabel('Extra controls')
   await extra.focus()
-  await Promise.all([page.waitForResponse(localHost + '/client/session/offer.json?minor=1'), page.keyboard.press('Space')])
+  await Promise.all([page.waitForResponse(localHost + '/client/session/offer.json?minor=1&lang=en'), page.keyboard.press('Space')])
   await expect(extra).toBeFocused()
   await expect(extra).not.toBeChecked()
   // A close request outside the panel takes the same path as Android Back.
@@ -900,9 +900,9 @@ test('an occupied player is retried once by name without displaying place-taken'
 })
 
 for (const [code, text] of [
-  ['name-unknown', 'No player has that name. Choose another player.'],
-  ['access-off', 'Access to the host screen is off.'],
-  ['picture-unsupported', 'The host cannot stream this picture.'],
+  ['name-unknown', 'No player has that name.'],
+  ['access-off', 'The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.'],
+  ['picture-unsupported', 'The picture could not be started. Try again. If it keeps happening, restart the game on the host.'],
   ['other', 'The host is unavailable.'],
 ]) {
   test('joining shows the host refusal for ' + code, async ({ page }) => {

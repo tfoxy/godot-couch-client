@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Setting, SettingValue } from './core-api'
 import { rangeText, type SettingChange } from './setting-kinds'
@@ -43,7 +44,7 @@ function key(event: KeyboardEvent) {
 }
 
 function text(setting: Setting, value: SettingValue | undefined): string {
-  if (setting.type === 'bool') return value ? 'On' : 'Off'
+  if (setting.type === 'bool') return value ? t('common.on') : t('common.off')
   if (setting.type === 'range') return rangeText(setting, Number(value))
   return setting.options.find(option => option.value === value)?.label ?? String(value)
 }
@@ -52,13 +53,13 @@ function text(setting: Setting, value: SettingValue | undefined): string {
 <template>
   <dialog ref="dialog" class="confirm-dialog" role="alertdialog" aria-labelledby="confirm-title"
     aria-describedby="confirm-changes" @keydown="key" @cancel.prevent="emit('cancel')" @close="emit('cancel')">
-    <h2 id="confirm-title">Change this for all seats?</h2>
+    <h2 id="confirm-title">{{ t('settings.confirm_all') }}</h2>
     <ul id="confirm-changes">
-      <li v-for="change in changes" :key="change.setting.key">{{ change.setting.label }}: {{ text(change.setting, change.from) }} → {{ text(change.setting, change.to) }}</li>
+      <li v-for="change in changes" :key="change.setting.key">{{ t('settings.change_description', { name: change.setting.label, from: text(change.setting, change.from), to: text(change.setting, change.to) }) }}</li>
     </ul>
     <div class="confirm-actions">
-      <button ref="cancel" type="button" @click="emit('cancel')">Cancel</button>
-      <button class="confirm-primary" type="button" @click="emit('confirm')">Change</button>
+      <button ref="cancel" type="button" @click="emit('cancel')">{{ t('common.cancel') }}</button>
+      <button class="confirm-primary" type="button" @click="emit('confirm')">{{ t('common.change') }}</button>
     </div>
   </dialog>
 </template>

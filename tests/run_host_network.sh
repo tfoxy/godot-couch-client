@@ -5,9 +5,10 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 mkdir -p "$repo/.local"
 scratch="$(mktemp -d "$repo/.local/host-network.XXXXXX")"
 project="$scratch/project"
-mkdir -p "$project/net" "$project/tests"
+mkdir -p "$project/net" "$project/shell/ui" "$project/tests"
 cp "$repo/shell/"{project.godot,export_presets.cfg} "$project/"
 cp "$repo"/shell/net/*.gd "$project/net/"
+cp "$repo/shell/ui/"{texts,text_catalogues}.gd "$project/shell/ui/"
 for module in discovery announcements saved_hosts host_links address_race; do
   cp "$repo/tests/${module}_test.gd" "$project/tests/"
 done
@@ -16,6 +17,7 @@ echo "Host network logs: $scratch"
 cd "$repo"
 editor="$(scripts/lib/godot-editor.sh)"
 export XDG_DATA_HOME="$scratch/user-data"
+export COUCHCLIENT_LANG=en
 unset DISPLAY WAYLAND_DISPLAY
 godot=("$editor" --headless --path "$project")
 

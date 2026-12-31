@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, provide, ref, useSlots, watch } from 'vue'
 import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
@@ -37,23 +38,23 @@ const state = ref(api?.settings_state() ?? { saved: {}, visible_keys: [], preset
 const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(api, refresh, () => props.viewOnly)
 
 const statsPillRow: Setting = {
-  key: 'shell:show_stats_pill', type: 'bool', default: false, label: 'Show stats pill',
-  group: 'display', applies: 'live', help: 'Keep frame rate and input delay on screen.',
+  key: 'shell:show_stats_pill', type: 'bool', default: false, label: t('settings.stats_pill'),
+  group: 'display', applies: 'live', help: t('settings.stats_pill_help'),
 }
 const awakeRow: Setting = {
-  key: 'shell:awake', type: 'bool', default: false, label: 'Keep screen on', group: 'display', applies: 'live',
+  key: 'shell:awake', type: 'bool', default: false, label: t('settings.awake'), group: 'display', applies: 'live',
 }
 const movingEffectsRow: Setting = {
-  key: 'shell:moving_effects', type: 'bool', default: true, label: 'Moving effects', group: 'performance', applies: 'live',
-  help: 'Show motion in the game\'s visual effects. Turn off to hold them still.',
+  key: 'shell:moving_effects', type: 'bool', default: true, label: t('settings.moving_effects'), group: 'performance', applies: 'live',
+  help: t('settings.moving_effects_help'),
 }
 const movingParticlesRow: Setting = {
-  key: 'shell:moving_particles', type: 'bool', default: true, label: 'Moving particles', group: 'performance', applies: 'live',
-  help: 'Show moving particles such as sparks and smoke. Turn off to hold them still.',
+  key: 'shell:moving_particles', type: 'bool', default: true, label: t('settings.moving_particles'), group: 'performance', applies: 'live',
+  help: t('settings.moving_particles_help'),
 }
 const movingBackgroundRow: Setting = {
-  key: 'shell:moving_background', type: 'bool', default: true, label: 'Moving background', group: 'performance', applies: 'live',
-  help: 'Show motion behind the game. Turn off to hold it still and save battery.',
+  key: 'shell:moving_background', type: 'bool', default: true, label: t('settings.moving_background'), group: 'performance', applies: 'live',
+  help: t('settings.moving_background_help'),
 }
 const motion = new Map([
   [movingEffectsRow.key, movingEffects],
@@ -61,24 +62,24 @@ const motion = new Map([
   [movingBackgroundRow.key, movingBackground],
 ])
 const soundRow: Setting = {
-  key: 'shell:sound', type: 'bool', default: false, label: 'Sound', group: 'sound', applies: 'live',
-  help: "Play the game's sound on this device.",
+  key: 'shell:sound', type: 'bool', default: false, label: t('settings.sound'), group: 'sound', applies: 'live',
+  help: t('settings.sound_help'),
 }
 const volumeRow: Setting = {
-  key: 'shell:sound-volume', type: 'range', default: 100, label: 'Sound volume', group: 'sound', applies: 'live',
+  key: 'shell:sound-volume', type: 'range', default: 100, label: t('settings.sound_volume'), group: 'sound', applies: 'live',
   min: 0, max: 100, step: 5,
 }
 const joinRows: PanelSetting[] = [
-  { key: 'shell:join-name', type: 'text', label: 'Player name', group: 'controls' },
+  { key: 'shell:join-name', type: 'text', label: t('join.name'), group: 'controls' },
 ]
 if (import.meta.env.MODE !== 'hosted') joinRows.push({
-  key: 'shell:join-automatic', type: 'bool', default: false, label: 'Join automatically next time', group: 'controls',
+  key: 'shell:join-automatic', type: 'bool', default: false, label: t('join.automatic'), group: 'controls',
 })
 if (supportsMovement) joinRows.push({
-  key: 'shell:join-extra', type: 'bool', default: true, label: 'Extra controls', group: 'controls', applies: 'reconnect',
+  key: 'shell:join-extra', type: 'bool', default: true, label: t('settings.extra_controls'), group: 'controls', applies: 'reconnect',
 })
 if (supportsPrediction) joinRows.push({
-  key: 'shell:join-prediction', type: 'bool', default: true, label: 'Local prediction', group: 'controls', applies: 'reconnect',
+  key: 'shell:join-prediction', type: 'bool', default: true, label: t('settings.prediction'), group: 'controls', applies: 'reconnect',
 })
 const shellRows: PanelSetting[] = [statsPillRow]
 if (props.awake !== undefined) shellRows.push(awakeRow)
@@ -89,7 +90,7 @@ if (props.joining) {
 const sections = computed(() => {
   const rows: PanelSetting[] = [...shellRows]
   if (props.otherPage) rows.push({
-    key: 'shell:other-page', type: 'link', group: 'advanced', label: 'Open the older page', href: props.otherPage,
+    key: 'shell:other-page', type: 'link', group: 'advanced', label: t('hosts.other_page'), href: props.otherPage,
   })
   return shownSections(manifest.settings, state.value.visible_keys, rows)
 })
@@ -123,8 +124,8 @@ type TabId = 'session' | 'settings' | SettingGroup
 const tabs = computed(() => {
   const list: { id: TabId; name: string; icon: IconName }[] = paged.value
     ? sections.value.map(section => ({ id: section.group, ...groupInfo[section.group] }))
-    : [{ id: 'settings', name: 'Settings', icon: 'settings' }]
-  return slots.session ? [{ id: 'session' as TabId, name: 'Session', icon: 'session' as IconName }, ...list] : list
+    : [{ id: 'settings', name: t('settings.title'), icon: 'settings' }]
+  return slots.session ? [{ id: 'session' as TabId, name: t('session.title'), icon: 'session' as IconName }, ...list] : list
 })
 const tab = computed<TabId>(() => onSession.value ? 'session'
   : !paged.value ? 'settings' : current.value.group)
@@ -142,7 +143,7 @@ const HELP = 'settings-help'
 function describedby(key: string) { return selected.value === key ? HELP : undefined }
 
 const appliesText: Record<Applies, string> = {
-  live: 'Takes effect now.', reconnect: 'Reconnects the stream.', session: 'Takes effect next session.',
+  live: t('settings.live'), reconnect: t('settings.reconnect'), session: t('settings.next_session'),
 }
 const appliesOrder: Applies[] = ['live', 'reconnect', 'session']
 // What the preset row says is about the preset that has focus, or else the one
@@ -180,7 +181,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   }
   const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
   if (!setting) return { rest: [] }
-  if (setting.type === 'link') return { rest: ['Opens the host’s older page in this tab.'] }
+  if (setting.type === 'link') return { rest: [t('settings.other_page_help')] }
   if (setting === soundRow && props.soundReason) return { kind: settingKind(setting), rest: [props.soundReason] }
   if (!api) return { kind: settingKind(setting), rest: [motion.has(setting.key) ? setting.help : undefined, appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
@@ -458,9 +459,9 @@ onBeforeUnmount(() => {
 
 <template>
   <aside id="settings-panel" ref="panel" class="settings-panel" :class="wide ? 'wide' : 'tall'" role="dialog"
-    aria-label="Settings" @keydown.esc.stop.prevent="close">
+    :aria-label="t('settings.title')" @keydown.esc.stop.prevent="close">
     <div class="panel-grid">
-      <div class="panel-tabs" role="tablist" aria-label="Categories" :aria-orientation="wide ? 'vertical' : 'horizontal'"
+      <div class="panel-tabs" role="tablist" :aria-label="t('settings.categories')" :aria-orientation="wide ? 'vertical' : 'horizontal'"
         @keydown="tabKey">
         <button v-for="item in tabs" :id="`tab-${item.id}`" :key="item.id" type="button" role="tab" :data-tab="item.id"
           :aria-selected="tab === item.id" aria-controls="settings-list" :tabindex="tab === item.id ? 0 : -1"
@@ -469,11 +470,11 @@ onBeforeUnmount(() => {
           <span class="tab-name">{{ item.name }}</span>
         </button>
       </div>
-      <div class="panel-stats"><slot name="stats"><span v-if="!api" class="panel-title">Settings</span></slot></div>
+      <div class="panel-stats"><slot name="stats"><span v-if="!api" class="panel-title">{{ t('settings.title') }}</span></slot></div>
       <div class="panel-banner">
-        <strong v-if="unencrypted" class="connection-warning">Unencrypted local connection</strong>
+        <strong v-if="unencrypted" class="connection-warning">{{ t('hosts.unencrypted') }}</strong>
         <p v-if="soundReason" class="sound-reason" role="status">{{ soundReason }}</p>
-        <p v-if="sharedScreen" class="shared-screen" role="status">Your settings also change the shared screen.</p>
+        <p v-if="sharedScreen" class="shared-screen" role="status">{{ t('settings.shared_screen') }}</p>
         <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error" :view-only="viewOnly"
           :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
       </div>
@@ -499,11 +500,11 @@ onBeforeUnmount(() => {
         <PanelIcon name="info" />
         <span><b :class="{ 'all-seats': help.kind?.marked }">{{ helpKind }}</b> {{ helpRest }}</span>
       </p>
-      <button ref="resumeButton" class="panel-resume" type="button" :aria-label="api ? 'Resume' : 'Close'" @click="close">
+      <button ref="resumeButton" class="panel-resume" type="button" :aria-label="api ? t('settings.resume') : t('common.close')" @click="close">
         <PanelIcon :name="api ? 'resume' : 'close'" />
-        <span class="resume-name">{{ api ? 'Resume' : 'Close' }}</span>
+        <span class="resume-name">{{ api ? t('settings.resume') : t('common.close') }}</span>
       </button>
-      <button v-if="!wide" class="panel-close" type="button" aria-label="Close settings" @click="close">
+      <button v-if="!wide" class="panel-close" type="button" :aria-label="t('settings.close')" @click="close">
         <PanelIcon name="close" />
       </button>
     </div>
@@ -516,7 +517,8 @@ onBeforeUnmount(() => {
 .settings-panel.tall { inset: auto 0 0; height: var(--size-sheet); border-top: var(--size-hairline) solid var(--color-line); border-radius: var(--size-radius-l) var(--size-radius-l) 0 0; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .panel-grid { display: grid; height: 100%; min-height: 0; }
 .wide .panel-grid {
-  grid-template-columns: var(--size-rail) minmax(0, 1fr);
+  /* The rail widens to the longest word of its names, which differs by language. */
+  grid-template-columns: minmax(var(--size-rail), min-content) minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) fit-content(30%);
   grid-template-areas: "tabs stats" "tabs banner" "tabs list" "resume help";
 }
@@ -533,7 +535,7 @@ onBeforeUnmount(() => {
 button { display: flex; flex: none; align-items: center; justify-content: center; gap: var(--size-space-2); min-width: var(--size-touch); min-height: var(--size-touch); border: 0; border-radius: var(--size-radius-s); background: transparent; font-size: var(--size-text-m); }
 button:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
 .panel-tabs button { gap: var(--size-space-1); }
-.wide .panel-tabs button { justify-content: flex-start; padding: var(--size-space-1) var(--size-space-2); text-align: left; overflow-wrap: anywhere; }
+.wide .panel-tabs button { justify-content: flex-start; padding: var(--size-space-1) var(--size-space-2); text-align: left; overflow-wrap: break-word; }
 .wide .panel-tabs button[aria-selected="true"] { background: var(--color-selected); color: var(--color-accent); }
 .tall .panel-tabs button { flex: 1 0 auto; padding: var(--size-space-1); border-radius: 0; }
 /* Keep the full set of categories in view on a portrait phone. */

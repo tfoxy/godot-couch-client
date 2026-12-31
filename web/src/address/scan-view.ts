@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { readOwnAddresses } from './own-address'
 import { ScanDecoder } from './scan-decoder'
 import { ScanRules, warningMs, type Warning } from './scan-rules'
@@ -6,12 +7,11 @@ const sampleMs = 200
 const longestSide = 1280
 const vibrationMs = 80
 
-export const denied = 'The camera is not allowed. Allow the camera for this site in your browser\u2019s ' +
-  'settings, or enter the address instead.'
-export const noCamera = 'No camera was found. Enter the address instead.'
-export const cameraInUse = 'The camera is in use. Close whatever else is using it, or enter the address instead.'
-export const cameraFailed = 'The camera did not start. Enter the address instead.'
-export const decoderFailed = 'The scanner did not load. Enter the address instead.'
+export const denied = t('scan.denied')
+export const noCamera = t('scan.no_camera')
+export const cameraInUse = t('scan.camera_in_use')
+export const cameraFailed = t('scan.camera_failed')
+export const decoderFailed = t('scan.decoder_failed')
 
 /** Whether to offer scanning. Asks for no permission. */
 export async function cameraAvailable() {

@@ -1,6 +1,8 @@
 extends VBoxContainer
 ## Keep the button itself while a player is listed, even when the host moves the row.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal picked(id: String)
 
 const Host = preload("host.gd")
@@ -51,9 +53,9 @@ class Row extends Button:
 		label.text = Layout.display_text(item.name)
 		var notes := PackedStringArray()
 		if item.get("host", false):
-			notes.append("Host")
+			notes.append(Texts.t("common.host"))
 		if item.devices >= 2:
-			notes.append("%d devices" % int(item.devices))
+			notes.append(Texts.plural("join.devices", int(item.devices)))
 		details.text = " · ".join(notes)
 		details.visible = not notes.is_empty()
 		reason.text = Layout.display_text(item.get("reason", "")) if disabled else ""

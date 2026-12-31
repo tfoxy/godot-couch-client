@@ -16,6 +16,21 @@ static func display_text(value: String) -> String:
 	return _unsafe_characters.sub(value, " ", true)
 
 
+## The width of the longest part of a label's or button's text that no line may
+## break. A control at least this wide wraps between words, never inside one.
+static func longest_word(control: Control, text: String) -> float:
+	var paragraph := TextParagraph.new()
+	paragraph.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND \
+			| TextServer.BREAK_TRIM_START_EDGE_SPACES | TextServer.BREAK_TRIM_END_EDGE_SPACES
+	# Too narrow for anything, so that the text breaks wherever it may.
+	paragraph.width = 1
+	paragraph.add_string(text, control.get_theme_font("font"), control.get_theme_font_size("font_size"))
+	var widest := 0.0
+	for line: int in paragraph.get_line_count():
+		widest = maxf(widest, paragraph.get_line_width(line))
+	return ceilf(widest)
+
+
 static func safe_rect(screen: Control) -> Rect2:
 	var available := Rect2(Vector2.ZERO, screen.size)
 	if safe_override.has_area():

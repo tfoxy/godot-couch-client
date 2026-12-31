@@ -19,7 +19,7 @@ const contentTypes = new Map([
   ['.json', 'application/json'], ['.wasm', 'application/wasm'],
   ['.png', 'image/png'], ['.webmanifest', 'application/manifest+json'], ['.txt', 'text/plain'],
 ])
-const offerPath = '/client/session/offer.json?minor=1'
+const offerPath = '/client/session/offer.json?minor=1&lang=en'
 // OLD is a client from before session minors, which a rollback serves again.
 const oldOfferPath = '/client/session/offer.json'
 const redirectPath = '/redirected-offer.json'

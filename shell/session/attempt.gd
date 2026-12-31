@@ -2,6 +2,8 @@ extends Node
 ## One control socket and one installed receiver per generation. The host (and
 ## therefore the core handle) survives replacement of this entire node.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal progress(text: String)
 ## The receiver is about to start.
 signal opening
@@ -30,7 +32,7 @@ var _discarding := false
 var _seat := ""
 var player_id := ""
 var refusal_code := ""
-const SEAT_UNAVAILABLE := "The selected seat is unavailable. Choose a player."
+static var SEAT_UNAVAILABLE := Texts.t("join.seat_unavailable")
 var seat_failed := false
 var _seat_request := -1
 var _requested_seat := ""
@@ -63,6 +65,7 @@ var _aspect := false
 var _box := Vector2i.ZERO
 var _aspect_due := -1
 var _name: String
+var _lang := ""
 var _reason := ""
 var _started: int
 var _deadline: int
@@ -104,6 +107,7 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	_stream_identity = offer.selected != "C" and offer.get("streamIdentity", false)
 	_aspect = offer.get("aspect", false)
 	_name = player
+	_lang = source.lang
 	sound.offered = offer.get("audio", false)
 	sound.asked.connect(func(on: bool) -> void: event({"type": "audio", "on": on}))
 	_started = Time.get_ticks_msec()
@@ -115,6 +119,8 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 
 func _join_event() -> Dictionary:
 	var join := {"type": "join", "name": _name}
+	if not _lang.is_empty():
+		join.lang = _lang
 	if not _seat.is_empty():
 		join.seatId = _seat
 	elif not player_id.is_empty():
@@ -162,7 +168,7 @@ func _process(_delta: float) -> void:
 		var raw := bytes.get_string_from_ascii()
 		if not _peer.was_string_packet() or bytes.size() > (32768 if _had_profile else 16384) or raw.length() != bytes.size() \
 				or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
-			_reason = "Invalid session message."
+			_reason = Texts.t("session.invalid_session_message")
 			event({"type": "disconnect"})
 			return
 		var text := bytes.get_string_from_utf8()
@@ -179,7 +185,7 @@ func _process(_delta: float) -> void:
 	elif not displayed and Time.get_ticks_msec() > _deadline:
 		if not _descriptor.is_empty() and not host.other_page.is_empty():
 			refusal_code = "picture-unsupported"
-			_reason = "The picture did not start in time."
+			_reason = Texts.t("session.picture_timeout")
 		event({"type": "disconnect"})
 
 
@@ -195,7 +201,7 @@ func event(data: Dictionary, token: int = 0) -> void:
 	if reply.has("error"):
 		# A refused settings or sound event ends nothing.
 		if reply.error != "stale_generation" and data.type not in ["settings", "audio"]:
-			_reason = "Cannot process session request."
+			_reason = Texts.t("session.cannot_process_session_request")
 			event({"type": "disconnect"})
 		return
 	for effect: Dictionary in reply.effects:
@@ -241,8 +247,8 @@ func event(data: Dictionary, token: int = 0) -> void:
 			"seat":
 				player_id = effect.get("playerId", "")
 			"denied":
-				_reason = effect.text
 				refusal_code = effect.get("code", "")
+				_reason = Host.refusal_text(refusal_code, effect.text)
 			"access":
 				allowed = effect.allowed
 				if profile != null:
@@ -374,7 +380,7 @@ func _start_view(direct := false) -> void:
 
 
 func _no_relay() -> void:
-	_reason = "The host stream relay is unavailable."
+	_reason = Texts.t("session.missing_relay")
 	event({"type": "disconnect"})
 
 

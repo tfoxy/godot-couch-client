@@ -29,7 +29,7 @@ unique_name_in_owner = true
 size_flags_horizontal = 4
 size_flags_vertical = 0
 
-[node name="Header" type="HBoxContainer" parent="SafeArea/Scroll/Margin/Form"]
+[node name="Header" type="HFlowContainer" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
 
 [node name="Title" type="Label" parent="SafeArea/Scroll/Margin/Form/Header"]
@@ -38,6 +38,7 @@ theme_type_variation = &"CouchTitle"
 size_flags_vertical = 1
 vertical_alignment = 1
 text = "Player name"
+metadata/text_key = "join.name"
 
 [node name="LocalWarning" type="Label" parent="SafeArea/Scroll/Margin/Form/Header"]
 unique_name_in_owner = true
@@ -45,6 +46,7 @@ size_flags_horizontal = 3
 size_flags_vertical = 1
 vertical_alignment = 1
 text = "Unencrypted local connection"
+metadata/text_key = "hosts.unencrypted"
 autowrap_mode = 3
 
 [node name="Message" type="Label" parent="SafeArea/Scroll/Margin/Form"]
@@ -56,11 +58,13 @@ autowrap_mode = 3
 unique_name_in_owner = true
 visible = false
 text = "Open the older page"
+metadata/text_key = "hosts.other_page"
 
 [node name="Retry" type="Button" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
 visible = false
 text = "Try again"
+metadata/text_key = "common.retry"
 
 [node name="Identity" type="VBoxContainer" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
@@ -72,20 +76,24 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 theme_type_variation = &"CouchMutedLabel"
 text = "Player name"
+metadata/text_key = "join.name"
 
 [node name="PlayerName" type="LineEdit" parent="SafeArea/Scroll/Margin/Form/Identity/NameField"]
 unique_name_in_owner = true
 accessibility_name = "Player name"
+metadata/accessibility_name_key = "join.name"
 
 [node name="AutoJoin" type="CheckButton" parent="SafeArea/Scroll/Margin/Form/Identity"]
 unique_name_in_owner = true
 text = "Join automatically next time"
+metadata/text_key = "join.automatic"
 autowrap_mode = 3
 
 [node name="Join" type="Button" parent="SafeArea/Scroll/Margin/Form/Identity"]
 unique_name_in_owner = true
 theme_type_variation = &"CouchMainButton"
 text = "Join"
+metadata/text_key = "join.submit"
 
 [node name="ListHeading" type="MarginContainer" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
@@ -95,6 +103,7 @@ visible = false
 unique_name_in_owner = true
 theme_type_variation = &"CouchHeading"
 text = "Players"
+metadata/text_key = "common.players"
 
 [node name="Rows" type="VBoxContainer" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
@@ -106,3 +115,4 @@ unique_name_in_owner = true
 [node name="Cancel" type="Button" parent="SafeArea/Scroll/Margin/Form/Footer"]
 unique_name_in_owner = true
 text = "Cancel"
+metadata/text_key = "common.cancel"

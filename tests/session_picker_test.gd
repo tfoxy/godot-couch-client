@@ -26,6 +26,7 @@ class FixtureHost extends "res://shell/session/host.gd":
 	var requests: Array[String] = []
 	var paths: Array[String] = []
 	var minor := 0
+	var languages: Array = []
 	var with_prediction := true
 	var stream_only := false
 	var capabilities: Array
@@ -52,12 +53,13 @@ class FixtureHost extends "res://shell/session/host.gd":
 		if kind == missing:
 			return {"error": "unavailable"}
 		if kind == "profile":
-			return {"bytes": (MINOR_PROFILE if query == "?minor=1" else PROFILE).to_utf8_buffer()}
+			return {"bytes": (MINOR_PROFILE if query in ["?minor=1", "?minor=1&lang=fr"] else PROFILE).to_utf8_buffer()}
 		var guest := MODULE.hex_decode()
 		if kind == "predictor":
 			return {"bytes": guest}
-		var offered := minor if query == "?minor=1" else 0
-		var profile := MINOR_PROFILE if offered > 0 else PROFILE
+		var offered := minor if query.begins_with("?minor=1") else 0
+		var translated := query != "?minor=1&lang=en" or languages.is_empty()
+		var profile := MINOR_PROFILE if offered > 0 and translated else PROFILE
 		var layers: Array[Dictionary] = [
 			{"layer": "C", "features": [{"id": "view", "label": "Live view"}],
 				"fallback": "Live view required", "requires": ["stream"]},
@@ -78,6 +80,8 @@ class FixtureHost extends "res://shell/session/host.gd":
 			"autoSeat": true, "hostLobby": false, "layers": layers}
 		if offered > 0:
 			offer.minor = offered
+			if not languages.is_empty():
+				offer.languages = languages
 		return {"bytes": JSON.stringify(offer).to_utf8_buffer()}
 
 
@@ -521,12 +525,37 @@ func check_minor() -> void:
 		choose("A")
 		expect_join("A", ["offer", "profile", "predictor"], "minor %d" % minor)
 		var profile := "profile?minor=1" if minor > 0 else "profile"
-		check(host.paths == ["offer?minor=1", profile, "predictor"], "minor %d asked %s" % [minor, host.paths])
+		check(host.paths == ["offer?minor=1&lang=en", profile, "predictor"], "minor %d asked %s" % [minor, host.paths])
 		var active: Object = entry._attempt.profile if entry._attempt != null else null
 		var settings: Array = active.definitions.settings if active != null else []
 		check(settings.map(func(item: Dictionary) -> String: return item.scope) == (["seat"] if minor > 0 else []),
 			"minor %d profile settings %s" % [minor, settings])
 		entry.free()
+
+
+func check_language() -> void:
+	var choices := Entry.Texts._choices
+	Entry.Texts._choices = PackedStringArray(["en", "fr"])
+	var source := FixtureHost.new("https://fixture.example")
+	source.minor = 1
+	source.languages = ["ja", "fr"]
+	var result := await source.start(["stream", "profile", "movement"], "B")
+	var file := await source.artifact("profile", result.available[1], result.minor)
+	check(file.has("bytes") and source.lang == "fr" and source.paths == [
+		"offer?minor=1&lang=en", "offer?minor=1&lang=fr", "profile?minor=1&lang=fr"],
+		"matching offer and profile for a second choice")
+	source.free()
+	Entry.Texts._choices = PackedStringArray()
+	source = FixtureHost.new("https://fixture.example")
+	source.minor = 1
+	source.languages = ["ja", "en"]
+	result = await source.start(["stream", "profile", "movement"], "B")
+	file = await source.artifact("profile", result.available[1], result.minor)
+	check(file.has("bytes") and source.lang.is_empty() and source.paths == [
+		"offer?minor=1&lang=en", "offer?minor=1", "profile?minor=1"],
+		"host default when English is only the client's fallback")
+	source.free()
+	Entry.Texts._choices = choices
 
 
 func check_concurrent() -> void:
@@ -639,6 +668,7 @@ func run() -> void:
 	await check_local("C")
 	await check_local("B")
 	await check_local("B", "B")
+	await check_language()
 	await check_minor()
 	await check_concurrent()
 	await check_abandoned_downloads()

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 type Activation = 'activated' | 'other-windows' | 'failed'
 
 function activate(worker: ServiceWorker): Promise<Activation> {
@@ -55,7 +56,7 @@ export function appUpdates(button: HTMLButtonElement, message: HTMLElement,
     if (!worker || updating || !onHostsScreen()) return
     updating = true
     setUpdating(true)
-    message.textContent = 'Updating…'
+    message.textContent = t('update.progress')
     refresh()
     try {
       const result = await activate(worker)
@@ -64,10 +65,10 @@ export function appUpdates(button: HTMLButtonElement, message: HTMLElement,
         return
       }
       message.textContent = result === 'other-windows'
-        ? 'Close the other Couch Client windows and try again.'
-        : 'Could not update. Try again.'
+        ? t('update.close_windows')
+        : t('update.failed')
     } catch {
-      message.textContent = 'Could not update. Try again.'
+      message.textContent = t('update.failed')
     }
     updating = false
     setUpdating(false)

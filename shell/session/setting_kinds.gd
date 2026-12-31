@@ -5,6 +5,8 @@ extends RefCounted
 ## A scope or group that this table does not name has no kind: its row is not
 ## shown, and it is never treated as this device's or as the host's.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const Schema = preload("res://shell/packs/settings_schema.gd")
 
 const PLATFORM := "native"
@@ -15,21 +17,21 @@ const ALL_SEATS := "all_seats"
 
 ## From the narrowest to the widest. "sent" values go to the host; "marked" rows
 ## carry the kind's name.
-const KINDS := {
-	DEVICE: {"name": "This device", "marked": false, "sent": false},
-	SEAT: {"name": "This seat", "marked": false, "sent": true},
-	ALL_SEATS: {"name": "All seats", "marked": true, "sent": true},
+static var KINDS := {
+	DEVICE: {"name": Texts.t("common.device"), "marked": false, "sent": false},
+	SEAT: {"name": Texts.t("settings.this_seat"), "marked": false, "sent": true},
+	ALL_SEATS: {"name": Texts.t("settings.all_seats"), "marked": true, "sent": true},
 }
 ## A setting without a scope is a device setting.
 const SCOPES := {"device": DEVICE, "seat": SEAT, "host": ALL_SEATS}
 ## In the order the panel lists them. A setting without a group is a performance one.
-const GROUPS := {
-	"performance": {"name": "Performance", "icon": "performance"},
-	"display": {"name": "Display", "icon": "display"},
-	"readability": {"name": "Readability", "icon": "readability"},
-	"controls": {"name": "Controls", "icon": "controls"},
-	"sound": {"name": "Sound", "icon": "sound"},
-	"advanced": {"name": "Advanced", "icon": "advanced"},
+static var GROUPS := {
+	"performance": {"name": Texts.t("settings.performance"), "icon": "performance"},
+	"display": {"name": Texts.t("settings.display"), "icon": "display"},
+	"readability": {"name": Texts.t("settings.readability"), "icon": "readability"},
+	"controls": {"name": Texts.t("settings.controls"), "icon": "controls"},
+	"sound": {"name": Texts.t("settings.sound"), "icon": "sound"},
+	"advanced": {"name": Texts.t("settings.advanced"), "icon": "advanced"},
 }
 
 

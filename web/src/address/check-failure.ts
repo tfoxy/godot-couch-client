@@ -1,3 +1,4 @@
+import { t as translate } from '../i18n'
 // Why a check did not reach the host, in the words of the native client's help view
 // (`shell/ui/connection_help.gd`). A page cannot tell a refused connection from a dropped
 // one or a TLS failure, so no cause here is stated as certain.
@@ -23,11 +24,6 @@ export interface Failure {
   compared?: { device: string, game: string, part: number }
 }
 
-const sameWifi = 'Use the same Wi-Fi as the game\u2019s computer. Guest Wi-Fi and mobile data won\u2019t work.'
-const gameOpen = 'Check that the game is open on the computer and use the address it shows now.'
-const firewall = 'On the game\u2019s computer, let the game through the firewall.'
-const askedAccess = 'If your browser asks about your local network, allow it.'
-const outOfReach = 'The game may be out of reach'
 // The ranges the device's own addresses are read from, so that a host in one of them can match.
 const privateHost = /^(10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/
 // Private, link-local, carrier-grade NAT and loopback: every other IPv4 literal is public.
@@ -43,14 +39,19 @@ function publicAddress(host: string) {
 /** Where home networks usually are, first. The others are more often a VPN's or a virtual machine's. */
 const rank = (address: string) => address.startsWith('192.168.') ? 0 : address.startsWith('10.') ? 1 : 2
 
-export function checkFailure({ origin, own, blocked, denied, undecided }: Facts): Failure {
+export function checkFailure({ origin, own, blocked, denied, undecided }: Facts, t = translate): Failure {
+  const sameWifi = t('help.same_wifi')
+  const gameOpen = t('help.game_open')
+  const firewall = t('help.firewall')
+  const askedAccess = t('help.ask_access')
+  const outOfReach = t('help.out_of_reach')
   // The scanner's words for the same block.
-  if (blocked) return { cause: 'blocked', title: 'This browser can\u2019t connect from here', advice: [] }
+  if (blocked) return { cause: 'blocked', title: t('hosts.blocked'), advice: [] }
   const game = new URL(origin).hostname
   const local = !publicAddress(game)
   if (denied && local) return {
-    cause: 'denied', title: 'This browser is blocking your home network',
-    advice: ['Open this site\u2019s settings in your browser, allow local network access, then try again.'],
+    cause: 'denied', title: t('help.denied'),
+    advice: [t('help.allow_access')],
   }
   const ask = undecided && local ? [askedAccess] : []
   if (privateHost.test(game) && own.length) {
@@ -61,9 +62,8 @@ export function checkFailure({ origin, own, blocked, denied, undecided }: Facts)
       return { cause: 'same_network', title: outOfReach, advice: [...ask, firewall, gameOpen] }
     const device = [...own].sort((a, b) => rank(a) - rank(b))[0]
     return {
-      cause: 'other_network', title: 'You\u2019re probably on a different Wi-Fi than the game',
-      advice: ['This device and the game\u2019s computer must use the same home network. Check which Wi-Fi the ' +
-        'computer uses, then join it here. Guest Wi-Fi and mobile data won\u2019t work.'],
+      cause: 'other_network', title: t('help.other_network'),
+      advice: [t('help.other_network_advice')],
       compared: { device, game, part: differs(device) },
     }
   }
@@ -71,8 +71,8 @@ export function checkFailure({ origin, own, blocked, denied, undecided }: Facts)
 }
 
 /** The app to use instead, where one is released. */
-export function appNote(userAgent = navigator.userAgent) {
-  return /Android/.test(userAgent) ? 'You can also use the Couch Client app for Android.' : undefined
+export function appNote(userAgent = navigator.userAgent, t = translate) {
+  return /Android/.test(userAgent) ? t('help.app_note') : undefined
 }
 
 /** Plain text for the player to copy: what the page shows, with no name of any kind. */

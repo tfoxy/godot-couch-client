@@ -1,6 +1,8 @@
 extends Node
 ## A connection owns its request. Freeing this node also cancels outstanding downloads.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const HostOrigin = preload("res://shell/net/host_origin.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 const View = preload("res://shell/session/view.gd")
@@ -18,6 +20,7 @@ var core: RefCounted
 var other_page := ""
 # Set by the negotiated offer: the receiver runs the host's shaders.
 var host_shaders := false
+var lang := ""
 ## Device choices to apply to each new receiver.
 var static_shaders := false
 var static_particles := false
@@ -99,11 +102,43 @@ func create_view(connect_timeout_ms := 0) -> View:
 	return view
 
 
+static func refusal_text(code: String, text: String) -> String:
+	match code:
+		"name-unknown":
+			return Texts.t("join.name_unknown")
+		"access-off":
+			return Texts.t("join.access_off")
+		"picture-unsupported":
+			return Texts.t("join.picture_unsupported")
+	return text
+
+
 func start(installed: Array = ["stream"], preference: String = "C", current := Callable()) -> Dictionary:
-	var response: Dictionary = await _read("offer", LIMITS.offer, MINOR_QUERY)
+	var requested := Texts.language
+	var result := await _offer(installed, preference, current, requested)
+	if result.has("error"):
+		return result
+	var offered: Array = result.get("languages", [])
+	var chosen := Texts.host_language(offered)
+	# English can be the UI fallback without being a device preference.
+	if chosen != requested and (not chosen.is_empty() or requested in offered):
+		# Only the offer for this language describes the matching profile bytes.
+		core.call(&"call_value", "session_event", JSON.stringify({
+			"viewGeneration": result.viewGeneration, "event": {"type": "disconnect"}}))
+		result = await _offer(installed, preference, current, chosen)
+		if result.has("error"):
+			return result
+	lang = chosen if chosen in result.get("languages", []) else ""
+	return result
+
+
+func _offer(installed: Array, preference: String, current: Callable, requested: String) -> Dictionary:
+	var query := MINOR_QUERY if requested.is_empty() else MINOR_QUERY + "&lang=" + requested
+	var response: Dictionary = await _read("offer", LIMITS.offer, query)
 	if current.is_valid() and not current.call():
 		return {"error": "cancelled"}
 	other_page = ""
+	lang = ""
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes
@@ -129,13 +164,17 @@ static func _valid_text(bytes: PackedByteArray) -> bool:
 
 
 func players() -> Dictionary:
-	var response := await _read("players", LIMITS.players)
+	var response := await _read("players", LIMITS.players, "?lang=" + lang if not lang.is_empty() else "")
 	if response.has("error"):
-		return {"error": "unavailable", "text": "Could not load the player list."}
+		return {"error": "unavailable", "text": Texts.t("join.players_failed")}
 	var bytes: PackedByteArray = response.bytes
 	if not _valid_text(bytes):
-		return {"error": "invalid_players", "text": "Invalid player list."}
-	return core.call(&"call_value", "session_players", JSON.stringify({"text": bytes.get_string_from_utf8()}))
+		return {"error": "invalid_players", "text": Texts.t("join.invalid_player_list")}
+	var result: Dictionary = core.call(&"call_value", "session_players",
+			JSON.stringify({"text": bytes.get_string_from_utf8()}))
+	if result.get("error") == "invalid_players":
+		result.text = Texts.t("join.invalid_player_list")
+	return result
 
 
 ## Only paths from session_players reach here. As for offers, refuse all redirects.
@@ -160,7 +199,10 @@ func artifact(kind: String, spec: Dictionary, minor := 0) -> Dictionary:
 	var kept: Dictionary = _verified.get(kind, {})
 	if kept.get("origin") == source and kept.sha256 == digest and kept.bytes.size() == size:
 		return {"bytes": kept.bytes.duplicate()}
-	var response: Dictionary = await _read(kind, size, MINOR_QUERY if kind == "profile" and minor > 0 else "")
+	var query := MINOR_QUERY if kind == "profile" and minor > 0 else ""
+	if not query.is_empty() and not lang.is_empty():
+		query += "&lang=" + lang
+	var response: Dictionary = await _read(kind, size, query)
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes

@@ -49,7 +49,7 @@ try {
     if (isProfile(url)) profileUrls.push(url)
     else if (url === predictorUrl) predictorRequests++
     else if (url === offerUrl) offerRequests++
-    else if (url !== address + '/client/session/players.json' && !url.startsWith(address + '/render-stream/'))
+    else if (url !== address + '/client/session/players.json?lang=en' && !url.startsWith(address + '/render-stream/'))
       unexpectedRequests++
   })
   page.on('response', response => {

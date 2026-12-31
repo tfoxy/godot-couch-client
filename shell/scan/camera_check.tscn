@@ -25,3 +25,4 @@ offset_top = 48.0
 offset_right = 600.0
 offset_bottom = 80.0
 text = "Camera check"
+metadata/text_key = "camera.camera_check"

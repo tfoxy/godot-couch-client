@@ -28,5 +28,8 @@ visible = false
 
 [node name="LeaveSession" parent="." instance=ExtResource("6")]
 message = "Leave this session?"
+metadata/message_key = "shell.leave_this_session"
 cancel_text = "Stay"
+metadata/cancel_text_key = "shell.stay"
 ok_text = "Leave"
+metadata/ok_text_key = "session.leave_short"

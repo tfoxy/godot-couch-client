@@ -111,7 +111,7 @@ func check_hosts(entry: Entry, local: String) -> void:
 	check(screen._nearby_rows.is_empty() and not screen._nearby.visible, "lost and ignored hosts")
 	screen._address.text = "game.local:13337"
 	screen._connect_address()
-	check("https://" in screen._status.text, "refusal explains HTTPS")
+	check(screen._status.text == "Enter an HTTPS address or a private IPv4 address.", "refusal explains HTTPS")
 	discovery.host_found.emit({"name": "Local", "origin": local})
 	check(entry._host == null, "no request before selection")
 	var button := screen._nearby_rows[local].get_child(0) as Button
@@ -140,7 +140,7 @@ func check_hosts(entry: Entry, local: String) -> void:
 	screen._address.text = refused
 	screen._status.text = ""
 	screen._address.text_submitted.emit(refused)
-	check(selected.size() == 2 and screen._address.text == refused and "https://" in screen._status.text,
+	check(selected.size() == 2 and screen._address.text == refused and screen._status.text == "Enter an HTTPS address or a private IPv4 address.",
 		"refused link stays in the box")
 	screen.layered = false
 	screen._address.text = "https://client.example/#host=192.168.1.5"

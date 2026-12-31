@@ -120,7 +120,7 @@ describe('installed session host', () => {
     const handle = core.createSession()
     try {
       expect(await new SessionHost(origin).start(handle, signal)).toMatchObject({ selected: 'C', viewGeneration: 1 })
-      expect(request).toHaveBeenCalledExactlyOnceWith(origin + '/client/session/offer.json?minor=1', expect.objectContaining({
+      expect(request).toHaveBeenCalledExactlyOnceWith(origin + '/client/session/offer.json?minor=1&lang=en', expect.objectContaining({
         credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       }))
     } finally { handle.free() }
@@ -143,9 +143,49 @@ describe('installed session host', () => {
       await host.artifact('profile', spec, signal, negotiated.minor)
       await host.artifact('predictor', spec, signal, negotiated.minor)
       expect(request.mock.calls.map(call => call[0])).toEqual(
-        ['/client/session/offer.json?minor=1', path, '/client/session/predictor.wasm'].map(asked => origin + asked))
+        ['/client/session/offer.json?minor=1&lang=en', path, '/client/session/predictor.wasm'].map(asked => origin + asked))
     } finally { handle.free() }
   })
+
+  it.each([
+    ['en', 'en', false], ['fr', 'fr', false], ['ja', undefined, false], ['en', undefined, true],
+  ] as const)('pairs the profile and list with the offer for %s (match %s, fallback %s)',
+    async (offered, lang, fallback) => {
+      const spec = { bytes: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
+      const request = vi.fn(async (url: string) => {
+        if (url.includes('players')) return Response.json({ revision: 1, nameEntry: true, players: [] })
+        if (url.includes('profile')) return new Response('abc')
+        const document = JSON.parse(offer)
+        const first = url.endsWith('lang=en') && (fallback || lang === 'fr')
+        document.layers.push({ layer: 'B', features: [{ id: 'controls', label: 'Controls' }],
+          fallback: 'Stream only', requires: ['profile'], schema: 1, ...spec, bytes: first ? 4 : spec.bytes })
+        return Response.json({ ...document, minor: 1, languages: [offered] })
+      })
+      vi.stubGlobal('fetch', request)
+      const { choices } = await import('../src/i18n')
+      const saved = choices.slice()
+      if (fallback) choices.length = 0
+      else choices.push('fr')
+      const host = new SessionHost(origin)
+      const handle = core.createSession()
+      try {
+        const negotiated = await host.start(handle, signal, ['stream', 'profile'], 'B')
+        expect(host.lang).toBe(lang)
+        expect(negotiated.selected).toBe('B')
+        await host.artifact('profile', negotiated.available[1], signal, negotiated.minor)
+        await host.players(core, signal)
+        expect(request.mock.calls.map(call => call[0].slice(origin.length))).toEqual([
+          '/client/session/offer.json?minor=1&lang=en',
+          ...(fallback ? ['/client/session/offer.json?minor=1'] : []),
+          ...(lang === 'fr' ? ['/client/session/offer.json?minor=1&lang=fr'] : []),
+          '/client/session/profile.json?minor=1' + (lang ? '&lang=' + lang : ''),
+          '/client/session/players.json' + (lang ? '?lang=' + lang : ''),
+        ])
+      } finally {
+        choices.splice(0, choices.length, ...saved)
+        handle.free()
+      }
+    })
 
   it('rejects a leading BOM without altering the offer', async () => {
     const handle = core.createSession()

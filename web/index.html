@@ -14,41 +14,41 @@
     <main class="entry">
       <form id="hosts">
         <header>
-          <h1 tabindex="-1">Hosts</h1>
-          <strong id="unencrypted" role="alert" hidden>Unencrypted local connection</strong>
-          <button class="entry-gear" type="button" aria-label="Settings"></button>
+          <h1 tabindex="-1" data-text="hosts.title">Hosts</h1>
+          <strong id="unencrypted" role="alert" hidden data-text="hosts.unencrypted">Unencrypted local connection</strong>
+          <button class="entry-gear" type="button" aria-label="Settings" data-text-aria-label="settings.title"></button>
         </header>
         <div class="hosts-saved">
           <div id="identity" hidden>
-            <label for="player">Player name</label>
-            <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" />
-            <label class="automatic"><input id="automatic" type="checkbox" />Join automatically next time</label>
+            <label for="player" data-text="join.name">Player name</label>
+            <input id="player" type="text" autocomplete="nickname" maxlength="64" placeholder="Name used for your seat" data-text-placeholder="join.name_placeholder" />
+            <label class="automatic"><input id="automatic" type="checkbox" /><span data-text="join.automatic">Join automatically next time</span></label>
           </div>
           <fieldset id="saved-hosts" hidden>
-            <legend tabindex="-1">Saved hosts</legend>
+            <legend tabindex="-1" data-text="hosts.saved">Saved hosts</legend>
             <ul></ul>
           </fieldset>
         </div>
         <div class="hosts-form">
-          <button id="scan" type="button" hidden>Scan QR code</button>
-          <label for="address">Host address</label>
-          <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
+          <button id="scan" type="button" hidden data-text="scan.title">Scan QR code</button>
+          <label for="address" data-text="hosts.address">Host address</label>
+          <input id="address" type="text" inputmode="url" placeholder="192.168.1.5 or https://host.example" data-text-placeholder="hosts.address_example" autocomplete="off" autocapitalize="none" spellcheck="false" required />
           <div id="action">
-            <button type="submit">Connect</button>
+            <button type="submit" data-text="hosts.connect">Connect</button>
           </div>
           <output aria-live="polite"></output>
           <div id="other-addresses" hidden></div>
-          <button id="open-game" type="button" hidden>Open the game&rsquo;s page</button>
-          <button id="copy-report" type="button" hidden>Copy report</button>
-          <button id="update" type="button" hidden>Update</button>
+          <button id="open-game" type="button" hidden data-text="hosts.game_page">Open the game’s page</button>
+          <button id="copy-report" type="button" hidden data-text="common.copy_report">Copy report</button>
+          <button id="update" type="button" hidden data-text="update.action">Update</button>
           <p id="update-message" aria-live="polite" hidden></p>
         </div>
       </form>
     </main>
-    <dialog id="scanner" class="scanner" aria-label="Scan QR code">
+    <dialog id="scanner" class="scanner" aria-label="Scan QR code" data-text-aria-label="scan.title">
       <video autoplay muted playsinline></video>
       <div class="scan-column">
-        <p class="scan-hint">Point the camera at the code on the game&rsquo;s screen</p>
+        <p class="scan-hint" data-text="scan.hint">Point the camera at the code on the game’s screen</p>
         <div class="scan-outline">
           <!-- A square in the middle of the free space, as a guide; codes count anywhere. -->
           <svg class="scan-guide" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" vector-effect="non-scaling-stroke"/></svg>
@@ -59,9 +59,9 @@
           </div>
         </div>
         <p class="scan-notice" aria-live="polite"></p>
-        <button type="button" class="scan-cancel">Cancel</button>
+        <button type="button" class="scan-cancel" data-text="common.cancel">Cancel</button>
       </div>
-      <button class="entry-gear" type="button" aria-label="Settings"></button>
+      <button class="entry-gear" type="button" aria-label="Settings" data-text-aria-label="settings.title"></button>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

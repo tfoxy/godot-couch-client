@@ -7,6 +7,8 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+/* Korean writes spaces between words, and a line breaks there rather than inside one. */
+:lang(ko) { word-break: keep-all; }
 html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 button, select, input { font: inherit; }
 button { cursor: pointer; color: inherit; }

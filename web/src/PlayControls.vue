@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { onBeforeUnmount, ref } from 'vue'
 
 defineProps<{ anchor?: string }>()
@@ -20,13 +21,13 @@ async function toggle() {
 
 <template>
   <div class="play-controls" :data-anchor="anchor">
-    <button class="settings-button" ref="gear" type="button" aria-label="Settings" aria-controls="settings-panel" @click="$emit('settings')">
+    <button class="settings-button" ref="gear" type="button" :aria-label="t('settings.title')" aria-controls="settings-panel" @click="$emit('settings')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10 2h4l.7 2.6 1.8 1 2.6-.7 2 3.5-1.9 2v3.2l1.9 2-2 3.5-2.6-.7-1.8 1L14 22h-4l-.7-2.6-1.8-1-2.6.7-2-3.5 1.9-2v-3.2l-1.9-2 2-3.5 2.6.7 1.8-1Z"/>
         <circle cx="12" cy="12" r="3.5"/>
       </svg>
     </button>
-    <button v-if="supported" type="button" :aria-label="full ? 'Exit fullscreen' : 'Enter fullscreen'" @click="toggle">
+    <button v-if="supported" type="button" :aria-label="full ? t('settings.exit_fullscreen') : t('settings.enter_fullscreen')" @click="toggle">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path :d="full ? 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6'"/>
       </svg>

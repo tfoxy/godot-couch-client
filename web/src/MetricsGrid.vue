@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { numberText, plural, t } from './i18n'
 import type { MetricKey, MetricsSnapshot } from './core-api'
 import { formatMetricValue, metricReady, metricText } from './metric-display'
 
 const props = defineProps<{ snapshot: MetricsSnapshot | null; detailed?: boolean }>()
 const metrics: { key: MetricKey; label: string }[] = [
-  { key: 'fps', label: 'FPS' }, { key: 'network', label: 'Network' },
-  { key: 'game', label: 'Game' }, { key: 'input', label: 'Input' },
+  { key: 'fps', label: t('metrics.fps') }, { key: 'network', label: t('metrics.network') },
+  { key: 'game', label: t('common.game') }, { key: 'input', label: t('metrics.input') },
 ]
 function metric(key: MetricKey) { return props.snapshot?.[key] }
 function p95(key: MetricKey): string {
@@ -15,18 +16,18 @@ function p95(key: MetricKey): string {
 </script>
 
 <template>
-  <div class="metrics-grid" :class="{ detailed }" aria-label="Session performance">
+  <div class="metrics-grid" :class="{ detailed }" :aria-label="t('metrics.title')">
     <div v-for="{ key, label } in metrics" :key="key" class="metric" :data-metric="key"
       :data-state="metric(key)?.state ?? 'measuring'">
       <div class="metric-label">{{ label }}</div>
       <div class="metric-reading" :class="{ ready: metricReady(metric(key)) }">
         {{ metricText(key, metric(key)) }}
-        <small v-if="key === 'fps' && metricReady(metric(key)) && snapshot?.fps.cap != null">of {{ snapshot.fps.cap }}</small>
-        <small v-else-if="key !== 'fps' && detailed && metricReady(metric(key)) && metric(key)?.p50 !== null">p50</small>
+        <small v-if="key === 'fps' && metricReady(metric(key)) && snapshot?.fps.cap != null">{{ t('metrics.of_cap', { count: numberText(snapshot.fps.cap) }) }}</small>
+        <small v-else-if="key !== 'fps' && detailed && metricReady(metric(key)) && metric(key)?.p50 !== null">{{ t('metrics.p50') }}</small>
       </div>
       <div v-if="detailed && metricReady(metric(key))" class="metric-details">
-        <span v-if="key !== 'fps'">p95 {{ p95(key) }}</span>
-        <span>{{ metric(key)?.n }} samples</span>
+        <span v-if="key !== 'fps'">{{ t('metrics.p95', { value: p95(key) }) }}</span>
+        <span>{{ plural('metrics.samples', metric(key)!.n) }}</span>
       </div>
     </div>
   </div>

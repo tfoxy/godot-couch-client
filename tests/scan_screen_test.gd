@@ -20,7 +20,7 @@ const ADDRESS := "http://192.168.1.5:13337"
 const DEADLINE_MSEC := 10000
 ## Longer than the decoder takes for one frame.
 const DECODE_SECONDS := 1.0
-const NOT_A_LINK := "This isn't a game code / Scan the code shown on the game's screen."
+const NOT_A_LINK := "This isn’t a game code / Scan the code shown on the game’s screen."
 const NOT_FOUND := "Can't find that computer / Check that this phone is on the same Wi-\u2060Fi as the game."
 const WRONG := "Living room"
 const OTHER_WRONG := "https://example.com/menu"

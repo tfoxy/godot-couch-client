@@ -26,6 +26,9 @@ tests=(
   test-stage-shell.py
   test-prepare-web.py
   test-design.py
+  test-texts.py
+  test-visible-texts.py
+  test-language-layout.sh
   test-deploy-web.py
   test-release-version.sh
   test-web.sh

@@ -1,3 +1,4 @@
+import { englishText, t } from '../i18n'
 import type { Join } from '../join'
 import type { HostPage, OfferRequest } from '../join/offer'
 import { deniedAccess, enteredAddress, sessionOrigin, SessionHost, undecidedAccess } from '../session-host'
@@ -64,19 +65,20 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     const [own, denied, undecided] = await Promise.all(
       [ownAddresses(), deniedAccess(origin), undecidedAccess(origin)])
     if (attempt.aborted) return
-    const failure = checkFailure({ origin, own, denied, undecided: Boolean(undecided), blocked: cannotConnect(origin) })
+    const facts = { origin, own, denied, undecided: Boolean(undecided), blocked: cannotConnect(origin) }
+    const failure = checkFailure(facts)
     const note = appNote()
     showFailure(status, failure, note)
     if (failure.cause === 'blocked') offerGamePage(origin)
     else offerOthers(origin)
-    button.textContent = 'Try again'
-    const report = reportText(failure, origin, note)
-    copyReport.textContent = 'Copy report'
+    button.textContent = t('common.retry')
+    const report = reportText(checkFailure(facts, englishText), origin, appNote(navigator.userAgent, englishText))
+    copyReport.textContent = t('common.copy_report')
     copyReport.hidden = false
     copyReport.onclick = () => {
       void navigator.clipboard.writeText(report).then(
-        () => { copyReport.textContent = 'Report copied' },
-        () => { copyReport.textContent = 'Could not copy the report' })
+        () => { copyReport.textContent = t('hosts.report_copied') },
+        () => { copyReport.textContent = t('hosts.report_failed') })
     }
     // The buttons come into view, but never at the cost of the cause.
     copyReport.scrollIntoView({ block: 'nearest' })
@@ -87,7 +89,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     const { signal, installed, preference, reconnect } = request
     const candidates = !reconnect && listed?.race ? listed : undefined
     const prompting = (waiting: boolean) => {
-      status.textContent = waiting ? 'Checking host… If your browser asks, allow local network access.' : 'Checking host…'
+      status.textContent = waiting ? t('hosts.checking_permission') : t('hosts.checking')
     }
     let asked: SessionHost | undefined
     try {
@@ -131,12 +133,12 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       // A request ends in one of these two when it is cut off or runs out of time.
       if (error instanceof Error && !(error instanceof TypeError) && error.name !== 'TimeoutError')
         status.textContent = error.message
-      else if (!asked) status.textContent = 'Couch Client did not load completely. Reload the page and try again.'
+      else if (!asked) status.textContent = t('hosts.client_incomplete')
       // Only a host that never answered was not reached.
       // The explanation places the other addresses itself, above what it scrolls to.
       else if (!asked.answered) return await explain(asked.origin, signal)
       else status.textContent = error instanceof TypeError
-        ? 'The host\u2019s reply was incomplete.' : 'The host took too long.'
+        ? t('hosts.incomplete') : t('hosts.timeout')
       if (asked) offerOthers(asked.origin)
     }
   }
@@ -148,7 +150,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     otherAddresses.replaceChildren(...addresses.filter(other => other !== origin).map(other => {
       const choose = document.createElement('button')
       choose.type = 'button'
-      choose.textContent = 'Try ' + new URL(other).hostname
+      choose.textContent = t('hosts.try_address', { address: new URL(other).hostname })
       choose.onclick = () => {
         if (updating) return
         // Try again must respect an explicit choice, even one of the front address.
@@ -182,7 +184,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       if (host.origin.startsWith('http:')) {
         const mark = document.createElement('span')
         mark.className = 'host-open'
-        mark.textContent = 'Not encrypted'
+        mark.textContent = t('hosts.not_encrypted')
         choose.append(' ', mark)
       }
       choose.onclick = () => {
@@ -196,7 +198,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       forget.type = 'button'
       forget.className = 'host-forget'
       forget.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${icons.close}"/></svg>`
-      forget.setAttribute('aria-label', 'Forget ' + host.origin)
+      forget.setAttribute('aria-label', t('hosts.forget', { address: host.origin }))
       forget.onclick = event => {
         // This chooses its own place for focus, so the redraw must not.
         forget.blur()
@@ -240,7 +242,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       address.value = sessionOrigin(host)
     } catch {
       address.value = ''
-      status.textContent = 'Enter a separate HTTPS address or a private IPv4 address.'
+      status.textContent = t('hosts.separate_address')
     }
   }
 
@@ -255,7 +257,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
       return
     }
     join.reset()
-    status.textContent = 'This browser can\u2019t connect from here'
+    status.textContent = t('hosts.blocked')
     offerGamePage(origin)
     openGame.scrollIntoView({ block: 'nearest' })
   })

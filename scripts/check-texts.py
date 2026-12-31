@@ -31,11 +31,13 @@ def read(path):
         return result
 
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
-    if not isinstance(data, dict):
-        raise ValueError("expected a flat object")
+    if not isinstance(data, dict) or not data:
+        raise ValueError("expected a nonempty flat object")
     for key, value in data.items():
-        if not key or not isinstance(value, str) or not value.strip():
+        if not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", key) or not isinstance(value, str) or not value.strip():
             raise ValueError(f"{key}: expected nonblank text")
+        if any(not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", token) for token in PLACEHOLDER.findall(value)):
+            raise ValueError(f"{key}: invalid placeholder name")
         if any(char in PLACEHOLDER.sub("", value) for char in "{}"):
             raise ValueError(f"{key}: unmatched placeholder brace")
     return data
@@ -46,10 +48,11 @@ def split_key(key):
     return (root, suffix) if suffix in CATEGORIES else (key, "")
 
 
-def validate(folder):
+def validate(folder, english_only=False):
     errors = []
     paths = {path.stem: path for path in folder.glob("*.json")}
-    for tag in sorted(FORMS.keys() - paths.keys()):
+    required = {"en"} if english_only else FORMS.keys()
+    for tag in sorted(required - paths.keys()):
         errors.append(f"missing catalogue {tag}")
     for tag in sorted(paths.keys() - FORMS.keys()):
         errors.append(f"unexpected catalogue {tag}")
@@ -91,12 +94,13 @@ def validate(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--english-only", action="store_true", help="Allow the catalogue before its translations are written")
     args = parser.parse_args()
-    errors = validate(args.folder)
+    errors = validate(args.folder, args.english_only)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print(f"{args.folder}: {len(FORMS)} catalogues, keys, placeholders and number forms match")
+    print(f"{args.folder}: {len(list(args.folder.glob('*.json')))} catalogues, keys, placeholders and number forms match")
     return 0
 
 

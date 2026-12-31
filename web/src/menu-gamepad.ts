@@ -34,7 +34,7 @@ function navigate(root: HTMLElement, button: number) {
     return items[(at + (previous ? -1 : 1) + items.length) % items.length]
   }
   if (button === 1) {
-    root.querySelector<HTMLButtonElement>('.scan-cancel, .cancel-selection:not([hidden]), [aria-label="Close settings"], .panel-resume, .confirm-actions button')?.click()
+    root.querySelector<HTMLButtonElement>('.scan-cancel, .cancel-selection:not([hidden]), .panel-close, .panel-resume, .confirm-actions button')?.click()
   } else if (button === 4 || button === 5) {
     const tabs = [...root.querySelectorAll<HTMLElement>('[role=tab]')]
     const tab = next(tabs, tabs.find(item => item.ariaSelected === 'true'))

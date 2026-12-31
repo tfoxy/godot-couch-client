@@ -1,3 +1,4 @@
+import english from '../src/texts/texts-en'
 import { readFileSync } from 'node:fs'
 import { createHash, webcrypto } from 'node:crypto'
 import { join } from 'node:path'
@@ -28,7 +29,7 @@ const layers = [
 ]
 const offerPath = '/client/session/offer.json'
 // The whole address the offer is asked at; the response fixture matches on the path.
-const offerRequest = offerPath + '?minor=1'
+const offerRequest = offerPath + '?minor=1&lang=en'
 const playersPath = '/client/session/players.json'
 let snapshot: object | string
 const profilePath = '/client/session/profile.json'
@@ -396,7 +397,7 @@ async function readAddresses(address: string) {
 
 it.each([
   ['breaks off', 'The host\u2019s reply was incomplete.'],
-  ['stalls', 'The host took too long.'],
+  ['stalls', 'The host did not answer in time.'],
 ])('does not call a host unreached when its reply %s', async (how, message) => {
   const secure = local.replace('http:', 'https:')
   vi.stubGlobal('fetch', async (_: string, { signal }: RequestInit) => new Response(new ReadableStream({
@@ -424,7 +425,7 @@ it.each([
 })
 
 it.each([
-  new TypeError('Failed to fetch'), new DOMException('The host took too long.', 'TimeoutError'),
+  new TypeError('Failed to fetch'), new DOMException('The host did not answer in time.', 'TimeoutError'),
 ])('diagnoses a request that ends with no response: $name', async error => {
   vi.stubGlobal('fetch', async () => { throw error })
   document.querySelector<HTMLInputElement>('#address')!.value = local.replace('http:', 'https:')
@@ -1106,6 +1107,34 @@ it('uses the existing name form without the players switch even with a saved nam
   expect(openSocket().sent[0]).toMatchObject({ name: 'Alex' })
 })
 
+it.each([
+  [['en', 'ja'], 'en'], [['ja'], undefined], [undefined, undefined],
+] as const)('sends a language on join only for a match in %j', async (languages, lang) => {
+  await selectPlayer(list, { languages })
+  rows()[0].click()
+  const join = openSocket().sent[0]
+  if (lang) expect(join).toMatchObject({ lang, playerId: 'one', minor: 1 })
+  else expect(join).not.toHaveProperty('lang')
+})
+
+it('shows the local catalogue text for a malformed list returned by the core', async () => {
+  const catalogue = { 'join.invalid_player_list': 'Ungültige Spielerliste.' }
+  vi.doMock('../src/i18n', async () => {
+    const original = await vi.importActual<typeof import('../src/i18n')>('../src/i18n')
+    return { ...original, language: 'de', choices: ['de'], t: (key: Parameters<typeof original.t>[0]) =>
+      key === 'join.invalid_player_list' ? catalogue[key] : original.t(key) }
+  })
+  try {
+    const request = vi.spyOn(globalThis, 'fetch')
+    await selectPlayer('{"revision":1,"revision":2,"nameEntry":true,"players":[]}')
+    expect(request.mock.calls[0][0]).toBe(origin + offerPath + '?minor=1&lang=de')
+    expect(statusText()).toBe('Ungültige Spielerliste.')
+    expect(rows()).toHaveLength(0)
+  } finally {
+    vi.doUnmock('../src/i18n')
+  }
+})
+
 it('refuses a malformed player list in full, then retries without making another offer', async () => {
   await selectPlayer('{"revision":1,"revision":2,"nameEntry":true,"players":[]}')
   expect(statusText()).toBe('Invalid player list.')
@@ -1136,7 +1165,7 @@ it.each(['place-taken', 'name-unknown'])('retries a missing picked player once b
   expect(Control.sockets).toHaveLength(2)
   expect(rows()).toHaveLength(1)
   expect(rows()[0].textContent).toBe('Alex')
-  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'name-unknown' ? 'Host refusal.' : undefined)
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'name-unknown' ? english['join.name_unknown'] : undefined)
 })
 
 it('does not retry a typed name after seat and place-taken', async () => {
@@ -1162,7 +1191,7 @@ it('returns from name-unknown to a fresh player list without repeating the join'
   await vi.advanceTimersByTimeAsync(0)
   expect(rows()).toHaveLength(1)
   expect(rows()[0].textContent).toBe('Alex')
-  expect(document.querySelector('form')!.textContent).toContain('Choose another player.')
+  expect(document.querySelector('form')!.textContent).toContain(english['join.name_unknown'])
   expect(Control.sockets).toHaveLength(1)
   rows()[0].click()
   expect(openSocket(1).sent[0]).toMatchObject({ playerId: 'one', viewGeneration: 2 })
@@ -1179,12 +1208,12 @@ it.each(['offer', 'denied'])('waits for access after an %s refusal and continues
     offerExtra = { minor: 1, ...off }
     openSocket().receive({ type: 'denied', ...off.refusal })
   }
-  expect(statusText()).toBe(off.refusal.text)
+  expect(statusText()).toBe(english['join.access_off'])
   await vi.advanceTimersByTimeAsync(1999)
   expect(requests).toHaveLength(1)
   await vi.advanceTimersByTimeAsync(1)
   expect(requests).toHaveLength(2)
-  expect(statusText()).toBe(off.refusal.text)
+  expect(statusText()).toBe(english['join.access_off'])
   offerExtra = { minor: 1, players: true }
   await vi.advanceTimersByTimeAsync(2000)
   expect(requests).toEqual([offerPath, offerPath, offerPath])
@@ -1213,13 +1242,13 @@ it.each([
     rows()[1].click()
     openSocket().receive({ type: 'denied', ...off.refusal })
   }
-  expect(statusText()).toBe(off.refusal.text)
+  expect(statusText()).toBe(english['join.access_off'])
   const fetchOffer = fetch
   const failed = vi.fn().mockRejectedValue(new TypeError('Network error'))
   vi.stubGlobal('fetch', failed)
   await vi.advanceTimersByTimeAsync(2000)
   expect(failed).toHaveBeenCalledOnce()
-  expect(statusText()).toBe(off.refusal.text)
+  expect(statusText()).toBe(english['join.access_off'])
   expect(document.querySelector<HTMLButtonElement>('#copy-report')!.hidden).toBe(true)
   vi.stubGlobal('fetch', fetchOffer)
   offerExtra = { minor: 1, players: true }
@@ -1268,7 +1297,7 @@ it('stops waiting after a failed access check when the address changes', async (
 it.each(['picture-unsupported', 'future-code'])('shows the text for %s from both offer and denial', async code => {
   const problem = refused(code)
   const join = await selectPlayer(list, problem)
-  expect(statusText()).toBe(problem.refusal.text)
+  expect(statusText()).toBe(code === 'picture-unsupported' ? english['join.picture_unsupported'] : problem.refusal.text)
   const retry = code === 'picture-unsupported'
   expect(button().textContent).toBe(retry ? 'Try again' : 'Connect')
   offerExtra = { minor: 1, players: true }
@@ -1277,7 +1306,7 @@ it.each(['picture-unsupported', 'future-code'])('shows the text for %s from both
   await vi.advanceTimersByTimeAsync(0)
   rows()[0].click()
   openSocket().receive({ type: 'denied', ...problem.refusal })
-  expect(statusText()).toBe(problem.refusal.text)
+  expect(statusText()).toBe(code === 'picture-unsupported' ? english['join.picture_unsupported'] : problem.refusal.text)
   expect(button().textContent).toBe(retry ? 'Try again' : 'Connect')
   await vi.advanceTimersByTimeAsync(3000)
   expect(requests).toHaveLength(3)
@@ -1285,7 +1314,7 @@ it.each(['picture-unsupported', 'future-code'])('shows the text for %s from both
 
 it.each(['name-unknown', 'place-taken'])('shows a name form after a refused %s offer without assuming a switch', async code => {
   const join = await selectPlayer(list, refused(code))
-  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : 'Cannot join now.')
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : english['join.name_unknown'])
   expect(requests).toEqual([offerPath])
   expect(hidden(player())).toBe(false)
   expect(button().textContent).toBe('Join')
@@ -1313,7 +1342,7 @@ it('stays on the name form after an automatic refusal even when the list is empt
   await vi.advanceTimersByTimeAsync(3000)
   expect(Control.sockets).toHaveLength(1)
   expect(button().textContent).toBe('Join')
-  expect(document.querySelector('.join-notice')!.textContent).toBe('Cannot join now.')
+  expect(document.querySelector('.join-notice')!.textContent).toBe(english['join.name_unknown'])
 })
 
 it('moves focus clear of disabled and unreadable rows and back to the retried list', async () => {

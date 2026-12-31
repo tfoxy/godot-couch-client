@@ -16,6 +16,31 @@ fn ids(values: &Value) -> Option<BTreeSet<&str>> {
     (array.len() <= wire::LIMIT && set.len() == array.len()).then_some(set)
 }
 
+// Keep the host's spelling for an exact match on join. Unknown languages
+// are fine, but tags must be usable as one unescaped query value.
+fn valid_languages(value: &Value) -> bool {
+    let Some(tags) = value.as_array() else {
+        return false;
+    };
+    let mut seen = BTreeSet::new();
+    !tags.is_empty()
+        && tags.len() <= wire::LIMIT
+        && tags.iter().all(|tag| {
+            let Some(tag) = tag.as_str() else {
+                return false;
+            };
+            let mut parts = tag.split('-');
+            let primary = parts.next().unwrap_or_default();
+            tag.len() <= 64
+                && (2..=8).contains(&primary.len())
+                && primary.bytes().all(|b| b.is_ascii_alphabetic())
+                && parts.all(|s| {
+                    (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+                && seen.insert(tag.to_ascii_lowercase())
+        })
+}
+
 // Every known field must be present. Others are accepted only with a minor.
 fn record(v: &Value, fields: &[&str], tolerant: bool) -> Option<()> {
     if !tolerant {
@@ -151,6 +176,11 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     let audio = switch(&offer, "audio", tolerant, &mut fields)?;
     let players = switch(&offer, "players", tolerant, &mut fields)?;
     let aspect = switch(&offer, "aspect", tolerant, &mut fields)?;
+    if let Some(tags) = offer.get("languages") {
+        if !tolerant || !valid_languages(tags) {
+            return Err("invalid_offer");
+        }
+    }
     record(&offer, &fields, tolerant).ok_or("invalid_offer")?;
     let game = id(&offer["gameId"]).ok_or("invalid_offer")?;
     let versions = offer["streamVersions"].as_array().ok_or("invalid_offer")?;
@@ -206,6 +236,9 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
         "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}});
     if let Some(minor) = minor {
         result["minor"] = minor.into();
+        if let Some(tags) = offer.get("languages") {
+            result["languages"] = tags.clone();
+        }
         copy_other_page(&offer, &mut result);
     }
     // Each is used when the host offers it and the shell has it.

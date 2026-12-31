@@ -1,3 +1,4 @@
+import { t } from './i18n'
 /** The sound of one seat in one attempt. The browser supplies the track and its lifetime. */
 
 export type SoundState = 'on' | 'off' | 'unavailable'
@@ -33,12 +34,12 @@ interface Options {
   changed(): void
 }
 
-const NOT_OFFERED = 'This host does not send sound.'
-const OWN_SCREEN = "No sound here: this is the host's own screen."
-const NOT_HERE = 'This version of the app cannot play sound on this connection.'
-const UNAVAILABLE = 'The host cannot send sound now. Turn Sound off and on to try again.'
-const LOST = 'The sound connection was lost. Turn Sound off and on to try again.'
-const UNLOCK = 'Tap to start the sound'
+const NOT_OFFERED = t('sound.not_offered')
+const OWN_SCREEN = t('sound.own_screen')
+const NOT_HERE = t('sound.not_here')
+const UNAVAILABLE = t('sound.unavailable')
+const LOST = t('sound.lost')
+const UNLOCK = t('sound.unlock')
 const CONNECT_MS = 5000
 
 export class SoundSession {

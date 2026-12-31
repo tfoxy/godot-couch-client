@@ -4,7 +4,8 @@ extends SceneTree
 const Entry = preload("res://shell/session/entry.gd")
 const Scene = preload("res://shell/session/entry.tscn")
 const LIST := "/client/session/players.json"
-const OFFER := "/client/session/offer.json?minor=1"
+const OFFER_QUERY := "/client/session/offer.json?minor=1&lang="
+const OFFER := OFFER_QUERY + "en"
 const ICON := "/client/session/icons/"
 const ALEX := {"id": "a", "name": "Alex", "devices": 2, "joinable": true, "host": true}
 const SAM := {"id": "b", "name": "Sam", "devices": 1, "joinable": true}
@@ -80,8 +81,8 @@ func reply(peer: StreamPeerTCP, path: String) -> void:
 	var body := PackedByteArray()
 	var mime := "application/json"
 	match path:
-		OFFER: body = JSON.stringify(offer).to_utf8_buffer()
-		LIST:
+		OFFER, OFFER_QUERY + "de": body = JSON.stringify(offer).to_utf8_buffer()
+		LIST, LIST + "?lang=en":
 			if hold_list:
 				held = peer
 				return
@@ -442,19 +443,38 @@ func check_focus_after_move() -> void:
 	root.size = Vector2i(1280, 720)
 
 
+func check_languages() -> void:
+	for offered: Array in [["en", "fr"], ["fr"]]:
+		setup()
+		offer.languages = offered
+		await entry._fetch(entry._host)
+		await until_true(func() -> bool: return entry._selection.rows.buttons.size() == 2, "player list")
+		var matched := "en" in offered
+		check(paths == [OFFER, LIST + ("?lang=en" if matched else "")], "list query %s" % [paths])
+		entry._selection.rows.buttons["a"].pressed.emit()
+		await expect_join("Alex", "a")
+		check(not joins.is_empty() and joins[0].has("lang") == matched
+			and joins[0].get("lang", "") == ("en" if matched else ""), "negotiated join language")
+
+
 func check_errors() -> void:
 	setup()
+	var original := Entry.Texts._catalogues
+	Entry.Texts._catalogues = {"de": {"join.invalid_player_list": "Ungültige Spielerliste."}}
+	Entry.Texts.language = "de"
 	invalid = '{"revision":1,"nameEntry":false,"players":[],"players":[]}'.to_utf8_buffer()
 	await entry._fetch(entry._host)
 	var screen := entry._selection
 	var retry := screen.get_node("%Retry") as Button
 	await until_true(func() -> bool: return retry.visible, "bad list offers retry")
-	check(screen.get_node("%Message").text == "Invalid player list." and retry.has_focus()
+	check(screen.get_node("%Message").text == "Ungültige Spielerliste." and retry.has_focus()
 		and screen.rows.buttons.is_empty(), "core error and no partial results")
+	Entry.Texts.language = "en"
+	Entry.Texts._catalogues = original
 	invalid.clear()
 	key(KEY_ENTER)
 	await until_true(func() -> bool: return screen.rows.buttons.size() == 2, "keyboard retries the list")
-	check(paths.count(OFFER) == 1 and not retry.visible and not screen.get_node("%Message").visible,
+	check(paths.count(OFFER_QUERY + "de") == 1 and not retry.visible and not screen.get_node("%Message").visible,
 		"successful retry stays in same negotiation")
 	screen.player.text = "Still editing"
 	invalid = "invalid".to_ascii_buffer()
@@ -612,7 +632,10 @@ func check_refusals() -> void:
 				check(not message.visible and message.text.is_empty() and joins.is_empty(),
 					"silent place-taken, from offer: %s" % from_offer)
 			else:
-				check(message.text == text and joins.is_empty(), "explain " + code)
+				var expected := {"name-unknown": "No player has that name.",
+					"access-off": "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.",
+					"picture-unsupported": "The picture could not be started. Try again. If it keeps happening, restart the game on the host."}
+				check(message.text == expected[code] and joins.is_empty(), "explain " + code)
 			match code:
 				"name-unknown", "place-taken":
 					check(screen.player.visible and screen.player.text == "Stored", "offer another name")
@@ -652,7 +675,7 @@ func check_taken_pick() -> void:
 		await until_true(func() -> bool: return screen.visible and not screen._loading and screen.player.visible,
 			"empty list after second refusal")
 		var message := screen.get_node("%Message") as Label
-		check(message.text == ("Second refusal" if denial == "name-unknown" else "")
+		check(message.text == ("No player has that name." if denial == "name-unknown" else "")
 			and message.visible == (denial == "name-unknown"), "only name-unknown is shown")
 		check(screen.player.text == "Alex" and screen.automatic.button_pressed and joins.size() == 2
 			and paths.count(OFFER) == 3 and paths.count(LIST) == 2, "no automatic join after the retry")
@@ -796,6 +819,7 @@ func run() -> void:
 	await check_drafts()
 	await check_refresh()
 	await check_focus_after_move()
+	await check_languages()
 	await check_errors()
 	await check_icons()
 	await check_older_page()

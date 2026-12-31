@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { shallowRef } from 'vue'
 import { MovementReceiver, type MovementPicture, type MovementRow } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
@@ -258,13 +259,13 @@ export class SessionProfile {
       ...this.args(), kind, id, revision: this.choices.value?.revision,
     })
     if ('error' in reply) {
-      this.status.value = 'That choice is no longer available.'
+      this.status.value = t('session.choice_unavailable')
       return
     }
     this.view.send(reply.selection, requestId => {
       this.selection = { kind, id, requestId }
       this.pending.value = true
-      this.status.value = kind === 'seat' ? 'Changing seats…' : 'Waiting for the host…'
+      this.status.value = kind === 'seat' ? t('session.changing_seats') : t('session.waiting_host')
     })
   }
 
@@ -274,7 +275,7 @@ export class SessionProfile {
     if (selection?.requestId === requestId) {
       this.pending.value = false
       this.selection = undefined
-      this.status.value = outcome === 'ok' ? '' : 'The host declined this choice.'
+      this.status.value = outcome === 'ok' ? '' : t('session.choice_declined')
       if (selection.kind === 'seat' && outcome === 'ok') this.view?.switchSeat(selection.id)
       return
     }

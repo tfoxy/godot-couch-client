@@ -41,10 +41,15 @@ def install_files(site, name, icons):
         raise ValueError("Expected one site-wide header policy")
     headers = "".join(line.strip() + "\n" for line in policy[1:]).replace("camera=(self)", "camera=()")
     (site / "headers.txt").write_text(headers, encoding="utf-8")
-    offline = (WEB / "hosted/offline.html").read_bytes()
-    (site / "offline.html").write_bytes(offline)
-    # Refresh the one cached response when its body or headers change.
-    version = hashlib.sha256(offline + headers.encode()).hexdigest()
+    offline_pages = sorted((WEB / "hosted").glob("offline*.html"))
+    digest = hashlib.sha256(headers.encode())
+    for page in offline_pages:
+        offline = page.read_bytes()
+        (site / page.name).write_bytes(offline)
+        digest.update(page.name.encode())
+        digest.update(offline)
+    # Refresh the one cached response when any language or the headers change.
+    version = digest.hexdigest()
     worker = (WEB / "hosted/sw.js").read_text(encoding="utf-8")
     (site / "sw.js").write_text(f"// Offline page {version}\n" + worker, encoding="utf-8")
 

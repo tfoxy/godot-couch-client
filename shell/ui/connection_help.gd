@@ -2,6 +2,8 @@ extends Control
 ## Says why a connection failed, or why it may, and what to do: one cause, one next
 ## step, and the evidence on request.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal connect_requested(origin: String, host_name: String)
 signal back_requested
 
@@ -14,16 +16,11 @@ const CODES: Array[String] = ["no_network", "other_network", "vpn", "nothing_the
 	"other_port", "blocked", "moved", "os_denied", "tls", "game_refused", "not_a_host", "name_not_found", "reachable",
 	"unknown"]
 
-const _TCP := {"ok": "The connection opened.", "refused": "The computer refused the connection.",
-	"unreachable": "Nothing was reached at that address.", "net_unreachable": "No route to that network.",
-	"timeout": "No reply to the connection.", "denied": "The system did not allow the connection.",
-	"error": "The connection failed."}
-const _ORDINALS: Array[String] = ["first", "second", "third"]
-const _STILL := "Still trying to connect."
+static var _STILL := Texts.t("help.still_trying_to_connect")
 ## Coming back to the app from another one raises one or more of these.
 const _BACK: Array[int] = [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN,
 	NOTIFICATION_WM_WINDOW_FOCUS_IN]
-const _KINDS := {"wifi": "Wi-Fi", "ethernet": "cable", "mobile": "mobile data", "vpn": "VPN", "other": "other network"}
+
 
 ## A stick or trigger counts as tilted from the first and as centred below the second,
 ## as for the session panel.
@@ -58,28 +55,27 @@ var _went_to_wifi := false
 ## The one-line cause.
 static func title(of: Dictionary) -> String:
 	match str(of.code):
-		"no_network": return "This device is not on Wi-Fi"
+		"no_network": return Texts.t("help.this_device_is_not_on_wi_fi")
 		"other_network":
-			return "You're probably on a different %s than the game" \
-				% ("network" if _own(_facts(of)).get("kind") == "ethernet" else "Wi-Fi")
-		"vpn": return "A VPN may be in the way"
-		"nothing_there": return "The game may not be at that address"
-		"not_listening": return "The game is not waiting for players"
-		"other_port": return "The game has a new address"
-		"blocked": return "The computer may be blocking this device"
-		"moved": return "The game may have moved"
-		"os_denied": return "This device is blocking the app"
-		"tls": return "A secure connection may not work here"
-		"game_refused": return "The game did not let this device in"
-		"not_a_host": return "That address is not the game"
-		"name_not_found": return "That address could not be found"
-		"reachable": return "The game did not reply"
-	return "The game may be out of reach"
+			return Texts.t("help.other_network_wired") if _own(_facts(of)).get("kind") == "ethernet" else Texts.t("help.other_network")
+		"vpn": return Texts.t("help.a_vpn_may_be_in_the_way")
+		"nothing_there": return Texts.t("help.the_game_may_not_be_at_that")
+		"not_listening": return Texts.t("help.the_game_is_not_waiting_for_players")
+		"other_port": return Texts.t("help.the_game_has_a_new_address")
+		"blocked": return Texts.t("help.the_computer_may_be_blocking_this_device")
+		"moved": return Texts.t("help.the_game_may_have_moved")
+		"os_denied": return Texts.t("help.this_device_is_blocking_the_app")
+		"tls": return Texts.t("help.a_secure_connection_may_not_work_here")
+		"game_refused": return Texts.t("help.the_game_did_not_let_this_device")
+		"not_a_host": return Texts.t("help.that_address_is_not_the_game")
+		"name_not_found": return Texts.t("help.that_address_could_not_be_found")
+		"reachable": return Texts.t("help.the_game_did_not_reply")
+	return Texts.t("help.out_of_reach")
 
 
 ## The same cause beside an attempt that may still succeed.
 static func cause(of: Dictionary) -> String:
-	return ("The game has not replied yet" if of.code == "reachable" else title(of)) + "."
+	return Texts.t("help.the_game_has_not_replied_yet") if of.code == "reachable" else title(of)
 
 
 ## What to do, first thing first. Under 30 words, and 45 for another network or a
@@ -87,52 +83,46 @@ static func cause(of: Dictionary) -> String:
 static func advice(of: Dictionary) -> String:
 	match str(of.code):
 		"no_network":
-			return "Join the same Wi-Fi as the game's computer, then try again. Mobile data won't work."
+			return Texts.t("help.join_the_same_wi_fi_as_the")
 		"other_network":
 			match _own(_facts(of)).get("kind"):
 				"mobile":
-					return "This device is using mobile data. It must use the same home Wi-Fi as the game's computer. " \
-						+ "Check which Wi-Fi the computer uses, then join it here."
+					return Texts.t("help.this_device_is_using_mobile_data_it")
 				"ethernet":
-					return "This device and the game's computer must use the same home network. Check that both connect " \
-						+ "to your home router, by cable or its Wi-Fi. Guest Wi-Fi won't work."
-			return "This device and the game's computer must use the same home network. Check which Wi-Fi the " \
-				+ "computer uses, then join it here. Guest Wi-Fi and mobile data won't work."
+					return Texts.t("help.other_network_wired_advice")
+			return Texts.t("help.other_network_advice")
 		"vpn":
-			return "Turn off the VPN on this device, then try again. If you need it, let it reach devices at home."
+			return Texts.t("help.turn_off_the_vpn_on_this_device")
 		"nothing_there":
-			return "Check that the game is open and use the address it shows now. Guest Wi-Fi can also stop devices " \
-				+ "from seeing each other."
+			return Texts.t("help.check_that_the_game_is_open_and")
 		"not_listening":
-			return "Open the game on the computer and let others join, then try again. If it is open, check the " \
-				+ "address it shows."
+			return Texts.t("help.open_the_game_on_the_computer_and")
 		"other_port":
-			return "Use the button below to connect to the new address."
+			return Texts.t("help.use_the_button_below_to_connect_to")
 		"blocked":
-			return "On the game's computer, let the game through the firewall, then try again. It may have asked " \
-				+ "about this when the game started."
+			return Texts.t("help.on_the_game_s_computer_let_the")
 		"moved":
 			# Without the advertised name, which can be longer than the screen.
 			if of.get("moved", {}).get("otherName", false):
-				return "Your saved game may be at another address. Check that it is yours, then connect."
-			return "A game with the same name is at another address. Check that it is yours, then connect."
+				return Texts.t("help.your_saved_game_may_be_at_another")
+			return Texts.t("help.a_game_with_the_same_name_is")
 		"os_denied":
-			return "Open this device's settings, let this app use your home network, then try again."
+			return Texts.t("help.open_this_device_s_settings_let_this")
 		"tls":
-			return "Use the direct address the game shows. This device may not trust the address you used."
+			return Texts.t("help.use_the_direct_address_the_game_shows")
 		"game_refused":
-			return "Restart the game on its computer, then try again. It answered with an error."
+			return Texts.t("help.restart_the_game_on_its_computer_then")
 		"not_a_host":
-			return "Type the address exactly as the game shows it, including any numbers after a colon."
+			return Texts.t("help.type_the_address_exactly_as_the_game")
 		"name_not_found":
-			return "Check the spelling, or type the address the game shows."
+			return Texts.t("help.check_the_spelling_or_type_the_address")
 		"reachable":
-			return "Restart the game on the computer, then try again. The computer is there, but the game does not answer."
-	var general := "Check that the game is open on the computer and both use the same Wi-Fi, then try again."
+			return Texts.t("help.restart_the_game_on_the_computer_then")
+	var general := Texts.t("help.check_that_the_game_is_open_on")
 	# On Windows a firewall that drops the connection and an address without a computer
 	# look the same.
 	if system == "Windows" and _facts(of).get("tcp", {}).get("result") == "timeout":
-		general += " If they do, the firewall on the game's computer may be blocking this device."
+		general += Texts.t("help.if_they_do_the_firewall_on_the")
 	return general
 
 
@@ -142,8 +132,8 @@ static func addresses(of: Dictionary) -> String:
 	var source: Variant = _facts(of).get("source")
 	if of.code != "moved" or not source is String:
 		return ""
-	return ScreenLayout.display_text("This device: %s" % source) + "\n" \
-		+ ScreenLayout.display_text("Game: %s" % _short(of.moved.origin, of.origin))
+	return ScreenLayout.display_text(Texts.t("help.device_address", {"address": source})) + "\n" \
+		+ ScreenLayout.display_text(Texts.t("help.game_address", {"address": _short(of.moved.origin, of.origin)}))
 
 
 ## For another network, the two addresses to compare: `{device, game, part}`, where
@@ -190,43 +180,45 @@ static func evidence(of: Dictionary, for_report := false) -> PackedStringArray:
 	var facts := _facts(of)
 	var lines := PackedStringArray()
 	var source: Variant = facts.get("source")
-	# For another network, the address that is compared, which need not be the route's.
 	var elsewhere: bool = of.code == "other_network"
 	var device: Variant = _own(facts).get("address") if elsewhere else source
 	if device is String:
-		lines.append("This device: %s%s." % [device, _kind(facts, device)])
+		lines.append(Texts.t("help.evidence_device", {"address": device, "kind": _kind(facts, device, for_report)}, for_report))
 	if elsewhere:
 		if source is String and source != device:
-			lines.append("The route uses %s%s." % [source, _kind(facts, source)])
+			lines.append(Texts.t("help.evidence_route", {"address": source, "kind": _kind(facts, source, for_report)}, for_report))
 		if _interfaces(facts).any(func(i: Dictionary) -> bool: return i.get("kind") == "vpn"):
-			lines.append("A VPN is also on.")
+			lines.append(Texts.t("help.evidence_vpn", {}, for_report))
 	var authority := str(of.origin).get_slice("://", 1)
 	var host := authority.left(authority.rfind(":"))
 	if for_report and not host.is_valid_ip_address() and not host.begins_with("["):
-		host = str(facts.get("host", "a host name"))
-	# After a move, what the probes found is about the address that was chosen.
-	var old := " at the old address" if of.code == "moved" else ""
-	var game := "Game%s: %s, port %d." % [old, host, _port(str(of.origin))]
+		host = str(facts.get("host", Texts.t("help.evidence_host_name", {}, true)))
+	var old: bool = of.code == "moved"
+	var args := {"host": host, "port": _port(str(of.origin))}
+	var game := Texts.t("help.evidence_game_old", args, for_report) if old else Texts.t("help.evidence_game", args, for_report)
 	if facts.has("host") and facts.host != host:
-		game += " Checked at %s." % facts.host
+		game += Texts.t("help.evidence_checked", {"host": facts.host}, for_report)
 	lines.append(ScreenLayout.display_text(game))
 	if facts.has("tcp"):
-		lines.append(_TCP.get(facts.tcp.get("result"), "The connection failed."))
+		lines.append(_tcp(facts.tcp.get("result", ""), for_report))
 	if facts.has("discovery"):
 		var ports: Array = facts.discovery.map(func(reply: Dictionary) -> String: return str(int(reply.port)))
-		lines.append("Game search%s: " % old + ("no answer." if ports.is_empty() else "answered for port %s." % ", ".join(ports)))
+		var port_args := {"ports": ", ".join(ports)}
+		if ports.is_empty():
+			lines.append(Texts.t("help.search_empty_old", {}, for_report) if old else Texts.t("help.search_empty", {}, for_report))
+		else:
+			lines.append(Texts.t("help.search_ports_old", port_args, for_report) if old else Texts.t("help.search_ports", port_args, for_report))
 	var ping: String = facts.get("ping", {}).get("result", "")
-	if ping in ["answer", "no_answer"]:
-		var to := " to the old address" if of.code == "moved" else ""
-		lines.append("Ping%s: %s." % [to, "answered" if ping == "answer" else "no answer"])
-	var error := _request(of.get("attempt", {}))
+	if ping == "answer":
+		lines.append(Texts.t("help.ping_answer_old", {}, for_report) if old else Texts.t("help.ping_answer", {}, for_report))
+	elif ping == "no_answer":
+		lines.append(Texts.t("help.ping_no_answer_old", {}, for_report) if old else Texts.t("help.ping_no_answer", {}, for_report))
+	var error := _request(of.get("attempt", {}), for_report)
 	if not error.is_empty():
-		lines.append("The request: %s" % error)
-	if of.code == "moved":
-		var found := "A game that looks like the saved one" if of.moved.get("otherName", false) \
-			else "A game with the same name"
-		lines.append("%s answered at %s, port %d." \
-			% [found, str(of.moved.origin).get_slice("://", 1).get_slice(":", 0), _port(of.moved.origin)])
+		lines.append(Texts.t("help.request", {"error": error}, for_report))
+	if old:
+		var moved := {"host": str(of.moved.origin).get_slice("://", 1).get_slice(":", 0), "port": _port(of.moved.origin)}
+		lines.append(Texts.t("help.moved_other", moved, for_report) if of.moved.get("otherName", false) else Texts.t("help.moved_same", moved, for_report))
 	return lines
 
 
@@ -252,11 +244,32 @@ static func report_text(of: Dictionary, at := Time.get_datetime_string_from_syst
 
 
 ## The kind of the interface with this address, in brackets, or "" for none.
-static func _kind(facts: Dictionary, address: String) -> String:
+static func _kind(facts: Dictionary, address: String, for_report: bool) -> String:
 	for interface: Dictionary in _interfaces(facts):
 		if interface.get("address") == address:
-			return " (%s)" % _KINDS.get(interface.get("kind"), "other network")
+			var kind := _kind_name(interface.get("kind", ""), for_report)
+			return Texts.t("help.kind", {"kind": kind}, for_report)
 	return ""
+
+
+static func _kind_name(code: String, for_report: bool) -> String:
+	match code:
+		"wifi": return Texts.t("help.kind.wi_fi", {}, for_report)
+		"ethernet": return Texts.t("help.kind.cable", {}, for_report)
+		"mobile": return Texts.t("help.kind.mobile_data", {}, for_report)
+		"vpn": return Texts.t("help.kind.vpn", {}, for_report)
+	return Texts.t("help.kind.other_network", {}, for_report)
+
+
+static func _tcp(code: String, for_report: bool) -> String:
+	match code:
+		"ok": return Texts.t("help.the_connection_opened", {}, for_report)
+		"refused": return Texts.t("help.the_computer_refused_the_connection", {}, for_report)
+		"unreachable": return Texts.t("help.nothing_was_reached_at_that_address", {}, for_report)
+		"net_unreachable": return Texts.t("help.no_route_to_that_network", {}, for_report)
+		"timeout": return Texts.t("help.no_reply_to_the_connection", {}, for_report)
+		"denied": return Texts.t("help.the_system_did_not_allow_the_connection", {}, for_report)
+	return Texts.t("help.the_connection_failed", {}, for_report)
 
 
 static func _facts(of: Dictionary) -> Dictionary:
@@ -284,21 +297,21 @@ static func _short(address: String, failed: String) -> String:
 	return authority.left(authority.rfind(":")) if _port(address) == _port(failed) else authority
 
 
-static func _request(attempt: Dictionary) -> String:
+static func _request(attempt: Dictionary, for_report: bool) -> String:
 	if attempt.get("error") == "refused":
-		return "HTTP %d." % attempt.get("status", 0)
+		return Texts.t("help.http", {"status": attempt.get("status", 0)}, for_report)
 	if attempt.get("error") == "invalid_offer":
-		return "the reply was not an offer."
+		return Texts.t("help.the_reply_was_not_an_offer", {}, for_report)
 	match attempt.get("result", -1):
-		HTTPRequest.RESULT_TIMEOUT: return "timed out."
-		HTTPRequest.RESULT_CANT_CONNECT: return "could not connect."
-		HTTPRequest.RESULT_CANT_RESOLVE: return "the name was not found."
-		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: return "the secure handshake failed."
-		HTTPRequest.RESULT_CONNECTION_ERROR: return "the connection was lost."
-		HTTPRequest.RESULT_NO_RESPONSE: return "no response."
-		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED: return "redirected elsewhere."
-		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED: return "the reply was too large."
-	return "it failed." if attempt.has("error") else ""
+		HTTPRequest.RESULT_TIMEOUT: return Texts.t("help.timed_out", {}, for_report)
+		HTTPRequest.RESULT_CANT_CONNECT: return Texts.t("help.could_not_connect", {}, for_report)
+		HTTPRequest.RESULT_CANT_RESOLVE: return Texts.t("help.the_name_was_not_found", {}, for_report)
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR: return Texts.t("help.the_secure_handshake_failed", {}, for_report)
+		HTTPRequest.RESULT_CONNECTION_ERROR: return Texts.t("help.the_connection_was_lost", {}, for_report)
+		HTTPRequest.RESULT_NO_RESPONSE: return Texts.t("help.no_response", {}, for_report)
+		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED: return Texts.t("help.redirected_elsewhere", {}, for_report)
+		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED: return Texts.t("help.the_reply_was_too_large", {}, for_report)
+	return Texts.t("help.it_failed", {}, for_report) if attempt.has("error") else ""
 
 
 func _ready() -> void:
@@ -316,7 +329,7 @@ func _ready() -> void:
 	%Details.pressed.connect(func() -> void: _open_details(not %Evidence.visible))
 	%Copy.pressed.connect(func() -> void:
 		copy_text.call(report_text(report))
-		%Copy.text = "Report copied")
+		%Copy.text = Texts.t("hosts.report_copied"))
 	resized.connect(_fit)
 
 
@@ -350,7 +363,7 @@ func revise(result: Dictionary, running := false) -> void:
 	_write(result)
 	if changed:
 		# What was copied is no longer the report.
-		%Copy.text = "Copy report"
+		%Copy.text = Texts.t("common.copy_report")
 	# The line keeps its room, so that no button moves under a finger.
 	%Still.text = _STILL if running else ""
 
@@ -378,9 +391,9 @@ func _write(result: Dictionary) -> void:
 	_offers_wifi = report.code == "other_network" and wifi.can_open()
 	%Action.visible = _offers_wifi or _target() != ""
 	if _offers_wifi:
-		%Action.text = "Open Wi-Fi settings"
+		%Action.text = Texts.t("help.open_wi_fi_settings")
 	elif _target() != "":
-		%Action.text = "Connect to " + _short(_target(), report.origin)
+		%Action.text = Texts.t("help.connect_to", {"address": _short(_target(), report.origin)})
 	%Evidence.text = "\n".join(evidence(report))
 
 
@@ -392,14 +405,14 @@ func _show_comparison() -> void:
 		return
 	var part: int = both.part
 	var colour := get_theme_color("warn", "Couch").to_html(false)
-	for row: Array in [[%Device, "This device", both.device], [%Game, "Game", both.game]]:
+	for row: Array in [[%Device, Texts.t("common.device"), both.device], [%Game, Texts.t("common.game"), both.game]]:
 		var numbers: PackedStringArray = row[2].split(".")
 		if part >= 0:
 			numbers[part] = "[color=#%s][b]%s[/b][/color]" % [colour, numbers[part]]
 		(row[0] as RichTextLabel).text = ".".join(numbers)
 		var said := "%s %s" % [row[1], row[2]]
 		if part >= 0:
-			said += ". The %s number differs." % _ORDINALS[part]
+			said += [Texts.t("help.first_differs"), Texts.t("help.second_differs"), Texts.t("help.third_differs")][part]
 		(row[0] as RichTextLabel).accessibility_name = said
 	%Same.visible = part >= 0
 
@@ -430,8 +443,8 @@ func _default_focus() -> Button:
 func _open_details(open: bool) -> void:
 	%Evidence.visible = open
 	%Copy.visible = open
-	%Copy.text = "Copy report"
-	%Details.text = "Hide details" if open else "Details"
+	%Copy.text = Texts.t("common.copy_report")
+	%Details.text = Texts.t("help.hide_details") if open else Texts.t("connection.details")
 
 
 func _fit() -> void:
@@ -536,3 +549,7 @@ func _scroll_past(event: InputEvent) -> void:
 	if not event is InputEventJoypadMotion or Input.is_action_just_pressed_by_event(move, event):
 		_scroll.scroll_vertical += _size("row") * (-1 if up else 1)
 	get_viewport().set_input_as_handled()
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

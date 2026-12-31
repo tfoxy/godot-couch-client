@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { ref, watch } from 'vue'
 import type { CoreAdapter, Settings, SettingsResult } from './core-api'
 import { markedChanges, sameChanges, type SettingChange } from './setting-kinds'
@@ -16,7 +17,7 @@ export function useSettingsEdit(api: CoreAdapter | undefined, refresh: () => voi
 
   function finish(result: SettingsResult) {
     if (result.ok) refresh()
-    else error.value = 'error' in result ? result.error : 'The host did not accept the change.'
+    else error.value = 'error' in result ? result.error : t('settings.rejected')
   }
 
   /** `values` is what `request` would set. */

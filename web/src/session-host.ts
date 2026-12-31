@@ -1,3 +1,5 @@
+import { choices, language, t } from './i18n'
+import { hostLanguage } from './locale'
 import { sha256 } from '@scenewire/render-stream-client/sha256'
 import type { Core, CoreSession } from '../core'
 import type { SessionMinor } from './core-api'
@@ -11,6 +13,15 @@ const routes = {
 // Asks a host for what session minor 1 adds. A host that predates minors
 // ignores the query and offers no minor.
 const minorQuery = '?minor=1'
+
+export function refusalText(code: string | undefined, text: string): string {
+  switch (code) {
+    case 'name-unknown': return t('join.name_unknown')
+    case 'access-off': return t('join.access_off')
+    case 'picture-unsupported': return t('join.picture_unsupported')
+    default: return text
+  }
+}
 
 export interface Player {
   id: string
@@ -52,20 +63,20 @@ export function sessionOrigin(value: string): string {
   const local = /^(http:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\/?$/i.exec(value)
   if (local && !local[1]) value = 'http://' + local[2] + ':' + (local[3] ?? '13337')
   const https = /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/?$/i.test(value)
-  const invalid = 'Enter an HTTPS address or a private IPv4 address.'
+  const invalid = t('hosts.invalid_address')
   if ((!local && !https) || !URL.canParse(value)) throw new Error(invalid)
   const url = new URL(value)
   // Compare the literal before accepting any normalization (including octal IPv4).
   if (local && (url.hostname !== local[2] || !localAddress(url.hostname))) throw new Error(invalid)
   if (url.port === '0' || url.origin === location.origin)
-    throw new Error('Choose a separate host with a valid port.')
+    throw new Error(t('hosts.separate_port'))
   return url.origin
 }
 
 export function relay(host: string, descriptor: Descriptor): Omit<Descriptor, 'audio'> {
   const base = descriptor.resourceBase
   if (!/^\/render-stream\/[a-f0-9]{32}$/i.test(base) || descriptor.url !== base + '/ws')
-    throw new Error('The host did not provide a seat relay.')
+    throw new Error(t('session.missing_relay'))
   // The picture receiver has no use for the sound track's credential.
   const { audio, ...picture } = descriptor
   return { ...picture, url: host.replace(/^http/, 'ws') + descriptor.url, resourceBase: host + base }
@@ -109,7 +120,7 @@ export const lateGrantLimit = 1000
 function deadline(permission?: PermissionStatus, since?: number) {
   const expired = new AbortController()
   const start = (ms: number) =>
-    setTimeout(() => expired.abort(new DOMException('The host took too long.', 'TimeoutError')), ms)
+    setTimeout(() => expired.abort(new DOMException(t('hosts.timeout'), 'TimeoutError')), ms)
   // A fallback request spends only the time left after probing the list.
   const elapsed = since === undefined ? 0 : performance.now() - since
   let timer = start(Math.ceil((permission ? promptLimit : requestLimit) - elapsed))
@@ -150,6 +161,7 @@ export class SessionHost {
   readonly control: string
   /** Set by the negotiated offer: the receiver runs the host's shaders. */
   hostShaders = false
+  lang?: string
   /** The current offer's validated path, pinned to the host that answered. */
   otherPage?: string
   /** Set once any request here got a response, however its body ends. */
@@ -165,7 +177,7 @@ export class SessionHost {
     const [route, limit] = routes[kind]
     const path = route + query
     const max = exact ?? limit
-    if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
+    if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error(t('download.invalid_size'))
     // Only the first request of a check can open the prompt.
     const permission = kind === 'offer' && this.origin !== location.origin ? await undecidedAccess(this.origin) : undefined
     const limited = deadline(permission, since)
@@ -194,11 +206,11 @@ export class SessionHost {
     responded?.()
     if (kind === 'offer' && [404, 410].includes(response.status)) {
       await response.body?.cancel()
-      throw new Error('Use the previous client or update the host.')
+      throw new Error(t('hosts.update_host'))
     }
     if (response.status !== 200 || !response.body) {
       await response.body?.cancel()
-      throw new Error('The host did not accept the request.')
+      throw new Error(t('hosts.request_rejected'))
     }
     const reader = response.body.getReader()
     const buffer = new Uint8Array(max)
@@ -207,7 +219,7 @@ export class SessionHost {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        if (value.length > max - used) throw new Error('Download too large.')
+        if (value.length > max - used) throw new Error(t('download.too_large'))
         buffer.set(value, used)
         used += value.length
       }
@@ -240,7 +252,7 @@ export class SessionHost {
       offer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     } catch {
       // The host did answer, so this is no `TypeError` of an unreachable one.
-      throw new Error('The host offer is invalid or incompatible.')
+      throw new Error(t('hosts.offer_invalid'))
     }
     if (!this.secure) {
       installed = installed.filter(capability => capability !== 'prediction')
@@ -249,14 +261,14 @@ export class SessionHost {
     const result = JSON.parse(core.call('session_start', JSON.stringify({ offer, installed, preference })))
     // A seat choice prevents joining, but still identifies a game during a race.
     if (!result.ok && result.error !== 'seat_unavailable')
-      throw new Error('The host offer is invalid or incompatible.')
+      throw new Error(t('hosts.offer_invalid'))
     return result
   }
 
   /** One offer, with the race controlling the deadline and any retry after a permission grant. */
   async probe(core: Core, signal: AbortSignal, installed: string[], preference: string) {
     const [path, max] = routes.offer
-    const bytes = await this.download('offer', path + minorQuery, max, signal)
+    const bytes = await this.download('offer', path + minorQuery + '&lang=' + language, max, signal)
     signal.throwIfAborted()
     const session = core.createSession()
     try {
@@ -267,20 +279,39 @@ export class SessionHost {
   }
 
   async start(core: CoreSession, signal: AbortSignal, installed = ['stream'], preference = 'C', since?: number) {
-    const bytes = await this.read('offer', signal, undefined, minorQuery, since)
-    signal.throwIfAborted()
-    const result = this.negotiate(core, bytes, installed, preference)
+    const ask = async (tag?: string) => {
+      const query = tag ? minorQuery + '&lang=' + tag : minorQuery
+      const bytes = await this.read('offer', signal, undefined, query, since)
+      signal.throwIfAborted()
+      return this.negotiate(core, bytes, installed, preference)
+    }
+    let result = await ask(language)
+    let lang = hostLanguage(result.languages ?? [], choices)
+    // English can be the UI fallback without being a device preference.
+    if (lang !== language && (lang || result.languages?.includes(language))) {
+      // Only the offer for this language describes the matching profile bytes.
+      core.call('session_event', JSON.stringify({ viewGeneration: result.viewGeneration, event: { type: 'disconnect' } }))
+      result = await ask(lang)
+      if (!result.languages?.includes(lang)) lang = undefined
+    }
+    this.lang = lang
     this.otherPage = result.otherPage ? this.origin + result.otherPage : undefined
     this.hostShaders = result.hostShaders === true
     return result
   }
 
   async players(core: Core, signal: AbortSignal): Promise<PlayerList> {
-    const bytes = await this.read('players', signal)
+    const bytes = await this.read('players', signal, undefined, this.lang ? '?lang=' + this.lang : '')
     signal.throwIfAborted()
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    } catch {
+      throw new Error(t('join.invalid_player_list'))
+    }
     const result = JSON.parse(core.call('session_players', JSON.stringify({ text })))
-    if (!result.ok) throw new Error(result.text)
+    if (result.error === 'invalid_players') throw new Error(t('join.invalid_player_list'))
+    if (!result.ok) throw new Error(t('join.players_failed'))
     return result
   }
 
@@ -300,13 +331,15 @@ export class SessionHost {
 
   /** `minor` is the negotiated session minor: a host that has one describes its profile for the query. */
   async artifact(kind: 'profile' | 'predictor', spec: Artifact, signal: AbortSignal, minor?: SessionMinor) {
-    if (kind === 'predictor' && !this.secure) throw new Error('Prediction requires HTTPS.')
-    const bytes = await this.read(kind, signal, spec.bytes, kind === 'profile' && minor ? minorQuery : '')
+    if (kind === 'predictor' && !this.secure) throw new Error(t('download.https_prediction'))
+    let query = kind === 'profile' && minor ? minorQuery : ''
+    if (query && this.lang) query += '&lang=' + this.lang
+    const bytes = await this.read(kind, signal, spec.bytes, query)
     const digest = globalThis.crypto?.subtle
       ? new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       : sha256(bytes)
     if (bytes.length !== spec.bytes || Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== spec.sha256)
-      throw new Error('The download does not match the offer.')
+      throw new Error(t('download.mismatch'))
     signal.throwIfAborted()
     return bytes
   }

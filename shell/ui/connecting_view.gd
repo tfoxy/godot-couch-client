@@ -1,5 +1,7 @@
 extends Control
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal cancelled
 ## Gamepad B, for an owner whose Back leaves a connection.
 signal back_requested
@@ -74,7 +76,7 @@ func _notification(what: int) -> void:
 
 
 func present(host_name: String) -> void:
-	_message.text = "Connecting to %s…" % ScreenLayout.display_text(host_name)
+	_message.text = Texts.t("hosts.connecting_to", {"host": ScreenLayout.display_text(host_name)})
 	show()
 	_fit()
 	if not _covered:
@@ -120,3 +122,7 @@ func _size(value: String) -> int:
 
 func report(text: String) -> void:
 	_message.text = ScreenLayout.display_text(text)
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

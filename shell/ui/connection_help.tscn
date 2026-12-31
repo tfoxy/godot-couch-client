@@ -80,6 +80,7 @@ columns = 2
 [node name="DeviceName" type="Label" parent="SafeArea/Scroll/Margin/Column/Compare/Rows"]
 layout_mode = 2
 text = "This device"
+metadata/text_key = "common.device"
 
 [node name="Device" type="RichTextLabel" parent="SafeArea/Scroll/Margin/Column/Compare/Rows"]
 unique_name_in_owner = true
@@ -93,6 +94,7 @@ autowrap_mode = 0
 [node name="GameName" type="Label" parent="SafeArea/Scroll/Margin/Column/Compare/Rows"]
 layout_mode = 2
 text = "Game"
+metadata/text_key = "common.game"
 
 [node name="Game" type="RichTextLabel" parent="SafeArea/Scroll/Margin/Column/Compare/Rows"]
 unique_name_in_owner = true
@@ -109,6 +111,7 @@ layout_mode = 2
 autowrap_mode = 3
 horizontal_alignment = 1
 text = "These should start the same."
+metadata/text_key = "help.same_prefix"
 
 [node name="Still" type="Label" parent="SafeArea/Scroll/Margin/Column"]
 unique_name_in_owner = true
@@ -136,6 +139,7 @@ unique_name_in_owner = true
 layout_mode = 2
 focus_neighbor_bottom = NodePath("../../Pair/Back")
 text = "Try again"
+metadata/text_key = "common.retry"
 
 [node name="Pair" type="BoxContainer" parent="SafeArea/Scroll/Margin/Column"]
 unique_name_in_owner = true
@@ -146,18 +150,21 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Back"
+metadata/text_key = "connection.back"
 
 [node name="Details" type="Button" parent="SafeArea/Scroll/Margin/Column/Pair"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Details"
+metadata/text_key = "connection.details"
 
 [node name="Copy" type="Button" parent="SafeArea/Scroll/Margin/Column"]
 unique_name_in_owner = true
 layout_mode = 2
 visible = false
 text = "Copy report"
+metadata/text_key = "common.copy_report"
 
 [node name="Evidence" type="Label" parent="SafeArea/Scroll/Margin/Column"]
 unique_name_in_owner = true

@@ -13,7 +13,7 @@ var size_label: String
 var address: String
 var results := []
 var receipts := []
-var expected_status := "You left the session."
+var expected_status := "Left session."
 ## "wt" or "wt-closed" for a run against a host that offers WebTransport, else "".
 var carrier := ""
 var udp_port := 0

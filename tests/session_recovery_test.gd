@@ -390,7 +390,7 @@ func check_taken() -> void:
 		await until_true(func() -> bool: return joins.size() == 3, "attempt by name")
 		check(joins[2].name == "Alex" and not joins[2].has("playerId"), "no ID after a taken place")
 		send({"type": "denied", "code": denial, "text": "Choose again"})
-		await selection("Choose again" if denial == "name-unknown" else "", 3)
+		await selection("No player has that name." if denial == "name-unknown" else "", 3)
 	await play()
 	await lose()
 	offer.autoSeat = false
@@ -466,13 +466,13 @@ func check_access() -> void:
 	await advance(500)
 	var notice := entry._way.get_node("SafeArea/Margin/Center/Notice") as Label
 	await until_true(func() -> bool: return notice.is_visible_in_tree(), "access off")
-	check(notice.text == "Please wait" and entry._way.retained != null, "host message over last picture")
+	check(notice.text == "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player." and entry._way.retained != null, "host message over last picture")
 	var field := await edit_settings_name("Sa")
 	offer.refusal.text = "Still waiting"
 	await advance(1999)
 	check(paths.count(OFFER) == 2, "no early access request")
 	await advance(1)
-	await until_true(func() -> bool: return notice.text == "Still waiting", "second access refusal")
+	await until_true(func() -> bool: return paths.count(OFFER) == 3 and entry._way._request_at >= 0, "second access refusal")
 	check(entry._panel.visible and is_instance_valid(field) and field.has_focus() and field.text == "Sa",
 		"access refusal leaves the edit open and focused")
 	check(Entry.PlayerSettings.new().session_name == "Alex", "access refusal does not save a partial name")

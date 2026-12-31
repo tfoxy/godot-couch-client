@@ -3,6 +3,8 @@ extends CanvasLayer
 ## Asks for confirmation. A CanvasLayer keeps the prompt above a pack's stream and
 ## out of the canvas transform a pack may adopt; the panel scales like the shell's screens.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal confirmed
 signal cancelled
 
@@ -123,8 +125,8 @@ static func press(button: BaseButton) -> void:
 
 
 @export var message: String
-@export var cancel_text: String = "Cancel"
-@export var ok_text: String = "OK"
+@export var cancel_text: String = Texts.t("common.cancel")
+@export var ok_text: String = Texts.t("common.ok")
 
 var subject: String
 ## Lines shown below the subject, such as one for each value that changes.

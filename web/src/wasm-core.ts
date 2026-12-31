@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import type { Core } from '../core'
 import type {
   CoreAdapter, CoreEvents, CoreListener, HealthHints, MetricsListener, Settings,
@@ -100,7 +101,7 @@ export class WasmCoreAdapter implements CoreAdapter {
   }
 
   private viewOnly(): SettingsResult {
-    return { ok: false, error: 'Host settings are unavailable while you have view-only access.' }
+    return { ok: false, error: t('settings.view_only_refused') }
   }
 
   private edit(method: 'change' | 'apply_preset' | 'apply_health_fix', input: object,

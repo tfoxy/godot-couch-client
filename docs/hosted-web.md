@@ -57,13 +57,15 @@ Both options are independent. The defaults are Couch Client and its icons.
 
 ## Serve
 
-Ship the whole folder together. Keep `licenses.txt` and its link. There are no static
+Ship the whole folder together. Beside the English files it holds one
+`offline-<language>.html` and one `assets/texts-<language>-*.js` for each other language: a host
+that checks an exact list of files includes them. Keep `licenses.txt` and its link. There are no static
 `*.json` files. The receiver reads JSON from `/receiver/<hash>/build.txt`. Dynamic session
 routes such as `/client/session/offer.json` still have their usual names.
 
 | Request | Content-Type | Cache-Control |
 | --- | --- | --- |
-| `/`, `/index.html`, `/offline.html` | `text/html; charset=utf-8` | `no-store` |
+| `/`, `/index.html`, `/offline.html`, `/offline-<language>.html` | `text/html; charset=utf-8` | `no-store` |
 | `/sw.js` | `text/javascript; charset=utf-8` | `no-cache` |
 | `/manifest.webmanifest` | `application/manifest+json` | `no-cache` |
 | `/icons/*.png` | `image/png` | `no-cache` |
@@ -78,7 +80,9 @@ Apply the lines in `headers.txt` as HTTP response headers to the page and static
 replacing its default Cache-Control with the value above for each route. The policy
 allows WebSockets over HTTP and HTTPS, requires same-origin scripts and disables the camera.
 Serve HTTP as HTTP. A host can add meta elements to `index.html` on each request and
-supply its own icons at the three paths above. Keep `offline.html` static.
+supply its own icons at the three paths above. Keep `offline.html` and every
+`offline-<language>.html` static: send the exact bytes of the file, add nothing per request
+and do not count the request as a visit. The service worker fetches these pages, not a player.
 
 Route the host's own endpoints first, including any older page offered via `otherPage`.
 For an unknown extensionless page path, serve `index.html` with the same headers as `/`.
@@ -89,6 +93,9 @@ Return an error for missing files, including missing assets and receiver files.
 Keep the manifest ID, scope and start URL at `/`. Serve `/sw.js` directly at the root.
 On HTTPS it takes over from the previous worker, removes caches named `couchcoop-*`
 and stores only `/offline.html`. It uses that page when a navigation cannot reach the host.
+A page in another language than English registers `/sw.js?lang=<language>`: serve the same file
+with and without the query. The worker then fetches `/offline-<language>.html`, or `/offline.html`
+if that answers with an error, and stores the result under `/offline.html`.
 It passes through HTTP errors and leaves scripts, icons and session requests to the browser.
 On HTTP the page skips service worker registration.
 

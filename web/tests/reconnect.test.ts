@@ -1,3 +1,4 @@
+import english from '../src/texts/texts-en'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -438,7 +439,7 @@ it.each(['name-unknown', 'place-taken'])('tries the last name once before select
   third.receive({ type: 'denied', code, text: 'Choose another player.' })
   await tick(3000)
   expect(sockets).toHaveLength(3)
-  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : 'Choose another player.')
+  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : english['join.name_unknown'])
   expect(control('#players button').textContent).toBe('Alex')
   expect(receivers[0].dispose).toHaveBeenCalledOnce()
 })
@@ -492,7 +493,7 @@ it('waits for access to return and retries the same player without losing the pi
   response = { ...offer, autoSeat: false, refusal }
   await tick(3999)
   expect(offers).toBe(3)
-  expect(document.querySelector('.reconnect')?.textContent).toContain(refusal.text)
+  expect(document.querySelector('.reconnect')?.textContent).toContain(english['join.access_off'])
   expect(receivers[0].dispose).not.toHaveBeenCalled()
   response = offer
   await tick(1)
@@ -510,7 +511,7 @@ it('keeps the access retry interval across a failed offer with a retained pictur
   response = offer
   await tick(1999)
   expect(offers).toBe(3)
-  expect(document.querySelector('.reconnect')?.textContent).toContain(refusal.text)
+  expect(document.querySelector('.reconnect')?.textContent).toContain(english['join.access_off'])
   await tick(1)
   expect(open(1).sent[0]).toMatchObject({ playerId: 'assigned' })
 })
@@ -695,7 +696,7 @@ it.each([undefined, olderPage])('keeps polling for access through a missing seat
   response = { ...offer, autoSeat: false, otherPage }
   await tick(3999)
   expect(offers).toBe(2)
-  expect(document.querySelector('output')!.textContent).toBe(refusal.text)
+  expect(document.querySelector('output')!.textContent).toBe(english['join.access_off'])
   response = offer
   await tick(1)
   open(0)
@@ -756,7 +757,7 @@ it.each(['offer', 'denied', 'timeout', 'no-webgl2'])('offers the host path when 
     }
   }
   expect(document.querySelector('output')!.textContent).toContain(
-    failure === 'timeout' ? 'picture' : failure === 'no-webgl2' ? 'WebGL 2' : refusal.text)
+    failure === 'timeout' ? 'picture' : failure === 'no-webgl2' ? 'WebGL 2' : english['join.picture_unsupported'])
   expect(olderButton()?.textContent).toBe('Open the older page')
   await tick(31000)
   expect(offers).toBe(1)

@@ -1,6 +1,8 @@
 extends RefCounted
 ## Checks a standalone Godot PCK directory before Godot sees the archive.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const HEADER_SIZE: int = 104
 const MAGIC: int = 0x43504447  # GDPC
 const PACK_DIR_ENCRYPTED: int = 1
@@ -17,42 +19,42 @@ const NATIVE_EXTENSIONS: Array[String] = ["so", "dll", "dylib", "dex", "jar", "a
 static func check(bytes: PackedByteArray, pack_id: String) -> String:
 	var length: int = bytes.size()
 	if length < HEADER_SIZE or bytes.decode_u32(0) != MAGIC or bytes.decode_u32(4) not in [3, 4]:
-		return "PCK must start with a version 3 or 4 header"
+		return Texts.t("packs.pck_must_start_with_a_version_3")
 	if bytes.decode_u32(20) & (PACK_DIR_ENCRYPTED | PACK_SPARSE_BUNDLE):
-		return "PCK directory is encrypted or sparse"
+		return Texts.t("packs.pck_directory_is_encrypted_or_sparse")
 	var file_base: int = bytes.decode_u64(24)
 	var directory: int = bytes.decode_u64(32)
 	if file_base < 0 or file_base > length or directory < 0 or directory > length - 4:
-		return "PCK header offset is out of bounds"
+		return Texts.t("packs.pck_header_offset_is_out_of_bounds")
 	var count: int = bytes.decode_u32(directory)
 	var cursor: int = directory + 4
 	if count * (4 + 1 + ENTRY_METADATA_SIZE) > length - cursor:
-		return "PCK directory is truncated"
+		return Texts.t("packs.pck_directory_is_truncated")
 
 	var seen: Dictionary[String, bool] = {}
 	for index: int in range(count):
 		if length - cursor < 4:
-			return "PCK directory is truncated"
+			return Texts.t("packs.pck_directory_is_truncated")
 		var path_size: int = bytes.decode_u32(cursor)
 		cursor += 4
 		if path_size == 0 or path_size > length - cursor - ENTRY_METADATA_SIZE:
-			return "PCK path length is out of bounds"
+			return Texts.t("packs.pck_path_length_is_out_of_bounds")
 		var path: String = _read_path(bytes, cursor, path_size)
 		if not _allowed_path(path, pack_id):
-			return "PCK path is not allowed: " + path
+			return Texts.t("packs.pck_path_not_allowed", {"path": path})
 		if seen.has(path):
-			return "duplicate PCK path: " + path
+			return Texts.t("packs.pck_duplicate_path", {"path": path})
 		seen[path] = true
 		cursor += path_size
 
 		var offset: int = bytes.decode_u64(cursor)
 		var size: int = bytes.decode_u64(cursor + 8)
 		if offset < 0 or offset > length - file_base or size < 0 or size > length - file_base - offset:
-			return "PCK file range is out of bounds: " + path
+			return Texts.t("packs.pck_file_range", {"path": path})
 		if bytes.decode_u32(cursor + 32) & (PACK_FILE_ENCRYPTED | PACK_FILE_REMOVAL | PACK_FILE_DELTA):
-			return "PCK file is encrypted, a delta or marked for removal: " + path
+			return Texts.t("packs.pck_file_type", {"path": path})
 		if path == CLASS_CACHE and _has_pack_class(bytes, file_base + offset, size):
-			return "PCK class cache contains a pack class"
+			return Texts.t("packs.pck_class_cache_contains_a_pack_class")
 		cursor += ENTRY_METADATA_SIZE
 	return ""
 

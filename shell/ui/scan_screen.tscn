@@ -54,7 +54,8 @@ layout_mode = 2
 [node name="Hint" type="Label" parent="SafeArea/Margin/Column/HintPanel"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Point the camera at the code on the game's screen"
+text = "Point the camera at the code on the game’s screen"
+metadata/text_key = "scan.hint"
 horizontal_alignment = 1
 autowrap_mode = 3
 
@@ -122,8 +123,10 @@ unique_name_in_owner = true
 visible = false
 layout_mode = 2
 text = "Open settings"
+metadata/text_key = "scan.open_settings"
 
 [node name="Cancel" type="Button" parent="SafeArea/Margin/Column/Buttons"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Cancel"
+metadata/text_key = "common.cancel"

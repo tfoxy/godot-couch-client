@@ -59,7 +59,7 @@ with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, \
         local.shutdown()
         thread.join()
         local_thread.join()
-offers = "/client/session/offer.json?minor=1"
+offers = "/client/session/offer.json?minor=1&lang=en"
 profile = "/client/session/profile.json"
 expected = ([offers] * 8 + [profile] * 3 + ["/client/session/predictor.wasm", profile + "?minor=1"]
             + [offers] * 2 + [profile, offers])

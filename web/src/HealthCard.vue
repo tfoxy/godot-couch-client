@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { CoreAdapter, Settings } from './core-api'
 import MetricsGrid from './MetricsGrid.vue'
@@ -21,12 +22,12 @@ props.api.addEventListener('settings_changed', refresh)
 onBeforeUnmount(() => props.api.removeEventListener('settings_changed', refresh))
 
 const headings = {
-  healthy: 'Your session is running smoothly.',
-  unavailable: 'Measuring session performance…',
-  network: 'Your network is the slow link.',
-  game: 'The host game is slow to respond.',
-  fps: 'Your device is drawing frames slowly.',
-  input: 'Input is slow to respond.',
+  healthy: t('health.healthy'),
+  unavailable: t('health.measuring'),
+  network: t('health.network'),
+  game: t('health.game'),
+  fps: t('health.fps'),
+  input: t('health.input'),
 }
 const fixes = computed(() => {
   const presets = props.api.settings_manifest.presets
@@ -34,11 +35,11 @@ const fixes = computed(() => {
 })
 const guidance = computed(() => {
   switch (snapshot.value?.health.reason) {
-    case 'fps': return 'Lower effects quality or refresh rate to reduce device work.'
-    case 'network': return 'Move closer to your router or use a more stable connection.'
-    case 'game': return 'Reduce the work on the host or ask the host to check its performance.'
-    case 'input': return 'Check the connection and game performance to reduce input delay.'
-    default: return snapshot.value?.health.level === 'bad' || snapshot.value?.health.level === 'warn' ? 'Check the connection and game performance.' : ''
+    case 'fps': return t('health.fps_help')
+    case 'network': return t('health.network_help')
+    case 'game': return t('health.game_help')
+    case 'input': return t('health.input_help')
+    default: return snapshot.value?.health.level === 'bad' || snapshot.value?.health.level === 'warn' ? t('health.general_help') : ''
   }
 })
 
@@ -50,11 +51,11 @@ function refused(values: Settings): boolean {
 function applyFix(id: string) {
   apply(fixes.value.find(fix => fix.id === id)?.values ?? {}, confirmed => {
     if (!fixes.value.some(fix => fix.id === id)) {
-      return { ok: false, error: 'This preset is no longer available.' }
+      return { ok: false, error: t('settings.preset_unavailable') }
     }
     const result = props.api.apply_health_fix(id, confirmed)
     if (!result.ok && 'error' in result && result.error === 'fix_not_eligible') {
-      return { ok: false, error: 'This preset is no longer available.' }
+      return { ok: false, error: t('settings.preset_unavailable') }
     }
     return result
   })
@@ -62,11 +63,11 @@ function applyFix(id: string) {
 </script>
 
 <template>
-  <aside id="health-card" ref="surface" class="health-card" role="dialog" aria-label="Connection health"
+  <aside id="health-card" ref="surface" class="health-card" role="dialog" :aria-label="t('health.title')"
     @keydown.esc.stop="emit('close')">
     <header class="health-heading" :data-level="snapshot?.health.level">
       <h2>{{ headings[snapshot?.health.reason ?? 'unavailable'] }}</h2>
-      <button ref="closeButton" class="health-close" type="button" aria-label="Close health card" @click="emit('close')">
+      <button ref="closeButton" class="health-close" type="button" :aria-label="t('health.close')" @click="emit('close')">
         <PanelIcon name="close" />
       </button>
     </header>
@@ -75,13 +76,13 @@ function applyFix(id: string) {
     <div v-if="fixes.length" class="health-fixes">
       <button v-for="preset in fixes" :key="preset.id" type="button" :data-fix-id="preset.id"
         :disabled="refused(preset.values)" @click="applyFix(preset.id)">
-        <span>Apply {{ preset.label }}</span><small v-if="preset.hint">{{ preset.hint }}</small>
+        <span>{{ t('health.apply', { name: preset.label }) }}</span><small v-if="preset.hint">{{ preset.hint }}</small>
       </button>
     </div>
     <SettingsFeedback :confirming="confirmation !== null" :changes="changes" :error="error"
       :view-only="fixes.some(fix => refused(fix.values))" :fallback="() => closeButton"
       @cancel="confirmation = null" @confirm="confirmHost" />
-    <button type="button" class="health-settings" @click="emit('settings')">All settings <PanelIcon name="right" /></button>
+    <button type="button" class="health-settings" @click="emit('settings')">{{ t('health.all_settings') }} <PanelIcon name="right" /></button>
   </aside>
 </template>
 

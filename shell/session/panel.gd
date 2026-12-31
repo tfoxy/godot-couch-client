@@ -2,6 +2,8 @@ extends Control
 ## The session panel. On a wide screen it is on the right with a rail of pages;
 ## on a tall one it is a sheet with tabs. Sizes and colours come from the theme.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal leave
 signal resume
 signal change_rate(rate: int)
@@ -29,10 +31,10 @@ const DIRECTIONS := {
 const TILTED := 0.5
 const CENTRED := 0.35
 ## When a change to a setting is in force, as the help strip says it.
-const APPLIES := {
-	"live": "Takes effect now.",
-	"reconnect": "Reconnects the stream.",
-	"session": "Takes effect next session.",
+static var APPLIES := {
+	"live": Texts.t("settings.live"),
+	"reconnect": Texts.t("settings.reconnect"),
+	"session": Texts.t("settings.next_session"),
 }
 
 var confirmation := Dialog.instantiate()
@@ -51,6 +53,10 @@ var _tilts := {}
 var _frames := 0
 var _elapsed := 0.0
 var _portrait := false
+## The page beside a widened rail keeps this many times its text's size in width.
+const PAGE_EMS := 20
+## The width of the rail of pages; none on a tall screen.
+var _rail := 0.0
 var _closing := false
 var _nav_group := ButtonGroup.new()
 var _memory: Memory
@@ -237,13 +243,9 @@ func _fit() -> void:
 		card.position.x = area.x - card.size.x
 	%Card.position = card.position
 	%Card.size = card.size
-	var rail := 0.0 if _portrait else float(_size("rail"))
 	%Rail.visible = not _portrait
 	%Rail.position = Vector2.ZERO
-	%Rail.size = Vector2(rail, card.size.y)
-	%Main.position = Vector2(rail, 0)
-	%Main.size = Vector2(card.size.x - rail, card.size.y)
-	_place_backdrops(card, rail)
+	_place_columns()
 	_decide()
 	_fit_help()
 	_place_picture()
@@ -251,6 +253,38 @@ func _fit() -> void:
 		_focus_tab(tab)
 	elif focused != null and is_ancestor_of(focused) and focused.is_visible_in_tree() and not focused.has_focus():
 		focused.grab_focus()
+
+
+## The rail and the page beside it.
+func _place_columns() -> void:
+	var card := Rect2(%Card.position, %Card.size)
+	_rail = 0.0 if _portrait else _rail_width()
+	%Rail.size = Vector2(_rail, card.size.y)
+	%Main.position = Vector2(_rail, 0)
+	%Main.size = Vector2(card.size.x - _rail, card.size.y)
+	_place_backdrops(card, _rail)
+
+
+## The rail widens to the longest word of its names, which differs by language,
+## but only into width that the page's rows can spare. Where enlarged text leaves
+## none, a long name wraps inside the word.
+func _rail_width() -> float:
+	var width := float(_size("rail"))
+	var buttons: Array[Node] = %Nav.get_children()
+	buttons.append(%Resume)
+	for button: Button in buttons:
+		var needed: float = Layout.longest_word(button, button.text) \
+				+ button.get_theme_stylebox("normal").get_minimum_size().x
+		if button.icon != null and button.icon_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			var limit := button.get_theme_constant("icon_max_width")
+			needed += (minf(limit, button.icon.get_width()) if limit > 0 else float(button.icon.get_width())) \
+					+ button.get_theme_constant("h_separation")
+		# The names share the rail with their scroll bar, Resume with its margins.
+		needed += 2.0 * _size("space_2") if button == %Resume \
+				else %NavScroll.get_v_scroll_bar().get_combined_minimum_size().x
+		width = maxf(width, needed)
+	var spare: float = floorf(%Card.size.x - PAGE_EMS * get_theme_default_font_size())
+	return clampf(ceilf(width), _size("rail"), maxf(_size("rail"), spare))
 
 
 ## The backgrounds reach the screen's edges; the contents stay in the safe area.
@@ -327,12 +361,12 @@ func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false
 	_device = device
 	_layer_on_open = device.preferred_layer() if device != null else ""
 	%LocalWarning.visible = local
-	%Resume.text = "Close" if attempt == null else "Resume"
+	%Resume.text = Texts.t("common.close") if attempt == null else Texts.t("settings.resume")
 	%Resume.accessibility_name = %Resume.text
 	%Fps.visible = attempt != null
 	if attempt == null:
 		%HelpText.text = ""
-		%Access.text = "Settings"
+		%Access.text = Texts.t("settings.title")
 		%SharedScreen.hide()
 		%Banner.hide()
 		%Transport.hide()
@@ -357,7 +391,7 @@ func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false
 		return
 	if is_instance_valid(attempt.image):
 		attempt.image.resized.connect(_place_picture, CONNECT_DEFERRED)
-	%Fps.text = "Measuring…"
+	%Fps.text = Texts.t("metrics.measuring")
 	_frames = 0
 	_elapsed = 0
 	attempt.view._start_frame_metrics(_frame)
@@ -674,6 +708,10 @@ func _sync_nav() -> void:
 	for button: Button in %Nav.get_children():
 		button.set_pressed_no_signal(button.get_meta("page") == %ProfileFields.page)
 		button.text = _page_name(button.get_meta("page"))
+	# New names can need another width.
+	if not _portrait and %Card.size.x > 0 and _rail_width() != _rail:
+		_place_columns()
+		_fit_help()
 
 
 ## The page of a page button, or nothing for any other control.
@@ -696,9 +734,9 @@ func _focus_tab(id: String) -> void:
 func _page_name(id: String) -> String:
 	match id:
 		Fields.SESSION:
-			return "Session"
+			return Texts.t("session.title")
 		Fields.SETTINGS:
-			return "Settings"
+			return Texts.t("settings.title")
 	return Kinds.GROUPS[id].name
 
 
@@ -819,7 +857,7 @@ func _process(delta: float) -> void:
 		return
 	_elapsed += delta
 	if _elapsed >= 1:
-		%Fps.text = "%d FPS" % roundi(_frames / _elapsed)
+		%Fps.text = Texts.t("metrics.fps_ready", {"value": Texts.number(roundi(_frames / _elapsed))})
 		_elapsed = 0
 		_frames = 0
 
@@ -835,7 +873,7 @@ func refresh() -> void:
 		return
 	var allowed := _host_allowed()
 	var focused := get_viewport().gui_get_focus_owner()
-	%Access.text = "Playing" if _attempt.allowed else "View only"
+	%Access.text = Texts.t("session.playing") if _attempt.allowed else Texts.t("session.view_only")
 	%Banner.visible = not _attempt.allowed
 	%SharedScreen.visible = _attempt.shared_screen
 	var no_sound := _attempt.sound.reason()
@@ -884,8 +922,8 @@ func ask_leave() -> void:
 	_reset_confirmation()
 	_asker = %Leave if visible else null
 	_asker_row = null
-	confirmation.message = "Leave this session?"
-	confirmation.ok_text = "Leave"
+	confirmation.message = Texts.t("shell.leave_this_session")
+	confirmation.ok_text = Texts.t("session.leave_short")
 	confirmation.ok_variation = &"CouchDangerButton"
 	confirmation.popup_centered()
 
@@ -935,9 +973,9 @@ func _edit(method: String, args: Dictionary, confirmed := false) -> void:
 		elif not _closing:
 			_pending_edit = {"method": method, "args": args}
 			_remember_asker()
-			confirmation.message = "Change this for all seats?"
+			confirmation.message = Texts.t("settings.confirm_all")
 			confirmation.details = changes
-			confirmation.ok_text = "Change"
+			confirmation.ok_text = Texts.t("common.change")
 			confirmation.ok_variation = &"CouchMainButton"
 			confirmation.popup_centered()
 	elif reply.get("ok", false):
@@ -987,3 +1025,7 @@ func _confirm() -> void:
 	else:
 		_edit(edit.method, edit.args, true)
 		_restore_focus()
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

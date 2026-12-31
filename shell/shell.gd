@@ -1,6 +1,8 @@
 extends Node
 ## A generic script-pack loader. Native libraries belong to the installed shell.
 
+const Texts = preload("res://shell/ui/texts.gd")
+
 const ShellApi = preload("res://shell/api/shell_api.gd")
 const ShellApiV2 = preload("res://shell/api/shell_api_v2.gd")
 const Manifest = preload("res://shell/packs/manifest.gd")
@@ -66,7 +68,7 @@ func _ready() -> void:
 	_arguments = launch_options(OS.get_cmdline_user_args(), OS.is_debug_build())
 	var origin: String = _arguments.origin
 	if origin.is_empty():
-		_show_hosts("Invalid host origin" if _arguments.has_origin else "")
+		_show_hosts(Texts.t("packs.invalid_host_origin") if _arguments.has_origin else "")
 	else:
 		var host_name: String = origin
 		for host: Dictionary in _saved_hosts.list():
@@ -139,12 +141,12 @@ func _connect_host(origin: String, host_name: String) -> void:
 		return
 	var signed_manifest: Dictionary = Manifest.verify(response["body"], ShellApi.CORE_API_MIN, ShellApi.CORE_API_MAX)
 	if signed_manifest.has("error") or not signed_manifest.has_all(["manifest", "fingerprint"]):
-		var reason: String = signed_manifest.get("error", "invalid signed manifest")
+		var reason: String = signed_manifest.get("error", Texts.t("packs.invalid_signed_manifest"))
 		match signed_manifest.get("core_api_direction"):
 			"too_new":
-				reason = "This host needs a newer app. Update the app."
+				reason = Texts.t("packs.this_host_needs_a_newer_app_update")
 			"too_old":
-				reason = "This host's pack is too old for this app."
+				reason = Texts.t("packs.this_host_s_pack_is_too_old")
 		_refuse(reason)
 		return
 	var manifest: Dictionary = signed_manifest["manifest"]
@@ -155,14 +157,14 @@ func _connect_host(origin: String, host_name: String) -> void:
 	if trust["verdict"] == "ask":
 		var approved: bool = await _ask_publisher(publisher, fingerprint, origin, _arguments.auto_approve)
 		if not approved:
-			_refuse("Publisher not approved")
+			_refuse(Texts.t("packs.publisher_not_approved"))
 			return
 		# An approval in another launch may have changed trust while the prompt was open.
 		trust_store = TrustStore.new()
 		trust = trust_store.decide(publisher["id"], publisher["name"], fingerprint)
 		if trust["verdict"] == "ask" \
 				and trust_store.approve(publisher["id"], publisher["name"], fingerprint, origin) != OK:
-			_refuse("cannot save publisher approval")
+			_refuse(Texts.t("packs.cannot_save_publisher_approval"))
 			return
 	if trust["verdict"] == "refuse":
 		_refuse(trust["reason"])
@@ -185,7 +187,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 			return
 		bytes = response["body"]
 		if Manifest.sha256(bytes).hex_encode() != sha:
-			_refuse("sha256 mismatch; pack not loaded")
+			_refuse(Texts.t("packs.sha256_mismatch_pack_not_loaded"))
 			return
 
 	var directory_error: String = PckCheck.check(bytes, pack_id)
@@ -193,7 +195,7 @@ func _connect_host(origin: String, host_name: String) -> void:
 		_refuse(directory_error)
 		return
 	if download and not _write_cached_pack(path, bytes):
-		_refuse("cannot write pack cache")
+		_refuse(Texts.t("packs.cannot_write_pack_cache"))
 		return
 	print("[shell] sha256 verified: %s" % sha)
 	if not _mounted_sha.is_empty() and sha != _mounted_sha:
@@ -262,7 +264,7 @@ func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, or
 		host_name: String, core_api: int) -> void:
 	if _mounted_sha.is_empty():
 		if not ProjectSettings.load_resource_pack(path, false):
-			_refuse("load_resource_pack failed")
+			_refuse(Texts.t("packs.load_resource_pack_failed"))
 			return
 		_mounted_sha = manifest["sha256"]
 		print("[shell] load_resource_pack succeeded: %s" % path)
@@ -271,12 +273,12 @@ func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, or
 		print("[shell] could not update pack index: " + error_string(index_result))
 	var scene := load(manifest["entry"]) as PackedScene
 	if scene == null or not scene.can_instantiate():
-		_refuse("entry scene unavailable")
+		_refuse(Texts.t("packs.entry_scene_unavailable"))
 		return
 	var instance: Node = scene.instantiate()
 	if not instance.has_method("_shell_init") or instance.get_method_argument_count("_shell_init") != 1:
 		instance.free()
-		_refuse("entry scene must implement _shell_init(api)")
+		_refuse(Texts.t("packs.entry_scene_must_implement_shell_init_api"))
 		return
 	var player_name: String = _arguments.get("player_name", _settings.player_name)
 	var api: ShellApi
@@ -284,7 +286,7 @@ func _mount(path: String, manifest: Dictionary, inner_bytes: PackedByteArray, or
 		var api_v2 := ShellApiV2.new(manifest["packId"], origin, player_name, _set_keep_screen_on)
 		if not api_v2._start_settings(manifest):
 			instance.free()
-			_refuse("Could not load pack settings.")
+			_refuse(Texts.t("packs.could_not_load_pack_settings"))
 			return
 		_active_api_v2 = api_v2
 		api_v2._set_metrics_active(_app_focused and not _app_paused)
@@ -312,13 +314,13 @@ func _fetch(http: HTTPRequest, url: String) -> Dictionary:
 		return {}
 	var error: Error = http.request(url)
 	if error != OK:
-		_refuse("HTTP request failed: " + error_string(error))
+		_refuse(Texts.t("packs.http_error", {"error": error_string(error)}))
 		return {}
 	var result: Array = await http.request_completed
 	if http != _http:
 		return {}
 	if result[0] == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
-		_refuse("pack body exceeds manifest size")
+		_refuse(Texts.t("packs.pack_body_exceeds_manifest_size"))
 		return {}
 	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] != 200:
 		print("[shell] HTTP failed: result=%s status=%s url=%s" % [result[0], result[1], url])
@@ -331,15 +333,15 @@ func _fetch(http: HTTPRequest, url: String) -> Dictionary:
 static func fetch_error_text(result: int, status: int) -> String:
 	match result:
 		HTTPRequest.RESULT_SUCCESS:
-			return "The host answered with an error (HTTP %d)" % status
+			return Texts.t("packs.http_status", {"status": status})
 		HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE, \
 				HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_NO_RESPONSE:
-			return "Could not reach the host"
+			return Texts.t("packs.could_not_reach_the_host")
 		HTTPRequest.RESULT_TIMEOUT:
-			return "The host did not answer in time"
+			return Texts.t("hosts.timeout")
 		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
-			return "Could not make a secure connection to the host"
-	return "Could not download from the host"
+			return Texts.t("packs.could_not_make_a_secure_connection_to")
+	return Texts.t("packs.could_not_download_from_the_host")
 
 
 func _set_state(state: State) -> void:
@@ -359,7 +361,7 @@ func _cancel_connection() -> void:
 		return
 	var request: HTTPRequest = _http
 	request.cancel_request()
-	_show_hosts("Connection cancelled")
+	_show_hosts(Texts.t("packs.connection_cancelled"))
 	# HTTPRequest does not emit on cancellation. Resume the pending fetch so it can exit.
 	request.request_completed.emit(HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray())
 
@@ -469,7 +471,7 @@ func _confirm_leave() -> void:
 
 func _leave_by_user() -> void:
 	print("[pack] leaving: left by user")
-	_leave_session("You left the session.", _entry)
+	_leave_session(Texts.t("session.left"), _entry)
 
 
 func _leave_session(reason: String, entry: Node) -> void:
@@ -499,3 +501,7 @@ func _end_api_v2() -> void:
 	if _active_api_v2 != null:
 		_active_api_v2._close_metrics()
 		_active_api_v2 = null
+
+
+func _enter_tree() -> void:
+	Texts.localize_scene(self)

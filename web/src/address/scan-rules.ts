@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // What the scanner makes of a read code. Wording and timing follow the native scanner
 // (`shell/ui/scan_screen.gd`); change the two together.
 import { scannedAddress } from './scanned-address'
@@ -8,12 +9,12 @@ export interface Warning { title: string; advice: string }
 export type Reading = { origin: string; others?: string[] } | { warning: Warning }
 
 export const notACode: Warning = {
-  title: 'This isn\u2019t a game code',
-  advice: 'Scan the code shown on the game\u2019s screen.',
+  title: t('scan.not_game_code'),
+  advice: t('scan.game_code_advice'),
 }
 export const localName: Warning = {
-  title: 'This code only works in the app or the game\u2019s own page.',
-  advice: 'In the game, choose Direct address.',
+  title: t('scan.local_name'),
+  advice: t('scan.direct_advice'),
 }
 export const warningMs = 3000
 /** A code that was warned about is warned about again once it was out of view this long. */

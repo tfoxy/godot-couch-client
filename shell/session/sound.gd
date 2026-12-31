@@ -4,17 +4,19 @@ extends Node
 ## here ends the attempt, and neither token is logged or shown.
 
 ## The line for the player, or what can be heard, has changed.
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal changed
 ## A record for the host.
 signal asked(on: bool)
 
 const Track = preload("res://shell/render_stream/rs_audio_track.gd")
 
-const NOT_OFFERED := "This host does not send sound."
-const OWN_SCREEN := "No sound here: this is the host's own screen."
-const NOT_HERE := "This version of the app cannot play sound on this connection."
-const UNAVAILABLE := "The host cannot send sound now. Turn Sound off and on to try again."
-const LOST := "The sound connection was lost. Turn Sound off and on to try again."
+static var NOT_OFFERED := Texts.t("sound.not_offered")
+static var OWN_SCREEN := Texts.t("sound.own_screen")
+static var NOT_HERE := Texts.t("sound.not_here")
+static var UNAVAILABLE := Texts.t("sound.unavailable")
+static var LOST := Texts.t("sound.lost")
 ## The track's connect timeout.
 const CONNECT_MS := 5000
 

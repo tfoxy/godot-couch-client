@@ -1,14 +1,15 @@
+import { t } from './i18n'
 import { ref } from 'vue'
 import type { Core, CoreSession } from '../core'
 import type { Settings } from './core-api'
-import type { Descriptor, SessionHost } from './session-host'
+import { refusalText, type Descriptor, type SessionHost } from './session-host'
 import type { InputResult, SessionProfile } from './session-profile'
 import { pictureShape } from './session-aspect'
 import { viewSound } from './browser-sound'
 import type { SoundState } from './sound'
 import { streamView } from './stream-view'
 
-export const seatUnavailable = 'The selected seat is unavailable. Choose a player.'
+export const seatUnavailable = t('join.seat_unavailable')
 export interface JoinTarget { name: string; seatId?: string; playerId?: string }
 
 type Effect =
@@ -28,6 +29,7 @@ type Effect =
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   answered: (progress?: string) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
   switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false) {
+  const lang = host.lang
   const shape = aspect ? pictureShape(value => dispatch({ type: 'aspect', aspect: value })) : undefined
   let socket: WebSocket | undefined
   let view: ReturnType<typeof streamView> | undefined
@@ -90,7 +92,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
     // Keep the browser's reason while the core runs normal disconnect cleanup.
     if ('type' in event && event.type === 'no-webgl2') {
       pictureFailure = event.type
-      message = 'This browser cannot show the picture because WebGL 2 is unavailable.'
+      message = t('session.no_webgl')
       return dispatch({ type: 'disconnect' })
     }
     // The receiver can draw a replacement before control delivers ending.
@@ -128,7 +130,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           answered(effect.text)
           break
         case 'denied':
-          message = effect.text
+          message = refusalText(effect.code, effect.text)
           refusal = effect.code
           break
         case 'seat':
@@ -149,7 +151,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           streamTimer = setTimeout(() => {
             if (host.otherPage) {
               pictureFailure = 'picture-timeout'
-              message = 'The picture did not start in time.'
+              message = t('session.picture_timeout')
             }
             timeout()
           }, 30_000)
@@ -162,7 +164,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
             view.access(allowed)
             shape?.stream()
           } catch {
-            message = 'The host stream is unavailable. Check the seat relay and browser support.'
+            message = t('session.stream_unavailable')
             return dispatch({ type: 'disconnect' })
           }
           break
@@ -256,7 +258,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         streamTimer = setTimeout(timeout, 120_000)
         socket = new WebSocket(host.control)
         socket.onopen = () => {
-          if (!done) dispatch({ type: 'join', name, seatId, playerId, aspect: shape?.join() })
+          if (!done) dispatch({ type: 'join', name, seatId, playerId, lang, aspect: shape?.join() })
         }
         socket.onmessage = ({ data }) => receive(data)
         socket.onclose = socket.onerror = () => dispatch({ type: 'disconnect' })

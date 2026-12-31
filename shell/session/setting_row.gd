@@ -3,6 +3,8 @@ extends PanelContainer
 ## moves below the label when both do not fit side by side.
 
 ## The player selected the row, by touching it or by focusing its control.
+const Texts = preload("res://shell/ui/texts.gd")
+
 signal picked
 ## A switch or single button sends a bool, segments and a stepper send the
 ## choice's index, and a slider sends the committed tick.
@@ -14,8 +16,8 @@ const SwitchDrawing = preload("res://shell/ui/switch_drawing.gd")
 
 ## How long a slider waits after the last key before it applies its number.
 const COMMIT_DELAY := 0.6
-const ON := "on"
-const OFF := "off"
+static var ON := Texts.t("accessibility.on")
+static var OFF := Texts.t("accessibility.off")
 
 
 class Body extends Container:
@@ -63,12 +65,13 @@ class Body extends Container:
 		var wanted := control.get_combined_minimum_size()
 		var natural := _text_width(title)
 		var column := width - wanted.x - gap
-		var stacked := column < minf(natural, title.get_theme_font_size("font_size") * 10.0)
-		if stacked:
-			column = width
 		var mark_size := Vector2.ZERO
 		if mark != null:
 			mark_size = mark.get_combined_minimum_size()
+		# The title can wrap, but the scope mark below it needs its full width.
+		var stacked := column < maxf(mark_size.x, minf(natural, title.get_theme_font_size("font_size") * 10.0))
+		if stacked:
+			column = width
 		var title_width := minf(natural, column)
 		var title_height := _wrapped_height(title, title_width)
 		var inline := mark != null and natural + gap + mark_size.x <= column
@@ -346,7 +349,8 @@ func show_value(value: Variant, enabled: bool, usable: Array = []) -> void:
 				button.disabled = not enabled or not _can(index)
 				# No style shows both disabled and current, so a mark does.
 				button.text = "• " + _labels[index] if on and button.disabled else _labels[index]
-				button.accessibility_name = "%s: %s%s" % [title.text, _labels[index], ", selected" if on else ""]
+				var details := {"name": title.text, "value": _labels[index]}
+				button.accessibility_name = Texts.t("accessibility.selected", details) if on else Texts.t("accessibility.choice", details)
 			if control.has_meta("custom"):
 				(control.get_meta("custom") as Label).visible = not current.any(
 						func(index: int) -> bool: return index >= 0)
@@ -358,8 +362,9 @@ func show_value(value: Variant, enabled: bool, usable: Array = []) -> void:
 			_buttons[0].disabled = not enabled or _next(-1) < 0
 			_buttons[1].disabled = not enabled or _next(1) < 0
 			for button: Button in _buttons:
-				button.accessibility_name = "%s: %s, now %s" % [title.text,
-						button.name.to_lower(), _value_label.text]
+				var direction := Texts.t("accessibility.previous") if button == _buttons[0] else Texts.t("accessibility.next")
+				button.accessibility_name = Texts.t("accessibility.stepper", {"name": title.text,
+					"direction": direction, "value": _value_label.text})
 		"slider":
 			_saved = value
 			_slider.editable = enabled
@@ -546,7 +551,7 @@ func _draw_switch(button: Button) -> void:
 
 
 func _name_switch(on: bool) -> void:
-	control.accessibility_name = "%s, %s" % [title.text, ON if on else OFF]
+	control.accessibility_name = Texts.t("accessibility.switch", {"name": title.text, "state": ON if on else OFF})
 
 
 func _preview(tick: float) -> void:
