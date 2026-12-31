@@ -836,13 +836,14 @@ func _notice_live_press(parent: Control) -> void:
 		var dialog: Variant = runner._new_dialog(parent, {"own_input": own_input})
 		var sent := _sent(dialog)
 		var notices: Array = runner.example("notices-info").value
+		dialog.update("notices", notices)
+		dialog.update("players", runner.example("players-problem").value)
+		dialog.open()
 		var untitled: Dictionary = notices[0].duplicate(true)
 		untitled.title = ""
 		dialog.update("notices", [untitled])
 		runner.check("notice-without-title", not (dialog._notice_stack.get_child(0).get_child(0).get_node("Title") as Label).visible)
 		dialog.update("notices", notices)
-		dialog.update("players", runner.example("players-problem").value)
-		dialog.open()
 		await _frames()
 		var action: Control = dialog._notice_stack.get_child(0).get_child(0).get_node("Actions").get_child(0)
 		var two: Dictionary = notices[0].duplicate(true)

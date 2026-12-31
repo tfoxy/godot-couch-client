@@ -108,6 +108,7 @@ var _dispatch_input: Variant = null
 var _resize_scroll: Dictionary = {}
 var _pending_page_scroll := -1
 var _reveal_retries := 0
+var _opening := false
 var _closing_input := ""
 var _waiting_release := ""
 var _last_activation_frame := -1
@@ -166,7 +167,8 @@ func setup(given: Dictionary) -> void:
 
 func update(section: String, value: Variant) -> void:
 	var before: Variant = sections.values.get(section)
-	if sections.replace(section, value) and is_node_ready() and before != sections.values[section]:
+	# Before `open` nothing is shown, and `open` draws every section once.
+	if sections.replace(section, value) and _opened and before != sections.values[section]:
 		if section == _list_section:
 			_close_list()
 		_refresh(section)
@@ -179,8 +181,10 @@ func open() -> void:
 	_previous_focus = get_viewport().gui_get_focus_owner()
 	_opened = true
 	selected_page = ""
+	_opening = true
 	_refresh()
 	_build_places()
+	_opening = false
 	_sync_heading()
 	_layout()
 	show()
@@ -287,7 +291,6 @@ func _ready() -> void:
 		area.get_v_scroll_bar().value_changed.connect(_scroll_changed)
 	resized.connect(_resize_layout)
 	get_viewport().size_changed.connect(_relayout_code)
-	_refresh()
 
 
 func _make_fixed_actions() -> void:
@@ -470,7 +473,9 @@ func _refresh(section: String = "") -> void:
 		_refresh_code()
 	_builtin_pages.refresh(section)
 	_refresh_pages()
-	_layout()
+	# While opening, the pages are still missing: `open` lays everything out once they are there.
+	if not _opening:
+		_layout()
 	_builtin_pages.focus_after_refresh()
 	_queue_page_scroll(old_scroll)
 	if reveal:
