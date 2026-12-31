@@ -45,10 +45,17 @@ export interface Descriptor {
   audio?: { token: string }
 }
 
-function localAddress(address: string) {
+/** A home network's address or loopback, the only kind that a link's list may hold. */
+export function homeAddress(address: string) {
   const [a, b] = address.split('.').map(Number)
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
     (a === 169 && b === 254) || address === '127.0.0.1'
+}
+
+/** An address that plain HTTP is allowed to: also 100.64.0.0/10, which VPNs such as Tailscale hand out. */
+export function httpAddress(address: string) {
+  const [a, b] = address.split('.').map(Number)
+  return homeAddress(address) || (a === 100 && b >= 64 && b <= 127)
 }
 
 // Text the player enters may be a whole join link. The address is what follows its
@@ -60,6 +67,8 @@ export function enteredAddress(text: string): string {
 }
 
 export function sessionOrigin(value: string): string {
+  // Without HTTPS, `localhost` is 127.0.0.1.
+  value = value.replace(/^(http:\/\/)?localhost(?=[:/]|$)/i, (_, scheme = '') => scheme + '127.0.0.1')
   const local = /^(http:\/\/)?(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?\/?$/i.exec(value)
   if (local && !local[1]) value = 'http://' + local[2] + ':' + (local[3] ?? '13337')
   const https = /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/?$/i.test(value)
@@ -67,7 +76,7 @@ export function sessionOrigin(value: string): string {
   if ((!local && !https) || !URL.canParse(value)) throw new Error(invalid)
   const url = new URL(value)
   // Compare the literal before accepting any normalization (including octal IPv4).
-  if (local && (url.hostname !== local[2] || !localAddress(url.hostname))) throw new Error(invalid)
+  if (local && (url.hostname !== local[2] || !httpAddress(url.hostname))) throw new Error(invalid)
   if (url.port === '0' || url.origin === location.origin)
     throw new Error(t('hosts.separate_port'))
   return url.origin

@@ -8,8 +8,9 @@ host, or use **Host address**. Use **Forget** to remove a saved entry.
 
 Discovery suggests HTTP addresses. The layered client only shows suggestions that meet the
 [session transport rules](session.md#transport-and-host-identity). It accepts canonical IPv4
-addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`, plus
-`127.0.0.1`. Type `192.168.1.5:13337` or just `192.168.1.5` for the default port.
+addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` and
+`100.64.0.0/10`, plus `127.0.0.1`, which `localhost` also means. Type `192.168.1.5:13337` or
+just `192.168.1.5` for the default port, or [the PC's name](session.md#names-of-the-pc).
 An explicit `http://` defaults to port 80. All other addresses need `https://`, which defaults
 to port 443. Put brackets around an IPv6 address.
 
@@ -68,7 +69,7 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 
 | Code | Evidence | Certain |
 | --- | --- | --- |
-| `no_network` | No connection, no discovery reply for another port, and no interface but mobile data | Yes |
+| `no_network` | No connection, no discovery reply for another port, and no interface but mobile data. Not for a host in 100.64.0.0/10 | Yes |
 | `other_network` | Not on a local link, no connection, no reply, and not `vpn`. A VPN may be on | No |
 | `vpn` | As `other_network`, but a Wi-Fi or cable subnet holds the address and the route leaves through a VPN | No |
 | `nothing_there` | Local link, the address is reported unreachable, no reply | No |
@@ -83,6 +84,11 @@ VPN or mobile data, and the route to it does not leave through a VPN.
 | `name_not_found` | The host name does not resolve | Yes |
 | `reachable` | The connection opens, but the request gets no offer | Yes |
 | `unknown` | None of the above, or no probe or no finished check. The request's error is shown | No |
+
+A host in 100.64.0.0/10, which VPNs such as Tailscale hand out, need not be on this device's
+network, and its silence says nothing about Wi-Fi. Where it would be `other_network` or
+`no_network` it is `unknown`, and `unknown` for such a host advises only to check that the game
+is open and to use the address it shows now.
 
 An announcement from the probed address and port counts as an answer too. A connection that then
 times out is `blocked`, on a local link or not, unless the code is `vpn` or a certain one other than

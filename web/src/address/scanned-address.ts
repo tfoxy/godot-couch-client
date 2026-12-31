@@ -1,10 +1,11 @@
 // The web twin of the native client's `HostOrigin.scanned_address`. Both pass the vectors in
 // `docs/vectors/session/scan-links.json`; change the two together.
-import { enteredAddress } from '../session-host'
+import { enteredAddress, homeAddress, httpAddress } from '../session-host'
 
 /**
  * What a join link says to connect to. `others` are the origins of the same game's other addresses that a plain
- * HTTP link lists. `local-name` is a `.local` name over HTTP, which a page cannot resolve.
+ * HTTP link lists. `local-name` is a PC's name over HTTP (one label after `http://`, or one ending in `.local`),
+ * which a page cannot resolve.
  */
 export type ScannedAddress = { origin: string; others?: string[] } | { unsupported: 'local-name' }
 
@@ -16,6 +17,8 @@ const listLimit = 3
 // Control and direction characters, U+FFFD, which stands for undecodable bytes, and lone surrogates.
 const unprintable = /[\p{Cc}\p{Cf}\p{Cs}\uFFFD]/u
 const outerSpace = /^[\s\p{Z}]+|[\s\p{Z}]+$/gu
+// A PC's name of one label. Digits alone and "0x…" are other spellings of an address.
+const pcName = /^(?!0x[0-9a-f]*$)(?=.*\p{L})[\p{L}\p{N}\p{M}_-]{1,63}$/iu
 
 /**
  * Reads the text of a scanned join link, or `null` when it names no host that may be checked.
@@ -25,6 +28,8 @@ export function scannedAddress(text: string): ScannedAddress | null {
   if ([...text].length > scanLimit) return null
   const value = text.replace(outerSpace, '')
   if (unprintable.test(value)) return null
+  // A code that is one bare word is no join link, this one included.
+  if (value.replace(/\/$/, '').toLowerCase() === 'localhost') return null
   if (/^https?:\/\//i.test(value)) {
     if (value.includes('#host=')) return target(enteredAddress(value))
     const named = queryValues(value, 'h')
@@ -56,7 +61,7 @@ function listed(front: string, list: string): ScannedAddress | null {
 /** The origins that a list adds to the host in front; none when it is malformed. */
 function listOrigins(list: string, front: string, port: number) {
   const hosts = list.split(',')
-  if (!hosts.every(localIPv4)) return []
+  if (!hosts.every(host => ipv4(host) && homeAddress(host))) return []
   const others = [...new Set(hosts)].filter(host => host !== front)
   return others.length > listLimit ? [] : others.map(host => `http://${host}:${port}`)
 }
@@ -66,15 +71,19 @@ function target(address: string): ScannedAddress | null {
   const parts = authority(address)
   if (!parts) return null
   if (secure) return { origin: 'https://' + parts.text }
-  if (localIPv4(parts.host)) return { origin: `http://${parts.host}:${parts.port}` }
-  // HTTP takes addresses only, and a local name would have to become one first.
+  if (ipv4(parts.host) && httpAddress(parts.host)) return { origin: `http://${parts.host}:${parts.port}` }
+  // HTTP takes addresses only, and a name would have to become one first.
   const labels = parts.host.split('.')
-  if ([...parts.host].length > 253 || labels.length < 2 || labels.includes('') ||
-      labels[labels.length - 1].toLowerCase() !== 'local') return null
-  return { unsupported: 'local-name' }
+  const named = labels.length === 1
+    ? address.startsWith('http://') && pcName.test(parts.host)
+    : [...parts.host].length <= 253 && !labels.includes('') && labels[labels.length - 1].toLowerCase() === 'local'
+  return named ? { unsupported: 'local-name' } : null
 }
 
-/** The `host:port` of an address with or without its scheme, or `null` when it has none. */
+/**
+ * The `host:port` of an address with or without its scheme, or `null` when it has none. Without HTTPS,
+ * `localhost` is 127.0.0.1.
+ */
 function authority(address: string) {
   let text = address.replace(/\/$/, '')
   let defaultPort = 13337
@@ -87,6 +96,7 @@ function authority(address: string) {
   }
   if (!text || text.includes('/')) return null
   if (!text.includes(':') || text.endsWith(']')) text += ':' + defaultPort
+  if (!address.startsWith('https://')) text = text.replace(/^localhost(?=:)/i, '127.0.0.1')
   const matched = /^(\[[0-9a-fA-F:.]+\]|[\p{L}\p{N}\p{M}_.-]+):0*([0-9]{1,5})$/u.exec(text)
   if (!matched) return null
   const port = Number(matched[2])
@@ -100,13 +110,6 @@ function authority(address: string) {
 function ipv4(host: string) {
   const octets = host.split('.')
   return octets.length === 4 && octets.every(o => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
-}
-
-function localIPv4(host: string) {
-  if (!ipv4(host)) return false
-  const [a, b] = host.split('.').map(Number)
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-    (a === 169 && b === 254) || host === '127.0.0.1'
 }
 
 function validIPv6(host: string) {

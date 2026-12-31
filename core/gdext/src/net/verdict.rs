@@ -300,6 +300,13 @@ impl Verdict {
     }
 }
 
+/// 100.64.0.0/10, which VPNs such as Tailscale hand out. Such a host need not be on this
+/// device's network, so its silence says nothing about Wi-Fi or mobile data.
+fn shared_space(host: Ipv4Addr) -> bool {
+    let [first, second, ..] = host.octets();
+    first == 100 && (64..128).contains(&second)
+}
+
 /// `platform` is the client's operating system as `std::env::consts::OS` names it.
 pub(super) fn judge(facts: &Facts, platform: &str) -> Verdict {
     match facts.tcp {
@@ -324,7 +331,7 @@ pub(super) fn judge(facts: &Facts, platform: &str) -> Verdict {
         .interfaces
         .as_ref()
         .is_some_and(|list| list.iter().all(|i| i.kind == Kind::Mobile));
-    if only_mobile && !facts.host.is_loopback() {
+    if only_mobile && !facts.host.is_loopback() && !shared_space(facts.host) {
         return Verdict::new("no_network", true);
     }
     if facts.tcp == Tcp::Refused {
@@ -349,6 +356,8 @@ pub(super) fn judge(facts: &Facts, platform: &str) -> Verdict {
         (Some(false), Tcp::Timeout | Tcp::Unreachable | Tcp::NetUnreachable) if !answered => {
             if taken_by_vpn(facts) {
                 Verdict::new("vpn", false)
+            } else if shared_space(facts.host) {
+                Verdict::new("unknown", false)
             } else {
                 Verdict::new("other_network", false)
             }

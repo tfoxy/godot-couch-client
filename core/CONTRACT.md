@@ -365,6 +365,9 @@ discovery nor ping. The timeout bounds the run.
 | `other_network` | The address is not local and nothing answers, otherwise. A VPN may be up. | false |
 | `unknown` | The evidence fits none of these. | false |
 
+A host in 100.64.0.0/10, which VPNs hand out, need not be on this device's
+network. Where it would be `no_network` or `other_network`, it is `unknown`.
+
 `facts` holds `host`, `port`, `interfaces` (each `name`, `address`, `prefix` and
 `kind`: `wifi`, `ethernet`, `mobile`, `vpn` or `other`), `source` (the address
 the route sends from), `onLink`, `tcp` (`result`, `ms`), `discovery` (valid

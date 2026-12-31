@@ -10,6 +10,7 @@ var _passed: int = 0
 func _initialize() -> void:
 	_check_scan_links()
 	_check_pasted_links()
+	_check_typed_names()
 	print("Host links: %d passed, %d failed" % [_passed, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -52,6 +53,19 @@ func _check_pasted_links() -> void:
 			_check(scanned == pasted and pasted.is_empty() == (vector.origin == null),
 				"scan and paste agree on '%s'" % vector.input)
 	_check(vectors.cases.size() > 20 and site_links == 1, "link vectors loaded")
+
+
+## Text that the app looks up and the web client, which cannot, refuses.
+func _check_typed_names() -> void:
+	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/links.json"))
+	for vector: Dictionary in vectors.names:
+		var expected: Dictionary = {} if vector.result == null else vector.result
+		if expected.has("port"):
+			expected.port = int(expected.port)
+		var result: Dictionary = HostOrigin.typed_address(vector.input)
+		_check(result == expected, "types '%s' as %s, got %s" % [vector.input.c_escape(), expected, result])
+		_check(HostOrigin.session_origin(vector.input).is_empty(), "'%s' is no address" % vector.input.c_escape())
+	_check(vectors.names.size() > 20, "name vectors loaded")
 
 
 func _check(passed: bool, label: String) -> void:

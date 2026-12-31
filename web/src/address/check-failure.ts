@@ -29,6 +29,9 @@ const privateHost = /^(10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\
 // Private, link-local, carrier-grade NAT and loopback: every other IPv4 literal is public.
 const nearHost = /^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./
 
+// 100.64.0.0/10, which VPNs such as Tailscale hand out. Such a host need not be on this device's Wi-Fi.
+const vpnHost = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])(\.\d+){2}$/
+
 /** Whether the address is a public IP literal, which no local network permission guards. A name does not tell. */
 function publicAddress(host: string) {
   // Of IPv6, only 2000::/3 is public.
@@ -67,7 +70,8 @@ export function checkFailure({ origin, own, blocked, denied, undecided }: Facts,
       compared: { device, game, part: differs(device) },
     }
   }
-  return { cause: 'unknown', title: outOfReach, advice: [...ask, sameWifi, gameOpen, firewall] }
+  const network = vpnHost.test(game) ? [] : [sameWifi]
+  return { cause: 'unknown', title: outOfReach, advice: [...ask, ...network, gameOpen, firewall] }
 }
 
 /** The app to use instead, where one is released. */

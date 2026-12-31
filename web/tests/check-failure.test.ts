@@ -26,6 +26,21 @@ describe('why a check failed', () => {
       .toEqual(['firewall', 'game is open'])
   })
 
+  // Tailscale and other VPNs hand out 100.64.0.0/10, and the game need not be on this Wi-Fi.
+  it.each(['http://100.64.0.1:13337', 'http://100.127.255.254:13337'])(
+    'does not ask for the same Wi-Fi for %s', origin => {
+      for (const own of [[], ['192.168.0.7']]) {
+        const failure = checkFailure(facts({ origin, own }))
+        expect(failure.cause).toBe('unknown')
+        expect(failure.advice.map(text => text.match(/same Wi-Fi|game is open|firewall/)?.[0]))
+          .toEqual(['game is open', 'firewall'])
+      }
+    })
+
+  it('asks for the same Wi-Fi just past that range', () => {
+    expect(checkFailure(facts({ origin: 'http://100.128.0.1:13337' })).advice[0]).toMatch(/same Wi-Fi/)
+  })
+
   it('never states a cause as certain', () => {
     expect(checkFailure(facts({ own: ['192.168.0.7'] })).title).toMatch(/probably/)
     for (const own of [[], ['192.168.1.20']]) expect(checkFailure(facts({ own })).title).toMatch(/may/)

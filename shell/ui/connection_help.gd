@@ -7,6 +7,7 @@ const Texts = preload("res://shell/ui/texts.gd")
 signal connect_requested(origin: String, host_name: String)
 signal back_requested
 
+const HostOrigin = preload("../net/host_origin.gd")
 const ScreenLayout = preload("screen_layout.gd")
 const ConnectingView = preload("connecting_view.gd")
 const WifiSettings = preload("../net/wifi_settings.gd")
@@ -118,6 +119,9 @@ static func advice(of: Dictionary) -> String:
 			return Texts.t("help.check_the_spelling_or_type_the_address")
 		"reachable":
 			return Texts.t("help.restart_the_game_on_the_computer_then")
+	# Tailscale and other VPNs hand out these addresses, and the game need not be on this Wi-Fi.
+	if HostOrigin.vpn_address(_checked(of)):
+		return Texts.t("help.game_open")
 	var general := Texts.t("help.check_that_the_game_is_open_on")
 	# On Windows a firewall that drops the connection and an address without a computer
 	# look the same.
@@ -287,7 +291,7 @@ static func _port(origin: String) -> int:
 
 ## The address the probes used, else the one the player chose.
 static func _checked(of: Dictionary) -> String:
-	var authority := str(of.origin).get_slice("://", 1)
+	var authority := str(of.get("origin", "")).get_slice("://", 1)
 	return str(_facts(of).get("host", authority.left(authority.rfind(":"))))
 
 

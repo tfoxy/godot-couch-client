@@ -23,8 +23,20 @@ describe('reading a scanned code', () => {
       expect(rules.read(text, 0), text).toEqual(warned(notACode))
   })
 
-  it('says where a .local code does work', () => {
-    expect(new ScanRules().read('http://couch.local:13337', 0)).toEqual(warned(localName))
+  it('takes a VPN address and localhost', () => {
+    const rules = new ScanRules()
+    expect(rules.read('http://100.86.76.72:13337', 0)).toEqual({ origin: 'http://100.86.76.72:13337' })
+    expect(rules.read('http://localhost:13337', 0)).toEqual({ origin: 'http://127.0.0.1:13337' })
+  })
+
+  it('says where a .local code or a PC\u2019s name does work', () => {
+    for (const text of ['http://couch.local:13337', 'http://my-pc:13337'])
+      expect(new ScanRules().read(text, 0), text).toEqual(warned(localName))
+  })
+
+  it('takes one word for no game code', () => {
+    for (const text of ['my-pc', 'localhost'])
+      expect(new ScanRules().read(text, 0), text).toEqual(warned(notACode))
   })
 
   it('stays quiet while the code is in view, and warns again once it was gone 2 seconds', () => {

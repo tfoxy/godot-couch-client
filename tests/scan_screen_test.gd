@@ -478,9 +478,15 @@ func check_listed() -> void:
 
 	chosen.clear()
 	offered.clear()
-	submit(screen, "http://100.64.0.1:13337/#a=10.0.0.3,172.16.0.4")
+	submit(screen, "http://25.0.0.7:13337/#a=10.0.0.3,172.16.0.4")
 	check(chosen == [first] and offered == [[second]], "pasted: %s %s" % [chosen, offered])
 	check((screen.get_node("%Address") as LineEdit).text == first, "the refused address is not shown")
+
+	chosen.clear()
+	offered.clear()
+	submit(screen, "http://100.64.0.1:13337/#a=10.0.0.3,172.16.0.4")
+	var vpn := "http://100.64.0.1:13337"
+	check(chosen == [vpn] and offered == [[first, second]], "a VPN address goes first: %s %s" % [chosen, offered])
 
 	chosen.clear()
 	offered.clear()
@@ -966,8 +972,43 @@ func check_address_box() -> void:
 		check(chosen.is_empty() and not lookup.running, "%s drops the lookup" % way)
 		screen.present("")
 
+	chosen.clear()
+	submit(screen, "localhost")
+	check(chosen == ["http://127.0.0.1:13337"] and not lookup.running, "localhost needs no lookup: %s" % str(chosen))
+
+	# [text, the name looked up, the origin it becomes]: names that the player types.
+	for typed: Array in [["my-pc", "my-pc", "http://192.168.1.7:13337"],
+			["http://my-pc:13338", "my-pc", "http://192.168.1.7:13338"],
+			["pc.local:13337", "pc.local", "http://192.168.1.7:13337"],
+			["https://client.example/#host=my-pc", "my-pc", "http://192.168.1.7:13337"]]:
+		chosen.clear()
+		status.text = ""
+		submit(screen, typed[0])
+		check(chosen.is_empty() and status.text == ScanScreen.LOOKING and lookup.engine.names[-1] == typed[1],
+				"looks a typed name up: %s" % typed[0])
+		lookup.reply(IP.RESOLVER_STATUS_DONE, "192.168.1.7")
+		lookup.advance(0.1)
+		check(chosen == [typed[2]] and (screen.get_node("%Address") as LineEdit).text == typed[2],
+				"asks the host by its address: %s %s" % [typed[0], chosen])
+
+	chosen.clear()
+	submit(screen, "my-pc")
+	lookup.reply(IP.RESOLVER_STATUS_DONE, "25.0.0.7")
+	lookup.advance(0.1)
+	check(chosen.is_empty() and status.text == ScanScreen.NOT_FOUND, "a name's address passes the same check")
+
+	chosen.clear()
+	status.text = ""
+	scan(screen)
+	var scanner := screen.get_node("ScanScreen") as ScanScreen
+	scanner._read("my-pc")
+	var scanned := scanner.resolver as FakeResolver
+	check(not scanned.running and chosen.is_empty() and scanner.get_node("%Warning").visible,
+			"a code of one word is no game code, and starts no lookup")
+	scanner.cancel()
+
 	# [layered, native, text]: read as before, so nothing is looked up or chosen.
-	for old: Array in [[true, true, "pc.local:13337"], [true, false, "http://pc.local:13337/"],
+	for old: Array in [[true, false, "http://pc.local:13337/"], [true, false, "my-pc"],
 			[false, true, "https://site.example/?h=192.168.1.5:13337"]]:
 		screen.layered = old[0]
 		screen.native = old[1]

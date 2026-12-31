@@ -214,7 +214,7 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
   await inspect('hosts', '.entry')
   // The short messages under the Connect button, each with the buttons it brings.
   for (const key of ['hosts.checking_permission', 'hosts.client_incomplete', 'hosts.incomplete',
-    'hosts.timeout', 'hosts.blocked', 'hosts.separate_address', 'session.ended', 'session.left',
+    'hosts.timeout', 'hosts.blocked', 'hosts.invalid_address', 'hosts.separate_address', 'session.ended', 'session.left',
     'join.local_help', 'join.picture_unsupported', 'join.access_off']) {
     await page.evaluate(async key => {
       const path = '/src/i18n.ts'
@@ -230,6 +230,15 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
       message.textContent = t('update.close_windows')
     }, key)
     await inspect('entry-' + key.replace('.', '_'), '.entry')
+    // An address that was refused says what is taken, in two lines at most.
+    if (key.endsWith('_address') && !capture) {
+      const lines = await page.locator('#hosts output').evaluate(output => {
+        const range = document.createRange()
+        range.selectNodeContents(output)
+        return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size
+      })
+      if (lines > 2) failures.push(`${tag} ${size} ${key} takes ${lines} lines`)
+    }
   }
   await go('/?', '#hosts .entry-gear svg')
   // Render the real failure views without probing the device's network.

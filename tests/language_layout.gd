@@ -132,6 +132,10 @@ func first() -> void:
 	screen._status.text = Texts.t("hosts.cannot_start_a_session_check_the_address")
 	screen.offer_retry(ADDRESS, "Alex")
 	await inspect(screen, "hosts-error")
+	screen._status.text = Texts.t("hosts.invalid_address_or_name")
+	await inspect(screen, "hosts-refused")
+	check(screen._status.get_line_count() <= 2,
+			prefix + "the address refusal takes %d lines" % screen._status.get_line_count())
 	var scan := screen._scanner
 	screen.get_node("SafeArea/Margin").hide()
 	scan.show()

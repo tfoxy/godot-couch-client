@@ -77,7 +77,22 @@ func _initialize() -> void:
 		and not FileAccess.file_exists(HOSTS_PATH + ".tmp"), "atomic replacement leaves only hosts.json")
 	_check_control_names(hosts)
 	_check_identifiers()
+	_check_session_origins()
 	_finish()
+
+
+## The layered client's own list takes what its connections take.
+func _check_session_origins() -> void:
+	var hosts := SavedHosts.new(true)
+	hosts.remember("http://localhost:13337", "This PC")
+	hosts.remember("http://100.86.76.72:13337", "Over the VPN")
+	hosts.remember("http://25.0.0.7:13337", "Refused")
+	hosts.remember("http://my-pc:13337", "Refused")
+	var origins: Array = SavedHosts.new(true).list().map(func(entry: Dictionary) -> String: return entry.origin)
+	_check(origins == ["http://100.86.76.72:13337", "http://127.0.0.1:13337"],
+		"saves a 100.64 address, and localhost as 127.0.0.1: %s" % [origins])
+	hosts.forget("http://localhost:13337")
+	_check(SavedHosts.new(true).list().size() == 1, "forgets localhost by the address it was saved as")
 
 
 ## The identifier is an added field: files without it and readers without it both go on.

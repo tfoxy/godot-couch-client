@@ -36,6 +36,10 @@ describe('installed session host', () => {
     expect(sessionOrigin(enteredAddress(input))).toBe(origin)
   })
 
+  it.each(links.names)('takes no name that the app alone can look up: $input', ({ input }) => {
+    expect(() => sessionOrigin(enteredAddress(input))).toThrow()
+  })
+
   it('uses the session port only when the address omits the scheme and port', () => {
     expect(sessionOrigin('10.0.0.1')).toBe('http://10.0.0.1:13337')
     expect(sessionOrigin('http://10.0.0.1')).toBe('http://10.0.0.1')

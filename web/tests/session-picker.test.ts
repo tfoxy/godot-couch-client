@@ -700,7 +700,7 @@ it('keeps a refused link in the box and explains it like a refused address', asy
   await import('../src/main')
   button().click()
   await vi.waitFor(() => expect(document.querySelector('output')!.textContent)
-    .toBe('Enter an HTTPS address or a private IPv4 address.'))
+    .toBe('Enter HTTPS, localhost, or a home or Tailscale IPv4 address.'))
   expect(address.value).toBe(link)
   expect(button().textContent).toBe('Connect')
   expect(requests).toEqual([])

@@ -143,8 +143,9 @@ Picking a host or scanning its code starts the connection immediately. After the
 offer, the host appears under **Saved hosts**. Once the app has a name or a saved host, you can edit
 **Player name** and **Join automatically next time** above the saved hosts.
 
-For a private IPv4 address, `192.168.1.5` is short for `http://192.168.1.5:13337`.
-For host names, public addresses and IPv6, enter an HTTPS address such as
+For a private IPv4 address, `192.168.1.5` is short for `http://192.168.1.5:13337`. The same goes
+for a VPN address in 100.64.0.0/10, `localhost` and the PC's own name, such as `my-pc`.
+For other host names, public addresses and IPv6, enter an HTTPS address such as
 `https://game.example:13337`. HTTPS requires a trusted certificate. A failed HTTPS
 connection never switches to HTTP.
 

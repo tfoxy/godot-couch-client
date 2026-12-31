@@ -14,6 +14,10 @@ static var _outer_space: RegEx = RegEx.create_from_string(r"\A[\s\p{Z}\x{FEFF}]+
 # Control and direction characters, and U+FFFD, which is what a String holds for a NUL.
 static var _unprintable: RegEx = RegEx.create_from_string(r"[\p{Cc}\p{Cf}\x{FFFD}]")
 static var _space: RegEx = RegEx.create_from_string(r"[\s\p{Z}]")
+# A PC's name of one label. Digits alone and "0x…" are other spellings of an address, which
+# the resolver would read as one.
+static var _pc_name: RegEx = RegEx.create_from_string(
+		r"\A(?!0[xX][0-9a-fA-F]*\z)(?=.*\p{L})[\p{L}\p{N}\p{M}_-]{1,63}\z")
 
 
 static func normalize(origin: String) -> String:
@@ -40,8 +44,9 @@ static func entered_address(text: String) -> String:
 
 
 ## What the text of a scanned or pasted join link says to connect to: `{"origin": String}`,
-## or `{"resolve": String, "port": int}` for a `.local` name, which the caller resolves and
-## passes to `session_origin` as an address, or `{}` when it is neither. A plain HTTP link
+## or `{"resolve": String, "port": int}` for a PC's name (one label after `http://`, or one
+## ending in `.local`), which the caller resolves and passes to `session_origin` as an
+## address, or `{}` when it is neither. A plain HTTP link
 ## that lists more addresses of the same game adds `"others": Array[String]`, their origins.
 ## The link's own site is neither contacted nor checked.
 static func scanned_address(text: String) -> Dictionary:
@@ -49,6 +54,9 @@ static func scanned_address(text: String) -> Dictionary:
 		return {}
 	var value := _outer_space.sub(text, "", true)
 	if _unprintable.search(value) != null:
+		return {}
+	# A code that is one bare word is no join link, this one included.
+	if value.trim_suffix("/").to_lower() == "localhost":
 		return {}
 	if _is_web_link(value):
 		if value.contains("#host="):
@@ -61,6 +69,12 @@ static func scanned_address(text: String) -> Dictionary:
 		if marker >= 0 and value.begins_with("http://"):
 			return _listed(value.left(marker), value.substr(marker + LIST_MARKER.length()))
 	return _target(value)
+
+
+## What an address that the player typed names, as `scanned_address` gives it. Here a name of
+## one label needs no `http://`.
+static func typed_address(address: String) -> Dictionary:
+	return _target(address, true)
 
 
 ## The other addresses that a `scanned_address` result lists, as a list that may be empty.
@@ -77,12 +91,13 @@ static func session_origin(address: String) -> String:
 	if address.begins_with("https://"):
 		return "https://" + authority
 	var host := authority.get_slice(":", 0)
-	if not _local_ipv4(host):
+	if not _http_ipv4(host):
 		return ""
 	return "http://%s:%d" % [host, authority.get_slice(":", 1).to_int()]
 
 
-## The `host:port` of an address with or without its scheme, or "" when it has none.
+## The `host:port` of an address with or without its scheme, or "" when it has none. Without
+## HTTPS, `localhost` is 127.0.0.1.
 static func _authority(address: String) -> String:
 	var authority := address.trim_suffix("/")
 	var default_port := 13337
@@ -96,18 +111,25 @@ static func _authority(address: String) -> String:
 		return ""
 	if not authority.contains(":") or authority.ends_with("]"):
 		authority += ":%d" % default_port
+	if not address.begins_with("https://") and authority.get_slice(":", 0).to_lower() == "localhost":
+		authority = "127.0.0.1" + authority.substr("localhost".length())
 	return "" if normalize("http://" + authority).is_empty() else authority
 
 
-static func _target(address: String) -> Dictionary:
+static func _target(address: String, typed := false) -> Dictionary:
 	var origin := session_origin(address)
 	if not origin.is_empty():
 		return {"origin": origin}
-	# HTTP takes addresses only, so a local name has to become one first.
+	# HTTP takes addresses only, so a name has to become one first.
 	var authority := "" if address.begins_with("https://") else _authority(address)
 	var host := authority.get_slice(":", 0)
 	var labels := host.split(".")
-	if host.length() > 253 or labels.size() < 2 or labels.has("") or labels[-1].to_lower() != "local":
+	var named := false
+	if labels.size() == 1:
+		named = (typed or address.begins_with("http://")) and _pc_name.search(host) != null
+	else:
+		named = host.length() <= 253 and not labels.has("") and labels[-1].to_lower() == "local"
+	if not named:
 		return {}
 	return {"resolve": host, "port": authority.get_slice(":", 1).to_int()}
 
@@ -135,7 +157,7 @@ static func _listed(front: String, list: String) -> Dictionary:
 static func _list_origins(list: String, front: String, port: int) -> Array[String]:
 	var origins: Array[String] = []
 	for host: String in list.split(","):
-		if not _local_ipv4(host):
+		if not _home_ipv4(host):
 			return []
 		var origin := "http://%s:%d" % [host, port]
 		if host != front and origin not in origins:
@@ -227,7 +249,19 @@ static func _ipv4(host: String) -> bool:
 	return true
 
 
-static func _local_ipv4(host: String) -> bool:
+## An address that plain HTTP is allowed to: a home network's, loopback, or one in
+## 100.64.0.0/10, which VPNs such as Tailscale hand out.
+static func _http_ipv4(host: String) -> bool:
+	return _home_ipv4(host) or vpn_address(host)
+
+
+## An address in 100.64.0.0/10. A host there need not be on this device's network.
+static func vpn_address(host: String) -> bool:
+	return _ipv4(host) and host.get_slice(".", 0) == "100" and host.get_slice(".", 1).to_int() in range(64, 128)
+
+
+## A home network's address or loopback, the only kind that a link's list may hold.
+static func _home_ipv4(host: String) -> bool:
 	if not _ipv4(host):
 		return false
 	var octets := host.split(".")

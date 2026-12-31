@@ -1,5 +1,5 @@
 {
-  "description": "Text a player enters in the address box, after the join link rule and the origin check. `origin` is the WHATWG serialization. A null origin is refused.",
+  "description": "Text a player enters in the address box, after the join link rule and the origin check. `origin` is the WHATWG serialization. A null origin is refused. `names` is typed text that the native client alone takes: it looks the name up and checks the address that comes back. The web client refuses all of it, and `result` null is refused by both.",
   "cases": [
     {"input": "https://client.example/#host=https://game.example:13337", "origin": "https://game.example:13337"},
     {"input": "https://client.example/#host=http://192.168.1.5:13337", "origin": "http://192.168.1.5:13337"},
@@ -12,6 +12,10 @@
     {"input": "https://client.example/#host=192.168.1.5", "origin": "http://192.168.1.5:13337"},
     {"input": "https://client.example/#host=192.168.1.5:13338", "origin": "http://192.168.1.5:13338"},
     {"input": "192.168.1.5", "origin": "http://192.168.1.5:13337"},
+    {"input": "https://client.example/#host=http://100.64.0.7:13337", "origin": "http://100.64.0.7:13337"},
+    {"input": "https://client.example/#host=localhost", "origin": "http://127.0.0.1:13337"},
+    {"input": "localhost:13338", "origin": "http://127.0.0.1:13338"},
+    {"input": "https://client.example/#host=my-pc:13337", "origin": null},
     {"input": "  192.168.1.5:13338  ", "origin": "http://192.168.1.5:13338"},
     {"input": "https://game.example:13337", "origin": "https://game.example:13337"},
     {"input": "http://192.168.1.5:13337", "origin": "http://192.168.1.5:13337"},
@@ -26,5 +30,30 @@
     {"input": "https://site.example/?h=192.168.1.5:13337", "origin": null},
     {"input": "client.example/#host=192.168.1.5", "origin": null},
     {"input": "ws://client.example/#host=192.168.1.5", "origin": null}
+  ],
+  "names": [
+    {"input": "my-pc", "result": {"resolve": "my-pc", "port": 13337}},
+    {"input": "My-PC:13338", "result": {"resolve": "My-PC", "port": 13338}},
+    {"input": "http://my-pc", "result": {"resolve": "my-pc", "port": 80}},
+    {"input": "http://my-pc:13337/", "result": {"resolve": "my-pc", "port": 13337}},
+    {"input": "some_pc2", "result": {"resolve": "some_pc2", "port": 13337}},
+    {"input": "café", "result": {"resolve": "café", "port": 13337}},
+    {"input": "some-pc.local", "result": {"resolve": "some-pc.local", "port": 13337}},
+    {"input": "some-pc.local:13338", "result": {"resolve": "some-pc.local", "port": 13338}},
+    {"input": "my-pc.", "result": null},
+    {"input": "my pc", "result": null},
+    {"input": "pc.example", "result": null},
+    {"input": "https//my-pc", "result": null},
+    {"input": "ws://my-pc", "result": null},
+    {"input": "12345678", "result": null},
+    {"input": "3232235781:13337", "result": null},
+    {"input": "0xc0a80105", "result": null},
+    {"input": "0X7F000001", "result": null},
+    {"input": "192.168.1", "result": null},
+    {"input": "user@my-pc", "result": null},
+    {"input": "my-pc/path", "result": null},
+    {"input": "my-pc:0", "result": null},
+    {"input": "-", "result": null},
+    {"input": "", "result": null}
   ]
 }

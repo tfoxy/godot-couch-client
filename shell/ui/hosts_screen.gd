@@ -495,7 +495,7 @@ func _forget(origin: String) -> void:
 func _connect_address() -> void:
 	resolver.cancel()
 	var entered := _address.text.strip_edges()
-	# Only a link: a name typed by itself is refused, as it was.
+	# Only a link: a name typed by itself is looked up below.
 	var link := native and layered and entered.contains("://")
 	var target: Dictionary = HostOrigin.scanned_address(entered) if link else {}
 	if target.has("resolve"):
@@ -509,8 +509,16 @@ func _connect_address() -> void:
 	if origin.is_empty() and target.has("origin"):
 		origin = target.origin
 		address = origin
+	# A name typed by itself, or left by a link's `#host=`, is looked up too.
+	if origin.is_empty() and native and layered:
+		var typed: Dictionary = HostOrigin.typed_address(address)
+		if typed.has("resolve"):
+			_status.text = ScanScreen.LOOKING
+			_looking_others = []
+			resolver.start(typed.resolve, typed.port)
+			return
 	if origin.is_empty():
-		_status.text = Texts.t("hosts.invalid_address") if layered else Texts.t("hosts.enter_a_host_or_host_port")
+		_status.text = Texts.t("hosts.invalid_address_or_name") if layered else Texts.t("hosts.enter_a_host_or_host_port")
 		return
 	# An accepted join link gives way to the host it named.
 	if address != entered:

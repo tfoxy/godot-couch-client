@@ -18,11 +18,12 @@ the previous release's hashed `/assets/` files and its entire
 Browsers without service worker support can request these files for the first
 time after the switch.
 
-On the first visit, enter an HTTPS address or the host's private IPv4 address
-and press **Connect**. For example,
+On the first visit, enter an HTTPS address or one that
+[plain HTTP takes](#transport-and-host-identity) and press **Connect**. For example,
 `192.168.1.5` selects `http://192.168.1.5:13337`. Include the port if the host
-uses a different one, as in `192.168.1.5:13338`. Host names and public addresses
-require HTTPS. Opening a link such as `https://client.example/#host=192.168.1.5`
+uses a different one, as in `192.168.1.5:13338`. A home network address, a
+Tailscale address such as `100.86.76.72` and `localhost` work without HTTPS. Host
+names and other addresses require HTTPS. Opening a link such as `https://client.example/#host=192.168.1.5`
 fills the editable field and clears the fragment. It waits for **Connect**.
 Such a link can also be [pasted into the address box](#pasted-join-links).
 
@@ -38,8 +39,9 @@ and the decoder run only while the scanner is open, and Cancel, Back, Escape,
 a hidden page and leaving the page all close it. The first [join
 link](#pasted-join-links) that names a host closes the camera, fills the
 address and connects, just like selecting a saved host. Any other code
-raises a warning for 3 seconds and scanning goes on. A `.local` name over HTTP
-works only in the native client or on the host's own page.
+raises a warning for 3 seconds and scanning goes on. A PC's name over HTTP,
+`.local` or of one label, works only in the native client or on the host's own
+page.
 
 WebKit and Firefox block an HTTP host from this HTTPS page. When a scanned link
 names one, or a [check of one fails](#a-failed-check), those browsers show
@@ -140,9 +142,10 @@ these that applies to a host that sent no reply is shown:
 | The browser reports local network access as denied, and the host is not a public IP address | The browser blocks the home network. Allow it in the site's settings |
 | The host is in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16, and none of the device's known addresses shares its first three numbers | Probably a different Wi-Fi. Both addresses, with the number that differs |
 | One of them does | The firewall, then whether the game is open |
+| The host is in 100.64.0.0/10, which VPNs such as Tailscale hand out | Whether the game is open, then the firewall. Such a host need not be on the device's Wi-Fi, so it is not asked for |
 | Anything else | The same Wi-Fi, whether the game is open, then the firewall |
 
-In the last two rows, while the browser reports local network access as
+In the last three rows, while the browser reports local network access as
 undecided, the first check is: "If your browser asks about your local network,
 allow it." A public IP address never gets it. Public means an IPv4 address
 outside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10
@@ -225,12 +228,42 @@ connection is never retried over HTTP.
 | Entered origin | Accepted hosts | Highest layer |
 | --- | --- | --- |
 | `https://` | Any valid host with a trusted certificate | A |
-| `http://` | A canonical dotted-quad IPv4 literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 169.254.0.0/16, or 127.0.0.1 | B |
+| `http://` | A canonical dotted-quad IPv4 literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 or 100.64.0.0/10, or 127.0.0.1. `localhost` is taken as 127.0.0.1. The native client also [looks up a PC's name](#names-of-the-pc) | B |
 
-Host names, public and shared addresses, IPv6 literals and nonstandard IPv4
-spellings are refused over HTTP. An address typed without a scheme is HTTP on
-port 13337 by default and must meet the same rule. Other addresses need `https://`.
+Other host names and addresses, IPv6 literals and nonstandard IPv4 spellings are
+refused over HTTP. An address typed without a scheme is HTTP on port 13337 by
+default and must meet the same rule. Other addresses need `https://`.
 [Origin vectors](vectors/session/origins.json) cover both clients.
+
+100.64.0.0/10 is the range that Tailscale and some other VPNs hand out. VPNs that
+use addresses which look public, such as 25.x or 26.x, are refused by both
+clients. The page at the host's own address serves them.
+
+`localhost` in any letter case, on its own or with a port, becomes 127.0.0.1
+before the check, so it is saved and shown as `http://127.0.0.1:13337`.
+`https://localhost` stays a name, which its certificate needs.
+
+### Names of the PC
+
+The native client takes the PC's name where it takes an address: a name of one
+label, such as `my-pc` or `http://my-pc:13337`, or one ending in `.local`. It asks
+the system's resolver for one IPv4 address, waits at most 3 s, and passes that
+address and the port through the check above. The host is asked and saved by the
+address, never by the name. A name that resolves to a refused address gets
+**That name was not found on this network**.
+
+The system decides which names resolve. A name of one label usually depends on the
+router or a VPN naming its devices. Whether Android resolves one is not known.
+
+A name of one label has 1 to 63 letters, digits, marks, hyphens or underscores, at
+least one of them a letter, and is not `0x` followed by hexadecimal digits, which
+is another spelling of an address. A name that the player types in the address
+box is looked up with or without `http://`. A scanned code needs `http://` in
+front of a name of one label: a code that is one bare word, `localhost` included,
+is no join link and starts no lookup. A bare `.local` name in a code is looked up.
+The `names` in the [link vectors](vectors/session/links.json) cover typed names.
+
+A page cannot resolve a name, so the web client refuses both kinds.
 
 A web page served by the game host itself uses only the page's own
 `location.origin`, including its scheme and port. This needs no address
@@ -254,15 +287,16 @@ HTTP and HTTPS origins are separate saved hosts with separate resource caches, e
 on one machine. Never replace one with the other. Discovery is unauthenticated and
 only suggests an HTTP address. The player selects a host before any request.
 
-For a separate client the host accepts session requests over HTTP only from
-a private or loopback peer addressing it by an accepted IPv4 literal in `Host`.
-Browser requests also need the
+The host decides which peers and which `Host` values it accepts over HTTP. It must
+accept the addresses that the clients take. Browser requests also need the
 exact configured client origin on both transports. The relay admits that origin over
 HTTP under the same rule. Its unguessable route, issued on an admitted control
 connection, remains the credential for each stream and resource request.
 
 The dedicated web client is an HTTPS page. Chromium permits its window to reach
-a private IPv4 literal over HTTP after the player grants local network access. Dedicated workers
+a private IPv4 literal, a 100.64.0.0/10 address, 127.0.0.1 or `localhost` over HTTP
+and WebSocket after the player grants local network access, and blocks a public
+address as mixed content (observed in Chromium 148). Dedicated workers
 cannot fetch such an address, so host requests stay in the window. While the
 permission is undecided, a request may be waiting for the player's answer: the
 client asks the player to allow access and waits up to 60 seconds. The usual
@@ -286,6 +320,9 @@ Once **Connect** accepts the address, the box shows the resulting origin in
 place of the link. A refused link stays in the box and gets the message a
 refused address gets.
 
+In the native box, an entered address that is a [name of the PC](#names-of-the-pc)
+is then looked up, and the box shows the origin it resolved to.
+
 This applies only to text the player enters in those boxes. Saved hosts,
 discovery, the fragment the web page opens with and the native pack client's
 address box take addresses only.
@@ -295,7 +332,7 @@ Both clients also have a reader for a scanned join link:
 `HostOrigin.scanned_address` in the native client and `scannedAddress` in the web
 client. The native scanner reads every form below, and so does the native address
 box for text with a scheme. The web client's address box reads neither a site
-link, a local name nor a link with a list of addresses.
+link, a PC's name nor a link with a list of addresses.
 [Scan link vectors](vectors/session/scan-links.json) cover both readers.
 
 | Text | What it names |
@@ -304,7 +341,7 @@ link, a local name nor a link with a list of addresses.
 | `https://name.example:13337/` | An HTTPS host |
 | `https://client.example/#host=http://192.168.1.5:13337` | The address after `#host=`, as above |
 | `https://site.example/?h=192.168.1.5:13337&f=abc` | The address or origin in `h` |
-| `http://some-pc.local:13337/` | A local name to resolve |
+| `http://some-pc.local:13337/`, `http://my-pc:13337/` | A [name of the PC](#names-of-the-pc) to resolve |
 | `http://192.168.1.5:13337/#a=10.0.0.3` | The address in front, and [other addresses](#other-addresses-in-a-link) of the same game |
 
 An `#host=` value wins over `h`. A link without `#host=` must have exactly one
@@ -314,11 +351,11 @@ the bytes are not well-formed UTF-8, or if the result has a space, a control or
 direction character or U+FFFD. The link's site is never contacted or checked.
 
 The address from any form passes the same check as a typed address. An HTTP
-address whose host is a name ending in `.local` is the one exception. The native
-reader returns the name and port, and the caller resolves the name and passes the
-resulting address and port through the same check. A page cannot resolve a local
-name, so the web reader reports such a link as one it cannot use. Neither reader
-contacts or resolves anything.
+address whose host is a [name of the PC](#names-of-the-pc) is the one exception.
+The native reader returns the name and port, and the caller resolves the name and
+passes the resulting address and port through the same check. A page cannot
+resolve a name, so the web reader reports such a link as one it cannot use.
+Neither reader contacts or resolves anything.
 
 Text longer than 2048 characters is refused, and so is text with a control or
 direction character or U+FFFD inside it. A scanner that builds text from bytes
@@ -330,25 +367,28 @@ A PC can have several network adapters, and a code can name the wrong one. A
 plain `http://` link, one that is the game's own address rather than a `#host=`
 or `h` link to it, may therefore end in `#a=` and one to three more IPv4
 addresses of the same game, separated by commas, as in
-`http://192.168.1.5:13337/#a=10.0.0.3,172.16.0.4`. Each passes the rules for a
-typed HTTP address and takes the link's port. Repeated addresses and the one in
+`http://192.168.1.5:13337/#a=10.0.0.3,172.16.0.4`. Each is a home network's
+address: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 or 127.0.0.1,
+not 100.64.0.0/10 or `localhost`. Each takes the link's port. Repeated addresses
+and the one in
 front count once. A list with anything else in it, or with more than three other
 addresses, is ignored as a whole, and the link reads as it does without it.
 
-The address in front may be one that HTTP does not allow, such as a VPN's in
-100.64.0.0/10. With a valid list, such a well-formed IPv4 address is dropped:
+An address in front in 100.64.0.0/10 is one HTTP allows, so it stays first and the
+list follows it. The address in front may also be one that HTTP does not allow,
+such as a VPN's 25.x address. With a valid list, such a well-formed IPv4 address is dropped:
 the list's first address takes its place, and the dropped one is never
 contacted, shown or saved. Without a valid list the link is refused. Anything
 else in front that is refused, such as a name, a port out of range or an IPv6
 address, is refused with a list too.
 
 Both readers give the other addresses as origins, in `others`, beside the origin
-or the local name.
+or the name.
 
 The native client picks one address before its first request. It opens a plain
 TCP connection to all of them at once, sends nothing, and closes them, for at
 most 2 s from the player's choice. The first address wins when it opens within
-300 ms, else the first to open. A resolved local name is the first address. With
+300 ms, else the first to open. A resolved name is the first address. With
 none open it goes on with the first one and its
 [connection check](discovery.md), whose deadlines still count from the choice.
 The offer is asked of that one address, and only that one is saved; a reconnect

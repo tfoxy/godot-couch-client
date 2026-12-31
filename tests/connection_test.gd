@@ -1930,6 +1930,21 @@ func check_wording() -> void:
 	var vectors: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://verdicts.json"))
 	for name: String in vectors:
 		check(vectors[name].expected.verdict in Help.CODES, "%s is worded" % vectors[name].expected.verdict)
+	# Tailscale hands out these addresses, so a silent one says nothing about Wi-Fi.
+	Help.system = "Windows"
+	for name: String in vectors:
+		if not name.begins_with("a tailscale address"):
+			continue
+		var of := {"code": vectors[name].expected.verdict, "origin": "http://100.101.102.103:13337",
+			"check": {"facts": vectors[name].facts}}
+		check(Help.title(of) == "The game may be out of reach" and Help.advice(of)
+			== "Check that the game is open on the computer and use the address it shows now.",
+			"%s: '%s'" % [name, Help.advice(of)])
+	# A check that had no probe knows the address from its origin alone.
+	check("Wi-Fi" not in Help.advice({"code": "unknown", "origin": "http://100.64.0.1:13337"})
+		and "Wi-Fi" in Help.advice({"code": "unknown", "origin": "http://100.128.0.1:13337"}),
+		"only the shared range drops the Wi-Fi advice")
+	Help.system = OS.get_name()
 
 
 ## The words and the comparison follow what this device is connected with.
