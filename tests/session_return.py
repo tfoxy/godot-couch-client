@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-OFFER = "/client/session/offer.json?minor=1"
+OFFER = "/client/session/offer.json?minor=1&lang=en"
 PROFILE = "/client/session/profile.json?minor=1"
 ROUTE = "00112233445566778899aabbccddeeff"
 CONTROLS = json.dumps(dict(schema=1, settings=[], presets=[], actions=[], seats=[],

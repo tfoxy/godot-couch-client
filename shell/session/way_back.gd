@@ -109,6 +109,8 @@ func finish() -> void:
 	_resume_limit()
 	_notice.hide()
 	%Message.show()
+	if is_instance_valid(shell._host):
+		shell._host.polled.eager = false
 	if retained != null:
 		retained.queue_free()
 		retained = null
@@ -124,6 +126,9 @@ func _begin(reason: String) -> void:
 		_deadline = _now() + LIMIT_MS
 		if shell._playing and shell._attempt != null and shell._attempt.image != null:
 			retained = shell._attempt
+	if reason == "presentation" and retained != null:
+		# The old picture stands, so the new one should not wait a frame for each step.
+		shell._host.polled.eager = true
 	shell._drop_attempt()
 	shell._connecting.hide()
 	shell._place_button()

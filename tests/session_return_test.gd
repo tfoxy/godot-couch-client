@@ -42,11 +42,23 @@ class Probe extends Node:
 			_watched = attempt
 			attempt.closed.connect(_closed)
 			attempt.opening.connect(_opened)
+			# On the way back control is hurried from the attempt's start, and not for the
+			# first join. A join may have gone out within that same frame.
+			var hurried: int = entry._host.polled._others.size()
+			if hurried != (1 if _ended_frame >= 0 and not attempt._joined else 0):
+				printerr("Control hurried wrongly: ", hurried)
+				done.emit.call_deferred(false)
 		if _picture_due:
 			_picture_due = false
 			# A headless run draws nothing: say that the first picture stands.
 			attempt.displayed = true
 			attempt.submitted.emit()
+		var host: Entry.SessionHost = entry._host
+		# Polled from the ending until the new picture, and not for the first join.
+		if host.polled.eager != (_ended_frame >= 0 or (samples > 0 and _picture_due)) \
+				or (host.polled.eager and not host.find_children("*", "HTTPRequest", false, false).is_empty()):
+			printerr("Polled downloads at the wrong time")
+			done.emit.call_deferred(false)
 		if _ended_frame >= 0 and _join_frame < 0 and attempt._joined:
 			_join_frame = Engine.get_process_frames()
 			_join_usec = Time.get_ticks_usec()

@@ -6,6 +6,7 @@ const Texts = preload("res://shell/ui/texts.gd")
 const HostOrigin = preload("res://shell/net/host_origin.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 const View = preload("res://shell/session/view.gd")
+const PolledDownloads = preload("res://shell/session/polled_downloads.gd")
 const ROUTES := {"offer": "/client/session/offer.json", "profile": "/client/session/profile.json",
 	"predictor": "/client/session/predictor.wasm", "players": "/client/session/players.json"}
 const LIMITS := {"offer": 16384, "profile": 65536, "predictor": 524288, "players": 65536}
@@ -27,6 +28,8 @@ var static_particles := false
 var static_background := false
 ## Not asked for this time, because the app ended while they started.
 var shaders_refused := false
+## Where downloads go while `eager` is on: a way back that holds the old picture.
+var polled := PolledDownloads.new()
 # Only the last verified file of each kind, for the life of this host.
 var _verified: Dictionary[String, Dictionary] = {}
 var _latest: Dictionary[String, int] = {}
@@ -35,6 +38,7 @@ var _latest: Dictionary[String, int] = {}
 func _init(address: String) -> void:
 	origin = HostOrigin.session_origin(address)
 	core = ClassDB.instantiate(&"CouchCore") as RefCounted
+	add_child(polled)
 
 
 func is_secure() -> bool:
@@ -230,17 +234,28 @@ func _read(kind: String, limit: int, query := "") -> Dictionary:
 
 
 func _download(path: String, limit: int, offer := false) -> Dictionary:
-	var http := HTTPRequest.new()
-	http.timeout = 15.0
-	http.max_redirects = 0
-	http.body_size_limit = limit
-	http.accept_gzip = false
-	add_child(http)
-	if http.request(origin + path, ["Cache-Control: no-store"]) != OK:
-		http.queue_free()
+	var headers := PackedStringArray(["Cache-Control: no-store"])
+	var download: Node
+	var error: Error
+	if polled.eager:
+		var request := PolledDownloads.Request.new()
+		polled.add_child(request)
+		error = request.request(origin + path, headers, limit)
+		download = request
+	else:
+		var http := HTTPRequest.new()
+		http.timeout = 15.0
+		http.max_redirects = 0
+		http.body_size_limit = limit
+		http.accept_gzip = false
+		add_child(http)
+		error = http.request(origin + path, headers)
+		download = http
+	if error != OK:
+		download.queue_free()
 		return {"error": "unavailable"}
-	var reply: Array = await http.request_completed
-	http.queue_free()
+	var reply: Array = await Signal(download, &"request_completed")
+	download.queue_free()
 	if reply[0] != HTTPRequest.RESULT_SUCCESS:
 		var failure := {"error": "unavailable", "result": reply[0]}
 		# An error page over the body limit still says how the host answered.

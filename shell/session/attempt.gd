@@ -115,6 +115,9 @@ func start(source: Host, offer: Dictionary, player: String, active: Profile = nu
 	_peer.inbound_buffer_size = 1024 * 1024
 	if _peer.connect_to_url(host.control_url()) != OK:
 		event({"type": "disconnect"})
+	elif host.polled.eager:
+		# The old picture stands, so the join should not wait a frame for each step.
+		host.polled.hurry(_hurry_join)
 
 
 func _join_event() -> Dictionary:
@@ -129,6 +132,21 @@ func _join_event() -> Dictionary:
 		_box = picture_box.call()
 		_include_aspect(join)
 	return join
+
+
+func _join_once_open() -> void:
+	if not _joined and _peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		_joined = true
+		event(_join_event())
+
+
+## A further poll of control on its way to `join`. True once there is nothing to wait for.
+func _hurry_join() -> bool:
+	if not _done and not _joined and not is_queued_for_deletion():
+		_peer.poll()
+		_join_once_open()
+		return _joined or _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED
+	return true
 
 
 func _include_aspect(message: Dictionary) -> void:
@@ -160,9 +178,7 @@ func _flush_aspect() -> void:
 
 func _process(_delta: float) -> void:
 	_peer.poll()
-	if not _joined and _peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_joined = true
-		event(_join_event())
+	_join_once_open()
 	while not _done and _peer.get_available_packet_count():
 		var bytes := _peer.get_packet()
 		var raw := bytes.get_string_from_ascii()
