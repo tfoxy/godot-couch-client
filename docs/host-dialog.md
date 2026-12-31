@@ -211,7 +211,8 @@ Call `cancel()`, `accept()`, `next()`, `previous()`, `move(direction: Vector2)`,
 When `own_input` is true the dialog calls those methods from Godot's `ui_*` actions and gamepad
 buttons and marks the events handled. When it is false the mod drives those methods itself.
 
-Cancel closes the open list, then any sub page or question, then the dialog. A click on the dimmed
+Cancel closes the open list, then any sub page or question, then the dialog. One press of a key or
+button closes one level, however many of the game's actions it is bound to. A click on the dimmed
 cover closes the dialog or only the list if one is open. Clicks inside the frame never close the
 whole dialog, except its close button. Vertical movement stays inside the rail, page or left side.
 Right moves from the left side to the rail and from the rail to the page. Left goes back. Tab and

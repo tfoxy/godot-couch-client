@@ -183,6 +183,7 @@ func _make_notice(notice: Dictionary) -> PanelContainer:
 	card.add_child(rows)
 	var title: Label = dialog._wrap_label(rows, "Title")
 	title.text = notice.get("title", "")
+	title.visible = not title.text.is_empty()
 	var description: Label = dialog._wrap_label(rows, "Text")
 	description.text = notice.get("text", "")
 	var actions := HFlowContainer.new()

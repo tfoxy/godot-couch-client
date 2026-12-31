@@ -111,6 +111,10 @@ var _reveal_retries := 0
 var _closing_input := ""
 var _waiting_release := ""
 var _last_activation_frame := -1
+# The input whose press has already closed a level. A game may bind it to several actions.
+var _cancelled_input := ""
+# A game that owns the input does not report the mouse again after Tab was used beside it.
+var _walked_from_pointer := false
 var _path_order: Array[Control] = []
 var _path_page := ""
 
@@ -1503,6 +1507,8 @@ func _input(event: InputEvent) -> void:
 			if not event.is_echo():
 				_down.erase(id)
 				_down[id] = event.is_action("ui_accept", true)
+				if id == _cancelled_input:
+					_cancelled_input = ""
 				_accepted_presses.erase(id)
 				# A supplied Control can use any key or pad binding during GUI dispatch.
 				_native_press_id = id
@@ -1510,6 +1516,8 @@ func _input(event: InputEvent) -> void:
 				_clear_native_dispatch.call_deferred()
 		else:
 			_down.erase(id)
+			if id == _cancelled_input:
+				_cancelled_input = ""
 			var accepted: Variant = _accepted_presses.get(id)
 			_accepted_presses.erase(id)
 			if id in _used:
@@ -1519,9 +1527,12 @@ func _input(event: InputEvent) -> void:
 				_native_release_target = accepted
 				_clear_native_dispatch.call_deferred()
 			return
+	var mouse := event is InputEventMouseMotion or event is InputEventMouseButton
 	if not options.own_input:
+		if mouse and _walked_from_pointer:
+			set_pointer(true)
 		return
-	if event is InputEventMouseMotion or event is InputEventMouseButton:
+	if mouse:
 		set_pointer(true)
 		return
 	var operation := _input_operation(event)
@@ -1603,6 +1614,7 @@ func _window_focus_lost() -> void:
 	_down.clear()
 	_used.clear()
 	_accepted_presses.clear()
+	_cancelled_input = ""
 	_axis_directions.clear()
 	_held_mouse.clear()
 	_clear_native_dispatch()
@@ -1620,6 +1632,11 @@ func _on_cover_input(event: InputEvent) -> void:
 func cancel() -> void:
 	if not _opened or _closed:
 		return
+	var input := _operation_input_id()
+	if not input.is_empty():
+		if input == _cancelled_input:
+			return
+		_cancelled_input = input
 	if not _list_section.is_empty():
 		_close_list()
 	elif _help_open or _report_open():
@@ -1627,7 +1644,7 @@ func cancel() -> void:
 	elif is_instance_valid(_mods) and _mods.cancel_question():
 		return
 	else:
-		_closing_input = _operation_input_id()
+		_closing_input = input
 		close()
 
 
@@ -1673,11 +1690,18 @@ func accept() -> void:
 
 
 func next() -> void:
-	_step_focus(_focus_order(), 1)
+	_walk(1)
 
 
 func previous() -> void:
-	_step_focus(_focus_order(), -1)
+	_walk(-1)
+
+
+func _walk(amount: int) -> void:
+	if _pointer:
+		set_pointer(false)
+		_walked_from_pointer = true
+	_step_focus(_focus_order(), amount)
 
 
 func move(direction: Vector2) -> void:
@@ -1738,6 +1762,7 @@ func scroll(pages_to_scroll: int) -> void:
 
 
 func set_pointer(enabled: bool) -> void:
+	_walked_from_pointer = false
 	if _pointer == enabled:
 		return
 	_pointer = enabled

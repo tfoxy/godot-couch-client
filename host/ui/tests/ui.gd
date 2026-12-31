@@ -690,6 +690,7 @@ func _check_input(parent: Control) -> void:
 	var players := dialog.rail.get_node("players") as Control
 	var textures := dialog.rail.get_node("textures") as Control
 	var mods := dialog.rail.get_node("mods") as Control
+	check("notice-title-shown", (dialog._notice_stack.get_child(0).get_child(0).get_node("Title") as Label).visible)
 	var first_action := dialog._notice_stack.get_child(0).get_child(0).get_node("Actions").get_child(0) as Control
 	check("K14-rail-start", root.gui_get_focus_owner() == players)
 	_tap_key(KEY_DOWN)
@@ -846,6 +847,24 @@ func _check_releases(parent: Control, game: GameInput) -> void:
 	check("native-focus-path-list-wrap", root.gui_get_focus_owner() == dialog._list_entries[0])
 	_tap_key(KEY_J)
 	check("own-input-false-cancel-list", dialog._list_section.is_empty() and dialog.visible)
+	# One press may reach the dialog through two actions of the game, such as cancel and pause.
+	await process_frame
+	dialog.accept()
+	check("list-open-again", dialog._list_section == "ways")
+	root.push_input(_key(KEY_J, true))
+	dialog.cancel()
+	check("one-press-closes-one-level", dialog._list_section.is_empty() and dialog.visible)
+	root.push_input(_key(KEY_J, false))
+	dialog.set_pointer(true)
+	_tap_key(KEY_L)
+	var walked := root.gui_get_focus_owner()
+	dialog.retake_focus()
+	check("pointer-next-keeps-focus", walked != dialog and root.gui_get_focus_owner() == walked)
+	var motion := InputEventMouseMotion.new()
+	motion.relative = Vector2(4, 0)
+	root.push_input(motion)
+	check("pointer-returns-after-next", root.gui_get_focus_owner() == dialog)
+	dialog.set_pointer(false)
 	root.push_input(_key(KEY_F, true))
 	root.push_input(_key(KEY_J, true))
 	check("changed-key-hides-immediately", not dialog.visible and not dialog.is_queued_for_deletion())
