@@ -1,3 +1,4 @@
+import { sha256 } from '@scenewire/render-stream-client/sha256'
 import type { Core, CoreSession } from '../core'
 import type { SessionMinor } from './core-api'
 
@@ -60,8 +61,7 @@ export function sessionOrigin(value: string): string {
   return url.origin
 }
 
-export function relay(origin: string, descriptor: Descriptor): Descriptor {
-  const host = sessionOrigin(origin)
+function relay(host: string, descriptor: Descriptor): Descriptor {
   const base = descriptor.resourceBase
   if (!/^\/render-stream\/[a-f0-9]{32}$/i.test(base) || descriptor.url !== base + '/ws')
     throw new Error('The host did not provide a seat relay.')
@@ -140,16 +140,20 @@ async function allowed(permission: PermissionStatus) {
 }
 
 export class SessionHost {
+  /** Only a page served by the host itself can skip address entry. */
+  static readonly page = Symbol('page origin')
   readonly origin: string
   readonly secure: boolean
   readonly control: string
   /** Set by the negotiated offer: the receiver runs the host's shaders. */
   hostShaders = false
+  /** The current offer's validated path, pinned to the host that answered. */
+  otherPage?: string
   /** Set once any request here got a response, however its body ends. */
   answered = false
 
-  constructor(origin: string) {
-    this.origin = sessionOrigin(origin)
+  constructor(origin: string | typeof SessionHost.page) {
+    this.origin = origin === SessionHost.page ? location.origin : sessionOrigin(origin)
     this.secure = this.origin.startsWith('https:')
     this.control = this.origin.replace(/^http/, 'ws') + '/client/session/control'
   }
@@ -160,7 +164,7 @@ export class SessionHost {
     const max = exact ?? limit
     if (!Number.isInteger(max) || max < 1 || max > limit) throw new Error('Invalid download size.')
     // Only the first request of a check can open the prompt.
-    const permission = kind === 'offer' ? await undecidedAccess(this.origin) : undefined
+    const permission = kind === 'offer' && this.origin !== location.origin ? await undecidedAccess(this.origin) : undefined
     const limited = deadline(permission, since)
     const either = AbortSignal.any([signal, limited.signal])
     try {
@@ -222,7 +226,7 @@ export class SessionHost {
       core: {
         glueUrl: receiver + 'rs_gsw_wasm_client.js',
         wasmUrl: receiver + 'rs_gsw_wasm_bg.wasm',
-        buildUrl: receiver + 'build.json',
+        buildUrl: receiver + (import.meta.env.MODE === 'hosted' ? 'build.txt' : 'build.json'),
       },
     }
   }
@@ -263,7 +267,7 @@ export class SessionHost {
     const bytes = await this.read('offer', signal, undefined, minorQuery, since)
     signal.throwIfAborted()
     const result = this.negotiate(core, bytes, installed, preference)
-    if (!result.ok && !result.text) throw new Error('The host needs a seat choice before joining.')
+    this.otherPage = result.otherPage ? this.origin + result.otherPage : undefined
     this.hostShaders = result.hostShaders === true
     return result
   }
@@ -295,7 +299,9 @@ export class SessionHost {
   async artifact(kind: 'profile' | 'predictor', spec: Artifact, signal: AbortSignal, minor?: SessionMinor) {
     if (kind === 'predictor' && !this.secure) throw new Error('Prediction requires HTTPS.')
     const bytes = await this.read(kind, signal, spec.bytes, kind === 'profile' && minor ? minorQuery : '')
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    const digest = globalThis.crypto?.subtle
+      ? new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+      : sha256(bytes)
     if (bytes.length !== spec.bytes || Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== spec.sha256)
       throw new Error('The download does not match the offer.')
     signal.throwIfAborted()

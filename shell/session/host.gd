@@ -14,6 +14,8 @@ static var _relay: RegEx = RegEx.create_from_string(r"\A/render-stream/[0-9a-fA-
 
 var origin: String
 var core: RefCounted
+## Absolute URL from this offer's origin and the path accepted by the core.
+var other_page := ""
 # Set by the negotiated offer: the receiver runs the host's shaders.
 var host_shaders := false
 ## Starts the receiver with those shaders held still.
@@ -29,6 +31,15 @@ func _init(address: String) -> void:
 
 func is_secure() -> bool:
 	return origin.begins_with("https://")
+
+
+func open_other_page() -> void:
+	if not other_page.is_empty():
+		_open_url(other_page)
+
+
+func _open_url(url: String) -> void:
+	OS.shell_open(url)
 
 
 func _socket_origin() -> String:
@@ -84,6 +95,7 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 	var response: Dictionary = await _read("offer", LIMITS.offer, MINOR_QUERY)
 	if current.is_valid() and not current.call():
 		return {"error": "cancelled"}
+	other_page = ""
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes
@@ -91,6 +103,8 @@ func start(installed: Array = ["stream"], preference: String = "C", current := C
 		return {"error": "invalid_offer"}
 	var input: Dictionary = {"offer": bytes.get_string_from_utf8(), "installed": installed, "preference": preference}
 	var result: Dictionary = core.call(&"call_value", "session_start", JSON.stringify(input))
+	if result.has("otherPage"):
+		other_page = origin + result.otherPage
 	if result.get("error") == "invalid_offer":
 		# A refused offer, rather than a reply that is no offer at all.
 		var document: Variant = JsonDocument.parse(bytes)

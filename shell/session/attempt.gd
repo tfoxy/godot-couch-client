@@ -136,7 +136,12 @@ func _process(_delta: float) -> void:
 	_flush_motion()
 	if profile != null:
 		profile.prediction_tick()
-	if _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED or (not displayed and Time.get_ticks_msec() > _deadline):
+	if _peer.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+		event({"type": "disconnect"})
+	elif not displayed and Time.get_ticks_msec() > _deadline:
+		if not _descriptor.is_empty() and not host.other_page.is_empty():
+			refusal_code = "picture-unsupported"
+			_reason = "The picture did not start in time."
 		event({"type": "disconnect"})
 
 

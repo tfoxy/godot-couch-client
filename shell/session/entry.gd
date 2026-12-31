@@ -461,13 +461,15 @@ func _request(host: SessionHost, since_ms: int) -> void:
 	var offer: Dictionary = await host.start(installed, maximum, func() -> bool: return epoch == _epoch)
 	if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 		return
+	if _panel.visible:
+		_panel.refresh_other_page(host)
 	if _reached(offer):
 		# This attempt has nothing to report, and nor has an earlier one of this host.
 		_may_report = false
 		_drop_reports(host.origin)
 	if not offer.get("ok", false):
 		var message := ConnectionCheck.kept_message(offer)
-		if offer.get("error") == "seat_unavailable" and (offer.has("text") or _way.active):
+		if offer.get("error") == "seat_unavailable" and (offer.has("text") or offer.has("otherPage") or _way.active):
 			_drop_check()
 			_help.dismiss()
 			_way.refused(offer.get("code", ""), offer.get("text", message))
@@ -729,7 +731,7 @@ func _toggle_panel() -> void:
 			_attempt.cancel_input()
 		_before_panel = get_viewport().gui_get_focus_owner()
 		_panel.open(_attempt if _playing else null, _hosts.settings, _host != null and not _host.is_secure(),
-				_selection.settings_draft())
+				_selection.settings_draft(), _host)
 	_place_button()
 
 

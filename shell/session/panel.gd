@@ -318,7 +318,7 @@ func _host_allowed() -> bool:
 
 
 func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false,
-		draft: Fields.PlayerSettings.JoinDraft = null) -> void:
+		draft: Fields.PlayerSettings.JoinDraft = null, host: Attempt.Host = null) -> void:
 	_attempt = attempt
 	_device = device
 	_layer_on_open = device.preferred_layer() if device != null else ""
@@ -334,7 +334,7 @@ func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false
 		%Transport.hide()
 	var effects := attempt == null or (attempt.host != null
 			and (attempt.host.host_shaders or attempt.host.shaders_refused))
-	var kept := _memory.open(attempt, effects, Sound.can_play(), device)
+	var kept := _memory.open(attempt, effects, Sound.can_play(), device, _other_page(host))
 	%ProfileFields.join_draft = draft
 	show()
 	refresh()
@@ -359,6 +359,15 @@ func open(attempt: Attempt, device: Fields.PlayerSettings = null, local := false
 	_frames = 0
 	_elapsed = 0
 	attempt.view._start_frame_metrics(_frame)
+
+
+func _other_page(host: Attempt.Host) -> Callable:
+	return host.open_other_page if host != null and not host.other_page.is_empty() else Callable()
+
+
+func refresh_other_page(host: Attempt.Host) -> void:
+	if %ProfileFields.set_other_page(_other_page(host)) and visible:
+		_decide()
 
 
 func show_page(id: String) -> void:

@@ -209,6 +209,15 @@ fn session_refused_offer() {
 }
 
 #[test]
+fn session_other_page() {
+    replay(
+        "session/other-page",
+        include_str!("../../docs/vectors/session/other-page.json"),
+        true,
+    );
+}
+
+#[test]
 fn session_refusals() {
     replay(
         "session/refusals",

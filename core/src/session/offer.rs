@@ -98,6 +98,21 @@ pub(super) enum Negotiated {
     Refused(Value),
 }
 
+// This is a path on the offering host, never a URL or a network-path reference.
+fn copy_other_page(offer: &Value, reply: &mut Value) {
+    if let Some(path) = offer["otherPage"].as_str() {
+        if path.starts_with('/')
+            && path.len() <= 65
+            && !path.contains("//")
+            && path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'/'))
+        {
+            reply["otherPage"] = path.into();
+        }
+    }
+}
+
 pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     let installed = args.get("installed").and_then(ids).ok_or("invalid_input")?;
     let preference = match args.get("preference") {
@@ -150,17 +165,18 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     let auto = offer["autoSeat"].as_bool().ok_or("invalid_offer")?;
     let lobby = offer["hostLobby"].as_bool().ok_or("invalid_offer")?;
     if !auto && !lobby {
+        let mut reply = json!({"error":"seat_unavailable"});
         if let Some(refusal) = offer.get("refusal") {
             record(refusal, &["code", "text"], tolerant).ok_or("invalid_offer")?;
             let code = refusal["code"].as_str().ok_or("invalid_offer")?;
             let text = plain(&refusal["text"], 256).ok_or("invalid_offer")?;
-            let mut reply = json!({"error":"seat_unavailable", "text":text});
+            reply["text"] = text.into();
             if known_refusal_code(code) {
                 reply["code"] = code.into();
             }
-            return Ok(Negotiated::Refused(reply));
         }
-        return Err("seat_unavailable");
+        copy_other_page(&offer, &mut reply);
+        return Ok(Negotiated::Refused(reply));
     }
     let layers = offer["layers"].as_array().ok_or("invalid_offer")?;
     let mut seen = BTreeSet::new();
@@ -190,6 +206,7 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
         "selected":TIERS[selected],"seatMode":if auto {"auto"} else {"lobby"}});
     if let Some(minor) = minor {
         result["minor"] = minor.into();
+        copy_other_page(&offer, &mut result);
     }
     // Each is used when the host offers it and the shell has it.
     for (name, offered) in [

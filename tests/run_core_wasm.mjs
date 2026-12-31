@@ -85,7 +85,7 @@ for (const file of coreFiles) {
   }
 }
 
-for (const suite of ['v1', 'players', 'refused-offer', 'refusals', 'aspect', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
+for (const suite of ['v1', 'players', 'refused-offer', 'other-page', 'refusals', 'aspect', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
   for (const [name, calls] of readVectors(`session/${suite}.json`)) {
     runCase(`session/${suite}/${name}`, () => replayCase(calls))
   }

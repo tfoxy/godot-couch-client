@@ -52,6 +52,11 @@ unique_name_in_owner = true
 visible = false
 autowrap_mode = 3
 
+[node name="OtherPage" type="Button" parent="SafeArea/Scroll/Margin/Form"]
+unique_name_in_owner = true
+visible = false
+text = "Open the older page"
+
 [node name="Retry" type="Button" parent="SafeArea/Scroll/Margin/Form"]
 unique_name_in_owner = true
 visible = false

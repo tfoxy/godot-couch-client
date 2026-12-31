@@ -14,6 +14,7 @@ import type { CoreAdapter, WebPack } from './core-api'
 
 const props = defineProps<{
   unencrypted?: boolean
+  otherPage?: string
   /** The last picture remains mounted while its replacement connects. */
   held?: Ref<boolean>
   pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile
@@ -125,6 +126,7 @@ async function closeSettings() {
         @settings="openSettings" />
       <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
         <SettingsPanel v-if="settingsOpen" :api="api" :joining="!pack" :memory="memory" :stats-pill-on="statsPillOn" :awake="pack ? undefined : preferences.awake" :unencrypted="unencrypted"
+          :other-page="otherPage"
           :moving-effects="movingEffects?.value" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
           @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake"
           @toggle-moving-effects="setMovingEffects">

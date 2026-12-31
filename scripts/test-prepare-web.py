@@ -106,6 +106,42 @@ class WebSite(unittest.TestCase):
                 self.stage(False)
                 (self.dist / "assets" / name).write_bytes(contents)
 
+    def test_hosted_output_has_its_own_entry_and_receiver_without_the_scanner(self):
+        def check(valid):
+            result = subprocess.run(["python3", self.script.with_suffix(".py"), "--check-hosted", self.dist],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0 if valid else 1, result.stderr)
+
+        check(False)
+        (self.receiver / "build.json").rename(self.receiver / "build.txt")
+        self.version_receiver(self.receiver)
+        assets = self.dist / "assets"
+        for name in ("scan-worker-abc.js", "qr_decoder_bg-abc.wasm"):
+            (assets / name).unlink()
+        script = (assets / "index-abc.js").rename(assets / "hosted-abc.js")
+        (assets / "index-abc.css").rename(assets / "hosted-abc.css")
+        index = self.dist / "index.html"
+        index.write_text(index.read_text().replace("index-abc", "hosted-abc").replace("apple-touch", "icon")
+                         + '<input id="player">')
+        manifest = self.dist / "manifest.webmanifest"
+        app = json.loads(manifest.read_text())
+        app["icons"] = [icon for icon in app["icons"] if icon["purpose"] == "any"]
+        manifest.write_text(json.dumps(app))
+        (self.dist / "icons/apple-touch-180.png").rename(self.dist / "icons/icon-180.png")
+        (self.dist / "icons/maskable-512.png").unlink()
+        for name in ("headers.txt", "sw.js", "offline.html"):
+            (self.dist / name).write_text("asset")
+        check(False)  # The module doesn't ask for the renamed manifest yet.
+        script.write_text(script.read_text() + '; const buildUrl = receiver + "build.txt"')
+        check(True)
+        for path in ("build.json", "assets/scan-worker-abc.js", "assets/qr_decoder_bg-abc.wasm"):
+            with self.subTest(path=path):
+                (self.dist / path).write_bytes(b"extra")
+                check(False)
+                (self.dist / path).unlink()
+        index.write_text(index.read_text() + '<input id="address">')
+        check(False)
+
     def test_wrong_digest_preserves_previous_site(self):
         self.stage()
         worker = (self.site / "sw.js").read_bytes()

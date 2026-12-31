@@ -170,13 +170,16 @@ def wasm_packages(manifest, features):
     return packages
 
 
-def web_crates(scenewire):
+def web_crates(scenewire, hosted=False):
     """Every registry crate linked into the site's Wasm modules, each version once."""
     core = REPO / "core/wasm/Cargo.toml"
     qr = REPO / "core/qr/wasm/Cargo.toml"
     receiver = scenewire / "render-stream/web/gsw-rs/Cargo.toml"
     crates = {}
-    for manifest, features in ((core, ()), (core, ("validator",)), (qr, ()), (receiver, ())):
+    modules = [(core, ()), (core, ("validator",)), (receiver, ())]
+    if not hosted:
+        modules.append((qr, ()))
+    for manifest, features in modules:
         for pkg in wasm_packages(manifest, features):
             if pkg["source"] is not None:
                 crates[pkg["name"], pkg["version"]] = pkg
@@ -295,7 +298,7 @@ def npm_sections(web):
                npm_section(directories["@vitejs/plugin-vue"])])
 
 
-def build_web():
+def build_web(hosted=False):
     scenewire = scenewire_root()
     client = scenewire / "packages/render-stream-client"
     parts = [
@@ -307,7 +310,7 @@ def build_web():
                 + [("THIRD-PARTY-NOTICES", read_text(client / "THIRD-PARTY-NOTICES"))]),
     ]
     third_party = [rust_std_section()]
-    crates = web_crates(scenewire)
+    crates = web_crates(scenewire, hosted)
     third_party += [crate_section(pkg) for pkg in crates]
     third_party += transcoder_sections(scenewire)
     third_party += npm_sections(REPO / "web")
@@ -320,14 +323,15 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--target", choices=TARGETS)
     mode.add_argument("--web", action="store_true", help="notices for everything the web site distributes")
+    mode.add_argument("--hosted", action="store_true", help="web notices without the scanner")
     parser.add_argument("--toolchain-root", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.target not in (None, "x86_64-unknown-linux-gnu") and args.toolchain_root is None:
         parser.error("--toolchain-root is required for cross targets")
     try:
-        if args.web:
-            text, components, crates = build_web()
+        if args.web or args.hosted:
+            text, components, crates = build_web(args.hosted)
             summary = f"{components} components, {crates} of them Rust crates"
         else:
             text, crates = build(args.target, args.toolchain_root)

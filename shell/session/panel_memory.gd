@@ -29,7 +29,8 @@ func _init(fields: Fields, scroll: ScrollContainer) -> void:
 
 
 ## True when the rows still match this session or the device alone. Otherwise builds them.
-func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSettings) -> bool:
+func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSettings,
+		other_page: Callable) -> bool:
 	_timer.stop()
 	_place = _device_place if attempt == null else _host_place
 	if attempt != null:
@@ -41,13 +42,14 @@ func open(attempt: Attempt, effects: bool, sound: bool, device: Fields.PlayerSet
 	var wanted := [attempt.get_instance_id() if attempt != null else 0,
 		profile.get_instance_id() if profile != null else 0, effects, sound,
 		device.get_instance_id() if device != null else 0]
-	if wanted == _built:
-		return true
-	_fields.build(profile, effects, sound, device, attempt != null)
-	_built = wanted
-	if not _place.is_empty() and _fields.has_node(_place.row):
+	var kept := wanted == _built
+	if not kept:
+		_fields.build(profile, effects, sound, device, attempt != null)
+		_built = wanted
+	_fields.set_other_page(other_page)
+	if not kept and not _place.is_empty() and _fields.has_node(_place.row):
 		_fields.select(_fields.get_node(_place.row))
-	return false
+	return kept
 
 
 ## The page the player left, or the one that has its row now, or the first.

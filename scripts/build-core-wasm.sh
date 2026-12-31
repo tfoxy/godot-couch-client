@@ -2,7 +2,10 @@
 # Build the shared core and browser glue into the ignored web package directory.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-main="$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")"
+main="$repo"
+if [[ -e "$repo/.git" ]]; then
+  main="$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")"
+fi
 export CARGO_TARGET_DIR="${CODEX_ORCH_CARGO_TARGET:-$main/.local/cache/cargo-core}"
 out="$repo/web/core/pkg"
 name=couch_client_core_wasm
@@ -52,5 +55,5 @@ optimize "$validator"
 printf 'Optional predictor validator + glue: %s gzip bytes\n' \
   "$(gzip -nc -9 "$validator" "$out/guest_validator.js" | wc -c)"
 
-# The web client's QR decoder: every caller that needs the core needs it too.
-"$repo/scripts/build-qr-wasm.sh"
+# Only the dedicated site has an address page and scanner.
+if [[ ${1:-} != --without-qr ]]; then "$repo/scripts/build-qr-wasm.sh"; fi

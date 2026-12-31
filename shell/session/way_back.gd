@@ -185,7 +185,7 @@ func closed(reason: String, message: String) -> void:
 	var attempt := shell._attempt
 	if reason == "left":
 		shell.return_to_hosts("You left the session.")
-	elif reason == "denied":
+	elif reason == "denied" or attempt.refusal_code == "picture-unsupported":
 		refused(attempt.refusal_code, message)
 	elif attempt.seat_failed:
 		choose_again(message)
@@ -205,7 +205,8 @@ func closed(reason: String, message: String) -> void:
 
 func refused(code: String, text: String) -> void:
 	_resume_limit()
-	if not shell._selected_seat.is_empty():
+	var has_page := not shell._host.other_page.is_empty()
+	if not shell._selected_seat.is_empty() and not (has_page and code == "picture-unsupported"):
 		choose_again(Entry.Attempt.SEAT_UNAVAILABLE if code == "place-taken" else text)
 	elif code == "place-taken":
 		if shell._player_id.is_empty():
@@ -226,7 +227,7 @@ func refused(code: String, text: String) -> void:
 		_deadline = _now() + LIMIT_MS
 	elif code == "name-unknown":
 		choose_again(text)
-	elif code.is_empty():
+	elif code.is_empty() and not has_page:
 		shell.return_to_hosts(text)
 	else:
 		finish()

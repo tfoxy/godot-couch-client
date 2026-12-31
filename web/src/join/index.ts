@@ -32,6 +32,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const warning = form.querySelector<HTMLElement>('#unencrypted')!
   const action = button.parentElement!
   const status = form.querySelector<HTMLOutputElement>('output')!
+  const older = document.createElement('button')
+  older.type = 'button'
+  older.className = 'other-page'
+  older.textContent = 'Open the older page'
   let pending: AbortController | undefined
   let current: ReturnType<typeof play> | undefined
   let joining = false
@@ -48,7 +52,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const check = page?.check ?? directOffer
   let lastOrigin: string | undefined
 
-  const automatic = form.querySelector<HTMLInputElement>('#automatic')!
+  const automatic = form.querySelector<HTMLInputElement>('#automatic')
+  const hosted = !automatic
   const identity = form.querySelector<HTMLElement>('#identity')!
   const home = identity.parentElement!
   const cancel = document.createElement('button')
@@ -66,12 +71,14 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     identity.hidden = button.hidden || (!hasHosts && !preferences.name && !offered && !identity.contains(document.activeElement))
   }
   player.oninput = () => { preferences.name = player.value }
-  automatic.onchange = () => { preferences.automatic = automatic.checked }
+  if (automatic) {
+    automatic.onchange = () => { preferences.automatic = automatic.checked }
+    watch(() => preferences.automatic, on => { automatic.checked = on }, { immediate: true, flush: 'sync' })
+  }
   watch(() => preferences.name, name => {
     if (player.value !== name) player.value = name
     showIdentity()
   }, { immediate: true, flush: 'sync' })
-  watch(() => preferences.automatic, on => { automatic.checked = on }, { immediate: true, flush: 'sync' })
 
   const settings = createApp(ReconnectOverlay, { entry, onLeave: leave })
     .mount(entry.appendChild(document.createElement('div'))) as InstanceType<typeof ReconnectOverlay>
@@ -94,8 +101,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   function nameEntry(allowed: boolean) {
     const focused = document.activeElement
     button.hidden = !allowed
-    const label = automatic.parentElement!
-    if (allowed !== identity.contains(label)) {
+    const label = automatic?.parentElement
+    if (label && allowed !== identity.contains(label)) {
       if (allowed) {
         identity.append(label)
         action.after(cancel)
@@ -153,6 +160,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function cancelSelection() {
     settings.close()
+    if (hosted && joining && lastOrigin) return selection(lastOrigin, '')
     reset()
     page?.restoreFocus()
     if (history.state?.playerSelection) history.back()
@@ -174,10 +182,12 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   function reset() {
     clearAttempt()
     finishRecovery()
+    older.remove()
+    settings.otherPage = undefined
     warning.hidden = true
     settings.unencrypted = false
     player.readOnly = false
-    if (title) title.textContent = 'Hosts'
+    if (title) title.textContent = hosted ? 'Choose a player' : 'Hosts'
     cancel.hidden = true
     if (!home.contains(identity)) home.prepend(identity)
     form.classList.remove('offered')
@@ -192,6 +202,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function leave() {
     settings.close()
+    if (hosted && lastOrigin) return selection(lastOrigin, 'Left session.')
     reset()
     status.textContent = 'Left session.'
     title?.focus()
@@ -255,8 +266,13 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     retry = again
   }
 
-  function refused(origin: string, code: string | undefined, text: string, options: StartOptions) {
-    if (code === 'access-off') return waitForAccess(origin, options, text, true)
+  function refused(host: SessionHost, code: string | undefined, text: string, options: StartOptions) {
+    const { origin, otherPage } = host
+    if (code === 'access-off') {
+      waitForAccess(origin, options, text, true)
+      settings.otherPage = otherPage
+      return
+    }
     if (code === 'place-taken') {
       const choice = options.reconnect ?? options.resume
       if (choice?.playerId) {
@@ -266,8 +282,13 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       text = ''
     }
     if (current || recovery) reset()
+    settings.otherPage = otherPage
     status.textContent = text
     if (code === 'picture-unsupported') {
+      if (otherPage) {
+        older.onclick = () => location.assign(otherPage)
+        status.after(older)
+      }
       button.textContent = 'Try again'
       retry = () => { void start(origin, options) }
     } else if (code === 'name-unknown' || code === 'place-taken') {
@@ -318,7 +339,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       }
       if ((first || form.contains(focused)) && focused !== automatic && !settings.shown) {
         if (!canType && (first || focused === player || focused === button)) {
-          const control = form.querySelector<HTMLButtonElement>('#players button:not([disabled])') ?? automatic
+          const control = form.querySelector<HTMLButtonElement>('#players button:not([disabled])') ?? automatic ?? gear
           control.focus()
         } else if (first && canType) {
           player.focus()
@@ -339,7 +360,9 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   }
 
   async function start(origin: string, options: StartOptions = {}, accessText?: string) {
-    const { reconnect, maximum, manual, resume } = options
+    const { reconnect, maximum, resume } = options
+    // A host-served form always asks, even on a device with a saved name and an empty list.
+    const manual = hosted || options.manual
     if (page?.updating) return
     lastOrigin = origin
     const seatId = reconnect?.seatId ?? resume?.seatId
@@ -368,14 +391,22 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         tryAgain(origin, options)
         return
       }
-      accessWait = undefined
       const { core, session, host, offer } = result
       lastOrigin = host.origin
-      if (!offer.ok) {
+      // A missing seat without a host refusal can clear on the next offer.
+      if (!offer.ok && !offer.text && (recovery || accessWait)) {
         pending = undefined
-        refused(host.origin, offer.code, offer.text, options)
+        settings.otherPage = host.otherPage
+        tryAgain(origin, options)
         return
       }
+      accessWait = undefined
+      if (!offer.ok) {
+        pending = undefined
+        refused(host, offer.code, offer.text ?? 'The host needs a seat choice before joining.', options)
+        return
+      }
+      settings.otherPage = host.otherPage
       recovery?.connecting()
       let selected: Layer = offer.selected
       const connection = play(core, session, host, offer.viewGeneration, offer.settingsAnchor,
@@ -397,6 +428,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
             recover(host.origin, next, selected, reason === 'presentation')
             return
           }
+          if (reason === 'no-webgl2' || reason === 'picture-timeout' || (code === 'picture-unsupported' && host.otherPage)) {
+            refused(host, 'picture-unsupported', message, recovery ? options : { resume: choice })
+            return
+          }
           if (reason === 'denied') {
             if (code === 'place-taken') {
               if (connection.joinedById && choice && !choice.seatId) retryByName(host.origin, choice, selected)
@@ -405,7 +440,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
               selection(host.origin, message)
             } else {
               const resume = code === 'access-off' ? target : choice
-              refused(host.origin, code, message, recovery ? options : { resume })
+              refused(host, code, message, recovery ? options : { resume })
             }
             return
           }

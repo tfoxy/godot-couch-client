@@ -55,6 +55,8 @@ var _frame_row: Row
 var _effects_row: Row
 var _sound_row: Row
 var _volume_row: Row
+var _other_page: Row
+var _open_page := Callable()
 var _headings := {}
 var _session: Array[Control] = []
 var _actions := {}
@@ -87,6 +89,8 @@ func clear() -> void:
 	_effects_row = null
 	_sound_row = null
 	_volume_row = null
+	_other_page = null
+	_open_page = Callable()
 	_no_seats = null
 	_seat_heading = null
 	_seat_grid = null
@@ -125,6 +129,20 @@ func build(profile: Profile, effects := false, sound := false,
 	# Leave is below this, so that it is not one more game button.
 	_session.append(_heading("Session", false))
 	_arrange()
+
+
+## Offers can change while the same device rows are kept, even with Settings open.
+func set_other_page(open: Callable) -> bool:
+	var changed := _open_page.is_valid() != open.is_valid()
+	_open_page = open
+	if open.is_valid() and _other_page == null:
+		_other_page = _row("Open the older page", Kinds.DEVICE, "OtherPage")
+		_other_page.group = "advanced"
+		_other_page.help = "Opens the host’s older page in your browser."
+		_other_page.add_link(func() -> void:
+			if _open_page.is_valid():
+				_open_page.call())
+	return changed
 
 
 func _build_device(device: PlayerSettings) -> void:
@@ -499,6 +517,8 @@ func _groups() -> Dictionary:
 			rows.append(_settings[key].row)
 	if _effects_row != null:
 		rows.append(_effects_row)
+	if _open_page.is_valid():
+		rows.append(_other_page)
 	var groups := {}
 	for group: String in Kinds.GROUPS:
 		var shown := rows.filter(func(row: Row) -> bool: return row.group == group)
@@ -538,7 +558,7 @@ func decide(width: float, height: float) -> void:
 	var total := 0.0
 	var groups := _groups()
 	for group: String in groups:
-		if _frame_row == null:
+		if _frame_row == null or group == "advanced":
 			total += _group_heading(group).get_combined_minimum_size().y
 		for row: Row in groups[group]:
 			total += row.height_for(width)
@@ -606,7 +626,7 @@ func _arrange() -> void:
 	for group: String in groups:
 		if page != SETTINGS and page != group:
 			continue
-		if page == SETTINGS and _frame_row == null:
+		if page == SETTINGS and (_frame_row == null or group == "advanced"):
 			shown.append(_group_heading(group))
 		shown.append_array(groups[group])
 	for index: int in shown.size():

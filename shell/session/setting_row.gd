@@ -53,6 +53,11 @@ class Body extends Container:
 	func arrange(width: float, place: bool) -> float:
 		var gap: float = get_theme_constant("space_2", "Couch")
 		var row: float = get_theme_constant("row", "Couch")
+		if control is LinkButton:
+			var height := maxf(row, control.get_combined_minimum_size().y)
+			if place:
+				fit_child_in_rect(control, Rect2(0, 0, width, height))
+			return height
 		if fit.is_valid():
 			fit.call(width)
 		var wanted := control.get_combined_minimum_size()
@@ -165,6 +170,19 @@ func height_for(width: float) -> float:
 	var style := get_theme_stylebox("panel")
 	return maxf(body.arrange(width - style.get_minimum_size().x, false), get_theme_constant("row", "Couch")) \
 			+ style.get_minimum_size().y
+
+
+func add_link(open: Callable) -> void:
+	var link := LinkButton.new()
+	link.text = title.text
+	link.focus_mode = Control.FOCUS_ALL
+	title.hide()
+	link.custom_minimum_size.y = get_theme_constant("touch", "Couch")
+	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	link.focus_entered.connect(picked.emit)
+	link.pressed.connect(open)
+	_type = "link"
+	_set_control(link)
 
 
 func add_name(limit: int) -> void:
@@ -390,7 +408,7 @@ func focus_target() -> Control:
 	match _type:
 		"slider":
 			return _slider
-		"switch", "name":
+		"switch", "name", "link":
 			return control
 	for button: Button in _buttons:
 		if button.button_pressed and not button.disabled:

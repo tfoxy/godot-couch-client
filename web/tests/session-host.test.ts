@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import links from '../../docs/vectors/session/links.json'
 import vectors from '../../docs/vectors/session/origins.json'
 import { core } from './test-core'
-import { deniedAccess, enteredAddress, relay, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
+import { deniedAccess, enteredAddress, SessionHost, sessionOrigin, type Descriptor } from '../src/session-host'
 
 const origin = 'https://host.example:13337'
 const local = 'http://192.168.1.5:13337'
@@ -72,16 +72,17 @@ describe('installed session host', () => {
     const shaders = new SessionHost(origin)
     shaders.hostShaders = true
     expect(shaders.receiverOptions(descriptor)).not.toHaveProperty('shaderMode')
-    expect(relay(origin, descriptor)).toEqual({
+    const relay = (descriptor: Descriptor) => new SessionHost(origin).receiverOptions(descriptor).endpoint
+    expect(relay(descriptor)).toEqual({
       ...descriptor, resourceBase: origin + address, url: socket + address + '/ws',
     })
     for (const bad of ['http://host', 'https://client.example', origin + '/path', 'https://other@host', origin + '?q', origin + '#f'])
       expect(() => sessionOrigin(bad)).toThrow()
     for (const base of ['https://host.example:8080', '//other', address + '/..', address + '?foo', address + '/'])
-      expect(() => relay(origin, { ...descriptor, resourceBase: base, url: base + '/ws' })).toThrow()
-    expect(() => relay(origin, { ...descriptor, url: '/other/ws' })).toThrow()
-    expect(() => relay(origin, { ...descriptor, url: 'ws://10.0.0.2' + address + '/ws' })).toThrow()
-    expect(() => relay(origin, { ...descriptor, resourceBase: 'http://10.0.0.2' + address })).toThrow()
+      expect(() => relay({ ...descriptor, resourceBase: base, url: base + '/ws' })).toThrow()
+    expect(() => relay({ ...descriptor, url: '/other/ws' })).toThrow()
+    expect(() => relay({ ...descriptor, url: 'ws://10.0.0.2' + address + '/ws' })).toThrow()
+    expect(() => relay({ ...descriptor, resourceBase: 'http://10.0.0.2' + address })).toThrow()
   })
 
   it('never advertises or downloads prediction over HTTP', async () => {
@@ -355,4 +356,29 @@ describe('session player downloads', () => {
       credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
     }))
   })
+})
+
+it.each(['http://game.local:13337', 'http://lan', 'http://[fd00::1]', 'https://tunnel.example'])(
+  'uses the page origin %s only in the hosted client', site => {
+    vi.stubGlobal('location', new URL(site + '/?host=https://elsewhere'))
+    expect(() => new SessionHost(site)).toThrow()
+    const host = new SessionHost(SessionHost.page)
+    const socket = site.replace(/^http/, 'ws')
+    expect(host.origin).toBe(site)
+    expect(host.secure).toBe(site.startsWith('https:'))
+    expect(host.control).toBe(socket + '/client/session/control')
+    expect(host.receiverOptions(descriptor).endpoint).toEqual({
+      ...descriptor, resourceBase: site + address, url: socket + address + '/ws',
+    })
+    expect(() => host.receiverOptions({ ...descriptor, url: 'ws://elsewhere' })).toThrow()
+  })
+
+it('checks exact profile bytes without Web Crypto on a plain HTTP page', async () => {
+  vi.stubGlobal('location', new URL('http://game.local'))
+  vi.stubGlobal('crypto', {})
+  vi.stubGlobal('fetch', async () => new Response('abc'))
+  const host = new SessionHost(local)
+  const spec = { bytes: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
+  await expect(host.artifact('profile', spec, signal)).resolves.toEqual(new TextEncoder().encode('abc'))
+  await expect(host.artifact('profile', { ...spec, sha256: '0'.repeat(64) }, signal)).rejects.toThrow(/match/)
 })

@@ -70,16 +70,16 @@ describe('shared design values', () => {
     expect(found).toEqual([])
   })
 
-  it('writes no colour or length in style.css', () => {
-    expect(inStyleSheet(readFileSync(join(src, 'style.css'), 'utf8'))).toEqual([])
+  it.each(['style.css', 'address/style.css'])('writes no colour or length in %s', path => {
+    expect(inStyleSheet(readFileSync(join(src, path), 'utf8'))).toEqual([])
     // Selectors and conditions are read past; every declaration is read, the host page's too.
     expect(inStyleSheet('#add { margin: 0 } @media (max-height: 450px) { #hosts input { padding: 14px } }'))
       .toEqual(['#hosts input → 14px'])
     expect(inStyleSheet(':root { --accent: #9ce1c7 }')).toEqual([':root → #9ce1c7'])
   })
 
-  it('writes no colour or length in the host page, whose theme colour is the ground', () => {
-    const html = readFileSync(join(src, '../index.html'), 'utf8')
+  it.each(['index.html', 'hosted.html'])('uses only the ground theme colour in %s', path => {
+    const html = readFileSync(join(src, '..', path), 'utf8')
     const tokens = JSON.parse(readFileSync(join(src, '../../design/tokens.json'), 'utf8'))
     expect(html.match(themeColour)?.[1]).toBe(tokens.color.ground)
     expect(inComponent(html.replace(themeColour, ''))).toEqual([])

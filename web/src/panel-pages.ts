@@ -1,8 +1,10 @@
 import { groups, type Setting, type SettingGroup } from './core-api'
 import { settingGroup, settingKind } from './setting-kinds'
 
-// The free text field belongs to the shell only. Packs cannot declare one.
-export type PanelSetting = Setting | (Omit<Setting, 'type' | 'default'> & { type: 'text' })
+// Only the shell can add a free text field or link.
+export type PanelSetting = Setting | (Omit<Setting, 'type' | 'default'> & (
+  { type: 'text' } | { type: 'link'; href: string }
+))
 
 export interface Section {
   group: SettingGroup

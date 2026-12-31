@@ -442,6 +442,9 @@ limits and reconnect flow.
 With a negotiated minor, a refused offer may return `text` and a known `code`
 with `error:"seat_unavailable"`. A host's `denied` effect may likewise include
 a code. See [refusals](../docs/session.md#refusals).
+On either a usable or a refused minor 1 offer, `session_start` also returns
+a valid [`otherPage` path](../docs/session.md#older-page) when present.
+This needs no installed primitive. An invalid path is omitted.
 It returns `aspect: true` when the offer and `installed` both advertise it.
 The join event may then include the box's aspect ratio, and an `aspect` event
 may update it after `stream`. The core drops repeated values. The host's

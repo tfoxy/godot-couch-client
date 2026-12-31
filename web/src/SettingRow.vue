@@ -109,11 +109,13 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
 <template>
   <div class="setting-row" :class="{ selected }" :data-setting-key="setting.key" :data-selected="selected || undefined"
     @click="emit('select')" @focusin="emit('select')" @focusout="leftRow">
-    <div class="setting-copy">
+    <a v-if="setting.type === 'link'" class="setting-label" :href="setting.href" target="_self"
+      tabindex="0" :aria-describedby="describedby">{{ setting.label }}</a>
+    <div v-else class="setting-copy">
       <span :id="labelId" class="setting-label">{{ singleLine(setting.label) }}</span>
       <span v-if="kind?.marked" class="kind-mark">{{ kind.name }}</span>
     </div>
-    <div class="setting-control" :class="{ 'player-field': setting.type === 'text' }">
+    <div v-if="setting.type !== 'link'" class="setting-control" :class="{ 'player-field': setting.type === 'text' }">
       <button v-if="setting.type === 'bool'" type="button" role="switch" class="switch-control"
         :aria-checked="value === true" :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled"
         @click="emit('change', value !== true)">
@@ -143,6 +145,7 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
 /* The basis follows the text size, so large text moves the control below. */
 .setting-copy { display: flex; flex: 1 1 calc(var(--size-text-l) * 8); flex-wrap: wrap; align-items: center; gap: var(--size-space-2); min-width: 0; padding-block: var(--size-space-1); }
 .setting-label { font-size: var(--size-text-m); font-weight: 550; overflow-wrap: anywhere; }
+a.setting-label { display: flex; align-items: center; width: 100%; min-height: var(--size-touch); color: var(--color-accent); }
 .kind-mark { padding: 0 var(--size-space-2); border-radius: var(--size-radius-mark); background: var(--color-all-seats-back); color: var(--color-all-seats); font-size: var(--size-text-s); }
 .setting-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--size-space-2); min-width: 0; max-width: 100%; margin-left: auto; font-size: var(--size-text-m); }
 .player-field { flex-basis: 100%; padding-bottom: var(--size-space-1); }

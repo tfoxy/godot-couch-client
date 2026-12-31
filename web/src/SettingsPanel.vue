@@ -16,6 +16,7 @@ import { whileShown } from './while-shown'
 
 const props = withDefaults(defineProps<{
   api?: CoreAdapter; joining?: boolean; statsPillOn: boolean; awake?: boolean; unencrypted?: boolean
+  otherPage?: string
   /** Whether the host's shaders move; absent when there are none to move. */
   movingEffects?: boolean
   /** A session without control of the host: nothing may be sent to it. */
@@ -46,8 +47,10 @@ const movingEffectsRow: Setting = {
 }
 const joinRows: PanelSetting[] = [
   { key: 'shell:join-name', type: 'text', label: 'Player name', group: 'controls' },
-  { key: 'shell:join-automatic', type: 'bool', default: false, label: 'Join automatically next time', group: 'controls' },
 ]
+if (import.meta.env.MODE !== 'hosted') joinRows.push({
+  key: 'shell:join-automatic', type: 'bool', default: false, label: 'Join automatically next time', group: 'controls',
+})
 if (supportsMovement) joinRows.push({
   key: 'shell:join-extra', type: 'bool', default: true, label: 'Extra controls', group: 'controls', applies: 'reconnect',
 })
@@ -56,7 +59,13 @@ if (supportsPrediction) joinRows.push({
 })
 const shellRows = [...props.joining ? joinRows : [], statsPillRow, ...props.awake === undefined ? [] : [awakeRow],
   ...props.movingEffects === undefined ? [] : [movingEffectsRow]]
-const sections = computed(() => shownSections(manifest.settings, state.value.visible_keys, shellRows))
+const sections = computed(() => {
+  const rows: PanelSetting[] = [...shellRows]
+  if (props.otherPage) rows.push({
+    key: 'shell:other-page', type: 'link', group: 'advanced', label: 'Open the older page', href: props.otherPage,
+  })
+  return shownSections(manifest.settings, state.value.visible_keys, rows)
+})
 const presets = computed(() => manifest.presets.filter(preset => presetKind(preset, manifest.settings)))
 // What each preset does now, without the unavailable settings. The adapter is
 // not reactive: a new state is what brings a new reading.
@@ -144,6 +153,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   }
   const setting = sections.value.flatMap(section => section.settings).find(item => item.key === selected.value)
   if (!setting) return { rest: [] }
+  if (setting.type === 'link') return { rest: ['Opens the host’s older page in this tab.'] }
   if (!api) return { kind: settingKind(setting), rest: [appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
@@ -170,6 +180,7 @@ function refresh() { if (api) state.value = api.settings_state() }
 api?.addEventListener('settings_changed', refresh)
 
 function value(setting: PanelSetting): SettingValue {
+  if (setting.type === 'link') return setting.href
   if (setting.key === 'shell:join-name') return preferences.name
   if (setting.key === 'shell:join-automatic') return preferences.automatic
   if (setting.key === 'shell:join-extra') return preferences.layer !== 'C'
@@ -207,7 +218,7 @@ const resumeButton = ref<HTMLButtonElement | null>(null)
 
 function controlIn(row: Element | null | undefined): HTMLElement | null {
   return row?.querySelector<HTMLElement>('[aria-pressed="true"]:not(:disabled)')
-    ?? row?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"]), input:not(:disabled)')
+    ?? row?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"]), input:not(:disabled), a[href]')
     ?? null
 }
 

@@ -11,6 +11,10 @@ const SAM := {"id": "b", "name": "Sam", "devices": 1, "joinable": true}
 
 class Host extends "res://shell/session/host.gd":
 	var port: int
+	var opened: Array[String] = []
+
+	func _open_url(url: String) -> void:
+		opened.append(url)
 
 	func control_url() -> String:
 		return "ws://127.0.0.1:%d/client/session/control" % port
@@ -490,6 +494,87 @@ func check_icons() -> void:
 	check(paths.count(ICON + "png") == 1, "unchanged icon reused")
 
 
+func check_older_link(path: String) -> void:
+	var host := entry._host as Host
+	var count := host.opened.size()
+	entry._toggle_panel()
+	await process_frame
+	var fields := entry._panel.get_node("%ProfileFields") as Entry.SessionPanel.Fields
+	entry._panel.show_page("advanced" if fields.categories else fields.SETTINGS)
+	var row := fields.get_node_or_null("OtherPage") as Entry.SessionPanel.Fields.Row
+	check(host.opened.size() == count, "Settings never opens the older page by itself")
+	if path.is_empty():
+		check(row == null or not row.visible, "no old link from an earlier offer")
+	else:
+		check(row != null and row.visible and row.group == "advanced" and fields.page_rows().back() == row,
+			"older page last in Advanced")
+		check(fields.categories or fields.get_children().any(func(node: Node) -> bool:
+			return node is Label and node.visible and node.text == "Advanced"), "Advanced tab or heading")
+		if row != null:
+			var link := row.focus_target() as LinkButton
+			check(link != null and link.text == "Open the older page", "older page link label")
+			if link != null:
+				link.grab_focus()
+				pad(JOY_BUTTON_A)
+				await process_frame
+				check(host.opened.size() == count + 1 and host.opened.back() == host.origin + path,
+					"gamepad opens only the offered host page")
+	entry._toggle_panel()
+
+
+func check_older_page() -> void:
+	setup("Stored", true)
+	var host := entry._host as Host
+	offer.autoSeat = false
+	offer.otherPage = "/old/Host_2-view/"
+	offer.refusal = {"code": "picture-unsupported", "text": "No picture"}
+	await entry._fetch(host)
+	await until_true(func() -> bool: return entry._selection.visible, "older page offer refused")
+	var screen := entry._selection
+	var button := screen.get_node_or_null("%OtherPage") as Button
+	check(button != null and button.is_visible_in_tree() and button.text == "Open the older page"
+		and button.get_index() == screen.get_node("%Message").get_index() + 1,
+		"older page button beside the picture refusal")
+	check(host.opened.is_empty() and screen.get_node("%Retry").has_focus(), "no automatic browser launch")
+	if button != null:
+		button.pressed.emit()
+		check(host.opened == [host.origin + offer.otherPage], "button opens the older page in the browser")
+	await check_older_link(offer.otherPage)
+	offer.otherPage = "//elsewhere"
+	screen.get_node("%Retry").pressed.emit()
+	await until_true(func() -> bool: return screen.visible, "next refused offer")
+	check(button == null or not button.visible, "invalid path hides the previous button")
+	await check_older_link("")
+	offer.otherPage = "/"
+	offer.erase("refusal")
+	screen.get_node("%Retry").pressed.emit()
+	await until_true(func() -> bool: return screen.visible or entry._hosts.visible, "offer without refusal")
+	check(screen.visible and button != null and not button.visible, "no picture button for an unavailable seat")
+	if screen.visible:
+		await check_older_link("/")
+
+	setup("Stored", true)
+	offer.otherPage = "/previous"
+	entry._toggle_panel()
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return not entry._offer.is_empty(), "offer while Settings is open")
+	var fields := entry._panel.get_node("%ProfileFields") as Entry.SessionPanel.Fields
+	entry._panel.show_page("advanced" if fields.categories else fields.SETTINGS)
+	check(fields.has_node("OtherPage") and fields.get_node("OtherPage").is_visible_in_tree(),
+		"Settings adds the link while open")
+	entry._toggle_panel()
+	await expect_join("Stored")
+	socket.send_text(JSON.stringify({"type": "denied", "viewGeneration": joins[0].viewGeneration,
+		"code": "picture-unsupported", "text": "Cannot stream"}))
+	await until_true(func() -> bool: return entry._selection.visible, "picture denied over control")
+	button = entry._selection.get_node_or_null("%OtherPage") as Button
+	check(button != null and button.is_visible_in_tree(), "picture denial keeps the offer’s button")
+	entry.return_to_hosts("")
+	entry._toggle_panel()
+	check(not fields.has_node("OtherPage"), "no older page on the hosts screen")
+	entry._toggle_panel()
+
+
 func check_refusals() -> void:
 	for code: String in ["name-unknown", "place-taken", "picture-unsupported", "access-off", "future"]:
 		for from_offer: bool in [true, false]:
@@ -709,6 +794,7 @@ func run() -> void:
 	await check_focus_after_move()
 	await check_errors()
 	await check_icons()
+	await check_older_page()
 	await check_refusals()
 	await check_taken_pick()
 	await check_access_return()

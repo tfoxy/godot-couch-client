@@ -390,3 +390,135 @@ it('replaces the progress deadline with a full picture deadline and clears it on
   expect(receivers[0].dispose).toHaveBeenCalledOnce()
   expect(receivers[1].dispose).not.toHaveBeenCalled()
 })
+
+const olderPage = '/old/Player_1'
+const olderButton = () => document.querySelector<HTMLButtonElement>('output + button.other-page')
+const olderLink = () => document.querySelector<HTMLAnchorElement>('[data-group=advanced] .setting-row:last-child a')
+
+it.each([undefined, olderPage])('keeps the picture and retries a missing seat with otherPage %s', async otherPage => {
+  response = { ...offer, otherPage: '/previous' }
+  const first = await play()
+  response = { ...offer, autoSeat: false, otherPage }
+  first.onclose()
+  await tick(499)
+  expect(offers).toBe(2)
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+  control('.reconnect .settings-button').click()
+  await tick()
+  document.querySelector<HTMLButtonElement>('[data-tab=advanced]')?.click()
+  await tick()
+  expect(olderLink()?.href).toBe(otherPage && origin + otherPage)
+  control('.panel-resume').click()
+  response = offer
+  await tick(1)
+  expect(open(1).sent[0]).toMatchObject({ playerId: 'assigned' })
+  expect(receivers[0].dispose).not.toHaveBeenCalled()
+})
+
+it.each([undefined, olderPage])('keeps polling for access through a missing seat with otherPage %s', async otherPage => {
+  const refusal = { code: 'access-off', text: 'Access disabled.' }
+  response = { ...offer, autoSeat: false, refusal }
+  await createJoin(document.querySelector('form')!).start(origin)
+  response = { ...offer, autoSeat: false, otherPage }
+  await tick(3999)
+  expect(offers).toBe(2)
+  expect(document.querySelector('output')!.textContent).toBe(refusal.text)
+  response = offer
+  await tick(1)
+  open(0)
+})
+
+it('stops recovery on host refusal text even for an unknown code', async () => {
+  const first = await play()
+  const refusal = { code: 'unknown-reason', text: 'Cannot join now.' }
+  response = { ...offer, autoSeat: false, otherPage: olderPage, refusal }
+  first.onclose()
+  await tick(3000)
+  expect(offers).toBe(2)
+  expect(document.querySelector('output')!.textContent).toBe(refusal.text)
+  expect(receivers[0].dispose).toHaveBeenCalledOnce()
+})
+
+it('opens the older page only on request from Advanced before and during play', async () => {
+  response = { ...offer, otherPage: olderPage }
+  choices.preferences.automatic = false
+  const join = createJoin(document.querySelector('form')!)
+  await join.start(origin)
+  for (const gear of ['.entry-gear', '.shell .settings-button']) {
+    control(gear).click()
+    await tick()
+    document.querySelector<HTMLButtonElement>('[data-tab=advanced]')?.click()
+    await tick()
+    expect(olderLink()?.textContent).toBe('Open the older page')
+    expect(olderLink()?.href).toBe(origin + olderPage)
+    expect(olderLink()?.target).toBe('_self')
+    expect(olderButton()).toBeNull()
+    control('.panel-resume').click()
+    await tick()
+    if (!sockets.length) {
+      control('#action button').click()
+      open(0).stream()
+      options(0).onPresentation!([640, 360], 'first')
+      await tick()
+    }
+  }
+})
+
+it.each(['offer', 'denied', 'timeout', 'no-webgl2'])('offers the host path when the picture fails at %s', async failure => {
+  const refusal = { code: 'picture-unsupported', text: 'Cannot stream.' }
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {})
+  response = { ...offer, otherPage: olderPage, ...failure === 'offer' ? { autoSeat: false, refusal } : {} }
+  const join = createJoin(document.querySelector('form')!)
+  await join.start(origin)
+  if (failure === 'denied') open(0).receive({ type: 'denied', ...refusal })
+  if (failure === 'timeout' || failure === 'no-webgl2') {
+    open(0).stream()
+    if (failure === 'timeout') {
+      await tick(29999)
+      expect(olderButton()).toBeNull()
+      await tick(1)
+    } else {
+      options(0).onStatus!({ kind: 'failed', reason: 'no-webgl2', detail: '' })
+      await tick()
+    }
+  }
+  expect(document.querySelector('output')!.textContent).toContain(
+    failure === 'timeout' ? 'picture' : failure === 'no-webgl2' ? 'WebGL 2' : refusal.text)
+  expect(olderButton()?.textContent).toBe('Open the older page')
+  await tick(31000)
+  expect(offers).toBe(1)
+  expect(assign).not.toHaveBeenCalled()
+  olderButton()!.click()
+  expect(assign).toHaveBeenCalledExactlyOnceWith(origin + olderPage)
+  join.reset()
+  expect(olderButton()).toBeNull()
+  join.openSettings()
+  await tick()
+  expect(olderLink()).toBeNull()
+})
+
+it.each([undefined, '//elsewhere', olderPage])('stops recovery on no-webgl2 with otherPage %s', async otherPage => {
+  response = { ...offer, otherPage: olderPage }
+  const first = await play()
+  response = { ...offer, otherPage }
+  first.onclose()
+  await tick()
+  open(1).stream()
+  options(1).onStatus!({ kind: 'failed', reason: 'no-webgl2', detail: '' })
+  await tick(31000)
+  expect(offers).toBe(2)
+  expect(document.querySelector('output')!.textContent).toContain('WebGL 2')
+  expect(Boolean(olderButton())).toBe(otherPage === olderPage)
+  expect(receivers.every(client => client.dispose.mock.calls.length === 1)).toBe(true)
+})
+
+it('keeps the link in Advanced on a seat refusal without a picture failure', async () => {
+  response = { ...offer, autoSeat: false, otherPage: olderPage }
+  const join = createJoin(document.querySelector('form')!)
+  await join.start(origin)
+  expect(document.querySelector('output')!.textContent).toContain('seat choice')
+  expect(olderButton()).toBeNull()
+  join.openSettings()
+  await tick()
+  expect(olderLink()?.href).toBe(origin + olderPage)
+})

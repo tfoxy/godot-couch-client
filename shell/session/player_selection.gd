@@ -42,13 +42,14 @@ func _ready() -> void:
 	%Form.add_theme_constant_override("separation", gap)
 	%Header.add_theme_constant_override("separation", get_theme_constant("space_2", "Couch"))
 	%NameField.add_theme_constant_override("separation", get_theme_constant("space_2", "Couch"))
-	for control: Control in [player, automatic, %Join, %Cancel, %Retry]:
+	for control: Control in [player, automatic, %Join, %Cancel, %Retry, %OtherPage]:
 		control.custom_minimum_size.y = get_theme_constant("touch", "Couch")
 	SwitchDrawing.new().apply_in_form(automatic, %Identity)
 	%ListHeading.add_theme_constant_override("margin_top", get_theme_constant("space_6", "Couch") - gap)
 	rows.add_theme_constant_override("separation", get_theme_constant("space_4", "Couch"))
 	rows.picked.connect(_pick)
 	hidden.connect(_hidden)
+	%OtherPage.pressed.connect(func() -> void: _host.open_other_page())
 	%Retry.pressed.connect(_retry)
 	player.max_length = Settings.SESSION_NAME_BYTES
 	player.text_changed.connect(_edited)
@@ -68,6 +69,7 @@ func _open(settings: Settings, host: Host, notice: String) -> void:
 	%LocalWarning.visible = not host.is_secure()
 	%Title.size_flags_horizontal = SIZE_FILL if %LocalWarning.visible else SIZE_EXPAND_FILL
 	%Retry.hide()
+	%OtherPage.hide()
 	_message(notice)
 	refresh_settings()
 	show()
@@ -115,6 +117,7 @@ func refused(settings: Settings, host: Host, code: String, text: String) -> void
 	%Title.text = "Cannot join"
 	_form(false, false)
 	%Retry.visible = code == "picture-unsupported"
+	%OtherPage.visible = %Retry.visible and not host.other_page.is_empty()
 	if code == "access-off":
 		_next_offer = Time.get_ticks_msec() + 2000
 	focus_default()

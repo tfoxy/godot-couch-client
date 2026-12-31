@@ -11,6 +11,7 @@ const emit = defineEmits<{ leave: [] }>()
 const returning = ref<{ anchor: string; text: string }>()
 const controls = ref<InstanceType<typeof PlayControls>>()
 const unencrypted = ref(false)
+const otherPage = ref<string>()
 const shown = ref(false)
 // Opening device settings must never change the place saved for a host.
 const memory: PanelMemory = {}
@@ -35,7 +36,7 @@ function dismiss() {
   })
 }
 
-defineExpose({ open, close, shown, unencrypted, returning })
+defineExpose({ open, close, shown, unencrypted, otherPage, returning })
 </script>
 
 <template>
@@ -46,7 +47,7 @@ defineExpose({ open, close, shown, unencrypted, returning })
   </div>
   <!-- The scrolling entry is inert while the panel owns focus. -->
   <Teleport to="body">
-    <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted"
+    <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted" :other-page="otherPage"
       :stats-pill-on="preferences.stats" :awake="preferences.awake" :moving-effects="movingEffects"
       @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event"
       @toggle-moving-effects="movingEffects = $event">

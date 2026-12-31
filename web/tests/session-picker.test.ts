@@ -56,6 +56,7 @@ class Control {
 }
 
 let requests: string[]
+let origins: string[]
 let offered: number
 let offeredLayers: typeof layers
 // Top-level offer members beside the layers.
@@ -79,6 +80,7 @@ beforeEach(() => {
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_A', undefined)
   vi.stubEnv('VITE_COUCHCLIENT_SESSION_B', undefined)
   requests = []
+  origins = []
   offered = layers.length
   offeredLayers = layers
   offerExtra = {}
@@ -90,6 +92,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string) => {
     const path = new URL(url).pathname
     requests.push(path)
+    origins.push(new URL(url).origin)
     if (path === missing) return new Response(null, { status: 404 })
     if (path === playersPath) return new Response(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot))
     if (path === profilePath) return new Response(profile)
@@ -135,13 +138,13 @@ async function choose(input: HTMLButtonElement) {
   })
 }
 
-async function socketAt(index: number, layer: string, generation = index + 1, described: object = {}) {
+async function socketAt(index: number, layer: string, generation = index + 1, described: object = {}, playerId?: string) {
   await vi.waitFor(() => expect(Control.sockets).toHaveLength(index + 1))
   const socket = Control.sockets[index]
   socket.onopen()
   expect(socket.sent[0]).toMatchObject({ type: 'join', layer, name: 'Alex', viewGeneration: generation })
   const resourceBase = '/render-stream/' + 'a'.repeat(32)
-  socket.receive({ type: 'seat', seatId: 'one' })
+  socket.receive({ type: 'seat', seatId: 'one', playerId })
   socket.receive({ type: 'stream', presentationRevision: 7, descriptor: {
     protocol: 24, token: 'test', resourceBase, url: resourceBase + '/ws', presentation: [640, 360], ...described,
   } })
@@ -949,6 +952,67 @@ function openSocket(index = 0) {
   return socket
 }
 
+it('waits for a player choice without an automatic join control, even with a saved name and no rows', async () => {
+  automatic().parentElement!.remove()
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam', automatic: true }))
+  await selectPlayer({ ...list, players: [] })
+  expect(requests).toEqual([offerPath, playersPath])
+  expect(Control.sockets).toHaveLength(0)
+  expect(player().value).toBe('Sam')
+  expect(document.activeElement).toBe(player())
+  button().click()
+  expect(openSocket().sent[0]).toMatchObject({ type: 'join', name: 'Sam' })
+})
+
+it.each(['cancel', 'leave'])('returns to hosted player selection after %s', async action => {
+  automatic().parentElement!.remove()
+  await selectPlayer()
+  rows()[0].click()
+  if (action === 'cancel') button().click()
+  else {
+    await socketAt(0, 'C', 1, {}, alex.id)
+    vi.mocked(streamView).mock.lastCall![5]({ type: 'leave' })
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  expect(requests).toEqual([offerPath, playersPath, offerPath, playersPath])
+  expect(rows()).toHaveLength(2)
+  expect(Control.sockets).toHaveLength(1)
+  expect(button().textContent).toBe('Join')
+})
+
+it.each([true, false])('moves focus when the last hosted row goes away (name entry %s)', async canType => {
+  automatic().parentElement!.remove()
+  await selectPlayer({ ...list, nameEntry: false })
+  expect(document.activeElement).toBe(rows()[0])
+  snapshot = { revision: 2, nameEntry: canType, players: [{ ...bea, joinable: false, reason: 'Away' }] }
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(document.activeElement).toBe(canType ? player() : document.querySelector('.entry-gear'))
+})
+
+it.each([
+  ['', 'Sam'], ['?name=Mary+Jane', 'Mary Jane'], ['?name=%0A', 'Sam'],
+])('starts the hosted picker on its own origin with the name from storage or the link (%s)', async (query, name) => {
+  vi.stubEnv('MODE', 'hosted')
+  vi.stubGlobal('location', new URL('http://game.local:1234/' + query + '#host=https://other.example'))
+  localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam', automatic: true }))
+  offered = 1
+  offerExtra = { minor: 1, players: true }
+  snapshot = { ...list, nameEntry: false }
+  const html = readFileSync(join(import.meta.dirname, '../hosted.html'), 'utf8')
+  document.body.replaceChildren(new DOMParser().parseFromString(html, 'text/html').querySelector('main')!)
+  await import('../src/hosted')
+  await vi.waitFor(() => expect(rows()).toHaveLength(2))
+  expect(origins).toEqual([location.origin, location.origin])
+  expect(requests).toEqual([offerPath, playersPath])
+  expect(player().value).toBe(name)
+  expect(document.activeElement).toBe(rows()[0])
+  expect(Control.sockets).toHaveLength(0)
+  expect(document.querySelector('#automatic, #address, #scanner')).toBeNull()
+  await openSettings()
+  await vi.waitFor(() => expect(extra()).toBeDefined())
+  expect(setting('Join automatically next time')).toBeUndefined()
+})
+
 it('lists players, including shared screens and a disabled reason, and joins a row by ID', async () => {
   localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam' }))
   await selectPlayer({ ...list, players: [...list.players, { ...alex, id: 'three', joinable: false, reason: 'Away' }] })
@@ -1409,4 +1473,25 @@ it('keeps player selection after enabling automatic join and changing the layer'
   expect(Control.sockets).toHaveLength(0)
   rows()[1].click()
   expect(openSocket().sent[0]).toMatchObject({ layer: 'C', playerId: 'two' })
+})
+
+it.each([true, false])('checks a profile on a plain HTTP page without SubtleCrypto (matches %s)', async matches => {
+  const site = 'http://game.local:1234'
+  vi.stubGlobal('location', new URL(site + '/?host=https://elsewhere'))
+  vi.stubGlobal('isSecureContext', false)
+  vi.stubGlobal('crypto', {})
+  offerExtra = { minor: 1 }
+  if (!matches) {
+    offeredLayers = structuredClone(layers)
+    offeredLayers[1].sha256 = '0'.repeat(64)
+  }
+  const { createJoin } = await import('../src/join')
+  const join = createJoin(document.querySelector('form')!)
+  await join.start(location.origin)
+  expect(button().textContent).toBe('Join')
+  player().value = 'Alex'
+  button().click()
+  const socket = await socketAt(0, matches ? 'B' : 'C')
+  expect(socket.url).toBe('ws://game.local:1234/client/session/control')
+  expect(requests).toEqual([offerPath, profilePath])
 })

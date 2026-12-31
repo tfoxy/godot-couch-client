@@ -89,7 +89,9 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     },
     extensions: movement ? [movement] : undefined,
     onStatus(status) {
-      if (['failed', 'ended', 'reconnecting'].includes(status.kind))
+      if (status.kind === 'failed' && status.reason === 'no-webgl2')
+        queueMicrotask(() => dispatch({ type: 'no-webgl2' }))
+      else if (['failed', 'ended', 'reconnecting'].includes(status.kind))
         queueMicrotask(() => dispatch({ type: 'disconnect' }))
     },
     onPresentation(size) {
@@ -147,6 +149,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
     const app = createApp(App, { api: adapter, held, profile, anchor, access, sharedScreen, unencrypted: !host.secure,
+      otherPage: host.otherPage,
       picture: descriptor.presentation,
       movingEffects: host.hostShaders ? movingEffects : undefined, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })

@@ -405,6 +405,46 @@ func check_seat_retry() -> void:
 		check(not joins[2].has("seatId") and joins[2].name == "Next", "fresh host pick forgets the seat")
 
 
+func check_picture_timeout() -> void:
+	prepare()
+	offer.otherPage = "/old"
+	await entry._fetch(entry._host)
+	await expect_join("Alex")
+	await stream()
+	submit()
+	await check_older_link("/old")
+	entry._panel.unload()
+	entry._toggle_panel()
+	await process_frame
+	await process_frame
+	var row := entry._panel.get_node_or_null("%ProfileFields/OtherPage") as Entry.SessionPanel.Fields.Row
+	check(row != null and row.focus_target().has_focus(), "reopening Settings restores the link")
+	entry._toggle_panel()
+	await lose()
+	offer.otherPage = "/fallback"
+	await advance(500)
+	await until_true(func() -> bool: return joins.size() == 2, "rejoin before missed picture")
+	await stream()
+	entry._attempt._deadline = 0
+	await advance(1)
+	var screen := entry._selection
+	var button := screen.get_node_or_null("%OtherPage") as Button
+	check(not entry._way.active and screen.visible and button != null and button.visible
+		and screen.get_node("%Message").text == "The picture did not start in time.",
+		"missed first picture offers the older page and stops recovery")
+	await advance(3000)
+	check(paths.count(OFFER) == 2, "no automatic retry on picture timeout with an older page")
+	if screen.visible:
+		await check_older_link("/fallback")
+		offer.erase("otherPage")
+		screen.get_node("%Retry").pressed.emit()
+		await until_true(func() -> bool: return joins.size() == 3, "manual retry after missed picture")
+		await stream()
+		entry._attempt._deadline = 0
+		await advance(1)
+		check(entry._hosts.visible, "without an older page a timeout still returns to hosts")
+
+
 func check_answered() -> void:
 	for kind: String in ["progress", "stream", "interrupted"]:
 		await play()
@@ -562,6 +602,7 @@ func run() -> void:
 	await check_timeout()
 	await check_manual()
 	await check_seat_retry()
+	await check_picture_timeout()
 	await check_answered()
 	await check_pending_layer()
 	await check_forced_close()

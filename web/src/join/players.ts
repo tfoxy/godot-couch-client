@@ -134,7 +134,9 @@ export function playerPicker(core: Core, host: SessionHost, status: HTMLOutputEl
       } else {
         const buttons = [...list.querySelectorAll('button')]
         const next = [...buttons.slice(index), ...buttons.slice(0, index).reverse()].find(row => !row.disabled)
-        const control = next ?? status.form!.querySelector<HTMLInputElement>('#automatic')!
+        const control = next ?? status.form!.querySelector<HTMLInputElement>('#automatic')
+          ?? status.form!.querySelector<HTMLElement>('#identity:not([hidden]) #player')
+          ?? status.form!.querySelector<HTMLButtonElement>('.entry-gear')!
         control.focus()
       }
     }

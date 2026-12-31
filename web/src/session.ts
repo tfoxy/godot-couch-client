@@ -50,6 +50,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
   let done = false
   let message = ''
   let refusal: string | undefined
+  let pictureFailure: 'no-webgl2' | 'picture-timeout' | undefined
   // A record can precede the view, so the attempt keeps what the panel says.
   const sharedScreen = ref(false)
 
@@ -79,6 +80,12 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
 
   function dispatch(event: object, bind?: (id: number) => void): void {
     if (done) return
+    // Keep the browser's reason while the core runs normal disconnect cleanup.
+    if ('type' in event && event.type === 'no-webgl2') {
+      pictureFailure = event.type
+      message = 'This browser cannot show the picture because WebGL 2 is unavailable.'
+      return dispatch({ type: 'disconnect' })
+    }
     const { effects, error } = JSON.parse(session.call('session_event', JSON.stringify({ viewGeneration, event })))
     if (error) {
       if (streamIdentity && 'type' in event && event.type === 'submitted') dispatch({ type: 'disconnect' })
@@ -124,7 +131,13 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
         case 'stream':
           clearDeadlines()
           answered()
-          streamTimer = setTimeout(timeout, 30_000)
+          streamTimer = setTimeout(() => {
+            if (host.otherPage) {
+              pictureFailure = 'picture-timeout'
+              message = 'The picture did not start in time.'
+            }
+            timeout()
+          }, 30_000)
           try {
             view = streamView(core, host, anchor, effect.descriptor, effect.presentationRevision, dispatch,
               () => { clearDeadlines(); playing = true; ready() }, canSample, profile, fallback, disablePrediction, seatId => {
@@ -180,7 +193,8 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
           socket?.close()
           const retry = (effect.reason === 'disconnected' || effect.reason === 'presentation') && playing && !message
           try {
-            if (refusal) closed(effect.reason, message, undefined, refusal)
+            if (pictureFailure) closed(pictureFailure, message)
+            else if (refusal) closed(effect.reason, message, undefined, refusal)
             else closed(effect.reason, message, retry ? target : undefined)
           } finally {
             if (!retained) dispose()

@@ -222,7 +222,7 @@ Reject redirects.
 Automatic reconnect and seat changes reuse the exact origin. A failed HTTPS
 connection is never retried over HTTP.
 
-| Selected origin | Accepted hosts | Highest layer |
+| Entered origin | Accepted hosts | Highest layer |
 | --- | --- | --- |
 | `https://` | Any valid host with a trusted certificate | A |
 | `http://` | A canonical dotted-quad IPv4 literal in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or 169.254.0.0/16, or 127.0.0.1 | B |
@@ -231,6 +231,12 @@ Host names, public and shared addresses, IPv6 literals and nonstandard IPv4
 spellings are refused over HTTP. An address typed without a scheme is HTTP on
 port 13337 by default and must meet the same rule. Other addresses need `https://`.
 [Origin vectors](vectors/session/origins.json) cover both clients.
+
+A web page served by the game host itself uses only the page's own
+`location.origin`, including its scheme and port. This needs no address
+entry and works with HTTP names such as `game.local`. The scheme still
+sets the layer limit. On pages without Web Crypto the client checks the
+profile digest with the receiver's JavaScript SHA-256 implementation.
 
 HTTP does not authenticate the host or protect traffic from others on the same
 network. They can read or change the player name, picture, input, settings and data
@@ -248,14 +254,15 @@ HTTP and HTTPS origins are separate saved hosts with separate resource caches, e
 on one machine. Never replace one with the other. Discovery is unauthenticated and
 only suggests an HTTP address. The player selects a host before any request.
 
-The host accepts session requests over HTTP only from a private or loopback peer
-addressing it by an accepted IPv4 literal in `Host`. Browser requests also need the
+For a separate client the host accepts session requests over HTTP only from
+a private or loopback peer addressing it by an accepted IPv4 literal in `Host`.
+Browser requests also need the
 exact configured client origin on both transports. The relay admits that origin over
 HTTP under the same rule. Its unguessable route, issued on an admitted control
 connection, remains the credential for each stream and resource request.
 
-A web client is an HTTPS page. Chromium permits its window to reach a private IPv4
-literal over HTTP after the player grants local network access. Dedicated workers
+The dedicated web client is an HTTPS page. Chromium permits its window to reach
+a private IPv4 literal over HTTP after the player grants local network access. Dedicated workers
 cannot fetch such an address, so host requests stay in the window. While the
 permission is undecided, a request may be waiting for the player's answer: the
 client asks the player to allow access and waits up to 60 seconds. The usual
@@ -421,7 +428,8 @@ GET `/client/session/offer.json` before each attempt, with the
 render-stream/24. Require auto-assignment or a host-rendered lobby. Prefer
 auto-assignment when both are available. Otherwise explain that a pre-seat
 choice is unavailable and do not join. Only a definitive readable 404 or 410
-on the offer warrants previous-client guidance. Never switch automatically.
+on the offer warrants advice to use a previous client or update the host.
+Never switch automatically.
 
 Optional `settingsAnchor` positions the shell gear in C and higher layers.
 Use `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or
@@ -454,6 +462,24 @@ changing the limit during play uses [the way back](#the-way-back). A fallback
 leaves the stored preference unchanged. Automatic reconnect and seat
 changes use the last attempt's layer as their maximum, including after an
 artifact or runtime downgrade.
+
+### Older page
+
+With a negotiated [minor](#session-minor), the offer may include a top-level
+`otherPage`, for example `"/old"`, including alongside [`refusal`](#refusals).
+It starts with `/` followed by at most 64 ASCII letters, digits, hyphens,
+underscores or slashes. No `//` or `..` is allowed. After the usual encoding
+checks, ignore an invalid value. The core returns a valid path unchanged
+in `session_start`, including on a refused offer. See the
+[older page vectors](vectors/session/other-page.json).
+
+Show **Open the older page** at the end of **Settings → Advanced** and
+beside the explanation for `picture-unsupported`, a first picture missing
+30 seconds after `stream`, or a browser without WebGL 2. In the last case,
+explain that WebGL 2 is unavailable and stop automatic retries. Without a
+valid path omit both controls. Only the player's action opens the path on
+the origin that made the offer, in the same tab on the web or in the system
+browser from the app.
 
 ### Player selection
 
@@ -534,9 +560,10 @@ The refusal has a string `code` and a display string `text`. The codes are
 * `picture-unsupported` when the host cannot stream its picture.
 
 `session_start` returns `{"error":"seat_unavailable","code":code,"text":text}`
-for a refused offer with a known code, and only `error` and `text` if the code
-is an unknown string. With no `refusal` it returns the existing
-`{"error":"seat_unavailable"}`. A refusal does not start an attempt or advance
+for a refused offer with a known code, omitting `code` for an unknown string.
+With no `refusal` it returns `{"error":"seat_unavailable"}`. In either case
+the result also includes a valid [`otherPage`](#older-page) if supplied.
+A refusal does not start an attempt or advance
 the generation. A malformed refusal on an otherwise unavailable offer is
 `invalid_offer`. The [refused offer vectors](vectors/session/refused-offer.json)
 contain the complete offers and expected core responses for each code.

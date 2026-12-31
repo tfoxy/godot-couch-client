@@ -45,7 +45,7 @@ export function offerSession() {
 }
 
 export async function directOffer(origin: string, request: OfferRequest) {
-  const host = new SessionHost(origin)
+  const host = new SessionHost(origin === location.origin ? SessionHost.page : origin)
   return request.ask(await request.load(), host)
 }
 
