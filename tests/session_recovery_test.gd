@@ -14,12 +14,16 @@ class Clock extends Entry.ConnectionCheck.Services:
 
 class Screen extends Entry.Display:
 	var keyboard := false
+	var field := true
 
 	func screen_size(_window: Window) -> Vector2i:
 		return Vector2i(1920, 1080)
 
 	func keyboard_visible() -> bool:
 		return keyboard
+
+	func typing(_viewport: Viewport) -> bool:
+		return field
 
 
 class RecoveryHost extends Host:
@@ -300,6 +304,24 @@ func check_keyboard_rotation() -> void:
 	await entry._fetch(entry._host)
 	await until_true(func() -> bool: return joins.size() == 1, "join after keyboard closes")
 	check(is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080), "join sees rotation under keyboard")
+
+
+func check_left_over_keyboard() -> void:
+	prepare()
+	var screen := entry.display as Screen
+	screen.mobile = true
+	root.size = Vector2i(1080, 2400)
+	screen.field = false
+	screen.keyboard = true
+	root.size = Vector2i(2400, 1080)
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "join with a left-over keyboard")
+	check(is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080), "a keyboard nobody opened hides no shape")
+	screen.field = true
+	root.size = Vector2i(2400, 600)
+	screen.field = false
+	await advance(500)
+	check(aspects.is_empty(), "an opened keyboard leaves the box alone until it closes")
 
 
 func close_stream(attempt: Entry.Attempt, code: int, reason: String) -> void:
@@ -1035,6 +1057,7 @@ func run() -> void:
 	await check_reload()
 	await check_shape()
 	await check_keyboard_rotation()
+	await check_left_over_keyboard()
 	await check_ending(false)
 	await check_ending(true)
 	await check_ending(false, true)

@@ -42,6 +42,7 @@ var _previous_mode := -1
 var display := Display.new()
 var _unobscured_box := Vector2i.ZERO
 var _window_obscured := false
+var _typed := false
 var _keep_on := false
 var _suspended := false
 var _focused := true
@@ -657,14 +658,22 @@ class Display:
 		return DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) \
 			and DisplayServer.virtual_keyboard_get_height() > 0
 
+	func typing(viewport: Viewport) -> bool:
+		var focused := viewport.gui_get_focus_owner()
+		return focused is LineEdit or focused is TextEdit
+
 
 func _auto_fullscreen() -> bool:
 	return not display.mobile and _previous_mode < 0
 
 
 # The keyboard can already be open at join, for example after editing a name.
+# Android can report a keyboard left over from an app that was closed while typing, and keeps
+# doing so until the next one moves. Before a text field had the focus there is none.
 func _remember_window() -> void:
 	_window_obscured = display.keyboard_visible()
+	_typed = _typed or _window_obscured and display.typing(get_viewport())
+	_window_obscured = _window_obscured and _typed
 	if _window_obscured:
 		return
 	_unobscured_box = get_window().size
