@@ -398,6 +398,7 @@ func _run() -> void:
 	full_and_broken_storage()
 	without_a_minor()
 	touch_marks()
+	picture_points()
 	still_picture_lift()
 	gestures_after_prediction()
 	if failures == 0:
@@ -1251,9 +1252,9 @@ func without_a_minor() -> void:
 
 
 ## A drawn stream of `layer`, so that an event takes the shell's own way to the
-## wire. The picture is 100 units wide, shown at twice that with a bar of 20 above
-## and below. `gestures` is what the host reports, null for a host that does not.
-func playing(layer: String, gestures: Variant, minor := 1) -> WireAttempt:
+## wire. By default a 100 pixel square is shown at twice its size with a bar
+## of 20 above and below. `gestures` is null for a host that reports none.
+func playing(layer: String, gestures: Variant, minor := 1, picture := Vector2i(100, 100)) -> WireAttempt:
 	var definition := CHOICES.duplicate(true)
 	definition.gestures = {"peek": true, "drag": true, "scroll": false}
 	var values := PLAIN
@@ -1264,15 +1265,16 @@ func playing(layer: String, gestures: Variant, minor := 1) -> WireAttempt:
 		values = {"speed": 2}
 	var attempt := join_session("computer", definition, minor, "example", layer)
 	receive(attempt, {"type": "stream", "descriptor": {"url": "/relay/ws", "resourceBase": "/relay",
-		"token": "test", "protocol": 24, "presentation": [100, 100]}, "presentationRevision": 5})
+		"token": "test", "protocol": 24, "presentation": [picture.x, picture.y]}, "presentationRevision": 5})
 	allow(attempt)
 	attempt.event({"type": "submitted", "displayedRevision": 5})
 	attempt.displayed = true
 	report(attempt, values, {} if gestures == null else {"gestures": gestures})
 	attempt.view = attempt.host.create_view()
-	attempt.view._host_content_rect = CONTENT
+	attempt.view.expected_presentation = picture
+	attempt.view._host_content_rect = Rect2(Vector2.ZERO, Vector2(picture))
 	attempt._viewport = SubViewport.new()
-	attempt._viewport.size = Vector2i(100, 100)
+	attempt._viewport.size = picture
 	attempt.image = TextureRect.new()
 	attempt.image.size = Vector2(200, 240)
 	if attempt.profile != null:
@@ -1482,6 +1484,60 @@ func owned_contact(attempt: WireAttempt, mark: String, cancelled: String, label:
 		var release := up if ending == "up" else cut
 		check(lines.count(release) == 1 and lines.all(func(line: String) -> bool: return line in [move, release]),
 				"%s drag %s: %s" % [label, ending, lines])
+
+
+func points(attempt: WireAttempt) -> Array:
+	attempt._flush_motion()
+	var result := []
+	for message: Dictionary in attempt.sent("input"):
+		var action: Dictionary = message.action
+		var kind: String = action.kind
+		if kind == "button":
+			kind = "down" if action.pressed else "up"
+		result.append([kind, Vector2(action.x, action.y)])
+	marks(attempt)
+	return result
+
+
+## Display the picture at half size between two 60 pixel bars. The host
+## fits it separately into its own window, which can have different bars.
+func picture_points() -> void:
+	for window: Vector2 in [Vector2(1920, 1080), Vector2(2560, 1440), Vector2(1280, 720)]:
+		for width: int in [1920, 2340, 2520]:
+			var picture := Vector2i(width, 1080)
+			var content := Vector2(picture) * window.x / width
+			for layer: String in ["C", "B"]:
+				var label := "%s window %s picture %s" % [layer, window, picture]
+				var attempt := playing(layer, null, 1, picture)
+				attempt.view._host_content_rect = Rect2((window - content) / 2, content)
+				attempt.image.size = Vector2(width * 0.5, 660)
+				var at := Vector2(310, 220)
+				var tap := Vector2(620, 320)
+				var last := Vector2(820, 440)
+				finger(attempt, at, true)
+				finger(attempt, at, false)
+				check(points(attempt) == [["down", tap], ["up", tap]], label + " tap")
+				var wheel := InputEventMouseButton.new()
+				wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+				wheel.pressed = true
+				wheel.position = at
+				attempt.forward(wheel)
+				check(points(attempt) == [["wheel", tap]], label + " wheel")
+				hover(attempt, at, false)
+				check(points(attempt) == [["move", tap]], label + " mouse move")
+				finger(attempt, at, true)
+				slide(attempt, Vector2(410, 280))
+				finger(attempt, Vector2(410, 30), false)
+				check(points(attempt) == [["down", tap], ["move", last], ["up", last]],
+					label + " release in a bar uses the last point")
+				if layer == "B":
+					# HalfReceiver stands in for a movement pick in picture pixels.
+					click(attempt, Vector2(23, 75), true)
+					check(attempt.controls.held.is_empty(), label + " profile owns the card")
+					check(points(attempt) == [["down", Vector2(46, 30)]], label + " card press")
+					click(attempt, Vector2(23, 75), false)
+					settled(attempt)
+				stop(attempt)
 
 
 func touch_marks() -> void:

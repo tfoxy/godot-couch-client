@@ -56,6 +56,7 @@ var _choosing := false
 var _before_panel: Control
 var _selected_seat := ""
 var _offer := {}
+var _downloads: Array[Download] = []
 var _offered_generation := 0
 var _profile: Profile
 var _guard := ShaderGuard.new()
@@ -544,6 +545,12 @@ func _retry_offer() -> void:
 
 
 func _abandon_offer() -> void:
+	# Freeing the host stops its requests without waking _choose. Resume it
+	# now, after the epoch changed, so it releases both files.
+	var pending := _downloads
+	_downloads = []
+	for download: Download in pending:
+		download.cancel()
 	if _profile != null:
 		_profile.free()
 		_profile = null
@@ -553,6 +560,25 @@ func _abandon_offer() -> void:
 		_host.core.call(&"call_value", "session_event", JSON.stringify({
 			"viewGeneration": _offered_generation, "event": {"type": "disconnect"}}))
 	_offered_generation = 0
+
+
+# Either file can be ready immediately. Start both reads before waiting, but
+# always decide whether the controls work before considering prediction.
+class Download extends RefCounted:
+	signal finished
+	var result: Dictionary
+
+	func start(host: SessionHost, kind: String, spec: Dictionary, minor := 0) -> void:
+		_finish(await host.artifact(kind, spec, minor))
+
+	func cancel() -> void:
+		_finish({"error": "cancelled"})
+
+	func _finish(reply: Dictionary) -> void:
+		if not result.is_empty():
+			return
+		result = reply
+		finished.emit()
 
 
 func _choose(layer: String) -> void:
@@ -565,11 +591,18 @@ func _choose(layer: String) -> void:
 	if layer != "C":
 		_connecting.report("Loading controls…")
 		var minor := int(offer.get("minor", 0))
-		var data := await host.artifact("profile", offer.available[1], minor)
+		var controls := Download.new()
+		var prediction := Download.new()
+		_downloads = [controls, prediction]
+		controls.start(host, "profile", offer.available[1], minor)
+		if layer == "A" and not controls.result.has("error"):
+			prediction.start(host, "predictor", offer.available[2])
+		if controls.result.is_empty():
+			await controls.finished
 		if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 			return
 		var active := Profile.new()
-		if not active.start(offer.viewGeneration, data.get("bytes", PackedByteArray()),
+		if not active.start(offer.viewGeneration, controls.result.get("bytes", PackedByteArray()),
 				offer.get("dragContinuity", false), minor, offer.get("gameId", "")):
 			active.free()
 			active = null
@@ -578,12 +611,14 @@ func _choose(layer: String) -> void:
 			# Cancelling an HTTPRequest does not resume the suspended coroutine.
 			# Keep ownership explicit through cancellation and tree exit.
 			_profile = active
-			var guest := await host.artifact("predictor", offer.available[2])
+			if prediction.result.is_empty():
+				await prediction.finished
 			if epoch != _epoch or _suspended or not is_instance_valid(host) or host != _host:
 				return
-			if guest.has("error") or not active.enable_prediction(guest.bytes):
+			if prediction.result.has("error") or not active.enable_prediction(prediction.result.bytes):
 				_preference = "B"
 				_connecting.report("Joining with extra controls…")
+		_downloads.clear()
 		_profile = active
 	if not _selected_seat.is_empty() and (_profile == null or not _profile.has_seat(_selected_seat)):
 		if _profile != null:

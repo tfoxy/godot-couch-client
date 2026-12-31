@@ -487,11 +487,13 @@ func forward(input: InputEvent) -> void:
 	if drawn.x > image.size.x:
 		drawn = Vector2(image.size.x, floorf(size.y * image.size.x / size.x))
 	var fit := Rect2((image.size - drawn) / 2, drawn)
+	# Both picking and wire input use picture pixels. The host applies its own window fit.
+	var picture := Rect2(Vector2.ZERO, size)
 	if profile != null and not controls.held.has("left"):
 		var scale := minf(image.size.x / 440, image.size.y / 400) if OS.has_feature("mobile") else 1.0
-		if profile.forward(input, fit, view._host_content_rect, size, maxf(scale, 0.001)):
+		if profile.forward(input, fit, picture, size, maxf(scale, 0.001)):
 			return
-	var action := controls.translate(input, fit, view._host_content_rect)
+	var action := controls.translate(input, fit, picture)
 	if not action.is_empty():
 		send_action(action)
 

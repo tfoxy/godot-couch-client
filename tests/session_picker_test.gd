@@ -22,6 +22,7 @@ class FixtureHost extends "res://shell/session/host.gd":
 	const MODULE := "0061736d0100000001060160017f017f03020100050401010101071102066d656d6f72790200047374657000000a0601040041000b"
 	signal answer
 	var waiting := false
+	var delayed := ""
 	var requests: Array[String] = []
 	var paths: Array[String] = []
 	var minor := 0
@@ -46,7 +47,7 @@ class FixtureHost extends "res://shell/session/host.gd":
 	func _read(kind: String, _limit: int, query := "") -> Dictionary:
 		requests.append(kind)
 		paths.append(kind + query)
-		if waiting:
+		if waiting or delayed == kind:
 			await answer
 		if kind == missing:
 			return {"error": "unavailable"}
@@ -165,8 +166,6 @@ func check_local(layer: String, preferred := "A") -> void:
 		expect_join(layer, expected, "HTTP Join")
 		await reconnect()
 		expected.append("offer")
-		if layer == "B":
-			expected.append("profile")
 		expect_join(layer, expected, "HTTP reconnect")
 		check(host.control_calls == 2 and entry._host == host and host.origin == "http://192.168.1.5:13337",
 			"HTTP reconnect retains the chosen origin")
@@ -175,13 +174,13 @@ func check_local(layer: String, preferred := "A") -> void:
 			entry._attempt._next_seat = "02"
 			entry._attempt.event({"type": "disconnect"})
 			await create_timer(0.6).timeout
-			expected.append_array(["offer", "profile"])
+			expected.append("offer")
 			expect_join("B", expected, "HTTP seat change")
 			check(entry._host == host and entry._selected_seat == "02", "seat change retains the HTTP host")
 			joined.clear()
 			entry.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 			entry.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
-			expected.append_array(["offer", "profile"])
+			expected.append("offer")
 			expect_join("B", expected, "HTTP resume")
 			check(entry._host == host and host.origin == "http://192.168.1.5:13337", "resume retains the origin")
 	entry.free()
@@ -530,6 +529,102 @@ func check_minor() -> void:
 		entry.free()
 
 
+func check_concurrent() -> void:
+	for delayed: String in ["profile", "predictor"]:
+		await setup()
+		host.delayed = delayed
+		choose("A")
+		check(host.requests == ["offer", "profile", "predictor"] and joined.is_empty(),
+			"both files requested while waiting for " + delayed)
+		host.answer.emit()
+		expect_join("A", ["offer", "profile", "predictor"], "last reply is " + delayed)
+		check(entry._downloads.is_empty(), "released downloads after joining with " + delayed + " last")
+		entry.free()
+	for delayed: String in ["profile", "predictor"]:
+		await setup()
+		host.delayed = delayed
+		choose("A")
+		var pending := entry._downloads[0 if delayed == "profile" else 1]
+		var completions: Array[bool] = []
+		pending.finished.connect(func() -> void: completions.append(true))
+		entry._leave()
+		host.answer.emit()
+		check(completions.size() == 1 and pending.result.has("error"), "cancel " + delayed + " only once")
+		check(joined.is_empty() and entry._profile == null, "ignore late " + delayed + " after leaving")
+		entry.free()
+	await setup()
+	host.waiting = true
+	choose("A")
+	entry.free()
+	check(joined.is_empty(), "free with both files pending")
+	await setup(true, "profile")
+	host.delayed = "profile"
+	choose("A")
+	host.answer.emit()
+	check(joined == ["C"], "a predictor cannot replace failed controls")
+	entry.free()
+
+
+func check_abandoned_downloads() -> void:
+	for delayed: String in ["profile", "predictor"]:
+		await setup()
+		host.delayed = delayed
+		choose("A")
+		var downloads := entry._downloads.map(func(file: Entry.Download) -> WeakRef: return weakref(file))
+		check(downloads.size() == 2, "observed both downloads while waiting for " + delayed)
+		entry._leave()
+		await settle()
+		check(not is_instance_valid(host), "host freed while waiting for " + delayed)
+		check(downloads.all(func(ref: WeakRef) -> bool: return ref.get_ref() == null),
+			"leaving releases both downloads while waiting for " + delayed)
+		entry.free()
+
+
+class OrderedHost extends "res://shell/session/host.gd":
+	signal old_reply
+	signal new_reply
+	var pending: Signal
+	var reads := 0
+
+	func _read(_kind: String, _limit: int, _query := "") -> Dictionary:
+		reads += 1
+		if pending == old_reply:
+			await old_reply
+			return {"bytes": "old".to_utf8_buffer()}
+		if pending == new_reply:
+			await new_reply
+		return {"bytes": "new".to_utf8_buffer()}
+
+
+func check_reply_order() -> void:
+	var old_spec := {"bytes": 3, "sha256": "old".sha256_text()}
+	var new_spec := {"bytes": 3, "sha256": "new".sha256_text()}
+	for kind: String in ["profile", "predictor"]:
+		for order: String in ["old first", "new first", "new cached"]:
+			var source := OrderedHost.new("https://fixture.example")
+			if order == "new cached":
+				await source.artifact(kind, new_spec)
+			var older := Entry.Download.new()
+			var newer := Entry.Download.new()
+			source.pending = source.old_reply
+			older.start(source, kind, old_spec)
+			source.pending = source.new_reply
+			newer.start(source, kind, new_spec)
+			source.pending = Signal()
+			if order == "old first":
+				source.old_reply.emit()
+				source.new_reply.emit()
+			else:
+				source.new_reply.emit()
+				source.old_reply.emit()
+			check(older.result.get("bytes") == "old".to_utf8_buffer()
+				and newer.result.get("bytes") == "new".to_utf8_buffer(), kind + " returns each requested file")
+			var result := await source.artifact(kind, new_spec)
+			check(source.reads == 2 and result.get("bytes") == "new".to_utf8_buffer(),
+				"%s reuses latest digest after both replies (%s)" % [kind, order])
+			source.free()
+
+
 func run() -> void:
 	if listener.listen(0, "127.0.0.1") != OK:
 		printerr("FAIL could not start picker fixture listener")
@@ -545,6 +640,9 @@ func run() -> void:
 	await check_local("B")
 	await check_local("B", "B")
 	await check_minor()
+	await check_concurrent()
+	await check_abandoned_downloads()
+	await check_reply_order()
 	await setup()
 	check(button_named("Join").has_focus(), "Join has default focus")
 	check(host.requests == ["offer"] and joined.is_empty(), "picker fetches only the offer")
@@ -554,19 +652,19 @@ func run() -> void:
 		entry._attempt.event({"type": "fallback", "layer": "B"})
 		check(entry._preference == "B" and entry._attempt.profile != null, "runtime A failure keeps B")
 		await reconnect()
-		expect_join("B", ["offer", "profile", "predictor", "offer", "profile"], "after B downgrade")
+		expect_join("B", ["offer", "profile", "predictor", "offer"], "after B downgrade")
 	if entry._attempt != null:
 		entry._attempt.fallback()
 		check(entry._preference == "C" and entry._attempt.profile == null, "runtime B failure removes B")
 		await reconnect()
-		expect_join("C", ["offer", "profile", "predictor", "offer", "profile", "offer"], "after C downgrade")
+		expect_join("C", ["offer", "profile", "predictor", "offer", "offer"], "after C downgrade")
 	entry.free()
 
 	await setup(true, "", "prediction", "", "B")
 	choose("B")
 	expect_join("B", ["offer", "profile"], "explicit B")
 	await reconnect()
-	expect_join("B", ["offer", "profile", "offer", "profile"], "explicit B reconnect")
+	expect_join("B", ["offer", "profile", "offer"], "explicit B reconnect")
 	entry.free()
 
 	await setup(true, "", "prediction", "", "C")
@@ -581,14 +679,14 @@ func run() -> void:
 	expect_join("B", ["offer", "profile"], "B-only host")
 	host.with_prediction = true
 	await reconnect()
-	expect_join("B", ["offer", "profile", "offer", "profile"], "new A offer on B reconnect")
+	expect_join("B", ["offer", "profile", "offer"], "new A offer on B reconnect")
 	entry.free()
 
 	await setup(true, "predictor")
 	choose("A")
 	expect_join("B", ["offer", "profile", "predictor"], "failed A")
 	await reconnect()
-	expect_join("B", ["offer", "profile", "predictor", "offer", "profile"], "failed A reconnect")
+	expect_join("B", ["offer", "profile", "predictor", "offer"], "failed A reconnect")
 	entry.free()
 
 	await setup(true, "profile")

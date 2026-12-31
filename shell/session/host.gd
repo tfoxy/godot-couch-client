@@ -22,6 +22,9 @@ var host_shaders := false
 var static_shaders := false
 ## Not asked for this time, because the app ended while they started.
 var shaders_refused := false
+# Only the last verified file of each kind, for the life of this host.
+var _verified: Dictionary[String, Dictionary] = {}
+var _latest: Dictionary[String, int] = {}
 
 
 func _init(address: String) -> void:
@@ -143,13 +146,24 @@ func player_icon(path: String) -> Dictionary:
 func artifact(kind: String, spec: Dictionary, minor := 0) -> Dictionary:
 	if kind != "profile" and not (kind == "predictor" and is_secure()):
 		return {"error": "invalid_artifact"}
+	# Even a cache hit supersedes a read still in flight from before suspension.
+	var request := int(_latest.get(kind, 0)) + 1
+	_latest[kind] = request
 	var size: int = int(spec.get("bytes", 0))
+	var digest: String = spec.get("sha256", "")
+	var source := origin
+	var kept: Dictionary = _verified.get(kind, {})
+	if kept.get("origin") == source and kept.sha256 == digest and kept.bytes.size() == size:
+		return {"bytes": kept.bytes.duplicate()}
 	var response: Dictionary = await _read(kind, size, MINOR_QUERY if kind == "profile" and minor > 0 else "")
 	if response.has("error"):
 		return response
 	var bytes: PackedByteArray = response.bytes
-	if not matches(bytes, size, spec.get("sha256", "")):
+	if not matches(bytes, size, digest):
 		return {"error": "artifact_mismatch"}
+	# PackedByteArray is passed by reference. Callers must not change the verified copy.
+	if request == _latest[kind]:
+		_verified[kind] = {"origin": source, "sha256": digest, "bytes": bytes.duplicate()}
 	return response
 
 
