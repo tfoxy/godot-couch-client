@@ -7,6 +7,7 @@ tests=(
   test-install-agent-config.sh
   test-claude-guard.sh
   test-commit-msg-hook.sh
+  test-collect-changelog.sh
   test-pre-commit-hook.sh
   test-pre-push-hook.sh
   test-check-public-tree.sh

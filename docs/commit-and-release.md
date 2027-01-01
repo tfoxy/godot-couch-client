@@ -31,6 +31,9 @@ Use `Changelog: none` when the change has no user-visible effect. Write release 
 what changes for someone running the client or integrating with it. Use an optional
 `Refs: godot-scenewire@<sha>` trailer for linked changes across repositories.
 
+Indent the continuation lines of a wrapped trailer. Each `Changelog:` trailer becomes one entry, so a
+commit can carry several.
+
 ```text
 fix(packs): report invalid pack metadata when mounting
 
