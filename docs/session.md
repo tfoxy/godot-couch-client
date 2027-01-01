@@ -110,6 +110,11 @@ before the host's control message arrives.
 The web client replaces a kept picture only when the new one has its images,
 or 2 s after its first draw, and reports `submitted` at that swap.
 
+The web client keeps up to 128 MiB of the joined host's resource files in
+memory, each checked against its hash. The receiver that replaces one, after
+a change of shape, a reconnection or a seat change, does not request them
+again. Leaving, joining another host and the end of the session free them.
+
 A connection lost after the host assigned a stream, but before its first
 picture, comes back the same way in both clients. There is no picture to keep,
 so **Reconnecting…** shows at once. A connection lost before that assignment
@@ -306,7 +311,9 @@ The dedicated web client is an HTTPS page. Chromium permits its window to reach
 a private IPv4 literal, a 100.64.0.0/10 address, 127.0.0.1 or `localhost` over HTTP
 and WebSocket after the player grants local network access, and blocks a public
 address as mixed content (observed in Chromium 148). Dedicated workers
-cannot fetch such an address, so host requests stay in the window. While the
+cannot fetch such an address, so host requests stay in the window. A page the
+host serves itself has the host's origin and needs no permission, so it fetches
+resource files in workers, as the client does from an HTTPS host. While the
 permission is undecided, a request may be waiting for the player's answer: the
 client asks the player to allow access and waits up to 60 seconds. The usual
 15-second limit starts when the player answers or the host responds. If the

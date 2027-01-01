@@ -1,6 +1,6 @@
 import { t } from './i18n'
 import { createApp, ref, type Ref } from 'vue'
-import { createRenderStreamClient, type RenderStreamClientOptions } from '@scenewire/render-stream-client'
+import { createRenderStreamClient, type RenderStreamClientOptions, type ResourceMemory } from '@scenewire/render-stream-client'
 import { carrierTransport } from '@scenewire/render-stream-client/transport'
 import type { Core } from '../core'
 import type { Settings, SettingsManifest } from './core-api'
@@ -31,7 +31,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   fallback: () => void, disablePrediction: () => void, switchSeat: (id: string) => void,
   sharedScreen: Ref<boolean> = ref(false), streamIdentity = false,
   sound?: ReturnType<typeof viewSound>, createReceiver = createRenderStreamClient,
-  replacing = false, drawn: () => void = () => {}) {
+  replacing = false, drawn: () => void = () => {}, resourceMemory?: ResourceMemory) {
   const options = host.receiverOptions(descriptor)
   const lifetime = new AbortController()
   const { signal } = lifetime
@@ -115,7 +115,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   const open = carrierTransport(options.carrier, options)
   let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
-    ...options, canvas, pacingObserver: observer, ...motionOptions(),
+    ...options, canvas, pacingObserver: observer, resourceMemory, ...motionOptions(),
     // An image still on its way draws a small preview of itself, or nothing, instead of a white shape.
     loadingPlaceholder: 'preview', loadingPreview: { page: 64, region: 32 },
     transport(endpoint, subprotocol, on) {

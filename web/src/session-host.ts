@@ -245,8 +245,9 @@ export class SessionHost {
       carrier: 'websocket' as const,
       ...(this.hostShaders ? {} : { shaderMode: 'parametersOnly' as const }),
       rejectResourceRedirects: true,
-      // The browser's local network grant applies to window fetches.
-      fetchInWorker: this.secure,
+      // The browser's local network grant applies to window fetches. A page the host serves
+      // itself needs no grant, and neither does an HTTPS host.
+      fetchInWorker: this.secure || this.origin === location.origin,
       core: {
         glueUrl: receiver + 'rs_gsw_wasm_client.js',
         wasmUrl: receiver + 'rs_gsw_wasm_bg.wasm',

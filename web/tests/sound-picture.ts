@@ -4,6 +4,11 @@ import type { RenderStreamClientOptions } from '@scenewire/render-stream-client'
 
 export class MovementReceiver {}
 
+// It loads no resource files to keep.
+export class ResourceMemory {
+  clear() {}
+}
+
 export function createRenderStreamClient({ transport, endpoint, onPresentation }: RenderStreamClientOptions) {
   if ('audio' in endpoint) throw new Error('Sound credential reached the picture')
   const relay = transport!(endpoint, 'picture', {

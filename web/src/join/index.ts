@@ -2,6 +2,7 @@ import { t } from '../i18n'
 import type { Core } from '../../core'
 import { refusalText, type SessionHost } from '../session-host'
 import { createApp, watch } from 'vue'
+import { ResourceMemory } from '@scenewire/render-stream-client'
 import ReconnectOverlay from '../ReconnectOverlay.vue'
 import { icons } from '../icons'
 import { menuGamepad } from '../menu-gamepad'
@@ -15,6 +16,8 @@ import { stepsView } from './steps-view'
 import { directOffer, offerSession, type HostPage, type Layer } from './offer'
 
 const localConnectionHelp = t('join.local_help')
+/** The most a joined host's resource files take of this page's memory. */
+const resourceBytes = 128 << 20
 
 interface StartOptions {
   reconnect?: JoinTarget
@@ -56,6 +59,22 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   const offers = offerSession()
   const check = page?.check ?? directOffer
   let lastOrigin: string | undefined
+  // The resource files of the joined host. The receiver that replaces one, after a turn, a
+  // return or a seat change, takes them from here instead of asking the host again.
+  let resources: { origin: string; memory: ResourceMemory } | undefined
+  function resourcesOf(origin: string) {
+    if (resources && resources.origin !== origin) forgetResources()
+    resources ??= { origin, memory: new ResourceMemory({ maxBytes: resourceBytes }) }
+    return resources.memory
+  }
+  /** For leaving, another host and the end of the session. Not part of `reset`, which a restart
+   * on the same host passes through. */
+  function forgetResources() {
+    const memory = resources?.memory
+    resources = undefined
+    // A close arrives here before its receiver is disposed, and a running one fills the memory again.
+    if (memory) queueMicrotask(() => memory.clear())
+  }
 
   // The button is also Connect, Cancel and Retry. Only Join waits for a name, as in the app.
   let asksName = false
@@ -182,6 +201,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function cancelSelection() {
     settings.close()
+    forgetResources()
     // A join that restarts is still under way, while its list runs.
     if (hosted && (joining || steps.afterJoin) && lastOrigin) return selection(lastOrigin, '')
     reset()
@@ -227,6 +247,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   function leave() {
     settings.close()
+    forgetResources()
     if (hosted && lastOrigin) return selection(lastOrigin, t('session.left'))
     reset()
     status.textContent = t('session.left')
@@ -246,6 +267,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       recovery = recoveryView(current.anchor, dispose, dropped ? 0 : presentation ? shapeQuietMs : 500, () => {
         const last = current?.target ?? target ?? choice
         reset()
+        forgetResources()
         status.textContent = t('session.reconnect_failed')
         submitAs(t('common.retry'))
         retry = () => { void start(origin, { resume: last }) }
@@ -316,6 +338,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       text = choice?.seatId ? seatUnavailable : ''
     }
     if (current || recovery) reset()
+    // A refused name or place leads to another choice on this host; anything else ends the session.
+    if (code !== 'name-unknown' && code !== 'place-taken') forgetResources()
     settings.otherPage = otherPage
     status.textContent = text
     if (code === 'picture-unsupported') {
@@ -521,6 +545,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           }
           if (reason === 'left') return leave()
           reset()
+          forgetResources()
           if (message) status.textContent = message
           else if (!hosted && !host.secure && !reached && reason === 'disconnected') status.textContent = localConnectionHelp
           else status.textContent = t('session.ended')
@@ -528,7 +553,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         layer => {
           if (attempt.signal.aborted) return
           selected = layer
-        }, offer.streamIdentity, offer.aspect, offer.audio, recovery?.holdsPicture)
+        }, offer.streamIdentity, offer.aspect, offer.audio, recovery?.holdsPicture,
+        resourcesOf(host.origin))
       current = connection
       status.textContent = ''
       steps.offered()
@@ -655,6 +681,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   window.addEventListener('pagehide', () => {
     settings.close()
     reset()
+    forgetResources()
     offers.free()
   })
 

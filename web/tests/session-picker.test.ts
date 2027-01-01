@@ -2001,3 +2001,88 @@ it.each(['name-unknown', 'place-taken'].flatMap(code => ['joins', 'is cancelled'
     }
     join.reset()
   })
+
+const memory = (view: number) => vi.mocked(streamView).mock.calls[view][18]!
+const disposed = (view: number) => vi.mocked(vi.mocked(streamView).mock.results[view].value.dispose)
+
+/** A join that plays with controls, with a watch on the resource memory its receiver got. */
+async function playing() {
+  offered = 2
+  await checkHost()
+  button().click()
+  const socket = await socketAt(0, 'B')
+  const clear = vi.spyOn(memory(0), 'clear')
+  return { socket, clear }
+}
+
+it('keeps the resource memory through a turn of the phone and a seat change', async () => {
+  const { clear } = await playing()
+  vi.mocked(streamView).mock.lastCall![5]({ type: 'presentation' })
+  await socketAt(1, 'B')
+  vi.mocked(streamView).mock.lastCall![11]!('two')
+  await socketAt(2, 'B')
+  expect(streamView).toHaveBeenCalledTimes(3)
+  expect(memory(1)).toBe(memory(0))
+  expect(memory(2)).toBe(memory(0))
+  expect(clear).not.toHaveBeenCalled()
+})
+
+it.each(['Leave in play', 'Leave on the way back', 'Cancel on the way back'])(
+  'clears the resource memory after its receiver is disposed on %s', async way => {
+    const { socket, clear } = await playing()
+    if (way === 'Leave in play') vi.mocked(streamView).mock.lastCall![5]({ type: 'leave' })
+    else {
+      const served = globalThis.fetch
+      vi.stubGlobal('fetch', () => new Promise<Response>(() => {}))
+      socket.onclose()
+      if (way === 'Cancel on the way back') button().click()
+      else {
+        await vi.waitFor(() => expect(document.querySelector('.reconnect .leave')).not.toBeNull(), 2000)
+        document.querySelector<HTMLButtonElement>('.reconnect .leave')!.click()
+      }
+      vi.stubGlobal('fetch', served)
+    }
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce())
+    expect(disposed(0)).toHaveBeenCalledOnce()
+    expect(clear.mock.invocationCallOrder[0]).toBeGreaterThan(disposed(0).mock.invocationCallOrder[0])
+  })
+
+it.each(['the host refuses the way back', 'the way back gives up'])(
+  'clears the resource memory when the session ends because %s', async end => {
+    const { socket, clear } = await playing()
+    if (end === 'the way back gives up') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.stubGlobal('fetch', () => new Promise<Response>(() => {}))
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(statusText()).toBe(english['session.reconnect_failed'])
+    } else {
+      offerExtra = { minor: 1, refusal: { code: 'unknown-reason', text: 'Cannot join now.' }, autoSeat: false }
+      socket.onclose()
+      await vi.waitFor(() => expect(statusText()).toBe('Cannot join now.'))
+    }
+    await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce())
+    expect(clear.mock.invocationCallOrder[0]).toBeGreaterThan(disposed(0).mock.invocationCallOrder[0])
+  })
+
+it('keeps the resource memory for another choice on the same host and clears it for another host', async () => {
+  const { socket, clear } = await playing()
+  // Refusal codes need a minor version.
+  offerExtra = { minor: 1 }
+  socket.onclose()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
+  openSocket(1).receive({ type: 'denied', code: 'name-unknown', text: 'Choose another player.' })
+  // Player selection on the same host again.
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(clear).not.toHaveBeenCalled()
+  const address = document.querySelector<HTMLInputElement>('#address')!
+  address.value = 'https://other.example'
+  address.dispatchEvent(new Event('input'))
+  expect(clear).not.toHaveBeenCalled()
+  button().click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  await vi.waitFor(() => expect(clear).toHaveBeenCalledOnce())
+  button().click()
+  await socketAt(2, 'B', expect.any(Number))
+  expect(memory(1)).not.toBe(memory(0))
+})

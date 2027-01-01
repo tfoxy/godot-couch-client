@@ -7,6 +7,7 @@ import type { InputResult, SessionProfile } from './session-profile'
 import { pictureShape } from './session-aspect'
 import { viewSound } from './browser-sound'
 import type { SoundState } from './sound'
+import type { ResourceMemory } from '@scenewire/render-stream-client'
 import { streamView } from './stream-view'
 import type { Stage } from './join/steps'
 
@@ -31,7 +32,7 @@ type Effect =
 export function play(core: Core, session: CoreSession, host: SessionHost, viewGeneration: number, anchor: string,
   answered: (progress?: string, stage?: Stage) => void, ready: () => void, closed: (reason: string, message: string, reconnect?: JoinTarget, code?: string) => void,
   switchSeat?: (target: JoinTarget) => void, onDowngrade?: (layer: 'B' | 'C') => void, streamIdentity = false, aspect = false, audio = false,
-  replacing = false) {
+  replacing = false, resourceMemory?: ResourceMemory) {
   const lang = host.lang
   const shape = aspect ? pictureShape(value => dispatch({ type: 'aspect', aspect: value })) : undefined
   let socket: WebSocket | undefined
@@ -171,7 +172,7 @@ export function play(core: Core, session: CoreSession, host: SessionHost, viewGe
                 if (target) switchSeat?.({ name: target.name, seatId })
               }, sharedScreen, streamIdentity, sound, undefined,
               // A drawn picture met its limit, also while it still waits for images.
-              replacing, () => clearTimeout(streamTimer))
+              replacing, () => clearTimeout(streamTimer), resourceMemory)
             view.access(allowed)
             shape?.stream()
           } catch {

@@ -52,6 +52,15 @@ describe('installed session host', () => {
     expect(() => sessionOrigin('http://' + value)).toThrow()
   })
 
+  it.each([
+    ['a secure host', origin, 'https://website.example', true],
+    ['a plain host on the page it serves', SessionHost.page, local, true],
+    ['a plain host on the Website', local, 'https://website.example', false],
+  ] as const)('chooses how to fetch the resources of %s', (_, host, page, fetchInWorker) => {
+    vi.stubGlobal('location', new URL(page))
+    expect(new SessionHost(host).receiverOptions(descriptor).fetchInWorker).toBe(fetchInWorker)
+  })
+
   it('refuses the client origin even in bare form', () => {
     vi.stubGlobal('location', new URL(local))
     expect(() => sessionOrigin(local)).toThrow()

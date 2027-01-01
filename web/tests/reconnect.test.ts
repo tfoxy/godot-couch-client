@@ -2,7 +2,7 @@ import english from '../src/texts/texts-en'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createRenderStreamClient, type RenderStreamClient } from '@scenewire/render-stream-client'
+import { createRenderStreamClient, ResourceMemory, type RenderStreamClient } from '@scenewire/render-stream-client'
 import * as binding from '../core'
 import { createJoin } from '../src/join'
 import { SessionHost } from '../src/session-host'
@@ -406,6 +406,18 @@ it.each([
   next.onclose()
   await tick()
   expect(open(2).sent[0]).toMatchObject({ playerId: 'replacement' })
+})
+
+it.each(['change of shape', 'lost connection'])('gives the receiver after a %s the same resource memory', async cause => {
+  const first = await play()
+  const memory = options(0).resourceMemory
+  expect(memory).toBeInstanceOf(ResourceMemory)
+  expect(memory).toMatchObject({ maxBytes: 128 * 1024 * 1024 })
+  if (cause === 'lost connection') first.onclose()
+  else first.receive({ type: 'ending', reason: 'presentation' })
+  await tick()
+  open(1).stream('second')
+  expect(options(1).resourceMemory).toBe(memory)
 })
 
 it('keeps the original picture if the replacement changes size before its first matching draw', async () => {
