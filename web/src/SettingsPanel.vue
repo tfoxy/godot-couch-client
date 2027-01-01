@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { keepWords, sentence, sentenceGap, sentences, t } from './i18n'
+import { keepWords, numberText, sentence, sentenceGap, sentences, t } from './i18n'
 import { computed, nextTick, onBeforeUnmount, provide, ref, useSlots, watch } from 'vue'
 import { onCloseRequest } from './close-request'
 import type { Applies, CoreAdapter, Preset, Setting, SettingGroup, SettingValue } from './core-api'
@@ -7,6 +7,7 @@ import type { IconName } from './icons'
 import PanelIcon from './PanelIcon.vue'
 import { preferences, supportsMovement, supportsPrediction } from './join/preferences'
 import { movingBackground, movingEffects, movingParticles } from './moving-effects'
+import { pictureResolution, pictureResolutionSteps } from './picture-resolution'
 import { unlockSound } from './browser-sound'
 import { shownSections, type PanelSetting } from './panel-pages'
 import type { PanelMemory } from './panel-place'
@@ -43,6 +44,11 @@ const statsPillRow: Setting = {
 }
 const awakeRow: Setting = {
   key: 'shell:awake', type: 'bool', default: false, label: t('settings.awake'), group: 'display', applies: 'live',
+}
+const pictureResolutionRow: Setting = {
+  key: 'shell:picture_resolution', type: 'enum', default: '1', label: t('settings.picture_resolution'), group: 'performance', applies: 'live',
+  help: t('settings.picture_resolution_help'),
+  options: pictureResolutionSteps.map(scale => ({ value: String(scale), label: `${numberText(scale * 100)}%` })),
 }
 const movingEffectsRow: Setting = {
   key: 'shell:moving_effects', type: 'bool', default: true, label: t('settings.moving_effects'), group: 'performance', applies: 'live',
@@ -84,6 +90,7 @@ if (supportsPrediction) joinRows.push({
 const shellRows: PanelSetting[] = [statsPillRow]
 if (props.awake !== undefined) shellRows.push(awakeRow)
 if (props.joining) {
+  shellRows.push(pictureResolutionRow)
   if (!api || props.hostShaders) shellRows.push(movingEffectsRow)
   shellRows.push(movingParticlesRow, movingBackgroundRow, ...joinRows, soundRow, volumeRow)
 }
@@ -183,7 +190,7 @@ const help = computed((): { kind?: Kind; rest: (string | undefined)[] } => {
   if (!setting) return { rest: [] }
   if (setting.type === 'link') return { rest: [t('settings.other_page_help')] }
   if (setting === soundRow && props.soundReason) return { kind: settingKind(setting), rest: [props.soundReason] }
-  if (!api) return { kind: settingKind(setting), rest: [motion.has(setting.key) ? setting.help : undefined, appliesText.session] }
+  if (!api) return { kind: settingKind(setting), rest: [motion.has(setting.key) || setting === pictureResolutionRow ? setting.help : undefined, appliesText.session] }
   return { kind: settingKind(setting), rest: [setting.help, appliesText[setting.applies ?? 'session']] }
 })
 // Who the change reaches comes first and is set apart.
@@ -217,6 +224,7 @@ function value(setting: PanelSetting): SettingValue {
   if (setting === volumeRow) return preferences.soundVolume
   if (setting.key === statsPillRow.key) return props.statsPillOn
   if (setting.key === awakeRow.key) return props.awake === true
+  if (setting === pictureResolutionRow) return String(pictureResolution.value)
   return motion.get(setting.key)?.value ?? state.value.saved[setting.key]!
 }
 
@@ -237,6 +245,7 @@ function change(key: string, next: SettingValue) {
   }
   if (key === statsPillRow.key) return emit('toggleStats', next === true)
   if (key === awakeRow.key) return emit('toggleAwake', next === true)
+  if (key === pictureResolutionRow.key) { pictureResolution.value = Number(next); return }
   const choice = motion.get(key)
   if (choice) { choice.value = next === true; return }
   if (api) apply({ [key]: next }, confirmed => api.change_settings({ [key]: next }, confirmed))

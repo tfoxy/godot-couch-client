@@ -1540,6 +1540,34 @@ func picture_points() -> void:
 				stop(attempt)
 
 
+	# The receiver crops the host's 50-pixel bars and floors the backing size.
+	# TextureRect fits the resulting 500 x 300 texture, while input uses the
+	# original 1001 x 601 content pixels.
+	for layer: String in ["C", "B"]:
+		var attempt := playing(layer, null, 1, Vector2i(1001, 701))
+		attempt.view._host_content_rect = Rect2(0, 50, 1001, 601)
+		attempt.view.backing_scale = 0.5
+		attempt._viewport.size_2d_override = Vector2i(1001, 601)
+		attempt._viewport.size_2d_override_stretch = true
+		attempt._viewport.size = Vector2i(500, 300)
+		attempt.image.size = Vector2(3000, 2100)
+		var at := Vector2(1500, 600)
+		var target := Vector2(500.5, 150.25)
+		finger(attempt, at, true)
+		finger(attempt, at, false)
+		check(points(attempt) == [["down", target], ["up", target]], layer + " scaled tap in content pixels")
+		if layer == "B":
+			click(attempt, Vector2(120, 240), true)
+			check(attempt.controls.held.is_empty(), "scaled profile owns the card")
+			var sent := points(attempt)
+			check(sent.size() == 1 and sent[0][0] == "down"
+				and (sent[0][1] as Vector2).is_equal_approx(Vector2(40.04, 30.05)),
+				"scaled profile press is mapped in content pixels: %s" % [sent])
+			click(attempt, Vector2(120, 240), false)
+			settled(attempt)
+		stop(attempt)
+
+
 func touch_marks() -> void:
 	forget_choices()
 	var gestures := {"oneTapActs": true, "releaseClearsFocus": false, "peekLift": 24, "dragLift": 48,

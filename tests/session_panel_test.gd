@@ -580,7 +580,7 @@ func device_rows() -> void:
 		panel.show_page("performance")
 		await process_frame
 		await process_frame
-		check(labels_of(fields.page_rows()) == ["Moving effects", "Moving particles", "Moving background"],
+		check(labels_of(fields.page_rows()) == ["Picture resolution", "Moving effects", "Moving particles", "Moving background"],
 				"the same motion rows under Performance without a session")
 		var device_last: Fields.Row = fields.page_rows()[-1]
 		device_last.focus_target().grab_focus()
@@ -668,6 +668,7 @@ func motion_rows() -> void:
 			var expected := ["Moving particles", "Moving background"]
 			if shaders:
 				expected.push_front("Moving effects")
+			expected.push_front("Picture resolution")
 			var rows := fields.page_rows()
 			var labels := labels_of(rows)
 			var start := labels.find(expected[0])
@@ -683,9 +684,14 @@ func motion_rows() -> void:
 					check(row_name() == expected[index] and row.group == "performance"
 							and row.affects == Kinds.DEVICE and row.applies == "live",
 							"gamepad reaches %s under Performance" % expected[index])
-					var toggle := row.control as Button
-					check(toggle.button_pressed and not toggle.disabled,
-							"%s defaults on, also without control of the host" % expected[index])
+					if index == 0:
+						check(row._labels == PackedStringArray(["100%", "75%", "50%"])
+								and row._buttons[0].button_pressed and not row._buttons[2].disabled,
+								"all resolutions are available without control of the host")
+					else:
+						var toggle := row.control as Button
+						check(toggle.button_pressed and not toggle.disabled,
+								"%s defaults on, also without control of the host" % expected[index])
 			panel.close()
 			if shaders:
 				var record := func(on: bool) -> void:
@@ -693,12 +699,16 @@ func motion_rows() -> void:
 					panel.refresh()
 				panel.change_moving_effects.connect(record)
 				var kept := fields.get_node("MovingParticles") as Fields.Row
+				var resolution := fields.get_node("PictureResolution") as Fields.Row
+				attempt.host.picture_resolution = 0.75
 				attempt.host.static_particles = true
 				attempt.host.static_background = true
 				await open(attempt)
 				check(fields.get_node("MovingParticles") == kept and not (kept.control as Button).button_pressed
 						and not fields.get_node("MovingBackground").control.button_pressed,
 						"kept motion switches refresh on reopening")
+				check(fields.get_node("PictureResolution") == resolution and resolution._buttons[1].button_pressed,
+						"kept picture resolution refreshes on reopening")
 				var toggle := fields.get_node("MovingEffects").control as Button
 				for on: bool in [false, true]:
 					toggle.button_pressed = on

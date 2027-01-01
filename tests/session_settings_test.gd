@@ -25,6 +25,7 @@ func legacy(value: String) -> Settings:
 func _initialize() -> void:
 	var fresh := Settings.new("Tablet")
 	check(fresh.player_name == "Tablet" and fresh.session_name == "", "no device name on first join")
+	check(fresh.picture_resolution == 1.0, "full resolution by default")
 	check(fresh.moving_effects and fresh.moving_particles and fresh.moving_background, "all motion starts on")
 	check(legacy("Tablet").session_name == "", "stored device default stays out of joins")
 	var player := legacy("Alex")
@@ -32,6 +33,8 @@ func _initialize() -> void:
 	check(not fresh.auto_join and fresh.preferred_layer() == "A", "best layer, automatic join off")
 	check(player.sound and player.sound_volume == 35 and not player.keep_screen_on and not player.moving_effects,
 		"the other choices survive migration")
+	check(player.picture_resolution == 1.0, "old settings default to full resolution")
+	check(player.save_picture_resolution(0.75) == OK, "save a lower picture resolution")
 	check(player.moving_particles and player.moving_background, "old shader choice leaves the new switches on")
 	check(player.save_moving_particles(false) == OK and player.save_moving_background(false) == OK,
 		"save the two new choices")
@@ -45,6 +48,9 @@ func _initialize() -> void:
 	var again := Settings.new("Tablet")
 	check(again.session_name == full and again.player_name == "Pack" and again.auto_join
 		and again.preferred_layer() == "C", "restart restores the two names, automatic join and layer")
+	check(again.picture_resolution == 0.75, "later writes keep the resolution")
+	check(again.save_picture_resolution(0.5) == OK and Settings.new().picture_resolution == 0.5,
+		"the half resolution choice survives a restart")
 	check(not again.moving_effects and not again.moving_particles and not again.moving_background,
 		"later writes keep all three choices")
 	again.save_moving_particles(true)
@@ -68,6 +74,11 @@ func _initialize() -> void:
 		file.store_string(JSON.stringify({"session_name": name}))
 		file.close()
 		check(Settings.new().session_name == names[name], "load a bounded, nonblank listed name unchanged: [%s]" % name)
+	for invalid: Variant in [null, true, "0.5", 0.6, 0, 2, [], {}]:
+		var file := FileAccess.open(Settings.PATH, FileAccess.WRITE)
+		file.store_string(JSON.stringify({"picture_resolution": invalid}))
+		file.close()
+		check(Settings.new().picture_resolution == 1.0, "damaged resolution %s defaults to full" % str(invalid))
 	DirAccess.remove_absolute(Settings.PATH)
 	print("Session settings: %d passed, %d failed" % [passed, failed])
 	quit(int(failed != 0))

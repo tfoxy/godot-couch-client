@@ -248,6 +248,7 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
   const receiver = {
     connect: vi.fn(), dispose: vi.fn(), setInputEcho: vi.fn(), nextTapEcho: vi.fn(),
     setStaticShaders: vi.fn(), setStaticParticles: vi.fn(), setStaticBackground: vi.fn(), setDamageRedraw: vi.fn(),
+    setBackingScale: vi.fn(),
     cssToPresentation: vi.fn(() => ({ x: 35, y: 60 })),
   }
   vi.mocked(createRenderStreamClient).mockReturnValue(receiver as unknown as RenderStreamClient)
@@ -318,8 +319,17 @@ it('binds draws, input, metrics and cleanup to one view', async () => {
     expect(socket.sent.filter(m => m.type === 'settings')).toMatchObject([{ values: { refreshRate: 42 } }])
     expect(slider.value).toBe('42')
     // This device's own choice: on at first, kept, and never sent to the host.
-    expect(options).toMatchObject({ staticShaders: false, staticParticles: false, staticBackground: false, damageRedraw: false })
+    expect(options).toMatchObject({ staticShaders: false, staticParticles: false, staticBackground: false, damageRedraw: false, backingScale: 1 })
     const messages = socket.sent.length
+    const resolution = (scale: number) => document.querySelector<HTMLButtonElement>(
+      `[data-setting-key="shell:picture_resolution"] button[data-value="${scale}"]`)!
+    resolution(0.5).click()
+    expect(receiver.setBackingScale).toHaveBeenLastCalledWith(0.5)
+    expect(localStorage.getItem('picture-resolution')).toBe('0.5')
+    await nextTick()
+    resolution(1).click()
+    expect(receiver.setBackingScale).toHaveBeenLastCalledWith(1)
+    await nextTick()
     const switches = {
       effects: receiver.setStaticShaders,
       particles: receiver.setStaticParticles,

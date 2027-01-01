@@ -68,7 +68,7 @@ func page() -> void:
 		await RenderingServer.frame_post_draw
 	check(fields.page == "performance" or fields.get_child(0).get("text") == "Performance",
 			"Performance tab or heading")
-	for key: String in ["MovingEffects", "MovingParticles", "MovingBackground"]:
+	for key: String in ["PictureResolution", "MovingEffects", "MovingParticles", "MovingBackground"]:
 		var row := fields.get_node(key) as Control
 		var scroll := entry._panel.get_node("%ProfileScroll") as Control
 		check(row.is_visible_in_tree() and scroll.get_global_rect().encloses(row.get_global_rect()), key)
@@ -105,13 +105,33 @@ func replay(capture: String) -> void:
 	view.expected_presentation = root.size
 	view._receiver_args["RS_RECEIVER_RECORDING"] = capture.path_join("recording-patch.rs2")
 	view._receiver_args["RS_RECEIVER_STORE_DIR"] = capture.path_join("store")
-	root.add_child(view)
+	var attempt := entry._attempt
+	entry.add_child(attempt)
+	entry.move_child(attempt, 0)
+	attempt.set_process(false)
+	attempt._add_picture()
+	attempt._viewport.add_child(view)
 	await pause_at(4)
 	await create_timer(0.5).timeout
 	var live := await picture("live")
 	await create_timer(0.5).timeout
 	var later := await picture("later")
 	check(live.get_region(RING).get_data() != later.get_region(RING).get_data(), "ring initially moves")
+	for index: int in [1, 2, 0]:
+		entry._toggle_panel()
+		var row := entry._panel.get_node("%ProfileFields/PictureResolution") as Entry.SessionPanel.Fields.Row
+		row._buttons[index].pressed.emit()
+		entry._toggle_panel()
+		entry._button.hide()
+		await RenderingServer.frame_post_draw
+		var scale: float = Entry.PlayerSettings.PICTURE_RESOLUTIONS[index]
+		var expected := Vector2i(640 * scale, 360 * scale)
+		var backing := attempt._viewport.get_texture().get_image()
+		check(backing.get_size() == expected and view.backing_scale == scale,
+			"the live picture is drawn at %s: %s pixels" % [scale, backing.get_size()])
+		var ring_area := Rect2i(Vector2(RING.position) * scale, Vector2(RING.size) * scale)
+		check(foreground(backing, ring_area) > 0, "particles remain drawn at resolution %s" % scale)
+		await picture("picture-%d" % roundi(scale * 100))
 	entry._toggle_panel()
 	var particles := entry._panel.get_node("%ProfileFields/MovingParticles").control as Button
 	particles.button_pressed = false

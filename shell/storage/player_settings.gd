@@ -4,6 +4,7 @@ const AtomicFile = preload("atomic_file.gd")
 const JsonDocument = preload("res://shell/net/json_document.gd")
 const PATH: String = "user://settings.json"
 const MAX_NAME_LENGTH: int = 32
+const PICTURE_RESOLUTIONS: Array[float] = [1.0, 0.75, 0.5]
 
 ## Session display strings are limited in UTF-8 bytes. Packs keep their own name.
 const SESSION_NAME_BYTES := 256
@@ -22,6 +23,8 @@ var auto_join := false
 var extra_controls := true
 var local_prediction := true
 var keep_screen_on: bool = true
+## Resolution of the picture on this device.
+var picture_resolution := 1.0
 ## Motion on this device, independent of the host's settings.
 var moving_effects: bool = true
 var moving_particles: bool = true
@@ -54,6 +57,9 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 				"moving_effects", "moving_particles", "moving_background"]:
 			if data.get(key) is bool:
 				set(key, data[key])
+		var resolution: Variant = data.get("picture_resolution")
+		if (resolution is float or resolution is int) and float(resolution) in PICTURE_RESOLUTIONS:
+			picture_resolution = float(resolution)
 		if data.get("keep_screen_on") is bool:
 			keep_screen_on = data["keep_screen_on"]
 		if data.get("sound") is bool:
@@ -124,6 +130,10 @@ func save_keep_screen_on(on: bool) -> Error:
 	return _save({"keep_screen_on": on})
 
 
+func save_picture_resolution(value: float) -> Error:
+	return _keep({"picture_resolution": value if value in PICTURE_RESOLUTIONS else 1.0})
+
+
 func save_moving_effects(on: bool) -> Error:
 	return _keep({"moving_effects": on})
 
@@ -160,6 +170,7 @@ func _save(changes: Dictionary) -> Error:
 	var values := {"session_name": session_name, "auto_join": auto_join,
 		"extra_controls": extra_controls, "local_prediction": local_prediction,
 		"player_name": player_name, "keep_screen_on": keep_screen_on,
+		"picture_resolution": picture_resolution,
 		"moving_effects": moving_effects, "moving_particles": moving_particles,
 		"moving_background": moving_background, "sound": sound, "sound_volume": sound_volume}
 	var unchanged := values.merged(changes, true) == values

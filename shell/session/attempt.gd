@@ -521,7 +521,11 @@ func forward(input: InputEvent) -> void:
 	if drawn.x > image.size.x:
 		drawn = Vector2(image.size.x, floorf(size.y * image.size.x / size.x))
 	var fit := Rect2((image.size - drawn) / 2, drawn)
-	# Both picking and wire input use picture pixels. The host applies its own window fit.
+	# The displayed fit uses texture pixels, including any rounding at lower
+	# resolution. Picking and wire input still use the unscaled picture pixels.
+	if _viewport.size_2d_override != Vector2i.ZERO and _viewport.size_2d_override_stretch:
+		size = Vector2(_viewport.size_2d_override)
+	# The host applies its own window fit.
 	var picture := Rect2(Vector2.ZERO, size)
 	if profile != null and not controls.held.has("left"):
 		var scale := minf(image.size.x / 440, image.size.y / 400) if OS.has_feature("mobile") else 1.0

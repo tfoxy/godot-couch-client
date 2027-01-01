@@ -4,6 +4,7 @@ import { createRenderStreamClient, type RenderStreamClient, type ExtensionSessio
 import replay from '../../docs/vectors/session/replay.json'
 import { SessionHost } from '../src/session-host'
 import { loadProfile, SessionProfile } from '../src/session-profile'
+import { pictureResolution } from '../src/picture-resolution'
 import { play } from '../src/session'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import type { GuestInput, Predictor } from '../src/predictor'
@@ -549,12 +550,17 @@ it('does not use a profile returned after its view has been cancelled', async ()
     .rejects.toMatchObject({ name: 'AbortError' })
 })
 
-it('preserves the accepted seat and player when reconnecting without falling back to C', () => {
+it('preserves the accepted seat, player and picture resolution when reconnecting without falling back to C', () => {
   const { socket, closed } = start('01')
   expect(socket.sent[0]).toMatchObject({ type: 'join', layer: 'B', name: 'Alex', seatId: '01' })
   socket.onclose()
   expect(closed).toHaveBeenCalledExactlyOnceWith('disconnected', '', { name: 'Alex', seatId: '01' })
   expect(socket.sent.some(m => m.type === 'fallback')).toBe(false)
+  cleanup!()
+  pictureResolution.value = 0.5
+  const replacement = start('01', 'B', false, { replacing: true })
+  pictureResolution.value = 1
+  expect(replacement.options.backingScale).toBe(0.5)
 })
 
 it('retries the exact seat when the connection drops before a seat result, even after access revocation', async () => {

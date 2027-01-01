@@ -28,7 +28,7 @@ let offers: number
 const sockets: Control[] = []
 const relays: Control[] = []
 const receivers: ReturnType<typeof receiver>[] = []
-const receiver = () => ({ connect() {}, dispose: vi.fn(), stats: vi.fn((): { deferredPayloads?: number } => ({})) })
+const receiver = () => ({ connect() {}, dispose: vi.fn(), setBackingScale: vi.fn(), stats: vi.fn((): { deferredPayloads?: number } => ({})) })
 const control = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const options = (index: number) => vi.mocked(createRenderStreamClient).mock.calls[index][0]
@@ -114,12 +114,16 @@ function resize(width: number, height: number) {
 
 const updates = (socket: Control) => socket.sent.filter(m => m.type === 'aspect')
 
-it('keeps motion choices through a disconnect and takes edits made while reconnecting', async () => {
+it('keeps picture and motion choices through a disconnect and takes edits made while reconnecting', async () => {
   const first = await play()
   const button = (name: string) => control(`[data-setting-key="shell:moving_${name}"] button`)
+  const resolution = (scale: number) => control(`[data-setting-key="shell:picture_resolution"] button[data-value="${scale}"]`)
   control('.settings-button').click()
   await tick()
   expect(button('effects')).toBeNull()
+  expect(options(0).backingScale).toBe(1)
+  resolution(0.75).click()
+  expect(receivers[0].setBackingScale).toHaveBeenLastCalledWith(0.75)
   button('particles').click()
   button('background').click()
   control('.panel-resume').click()
@@ -127,12 +131,17 @@ it('keeps motion choices through a disconnect and takes edits made while reconne
   await tick()
   control('.reconnect .settings-button').click()
   await tick()
+  expect(resolution(0.75).getAttribute('aria-pressed')).toBe('true')
+  resolution(0.5).click()
+  expect(receivers[0].setBackingScale).toHaveBeenCalledTimes(1)
   expect(button('particles').getAttribute('aria-checked')).toBe('false')
   expect(button('background').getAttribute('aria-checked')).toBe('false')
   button('effects').click()
   open(1).stream()
-  expect(options(1)).toMatchObject({ staticShaders: true, staticParticles: true, staticBackground: true, damageRedraw: true })
+  expect(options(1)).toMatchObject({ staticShaders: true, staticParticles: true, staticBackground: true, damageRedraw: true, backingScale: 0.5 })
   await tick()
+  resolution(1).click()
+  expect(receivers[1].setBackingScale).toHaveBeenLastCalledWith(1)
   for (const name of ['effects', 'particles', 'background']) button(name).click()
   options(1).onPresentation!([640, 360], 'second')
   await tick()

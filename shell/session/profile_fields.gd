@@ -9,6 +9,7 @@ signal edit(method: String, args: Dictionary)
 signal choose(kind: String, id: String, revision: int)
 ## Live view only: the player chose a frame limit.
 signal rate_chosen(rate: int)
+signal picture_resolution_chosen(value: float)
 ## The player chose which parts of the picture move on this device.
 signal moving_effects_chosen(on: bool)
 signal moving_particles_chosen(on: bool)
@@ -58,6 +59,7 @@ var _preset_values: Array[Dictionary] = []
 var _definitions: Array = []
 var _join_rows: Array[Row] = []
 var _frame_row: Row
+var _resolution_row: Row
 var _effects_row: Row
 var _particles_row: Row
 var _background_row: Row
@@ -94,6 +96,7 @@ func clear() -> void:
 	_actions.clear()
 	_seats.clear()
 	_frame_row = null
+	_resolution_row = null
 	_effects_row = null
 	_particles_row = null
 	_background_row = null
@@ -129,6 +132,7 @@ func build(profile: Profile, motion := Motion.NONE, sound := false,
 		# Leave is below this, so that it is not one more game button.
 		_session.append(_heading(Texts.t("session.title"), false))
 	if motion != Motion.NONE:
+		_build_picture_resolution()
 		_build_motion(motion == Motion.ALL)
 	if sound:
 		_build_sound()
@@ -367,6 +371,17 @@ func _build_frame_limit() -> void:
 			buttons[index].unique_name_in_owner = true
 
 
+func _build_picture_resolution() -> void:
+	_resolution_row = _device_row(Texts.t("settings.picture_resolution"), "PictureResolution", "performance")
+	_resolution_row.help = Texts.t("settings.picture_resolution_help")
+	var labels := PackedStringArray()
+	for value: float in PlayerSettings.PICTURE_RESOLUTIONS:
+		labels.append(Texts.number(roundi(value * 100)) + "%")
+	_resolution_row.add_segments(labels)
+	_resolution_row.changed.connect(func(index: int) -> void:
+		picture_resolution_chosen.emit(PlayerSettings.PICTURE_RESOLUTIONS[index]))
+
+
 func _build_motion(effects: bool) -> void:
 	if effects:
 		_effects_row = _motion_switch(Texts.t("settings.moving_effects"), "MovingEffects",
@@ -406,7 +421,7 @@ func _device_row(text: String, node_name: String, group: String) -> Row:
 ## The rows the shell adds for this device, in the order shown.
 func _device_rows() -> Array[Row]:
 	var rows: Array[Row] = _join_rows.duplicate()
-	for row: Row in [_effects_row, _particles_row, _background_row, _sound_row, _volume_row]:
+	for row: Row in [_resolution_row, _effects_row, _particles_row, _background_row, _sound_row, _volume_row]:
 		if row != null:
 			rows.append(row)
 	return rows
@@ -529,7 +544,7 @@ func _groups() -> Dictionary:
 	for key: String in _settings:
 		if _is_shown(_settings[key].row):
 			rows.append(_settings[key].row)
-	for row: Row in [_effects_row, _particles_row, _background_row]:
+	for row: Row in [_resolution_row, _effects_row, _particles_row, _background_row]:
 		if row != null:
 			rows.append(row)
 	if _open_page.is_valid():
@@ -690,6 +705,11 @@ func drop_edits() -> void:
 func refresh_rate(rate: int, allowed: bool) -> void:
 	if _frame_row != null:
 		_frame_row.show_value(RATES.find(rate), allowed)
+
+
+func refresh_picture_resolution(value: float) -> void:
+	if _resolution_row != null:
+		_resolution_row.show_value(PlayerSettings.PICTURE_RESOLUTIONS.find(value), true)
 
 
 ## `refused` is a session that goes without the host's shaders.

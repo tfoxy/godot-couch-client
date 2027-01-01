@@ -23,6 +23,7 @@ var other_page := ""
 var host_shaders := false
 var lang := ""
 ## Device choices to apply to each new receiver.
+var picture_resolution := 1.0
 var static_shaders := false
 var static_particles := false
 var static_background := false
@@ -97,6 +98,7 @@ func create_view(connect_timeout_ms := 0) -> View:
 	var view := View.new(options)
 	view.parameters_only = not host_shaders
 	view.reject_resource_redirects = true
+	view.backing_scale = picture_resolution
 	view.static_shaders = static_shaders
 	view.static_particles = static_particles
 	# Even false requests the background group, so it can be held still later.

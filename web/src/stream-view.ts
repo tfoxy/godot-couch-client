@@ -11,6 +11,7 @@ import { WasmCoreAdapter } from './wasm-core'
 import App from './App.vue'
 import { unlockSound, type viewSound } from './browser-sound'
 import { followMotion, motionOptions } from './moving-effects'
+import { followPictureResolution, pictureResolution } from './picture-resolution'
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
 import { extensionView } from './extensions'
@@ -117,7 +118,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   const open = carrierTransport(options.carrier, options)
   let relay: ReturnType<typeof open> | undefined
   const client = createReceiver({
-    ...options, canvas, pacingObserver: observer, resourceMemory, ...motionOptions(),
+    ...options, canvas, pacingObserver: observer, resourceMemory, ...motionOptions(), backingScale: pictureResolution.value,
     // An image still on its way draws a small preview of itself, or nothing, instead of a white shape.
     loadingPlaceholder: 'preview', loadingPreview: { page: 64, region: 32 },
     transport(endpoint, subprotocol, on) {
@@ -167,6 +168,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     },
   })
   const stopMotion = followMotion(client)
+  const stopResolution = followPictureResolution(client)
   function send(action: object, bind?: (id: number) => void, tapMs?: number) {
     if (!submitted || signal.aborted) return
     const inputEcho = descriptor.inputEcho && run && tapMs !== undefined ? client.nextTapEcho?.(tapMs) : null
@@ -233,11 +235,13 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     held.value = true
     lifetime.abort()
     stopMotion()
+    stopResolution()
     relay?.close(1000, 'Session ended')
   }
   function dispose() {
     lifetime.abort()
     stopMotion()
+    stopResolution()
     overlay?.dispose()
     app.unmount()
     client.dispose()

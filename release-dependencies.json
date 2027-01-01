@@ -3,7 +3,7 @@
   "dependencies": {
     "godot-scenewire": {
       "repository": "https://github.com/tfoxy/godot-scenewire.git",
-      "commit": "0cf74bfe98311d2696d6202bd42f72425ecbd7bf"
+      "commit": "57064e87d4a333cc6ba78471185cf31f43540e7b"
     }
   }
 }

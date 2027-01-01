@@ -225,7 +225,7 @@ test('the long list shows its rows, with the stats and categories on screen', as
   const panel = (await settingsPanel(page).boundingBox())!
   console.log(`rows ${info.project.name}: ${measured.full} of ${measured.rows} fully visible, row height ${measured.heights}, ` +
     `list ${measured.width}x${measured.height}, panel ${Math.round(panel.width)}x${Math.round(panel.height)}`)
-  expect(measured.rows).toBe(15)
+  expect(measured.rows).toBe(16)
   if (info.project.name === 'phone-landscape') expect(measured.full).toBeGreaterThanOrEqual(6)
   if (info.project.name === 'phone-portrait') {
     expect(measured.height).toBeGreaterThanOrEqual(440)
@@ -258,11 +258,14 @@ test('the long list shows its rows, with the stats and categories on screen', as
   await expectReachable(page)
 })
 
-test('Performance groups the device switches with or without the host profile and shaders', async ({ page }, info) => {
+test('Performance groups picture resolution and the device switches with or without the host profile and shaders', async ({ page }, info) => {
   for (const session of ['', '=live']) {
     for (const shaders of [false, true]) {
       await openSession(page, session + (shaders ? '&shaders' : ''))
       const rows = page.locator('[data-group=performance] [data-setting-key^="shell:moving_"]')
+      const resolution = page.locator('[data-group=performance] [data-setting-key="shell:picture_resolution"]')
+      await expect(resolution.locator('.setting-label')).toHaveText('Picture resolution')
+      await expect(resolution.getByRole('button', { name: '100%' })).toHaveAttribute('aria-pressed', 'true')
       await expect(rows.locator('.setting-label')).toHaveText([
         ...(shaders ? ['Moving effects'] : []), 'Moving particles', 'Moving background',
       ])
@@ -274,6 +277,7 @@ test('Performance groups the device switches with or without the host profile an
       await expect(page.locator('.panel-help')).toHaveText(
         'This device. Show motion behind the game. Turn off to hold it still and save battery. Takes effect now.')
       for (const row of await rows.all()) await expect(row).toBeInViewport({ ratio: 1 })
+      await expect(resolution).toBeInViewport({ ratio: 1 })
       expect(await layoutFaults(page)).toEqual([])
       await capture(page, info, 'performance')
       await background.click()
@@ -558,7 +562,7 @@ test('turning the screen keeps focus on a category tab', async ({ page }, info) 
   const current = () => page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-tab')
   expect(await focused()).toBe('display')
   const seen = new Set<string>()
-  for (const [width, height] of [[400, 889], [889, 400], [1280, 1000], [889, 400], [400, 889]] as const) {
+  for (const [width, height] of [[400, 889], [889, 400], [1280, 1100], [889, 400], [400, 889]] as const) {
     const before = (await focused())!
     await page.setViewportSize({ width, height })
     await settled(page)

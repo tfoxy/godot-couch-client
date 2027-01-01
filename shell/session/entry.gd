@@ -134,6 +134,7 @@ func _ready() -> void:
 	_panel.resume.connect(_toggle_panel)
 	_panel.leave.connect(_leave)
 	_panel.change_rate.connect(_change_rate)
+	_panel.change_picture_resolution.connect(_set_picture_resolution)
 	_panel.change_moving_effects.connect(_set_moving_effects)
 	_panel.change_moving_particles.connect(_set_moving_particles)
 	_panel.change_moving_background.connect(_set_moving_background)
@@ -745,6 +746,7 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	_attempt.sound.changed.connect(_panel.refresh)
 	_attempt.sound.set_volume(_hosts.settings.sound_volume)
 	_attempt.sound.wish(_hosts.settings.sound and Sound.can_play())
+	host.picture_resolution = _hosts.settings.picture_resolution
 	host.static_shaders = not _hosts.settings.moving_effects
 	host.static_particles = not _hosts.settings.moving_particles
 	host.static_background = not _hosts.settings.moving_background
@@ -765,6 +767,15 @@ func _downgraded() -> void:
 	if _panel.close():
 		_way.change_layer()
 	_place_button()
+
+
+func _set_picture_resolution(value: float) -> void:
+	_hosts.settings.save_picture_resolution(value)
+	if _attempt != null:
+		_attempt.host.picture_resolution = _hosts.settings.picture_resolution
+		if is_instance_valid(_attempt.view):
+			_attempt.view.backing_scale = _attempt.host.picture_resolution
+	_panel.refresh()
 
 
 func _set_moving_effects(on: bool) -> void:

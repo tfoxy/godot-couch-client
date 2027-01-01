@@ -515,8 +515,10 @@ test('device settings work before a host and persist on the later screen', async
   await expect(panel).toHaveId('settings-panel')
   await expect(panel.locator('.tab-name')).toHaveText(['Performance', 'Display', 'Controls', 'Sound'])
   await expect(panel.locator('.stats-strip, .connection-warning')).toHaveCount(0)
-  await expect(panel.getByRole('switch', { name: 'Moving effects' })).toBeFocused()
+  const resolution = panel.getByRole('group', { name: 'Picture resolution' })
+  await expect(resolution.getByRole('button', { name: '100%' })).toBeFocused()
   await expect(panel.locator('.panel-help')).toContainText('Takes effect next session.')
+  await resolution.getByRole('button', { name: '75%' }).click()
   const motion = ['Moving effects', 'Moving particles', 'Moving background']
   for (const name of motion) {
     await expect(panel.getByLabel(name)).toBeChecked()
@@ -550,6 +552,7 @@ test('device settings work before a host and persist on the later screen', async
   await expect(page.locator('.host-choose')).toHaveCount(2)
   await capture('later')
   await settings.click()
+  await expect(resolution.getByRole('button', { name: '75%' })).toHaveAttribute('aria-pressed', 'true')
   for (const name of motion) await expect(panel.getByLabel(name)).not.toBeChecked()
   await panel.getByRole('tab', { name: 'Display' }).click()
   await expect(panel.getByLabel('Keep screen on')).toBeChecked()
@@ -559,6 +562,13 @@ test('device settings work before a host and persist on the later screen', async
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(settings).toBeFocused()
   await expect(panel).toBeHidden()
+  for (const damaged of ['0.8', 'broken', '"0.5"']) {
+    await page.evaluate(value => localStorage.setItem('picture-resolution', value), damaged)
+    await page.reload()
+    await settings.click()
+    await expect(resolution.getByRole('button', { name: '100%' })).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  }
 })
 
 test('settings show the local warning and recheck a changed layer without automatically joining', async ({ page }) => {
@@ -602,6 +612,15 @@ test('a standard gamepad reaches the host and device settings controls', async (
   await expect(gear).toBeFocused()
   await press(0)
   const panel = page.getByRole('dialog', { name: 'Settings' })
+  const resolution = panel.getByRole('group', { name: 'Picture resolution' })
+  await expect(resolution.getByRole('button', { name: '100%' })).toBeFocused()
+  await press(13)
+  await expect(resolution.getByRole('button', { name: '75%' })).toBeFocused()
+  await press(0)
+  await expect(resolution.getByRole('button', { name: '75%' })).toHaveAttribute('aria-pressed', 'true')
+  await press(13)
+  await expect(resolution.getByRole('button', { name: '50%' })).toBeFocused()
+  await press(13)
   await expect(panel.getByLabel('Moving effects')).toBeFocused()
   await press(13)
   await expect(panel.getByLabel('Moving particles')).toBeFocused()

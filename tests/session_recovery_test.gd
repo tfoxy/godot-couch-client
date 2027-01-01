@@ -32,7 +32,9 @@ class RecoveryHost extends Host:
 		return super.create_view()
 
 	func create_view(_timeout := 0) -> View:
-		return Transport.FakeView.new({} as Dictionary[String, String])
+		var view := Transport.FakeView.new({} as Dictionary[String, String])
+		view.backing_scale = picture_resolution
+		return view
 
 
 var clock := Clock.new()
@@ -114,6 +116,10 @@ func prepare(manual := false) -> void:
 
 func play(manual := false) -> void:
 	prepare(manual)
+	await start_play()
+
+
+func start_play() -> void:
 	await entry._fetch(entry._host)
 	await until_true(func() -> bool: return joins.size() == 1, "first join")
 	await stream()
@@ -126,14 +132,25 @@ func lose() -> void:
 	await until_true(func() -> bool: return entry._attempt == null, "control connection closed")
 
 
-func check_loss() -> void:
-	await play()
+func check_loss(manual: bool) -> void:
+	prepare(manual)
+	entry._hosts.settings.picture_resolution = 0.75
+	entry._hosts.settings.moving_particles = true
+	entry._hosts.settings.moving_background = true
+	await start_play()
 	var old := entry._attempt
 	var initial := (old.host as RecoveryHost).receiver()
 	check(initial.live_client().request_background and not initial.static_background and not initial.static_particles,
 			"request the background before connecting even when motion is on")
+	check(initial.backing_scale == 0.75 and old.view.backing_scale == 0.75
+		and (old.profile != null) == manual, "the chosen resolution reaches the initial receiver with profile %s" % manual)
 	initial.free()
 	entry._toggle_panel()
+	var resolution := entry._panel.get_node("%ProfileFields/PictureResolution") as Entry.SessionPanel.Fields.Row
+	resolution._buttons[2].pressed.emit()
+	check(old.view.backing_scale == 0.5 and resolution._buttons[2].button_pressed
+		and Entry.PlayerSettings.new().picture_resolution == 0.5 and inputs.is_empty(),
+		"resolution changes during play, saves and sends no host input")
 	var particles := entry._panel.get_node("%ProfileFields/MovingParticles").control as Button
 	var background := entry._panel.get_node("%ProfileFields/MovingBackground").control as Button
 	particles.button_pressed = false
@@ -165,6 +182,8 @@ func check_loss() -> void:
 	check(replacement.live_client().request_background and replacement.static_particles
 			and replacement.static_background and not replacement.static_shaders,
 			"the replacement receiver starts with the saved motion choices")
+	check(replacement.backing_scale == 0.5 and entry._attempt.view.backing_scale == 0.5,
+		"the replacement receiver starts with the saved resolution")
 	replacement.free()
 	check(old._done and not old.allowed and entry._way.retained == old and not entry._playing
 		and old._viewport.render_target_update_mode == SubViewport.UPDATE_DISABLED, "keep only the closed picture")
@@ -1085,7 +1104,8 @@ func run() -> void:
 	await check_pad_removal()
 	await check_refused_press()
 	await check_chord()
-	await check_loss()
+	await check_loss(false)
+	await check_loss(true)
 	await check_reload()
 	await check_shape()
 	await check_keyboard_rotation()

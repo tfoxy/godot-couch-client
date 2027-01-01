@@ -780,6 +780,17 @@ or the player's input. A faulty shader can still stall or crash the graphics
 driver. HTTP does not protect the code from others on the network, so join a
 host over HTTP only on a network you trust.
 
+### Picture resolution on this device
+
+Under **Performance**, Picture resolution changes the resolution of the whole
+picture on this device. The choices are 100% (the default), 75% and 50%.
+Lower resolutions can reduce device work and soften text. The choice takes
+effect during play and stays across sessions and reconnects, in every game.
+In the web client it is remembered for each web address, like the motion
+switches. Other viewers keep their own resolution, and input continues to use
+the presentation coordinates. The setting is available without a session, is
+never part of a host's settings profile, and sends no settings to the host.
+
 ### Motion on this device
 
 Under **Performance**, each player can change what moves on their own device.
