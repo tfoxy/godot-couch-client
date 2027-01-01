@@ -108,8 +108,6 @@ func create_view(connect_timeout_ms := 0) -> View:
 
 static func refusal_text(code: String, text: String) -> String:
 	match code:
-		"name-unknown":
-			return Texts.t("join.name_unknown")
 		"access-off":
 			return Texts.t("join.access_off")
 		"picture-unsupported":

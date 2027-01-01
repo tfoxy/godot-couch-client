@@ -200,7 +200,6 @@
   "join.local_help": "Cannot reach this host. Allow local network access in your browser, or use an HTTPS address, the native client or the game’s own address.",
   "join.name": "Player name",
   "join.name_placeholder": "Name used for your seat",
-  "join.name_unknown": "No player has that name.",
   "join.picture_unsupported": "The picture could not be started. Try again. If it keeps happening, restart the game on the host.",
   "join.players_failed": "Could not load the player list.",
   "join.seat_choice": "The host needs a seat choice before joining.",

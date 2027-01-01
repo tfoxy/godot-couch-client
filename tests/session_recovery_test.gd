@@ -489,7 +489,7 @@ func check_taken() -> void:
 		await until_true(func() -> bool: return joins.size() == 3, "attempt by name")
 		check(joins[2].name == "Alex" and not joins[2].has("playerId"), "no ID after a taken place")
 		send({"type": "denied", "code": denial, "text": "Choose again"})
-		await selection("No player has that name." if denial == "name-unknown" else "", 3)
+		await selection("", 3)
 	await play()
 	await lose()
 	offer.autoSeat = false
@@ -1008,14 +1008,15 @@ func check_chord() -> void:
 
 func check_manual() -> void:
 	const NOTICE := "The selected seat is unavailable. Choose a player."
-	await request_seat()
-	offer.autoSeat = false
-	offer.refusal = {"code": "place-taken", "text": "That place is taken."}
-	send({"type": "result", "requestId": inputs[0].requestId, "hostFrame": 1, "outcome": "ok"})
-	await until_true(func() -> bool: return entry._selection.visible, "manual seat refused in offer")
-	check(entry._selection.player.visible and entry._selection.get_node("%Message").text == NOTICE
-		and joins.size() == 1 and entry._selected_seat.is_empty(), "manual offer refusal explains how to choose again")
-	for mode: String in ["interrupted", "denied", "place-taken", "refused", "downgraded", "stream only"]:
+	for code: String in ["place-taken", "name-unknown"]:
+		await request_seat()
+		offer.autoSeat = false
+		offer.refusal = {"code": code, "text": "Host refusal"}
+		send({"type": "result", "requestId": inputs[0].requestId, "hostFrame": 1, "outcome": "ok"})
+		await until_true(func() -> bool: return entry._selection.visible, "manual seat refused in offer")
+		check(entry._selection.player.visible and entry._selection.get_node("%Message").text == NOTICE
+			and joins.size() == 1 and entry._selected_seat.is_empty(), "%s offer explains how to choose again" % code)
+	for mode: String in ["interrupted", "denied", "place-taken", "name-unknown", "refused", "downgraded", "stream only"]:
 		await request_seat()
 		if mode == "interrupted":
 			await lose()
@@ -1033,8 +1034,8 @@ func check_manual() -> void:
 		if mode == "denied":
 			send({"type": "denied", "text": "Not available"})
 			await selection("Not available", 2)
-		elif mode == "place-taken":
-			send({"type": "denied", "code": mode, "text": "That place is taken."})
+		elif mode in ["place-taken", "name-unknown"]:
+			send({"type": "denied", "code": mode, "text": "Host refusal"})
 			await selection(NOTICE, 2)
 		elif mode == "downgraded":
 			entry._attempt.fallback()

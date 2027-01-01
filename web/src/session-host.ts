@@ -16,7 +16,6 @@ const minorQuery = '?minor=1'
 
 export function refusalText(code: string | undefined, text: string): string {
   switch (code) {
-    case 'name-unknown': return t('join.name_unknown')
     case 'access-off': return t('join.access_off')
     case 'picture-unsupported': return t('join.picture_unsupported')
     default: return text

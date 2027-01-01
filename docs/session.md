@@ -126,8 +126,9 @@ The client tries the last `playerId` when available, then the player's name
 if the ID is stale, then player selection if the name is refused. A
 [seat chosen during play](#choices-and-selections) takes precedence even if
 the switch was interrupted. The client requests only that `seatId`. A refusal
-or fallback to live view returns to player selection. The client shows the
-reason except for [`place-taken`](#refusals).
+or fallback to live view returns to player selection. For
+[`name-unknown` and `place-taken`](#refusals) the client says that the
+selected seat is unavailable. Otherwise it shows the reason.
 
 Retries wait 0.5 s, then 1 s, then 2 s each. After 30 s without an answer
 the client returns to **Hosts** with **Try again**. A `progress` or `stream`
@@ -643,8 +644,8 @@ Joining an active player shares that player's screen. If the player has
 left the list or the place has changed hands, the host joins the device by
 the name supplied with the ID. In a lobby this gives the player their
 existing seat or a new one. In a running game a name that matches nobody
-returns `name-unknown` and the client shows the explanation above the player
-selection. A manually chosen `seatId` follows the separate rule in
+returns `name-unknown` and the client returns to player selection without a
+message. A manually chosen `seatId` follows the separate rule in
 [choices and selections](#choices-and-selections).
 
 ### Refusals
@@ -676,19 +677,20 @@ the same words. The core passes a known code and the text to the shell in the
 denied effect, and leaves an unknown code out. The effect is followed by the
 usual release and close with reason `denied`. Without the minor, the host
 sends the original `denied` record. For both offers and denials the shell
-explains `name-unknown`, `access-off` and `picture-unsupported` in its own
-language. Show the host's text for unknown or absent codes. Without a
-refusal text the client explains the unavailable seat itself.
+explains `access-off` and `picture-unsupported` in its own language. Show the
+host's text for unknown or absent codes. Without a refusal text the client
+explains the unavailable seat itself.
 
-Clients never show `place-taken` or its text, whether received in an offer or
-in `denied`. For a join with `playerId`, immediately try once more by name
-alone, using the picked row's name or the name used to join before the loss.
-Only an ID sent in the join permits this retry. An ID assigned by a
-subsequent `seat` record is for reconnecting.
-If a join by name gets `place-taken`, return to player selection even with
+Clients never show `name-unknown`, `place-taken` or their text, whether
+received in an offer or in `denied`. For a `place-taken` join with
+`playerId`, immediately try once more by name alone, using the picked row's
+name or the name used to join before the loss. Only an ID sent in the join
+permits this retry. An ID assigned by a subsequent `seat` record is for
+reconnecting. `name-unknown` already answers a name and is not retried.
+If a join by name gets either code, return to player selection even with
 automatic join enabled or an empty list. For a manually chosen `seatId`,
 both clients return to player selection and say “The selected seat is
-unavailable. Choose a player.” Neither retries by name. See
+unavailable. Choose a player.” for either code. Neither retries by name. See
 [choices and selections](#choices-and-selections).
 
 ### Picture shape

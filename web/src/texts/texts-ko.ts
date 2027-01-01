@@ -84,7 +84,6 @@ export default {
   "join.local_help": "이 호스트에 연결할 수 없습니다. 브라우저에서 로컬 네트워크 접근을 허용하거나 HTTPS 주소, 전용 클라이언트 또는 게임 자체 주소를 사용하세요.",
   "join.name": "플레이어 이름",
   "join.name_placeholder": "내 플레이어 슬롯에 사용할 이름",
-  "join.name_unknown": "해당 이름의 플레이어가 없습니다.",
   "join.picture_unsupported": "화면을 표시할 수 없습니다. 다시 시도하세요. 계속 문제가 발생하면 호스트에서 게임을 다시 시작하세요.",
   "join.players_failed": "플레이어 목록을 불러올 수 없습니다.",
   "join.seat_choice": "이 호스트에서는 참여하기 전에 플레이어 슬롯을 선택해야 합니다.",

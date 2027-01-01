@@ -86,7 +86,6 @@ export default {
   "join.local_help": "No se puede acceder a este anfitrión. Permite el acceso a la red local en el navegador o usa una dirección HTTPS, el cliente nativo o la dirección del propio juego.",
   "join.name": "Nombre de jugador",
   "join.name_placeholder": "Nombre para tu lugar",
-  "join.name_unknown": "Ningún jugador tiene ese nombre.",
   "join.picture_unsupported": "No se pudo mostrar la imagen. Vuelve a intentarlo. Si el problema continúa, reinicia el juego en el equipo del anfitrión.",
   "join.players_failed": "No se pudo cargar la lista de jugadores.",
   "join.seat_choice": "El anfitrión requiere que elijas un lugar antes de unirte.",

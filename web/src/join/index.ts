@@ -330,7 +330,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       settings.otherPage = otherPage
       return
     }
-    if (code === 'place-taken') {
+    // Neither refusal is explained: the player selection that follows says enough.
+    if (code === 'name-unknown' || code === 'place-taken') {
       if (byName) {
         retryByName(origin, byName, options.maximum)
         return
@@ -516,10 +517,11 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
             return
           }
           if (reason === 'denied') {
-            if (code === 'place-taken') {
-              if (connection.joinedById && choice && !choice.seatId) retryByName(host.origin, choice, selected)
-              else selection(host.origin, choice?.seatId ? seatUnavailable : '')
-            } else if (choice?.seatId || code === 'name-unknown') {
+            if (code === 'place-taken' && connection.joinedById && choice && !choice.seatId) {
+              retryByName(host.origin, choice, selected)
+            } else if (code === 'name-unknown' || code === 'place-taken') {
+              selection(host.origin, choice?.seatId ? seatUnavailable : '')
+            } else if (choice?.seatId) {
               selection(host.origin, message)
             } else {
               const resume = code === 'access-off' ? target : choice

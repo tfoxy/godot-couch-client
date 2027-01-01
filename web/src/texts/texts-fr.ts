@@ -86,7 +86,6 @@ export default {
   "join.local_help": "Cet hôte est inaccessible. Autorisez l’accès au réseau local dans votre navigateur ou utilisez une adresse HTTPS, le client natif ou l’adresse du jeu lui-même.",
   "join.name": "Nom du joueur",
   "join.name_placeholder": "Nom pour votre emplacement",
-  "join.name_unknown": "Aucun joueur ne porte ce nom.",
   "join.picture_unsupported": "Impossible d’afficher l’image. Réessayez. Si le problème persiste, redémarrez le jeu sur l’hôte.",
   "join.players_failed": "Impossible de charger la liste des joueurs.",
   "join.seat_choice": "L’hôte vous demande de choisir un emplacement avant de rejoindre la partie.",

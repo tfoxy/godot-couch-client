@@ -1167,7 +1167,8 @@ it.each(['place-taken', 'name-unknown'])('retries a missing picked player once b
   expect(Control.sockets).toHaveLength(2)
   expect(rows()).toHaveLength(1)
   expect(rows()[0].textContent).toBe('Alex')
-  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'name-unknown' ? english['join.name_unknown'] : undefined)
+  expect(document.querySelector('.join-notice')).toBeNull()
+  expect(document.body.textContent).not.toContain('Host refusal.')
 })
 
 it('does not retry a typed name after seat and place-taken', async () => {
@@ -1185,7 +1186,7 @@ it('does not retry a typed name after seat and place-taken', async () => {
   expect(document.body.textContent).not.toContain('That place is taken.')
 })
 
-it('returns from name-unknown to a fresh player list without repeating the join', async () => {
+it('returns from name-unknown to a fresh player list, silently and without repeating the join', async () => {
   const code = 'name-unknown'
   localStorage.setItem(joinKey, JSON.stringify({ name: 'Sam', automatic: true }))
   await selectPlayer()
@@ -1194,7 +1195,8 @@ it('returns from name-unknown to a fresh player list without repeating the join'
   await vi.advanceTimersByTimeAsync(0)
   expect(rows()).toHaveLength(1)
   expect(rows()[0].textContent).toBe('Alex')
-  expect(document.querySelector('form')!.textContent).toContain(english['join.name_unknown'])
+  expect(document.querySelector('.join-notice')).toBeNull()
+  expect(document.body.textContent).not.toContain('Choose another player.')
   expect(Control.sockets).toHaveLength(1)
   rows()[0].click()
   expect(openSocket(1).sent[0]).toMatchObject({ playerId: 'one', viewGeneration: 2 })
@@ -1317,7 +1319,8 @@ it.each(['picture-unsupported', 'future-code'])('shows the text for %s from both
 
 it.each(['name-unknown', 'place-taken'])('shows a name form after a refused %s offer without assuming a switch', async code => {
   const join = await selectPlayer(list, refused(code))
-  expect(document.querySelector('.join-notice')?.textContent).toBe(code === 'place-taken' ? undefined : english['join.name_unknown'])
+  expect(document.querySelector('.join-notice')).toBeNull()
+  expect(document.body.textContent).not.toContain('Cannot join now.')
   expect(requests).toEqual([offerPath])
   expect(hidden(player())).toBe(false)
   expect(button().textContent).toBe('Join')
@@ -1345,7 +1348,7 @@ it('stays on the name form after an automatic refusal even when the list is empt
   await vi.advanceTimersByTimeAsync(3000)
   expect(Control.sockets).toHaveLength(1)
   expect(button().textContent).toBe('Join')
-  expect(document.querySelector('.join-notice')!.textContent).toBe(english['join.name_unknown'])
+  expect(document.querySelector('.join-notice')).toBeNull()
 })
 
 it('moves focus clear of disabled and unreadable rows and back to the retried list', async () => {
@@ -1414,7 +1417,7 @@ it('joins with a typed name without picking a row when automatic joining had no 
   expect(socket.sent[0]).not.toHaveProperty('playerId')
 })
 
-it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost before drawing'])(
+it.each(['denied', 'unknown name', 'C offer', 'profile missing', 'runtime downgrade', 'lost before drawing'])(
   'keeps a manual seat separate from player and name recovery on %s', async failure => {
     offered = 2
     offerExtra = { minor: 1, players: true }
@@ -1439,6 +1442,7 @@ it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost befo
       await vi.waitFor(() => expect(Control.sockets).toHaveLength(2))
       const next = openSocket(1)
       if (failure === 'denied') next.receive({ type: 'denied', code: 'place-taken', text: 'That seat is taken.' })
+      else if (failure === 'unknown name') next.receive({ type: 'denied', code: 'name-unknown', text: 'Nobody.' })
       else if (failure === 'runtime downgrade') {
         draw(next)
         vi.mocked(streamView).mock.lastCall![9]()
@@ -1460,14 +1464,14 @@ it.each(['denied', 'C offer', 'profile missing', 'runtime downgrade', 'lost befo
     expect(Control.sockets).toHaveLength(failure === 'lost before drawing' ? 3 : missing || offered === 1 ? 1 : 2)
   })
 
-it('explains a place-taken offer for a manual seat without retrying by name', async () => {
+it.each(['place-taken', 'name-unknown'])('explains a %s offer for a manual seat without retrying by name', async code => {
   offered = 2
   offerExtra = { minor: 1 }
   localStorage.setItem(joinKey, JSON.stringify({ name: 'Alex', automatic: true }))
   await import('../src/main')
   button().click()
   await socketAt(0, 'B')
-  offerExtra = { minor: 1, ...refused('place-taken') }
+  offerExtra = { minor: 1, ...refused(code) }
   vi.mocked(streamView).mock.lastCall![11]('two')
   await vi.waitFor(() => expect(hidden(player())).toBe(false))
   expect(document.querySelector('.join-notice')?.textContent).toBe('The selected seat is unavailable. Choose a player.')

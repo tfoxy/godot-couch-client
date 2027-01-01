@@ -325,7 +325,7 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
   await press('#action button')
   await page.locator('#players button').first().waitFor()
   await inspect('players', '.entry')
-  for (const key of ['join.name_unknown', 'join.seat_unavailable', 'join.enter_name', 'join.players_failed',
+  for (const key of ['join.seat_unavailable', 'join.enter_name', 'join.players_failed',
     'join.extra', 'join.view']) {
     await page.evaluate(async key => {
       const path = '/src/i18n.ts'

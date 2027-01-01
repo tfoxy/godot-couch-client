@@ -200,7 +200,6 @@
   "join.local_help": "Bu sunucuya ulaşılamıyor. Tarayıcıda yerel ağ erişimine izin ver ya da HTTPS adresini, istemci uygulamasını veya oyunun kendi adresini kullan.",
   "join.name": "Oyuncu adı",
   "join.name_placeholder": "Seçtiğin yer için oyuncu adı",
-  "join.name_unknown": "Bu ada sahip bir oyuncu yok.",
   "join.picture_unsupported": "Görüntü başlatılamadı. Tekrar dene. Sorun sürerse sunucudaki oyunu yeniden başlat.",
   "join.players_failed": "Oyuncu listesi yüklenemedi.",
   "join.seat_choice": "Sunucu katılmadan önce bir yer seçmeni istiyor.",

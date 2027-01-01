@@ -201,7 +201,6 @@
   "join.local_help": "Host irraggiungibile. Consenti l’accesso alla rete locale nel browser o usa un indirizzo HTTPS, il client nativo o l’indirizzo del gioco stesso.",
   "join.name": "Nome giocatore",
   "join.name_placeholder": "Nome per il tuo posto",
-  "join.name_unknown": "Nessun giocatore ha questo nome.",
   "join.picture_unsupported": "Impossibile mostrare l’immagine. Riprova. Se il problema persiste, riavvia il gioco sull’host.",
   "join.players_failed": "Impossibile caricare l’elenco dei giocatori.",
   "join.seat_choice": "L’host richiede che tu scelga un posto prima di unirti.",

@@ -84,7 +84,6 @@ export default {
   "join.local_help": "このホストに接続できません。ブラウザでローカルネットワークへのアクセスを許可するか、HTTPSアドレス、ネイティブアプリ、ゲーム自体のアドレスのいずれかを使ってください。",
   "join.name": "プレイヤー名",
   "join.name_placeholder": "プレイヤー枠に使う名前",
-  "join.name_unknown": "その名前のプレイヤーはいません。",
   "join.picture_unsupported": "映像を表示できませんでした。もう一度お試しください。問題が続く場合は、ホスト側でゲームを再起動してください。",
   "join.players_failed": "プレイヤー一覧を読み込めませんでした。",
   "join.seat_choice": "ホストの指定により、参加する前にプレイヤー枠を選ぶ必要があります。",

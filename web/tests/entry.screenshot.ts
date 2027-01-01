@@ -905,7 +905,7 @@ for (const [code, text] of [
   ['picture-unsupported', 'The picture could not be started. Try again. If it keeps happening, restart the game on the host.'],
   ['other', 'The host is unavailable.'],
 ]) {
-  test('joining shows the host refusal for ' + code, async ({ page }) => {
+  test('joining answers the host refusal for ' + code, async ({ page }) => {
     await page.routeWebSocket(localHost.replace('http:', 'ws:') + '/client/session/control', socket => {
       socket.onMessage(raw => {
         const { viewGeneration } = JSON.parse(raw.toString())
@@ -913,16 +913,24 @@ for (const [code, text] of [
       })
     })
     await openPicker(page, 1, true)
-    if (code === 'name-unknown') {
-      await page.getByLabel('Player name').fill('Charlie')
-      await page.getByRole('button', { name: 'Join', exact: true }).click()
-    } else await page.locator('#players button').click()
     const select = code === 'name-unknown'
-    await expect(page.getByText(text, { exact: true })).toBeVisible()
+    if (select) {
+      await page.getByLabel('Player name').fill('Charlie')
+      // A new offer marks the selection that follows the refusal.
+      const again = page.waitForRequest(request => request.url().includes('/client/session/offer.json'))
+      await page.getByRole('button', { name: 'Join', exact: true }).click()
+      await again
+    } else await page.locator('#players button').click()
     await expect(page.locator('h1')).toHaveText(select ? 'Choose a player' : 'Hosts')
-    if (select) await expect(page.locator('#players img')).toBeVisible()
+    if (select) {
+      await expect(page.locator('#players img')).toBeVisible()
+      await expect(page.locator('.join-notice')).toHaveCount(0)
+      await expect(page.getByText(text, { exact: true })).toHaveCount(0)
+    } else {
+      await expect(page.getByText(text, { exact: true })).toBeVisible()
+      await page.getByText(text, { exact: true }).scrollIntoViewIfNeeded()
+    }
     if (code === 'picture-unsupported') await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
-    await page.getByText(text, { exact: true }).scrollIntoViewIfNeeded()
     await captureJoin(page, code)
   })
 }

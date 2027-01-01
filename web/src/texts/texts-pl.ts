@@ -87,7 +87,6 @@ export default {
   "join.local_help": "Nie można połączyć się z tym hostem. Zezwól przeglądarce na dostęp do sieci lokalnej albo użyj adresu HTTPS, aplikacji klienckiej lub adresu samej gry.",
   "join.name": "Nazwa gracza",
   "join.name_placeholder": "Nazwa przypisana do twojego miejsca",
-  "join.name_unknown": "Żaden gracz nie ma takiej nazwy.",
   "join.picture_unsupported": "Nie udało się wyświetlić obrazu. Spróbuj ponownie. Jeśli problem się powtarza, uruchom ponownie grę na hoście.",
   "join.players_failed": "Nie udało się wczytać listy graczy.",
   "join.seat_choice": "Host wymaga wyboru miejsca przed dołączeniem.",

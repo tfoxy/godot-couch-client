@@ -199,7 +199,6 @@
   "join.local_help": "无法连接到此主机。请在浏览器中允许访问本地网络，或使用 HTTPS 地址、原生客户端或游戏自身的地址。",
   "join.name": "玩家名",
   "join.name_placeholder": "此席位使用的玩家名",
-  "join.name_unknown": "没有叫这个名字的玩家。",
   "join.picture_unsupported": "无法显示画面。请重试。如果问题仍然存在，请重启主机上的游戏。",
   "join.players_failed": "无法加载玩家列表。",
   "join.seat_choice": "主机要求先选择席位才能加入。",

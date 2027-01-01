@@ -201,7 +201,6 @@
   "join.local_help": "Não foi possível acessar este host. Permita o acesso à rede local no navegador ou use um endereço HTTPS, o cliente nativo ou o endereço do próprio jogo.",
   "join.name": "Nome do jogador",
   "join.name_placeholder": "Nome associado ao seu lugar",
-  "join.name_unknown": "Nenhum jogador tem esse nome.",
   "join.picture_unsupported": "Não foi possível exibir a imagem. Tente novamente. Se o problema persistir, reinicie o jogo no host.",
   "join.players_failed": "Não foi possível carregar a lista de jogadores.",
   "join.seat_choice": "O host exige que você escolha um lugar antes de entrar.",

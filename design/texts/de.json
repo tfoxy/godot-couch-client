@@ -200,7 +200,6 @@
   "join.local_help": "Dieser Host ist nicht erreichbar. Erlaube im Browser den Zugriff auf das lokale Netzwerk oder nutze eine HTTPS-Adresse, die native App oder die eigene Adresse des Spiels.",
   "join.name": "Spielername",
   "join.name_placeholder": "Name für deinen Platz",
-  "join.name_unknown": "Kein Spieler hat diesen Namen.",
   "join.picture_unsupported": "Das Bild konnte nicht angezeigt werden. Versuche es erneut. Falls das Problem bestehen bleibt, starte das Spiel auf dem Host neu.",
   "join.players_failed": "Spielerliste konnte nicht geladen werden.",
   "join.seat_choice": "Der Host verlangt, dass du vor dem Beitritt einen Platz wählst.",

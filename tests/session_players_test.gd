@@ -628,12 +628,11 @@ func check_refusals() -> void:
 				continue
 			await until_true(func() -> bool: return screen.visible and not screen._loading, "show " + code)
 			var message := screen.get_node("%Message") as Label
-			if code == "place-taken":
+			if code in ["name-unknown", "place-taken"]:
 				check(not message.visible and message.text.is_empty() and joins.is_empty(),
-					"silent place-taken, from offer: %s" % from_offer)
+					"silent %s, from offer: %s" % [code, from_offer])
 			else:
-				var expected := {"name-unknown": "No player has that name.",
-					"access-off": "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.",
+				var expected := {"access-off": "The host is not sharing this screen. Turn sharing on in the game on the host, or join as a player.",
 					"picture-unsupported": "The picture could not be started. Try again. If it keeps happening, restart the game on the host."}
 				check(message.text == expected[code] and joins.is_empty(), "explain " + code)
 			match code:
@@ -675,8 +674,7 @@ func check_taken_pick() -> void:
 		await until_true(func() -> bool: return screen.visible and not screen._loading and screen.player.visible,
 			"empty list after second refusal")
 		var message := screen.get_node("%Message") as Label
-		check(message.text == ("No player has that name." if denial == "name-unknown" else "")
-			and message.visible == (denial == "name-unknown"), "only name-unknown is shown")
+		check(message.text.is_empty() and not message.visible, "silent %s after the retry" % denial)
 		check(screen.player.text == "Alex" and screen.automatic.button_pressed and joins.size() == 2
 			and paths.count(OFFER) == 3 and paths.count(LIST) == 2, "no automatic join after the retry")
 
@@ -1045,8 +1043,8 @@ func check_steps_new_offer() -> void:
 	await release_list()
 	var message := entry._selection.get_node("%Message") as Label
 	check(shown[0] == 1 and not view.is_stepping() and entry._selection.rows.buttons.size() == 2
-		and message.visible and message.text == "No player has that name.",
-		"the form once, with its list and the reason: %d %s" % [shown[0], message.text])
+		and not message.visible and message.text.is_empty(),
+		"the form once, with its list and no message: %d %s" % [shown[0], message.text])
 	for frame: int in 10:
 		await process_frame
 	check(joins.size() == 1, "no join by itself")

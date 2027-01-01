@@ -228,7 +228,7 @@ func refused(code: String, text: String) -> void:
 	_resume_limit()
 	var has_page := not shell._host.other_page.is_empty()
 	if not shell._selected_seat.is_empty() and not (has_page and code == "picture-unsupported"):
-		choose_again(Entry.Attempt.SEAT_UNAVAILABLE if code == "place-taken" else text)
+		choose_again(Entry.Attempt.SEAT_UNAVAILABLE if code in ["name-unknown", "place-taken"] else text)
 	elif code == "place-taken":
 		if shell._player_id.is_empty():
 			choose_again("")
@@ -247,7 +247,7 @@ func refused(code: String, text: String) -> void:
 		_request_at = _now() + ACCESS_MS
 		_deadline = _now() + LIMIT_MS
 	elif code == "name-unknown":
-		choose_again(text)
+		choose_again("")
 	elif code.is_empty() and not has_page:
 		shell.return_to_hosts(text)
 	else:
