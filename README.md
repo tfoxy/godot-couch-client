@@ -7,6 +7,8 @@ chooses which features to use. A separate legacy shell runs signed client packs 
 
 See the [build instructions](shell/README.md) for local Android, Windows and dedicated web bundles.
 
+A fork can keep its own code in [files of its own](docs/forks.md).
+
 Status: pre-release. The first target is a sideloaded Android APK.
 
 "Godot" is used to describe what the client works with. This project is not affiliated with or endorsed by

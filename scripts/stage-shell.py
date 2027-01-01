@@ -173,7 +173,11 @@ def main():
             line for line in settings.read_text(encoding="utf-8").splitlines(keepends=True)
             if not line.startswith("window/handheld/orientation=")
         ), encoding="utf-8")
-    for name in ("api", "net", "packs", "render_stream", "scan", "storage", "trust", "ui", "session"):
+    folders = ["api", "net", "packs", "render_stream", "scan", "storage", "trust", "ui", "session"]
+    # A fork's own code, which this project does not have.
+    if (source / "extensions").is_dir():
+        folders.append("extensions")
+    for name in folders:
         shutil.copytree(
             source / name, project / "shell" / name,
             ignore=shutil.ignore_patterns("*.uid", "*.import"),

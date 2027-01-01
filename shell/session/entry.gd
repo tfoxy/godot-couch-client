@@ -29,12 +29,16 @@ const Announcements = preload("res://shell/net/announcements.gd")
 const TroubleReport = preload("res://shell/net/trouble_report.gd")
 const HostMessages = preload("res://shell/net/host_messages.gd")
 const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
+## A fork's own code, which this project does not have. It is loaded at startup, before
+## any pack is mounted, and no pack may carry the path.
+const EXTENSION := "res://shell/extensions/extension.gd"
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
 const CUTOUT_CHECK := 0.25
 static var SHADERS_REFUSED := Texts.t("join.game_effects_are_off_this_time_the")
 
 var _attempt: Attempt
+var _extension: Node
 var _safe_area := Rect2()
 var _host_name: String
 var _anchor: String
@@ -167,6 +171,7 @@ func _ready() -> void:
 		timer.timeout.connect(_check_safe_area)
 		add_child(timer)
 		timer.start(CUTOUT_CHECK)
+	_add_extension()
 	_hosts.present("")
 	_listen()
 
@@ -177,6 +182,28 @@ func _process(_delta: float) -> void:
 		_remember_window()
 	_send_reports()
 	_listen()
+
+
+func _add_extension() -> void:
+	if not ResourceLoader.exists(EXTENSION):
+		return
+	var script := load(EXTENSION) as GDScript
+	if script == null or not script.can_instantiate() \
+			or not ClassDB.is_parent_class(script.get_instance_base_type(), &"Node"):
+		print("[extension] skipped, not a Node script that loads: " + EXTENSION)
+		return
+	_extension = script.new()
+	add_child(_extension)
+
+
+## A picture lives as long as its attempt, so it ends once, just before it is freed. The one
+## kept during a reconnect still stands when the next one starts.
+func _picture_made(attempt: Attempt) -> void:
+	var view := attempt.image
+	if _extension.has_method(&"view_ended"):
+		view.tree_exiting.connect(Callable(_extension, &"view_ended").bind(view), CONNECT_ONE_SHOT)
+	if _extension.has_method(&"view_started"):
+		_extension.call(&"view_started", view)
 
 
 ## Announcements are heard from the hosts screen until a session is connected, the help
@@ -708,6 +735,8 @@ func _start(host: SessionHost, offer: Dictionary) -> void:
 	move_child(_attempt, 0)
 	_way.watch(_attempt)
 	_attempt.submitted.connect(_submitted)
+	if _extension != null:
+		_attempt.picture_made.connect(_picture_made.bind(_attempt))
 	if host.host_shaders:
 		_attempt.opening.connect(_guard.starting.bind(host.origin))
 	_attempt.access_changed.connect(_panel.refresh)

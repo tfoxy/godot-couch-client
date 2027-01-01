@@ -260,6 +260,24 @@ class Runner extends "res://shell/session/predictor.gd":
 		pass
 
 
+## Puts a fork's code where the app looks for it: the recording one, or `source`.
+static func install_extension(source := "") -> void:
+	remove_extension()
+	DirAccess.make_dir_recursive_absolute(Entry.EXTENSION.get_base_dir())
+	var file := FileAccess.open(Entry.EXTENSION, FileAccess.WRITE)
+	file.store_string(source if not source.is_empty() \
+		else FileAccess.get_file_as_string("res://extension_fixture.gd"))
+
+
+## Godot keeps a loaded script by its path, so the path is taken from it too. A fork's own
+## file was staged here, and earlier cases may have loaded it.
+static func remove_extension() -> void:
+	if ResourceLoader.has_cached(Entry.EXTENSION):
+		(load(Entry.EXTENSION) as Resource).resource_path = ""
+	if FileAccess.file_exists(Entry.EXTENSION):
+		DirAccess.remove_absolute(Entry.EXTENSION)
+
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -412,6 +430,26 @@ func not_asking() -> void:
 	over_relay(host.views[0], "a descriptor without an endpoint")
 	check(entry._attempt.transport.note.is_empty() and WebTransport.asks(HTTPS), "no note and nothing remembered")
 	await leave()
+
+
+## One pair of calls for the picture, which a change to the relay keeps.
+func extension() -> void:
+	install_extension()
+	await join(HTTPS)
+	var calls: Array = entry._extension.calls
+	await stream()
+	var picture := entry._attempt.image.get_instance_id()
+	check(calls == [["started", picture]], "the picture starts once: %s" % [calls])
+	host.views[0].give_up("failed")
+	await until(func() -> bool: return host.views.size() == 2, "the relay beside an extension")
+	await frames()
+	check(entry._attempt.image.get_instance_id() == picture and calls.size() == 1,
+		"the relay keeps the picture: %s" % [calls])
+	await leave()
+	check(calls == [["started", picture], ["ended", picture]], "leaving ends it once: %s" % [calls])
+	WebTransport._failed.clear()
+	remove_extension()
+	check(not ResourceLoader.exists(Entry.EXTENSION), "the other cases run without an extension")
 
 
 func open_words() -> void:
@@ -952,6 +990,7 @@ func run() -> void:
 	process_frame.connect(server.poll)
 	await first_join()
 	await not_asking()
+	await extension()
 	await open_words()
 	await missed_words()
 	await remembered_while_connecting()

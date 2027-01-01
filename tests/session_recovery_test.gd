@@ -1048,7 +1048,38 @@ func check_manual() -> void:
 			check(joins[2].get("seatId") == "02" and not joins[2].has("playerId"), "manual place persists")
 
 
+## The kept picture ends after the next one has started, so each call names its own.
+func check_extension() -> void:
+	Transport.install_extension()
+	await play()
+	var calls: Array = entry._extension.calls
+	var first := entry._attempt.image.get_instance_id()
+	await lose()
+	await advance(500)
+	await until_true(func() -> bool: return joins.size() == 2, "a new generation beside an extension")
+	await stream()
+	var second := entry._attempt.image.get_instance_id()
+	check(second != first and calls == [["started", first], ["started", second]],
+		"the new picture starts while the old one is kept: %s" % [calls])
+	submit()
+	await advance(1)
+	check(calls.slice(2) == [["ended", first]], "the kept picture ends when replaced: %s" % [calls])
+	entry.return_to_hosts("")
+	await advance(0)
+	check(calls.slice(3) == [["ended", second]], "leaving ends the new one: %s" % [calls])
+	entry.free()
+	entry = null
+	Transport.remove_extension()
+	Transport.install_extension("extends RefCounted\n")
+	await play()
+	check(entry._extension == null, "a script that is not a Node is skipped")
+	entry.free()
+	entry = null
+	Transport.remove_extension()
+
+
 func run() -> void:
+	await check_extension()
 	await check_pad()
 	await check_pad_removal()
 	await check_refused_press()

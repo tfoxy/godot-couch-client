@@ -114,6 +114,7 @@ PCK_CASES = {
     "valid-v4": "",
     "traversal": "PCK path is not allowed:",
     "out-of-prefix": "PCK path is not allowed:",
+    "app-extension": "PCK path is not allowed: res://shell/extensions/extension.gd",
     "native-extension": "PCK path is not allowed:",
     "extension-list": "PCK path is not allowed:",
     "encrypted-directory": "PCK directory is encrypted or sparse",

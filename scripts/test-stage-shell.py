@@ -113,6 +113,24 @@ def main():
                 print(f"  exit {result.returncode}: {result.stderr.strip()}")
             passed += ok
             cases.append((label, None))
+        # A fork's folder is staged with the app; without one the app has none.
+        own = fixture / "shell/extensions"
+        shutil.rmtree(own, ignore_errors=True)
+        for wanted in (False, True):
+            if wanted:
+                own.mkdir()
+                (own / "extension.gd").write_text("extends Node\n", encoding="utf-8")
+            project = fixture / f"project-extension-{wanted}"
+            result = subprocess.run([sys.executable, stage, receiver, project],
+                                    capture_output=True, text=True, timeout=20)
+            ok = (result.returncode == 0 and (project / "shell/extensions").exists() == wanted
+                  and (project / "shell/extensions/extension.gd").is_file() == wanted)
+            label = f"fork's extensions folder {'staged' if wanted else 'absent'}"
+            print(f"{'PASS ' if ok else 'FAIL '} {label}")
+            if not ok:
+                print(f"  exit {result.returncode}: {result.stderr.strip()}")
+            passed += ok
+            cases.append((label, None))
         build = fixture / "shell/core_ext/build"
         for path in ("libcouch_core_ext.so", "THIRD_PARTY_LICENSES.txt", "android/arm64/libcouch_core_ext.so",
                      "windows/x86_64/couch_core_ext.dll", "build.json"):

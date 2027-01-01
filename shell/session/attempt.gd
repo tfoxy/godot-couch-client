@@ -8,6 +8,8 @@ signal progress(text: String, stage: String)
 ## The receiver is about to start.
 signal opening
 signal submitted
+## `image` was made. It stays until the attempt is freed.
+signal picture_made
 signal receipt_sent
 signal access_changed
 ## What the player is told about the stream's connection has changed.
@@ -432,6 +434,7 @@ func _add_picture() -> void:
 	image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	image.texture = _viewport.get_texture()
 	image.resized.connect(cancel_input.bind("resize"))
+	picture_made.emit()
 
 
 ## Runs before the receiver does in each frame, so a profile is on it before it

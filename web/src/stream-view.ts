@@ -13,6 +13,7 @@ import { unlockSound, type viewSound } from './browser-sound'
 import { followMotion, motionOptions } from './moving-effects'
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
+import { extensionView } from './extensions'
 
 /** How long a finished old picture stays in front of one that still misses images. */
 const imageWaitMs = 2000
@@ -70,6 +71,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
     submitted = true
     root.style.visibility = ''
     root.inert = false
+    overlay?.show()
     ready()
     refresh()
   }
@@ -224,8 +226,10 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   root.style.visibility = 'hidden'
   document.body.append(root)
   let { adapter: api, app } = mountControls()
+  const overlay = extensionView()
   function hold() {
     root.inert = true
+    overlay?.hold()
     held.value = true
     lifetime.abort()
     stopMotion()
@@ -234,6 +238,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   function dispose() {
     lifetime.abort()
     stopMotion()
+    overlay?.dispose()
     app.unmount()
     client.dispose()
     root.remove()

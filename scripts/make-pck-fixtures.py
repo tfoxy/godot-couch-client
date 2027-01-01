@@ -46,6 +46,8 @@ def fixtures():
         "valid-v4": pack([scene], version=4, engine=(4, 8, 0)),
         "traversal": pack([entry("packs/vector/../file.txt")]),
         "out-of-prefix": pack([scene, entry("outside.txt")]),
+        # The app loads its own file of this name at startup.
+        "app-extension": pack([scene, entry("shell/extensions/extension.gd", b"extends Node\n")]),
         "native-extension": pack([entry("packs/vector/test.gdextension")]),
         "extension-list": pack([entry("packs/vector/extension_list.cfg")]),
         "encrypted-directory": pack([scene], flags=3),

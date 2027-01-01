@@ -39,11 +39,15 @@ def meaningful(value):
     return any(char.isalpha() for char in value)
 
 
+# A fork words its own code as it likes.
+FORKS = ("shell/extensions/", "web/src/extensions/")
+
+
 def inspect(root):
     errors = []
 
     def report(path, line, value):
-        if meaningful(value) and (path, value) not in ALLOW:
+        if meaningful(value) and (path, value) not in ALLOW and not path.startswith(FORKS):
             errors.append(f"{path}:{line}: visible literal {value!r}")
 
     for path in sorted((root / "shell").rglob("*.tscn")):
