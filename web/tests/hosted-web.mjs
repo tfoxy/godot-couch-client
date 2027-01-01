@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { chromium, expect, firefox, webkit } from '@playwright/test'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { chromium, devices, expect, firefox, webkit } from '@playwright/test'
 import { launch, startHub, stopFixtures } from './session-fixture.mjs'
 import { serve } from './hosted-server.mjs'
 
@@ -78,11 +78,12 @@ async function confirmChoice(control, confirm) {
   }
 }
 
-async function exercise(context, site, host, secure) {
+async function exercise(context, site, host, secure, engine) {
   const { origin, state } = site
   const old = secure && await installLegacy(context, site)
   const page = await context.newPage()
   const errors = [], joins = []
+  const hint = page.locator('.secure-hint')
   let control
   page.on('pageerror', error => errors.push(error.message))
   page.on('websocket', ws => {
@@ -121,8 +122,28 @@ async function exercise(context, site, host, secure) {
     assert.deepEqual(await page.evaluate(() => [isSecureContext, !!crypto.subtle]), [secure, secure])
     if (old) await old.waitForFunction(() => window.replaced)
     else await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+    if (secure) await expect(hint).toHaveCount(0)
+    else if (engine === 'webkit') {
+      await expect(hint).toContainText(site.address)
+      await expect(hint.locator('a')).toHaveCount(0)
+      await expect(hint).not.toContainText('your router blocks it')
+      await expect(hint.locator('.copy-instruction')).toHaveText('With HTTPS, the screen can stay on and you can install the client. Paste this into the address bar:')
+      await hint.getByRole('button', { name: 'Copy' }).click()
+      assert.equal(await page.evaluate(() => getSelection()?.toString()), site.address)
+      // The same probe is reused on opening Settings and throughout reconnects.
+      await page.locator('.entry-gear').click()
+      await expect(page.locator('#settings-panel .secure-hint')).toContainText(site.address)
+      await expect(page.locator('#settings-panel .secure-hint a')).toHaveCount(0)
+      await page.locator('.panel-resume').click()
+      assert.equal(state.probes, 1)
+    }
     await picture(1, 'B', () => button('Join').click())
     await controls()
+    if (secure) await expect(hint).toHaveCount(0)
+    else if (engine === 'webkit') {
+      await expect(page.locator('#settings-panel .secure-hint')).toContainText(site.address)
+      assert.equal(state.probes, 1)
+    }
     await confirmChoice(control, confirm)
     await button('Resume').click()
     await picture(2, 'B', () => host.command('replace'))
@@ -133,18 +154,135 @@ async function exercise(context, site, host, secure) {
     assert.equal(state.profiles, 2)
 
     state.corrupt = true
+    if (!secure && engine === 'webkit') state.probeFails = true
+    const failedProbe = !secure && engine === 'webkit'
+      ? page.waitForEvent('requestfailed', { predicate: request => request.url() === site.address }) : undefined
     await picker('/another/path')
+    if (failedProbe) {
+      await failedProbe
+      await expect(hint).toHaveCount(0)
+      await page.locator('.entry-gear').click()
+      await expect(page.locator('#settings-panel .secure-hint')).toHaveCount(0)
+      await page.locator('.panel-resume').click()
+    }
     await picture(3, 'C', () => button('Join').click())
     assert.equal(state.profiles, 3)
     await controls()
     await expect(page.locator('[data-action-id]')).toHaveCount(0)
     assert.deepEqual(joins, ['B', 'B', 'C'])
     if (secure) await verifyOffline(page, site)
-    else assert.equal(state.workers, 0)
+    else {
+      assert.equal(state.workers, 0)
+      if (engine === 'webkit') {
+        await expect(page.locator('#settings-panel .secure-hint')).toHaveCount(0)
+        console.log('PASS WebKit HTTP address, Copy selection, one probe per visit, failed probe hides both ways')
+      }
+    }
     assert.deepEqual(errors, [])
   } catch (error) {
     console.error({ joins, errors, state, text: (await page.locator('body').innerText()).slice(0, 500) })
     throw error
+  }
+}
+
+async function hintScreenshots(browser, site, engine) {
+  if (engine !== 'chromium' && engine !== 'webkit') return
+  const folder = new URL('../../.local/https-hint-shots/', import.meta.url)
+  mkdirSync(folder, { recursive: true })
+  // Both engines use 889 x 400 CSS pixels; WebKit rounds fractional output up.
+  const sizes = [[2400, 1080, 2.6995], [1080, 2400, 2.6995], [1280, 720, 1]]
+  const phone = engine === 'webkit'
+  const cases = phone ? [
+    ['iphone-address', { address: site.address, way: 'Domain name' }, 'en', sizes],
+    ['iphone-way', { way: 'Domain name' }, 'en', sizes],
+    // Also exercise the translated address hint on the narrow portrait viewport.
+    ['iphone-address-ru', { address: site.address, way: 'Domain name' }, 'ru', [sizes[1]]],
+    ['iphone-address-four', { address: site.address, way: 'Domain name' }, 'en', [sizes[0]], true],
+  ] : [['chromium-site', { site: 'https://client.example/#host=http://192.168.1.5:13337' }, 'en', sizes]]
+  try {
+    for (const [name, ways, locale, dimensions, fourPlayers] of cases) {
+      site.state.secureWays = ways
+      if (fourPlayers) site.state.players = { revision: 1, nameEntry: false,
+        players: ['Alex', 'Sam', 'Pat', 'Jo'].map((name, index) => ({
+          id: 'p' + index, name, devices: index === 0 ? 1 : 0, joinable: true,
+        })),
+      }
+      for (const [width, height, scale] of dimensions) {
+        const context = await browser.newContext({
+          ignoreHTTPSErrors: true, locale, deviceScaleFactor: scale,
+          viewport: { width: Math.round(width / scale), height: Math.round(height / scale) },
+          ...(phone ? { userAgent: devices['iPhone 13'].userAgent, isMobile: true, hasTouch: true } : {}),
+        })
+        try {
+          const page = await context.newPage()
+          const events = []
+          page.on('requestfailed', request => events.push([request.url(), request.failure()]))
+          page.on('pageerror', error => events.push(error.message))
+          page.on('request', request => {
+            if (request.url() === site.address || request.url().includes('/offer.json'))
+              events.push(['request', request.url()])
+          })
+          page.on('response', response => {
+            if (response.url() === site.address || response.url().includes('/offer.json'))
+              events.push(['response', response.url(), response.status()])
+          })
+          page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') events.push(message.text()) })
+          await page.goto(site.origin + '/?name=Alex&lang=' + locale)
+          const selection = page.locator('#hosts .secure-hint')
+          try {
+            await expect(selection).toBeVisible({ timeout: 12000 })
+          } catch (error) {
+            console.error('HTTPS hint screenshot failed', { name, ways, probes: site.state.probes, events,
+              body: (await page.locator('body').innerText()).slice(0, 500) })
+            throw error
+          }
+          await expect(page.locator('#hosts')).not.toHaveClass(/stepping/)
+          if (phone) {
+            await expect(selection.locator('a')).toHaveCount(0)
+            if (ways.address) {
+              if (locale === 'en') await expect(selection.locator('.copy-instruction')).toHaveText('Often much faster over HTTPS. Paste this into the address bar:')
+              await expect(selection.locator(':scope > *')).toHaveCount(2)
+            } else await expect(selection.locator(':scope > span')).toHaveText('Often much faster over HTTPS. On the PC, choose “Domain name” and scan that code. If that page does not open, your router blocks it. Keep using this one.')
+          }
+          else await expect(selection.locator('a')).toHaveAttribute('href', ways.site)
+          if (fourPlayers) await expect(page.locator('#players button')).toHaveCount(4)
+          await page.locator('.entry').evaluate(element => { element.scrollTop = 0 })
+          if (phone && width === 2400 && !fourPlayers) await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeInViewport({ ratio: 1 })
+          const capture = async (surface, hint) => {
+            if (hint) {
+              // A fractional scroll boundary can clip a subpixel of the hint.
+              await expect(hint).toBeInViewport({ ratio: 0.99 })
+              const target = hint.locator('a, button')
+              if (await target.count()) {
+                assert(await target.evaluate(element => element.getBoundingClientRect().height >=
+                  parseFloat(getComputedStyle(element).getPropertyValue('--size-touch'))))
+              }
+            }
+            await page.evaluate(() => document.fonts.ready)
+            const path = new URL(name + '-' + width + 'x' + height + '-' + surface + '.png', folder)
+            const png = await page.screenshot({ path: path.pathname })
+            assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height])
+            console.log('HTTPS hint screenshot', path.pathname)
+          }
+          await capture('players', selection)
+          if (fourPlayers) {
+            const last = page.locator('#players button').last()
+            await last.scrollIntoViewIfNeeded()
+            await expect(last).toBeInViewport({ ratio: 1 })
+            await capture('players-scrolled')
+            continue
+          }
+          await page.locator('.entry-gear').click()
+          await capture('settings', page.locator('#settings-panel .secure-hint'))
+        } finally {
+          await context.close()
+        }
+      }
+    }
+  } finally {
+    delete site.state.secureWays
+    delete site.state.players
+    site.state.probes = 0
   }
 }
 
@@ -160,9 +298,10 @@ async function verify(engine, options, secure, hub) {
   let browser
   try {
     browser = await engine.launch({ proxy: site.proxy, ...options })
+    if (!secure && process.env.HTTPS_HINT_SHOTS === '1') await hintScreenshots(browser, site, engine.name())
     const context = await browser.newContext({ ignoreHTTPSErrors: true })
     context.setDefaultTimeout(12000)
-    await exercise(context, site, host, secure)
+    await exercise(context, site, host, secure, engine.name())
     console.log('PASS', engine.name(), site.origin, 'B action, reconnect, wrong digest,',
       secure ? 'worker migration and offline' : 'insecure context')
   } finally {

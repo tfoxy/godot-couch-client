@@ -448,6 +448,11 @@ a code. See [refusals](../docs/session.md#refusals).
 On either a usable or a refused minor 1 offer, `session_start` also returns
 a valid [`otherPage` path](../docs/session.md#older-page) when present.
 This needs no installed primitive. An invalid path is omitted.
+On a minor offer, `session_start` also returns the valid members of
+[`secure`](../docs/session.md#https-way) when present, including on a refused
+offer. No installed primitive is needed. Invalid and unknown members are
+omitted, as is the object when no members remain. The host controls when it
+offers this field and the web shell checks the page's protocol before using it.
 It returns `aspect: true` when the offer and `installed` both advertise it.
 The join event may then include the box's aspect ratio, and an `aspect` event
 may update it after `stream`. The core drops repeated values. The host's

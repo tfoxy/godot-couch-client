@@ -17,10 +17,13 @@ import SettingRow from './SettingRow.vue'
 import SettingsFeedback from './SettingsFeedback.vue'
 import { useSettingsEdit } from './use-settings-edit'
 import { whileShown } from './while-shown'
+import type { SecureWays } from './secure-hint'
+import SecureHint from './SecureHint.vue'
 
 const props = withDefaults(defineProps<{
   api?: CoreAdapter; joining?: boolean; statsPillOn: boolean; awake?: boolean; unencrypted?: boolean
   otherPage?: string
+  secureWays?: SecureWays
   hostShaders?: boolean
   soundReason?: string
   /** A session without control of the host: nothing may be sent to it. */
@@ -487,6 +490,7 @@ onBeforeUnmount(() => {
           :fallback="fallbackFocus" @cancel="confirmation = null" @confirm="confirmHost" />
       </div>
       <div id="settings-list" ref="list" class="settings-scroll" :class="{ paged }" role="tabpanel" :aria-labelledby="`tab-${tab}`">
+        <SecureHint v-if="unencrypted" :ways="secureWays" />
         <section v-for="section in sections" :key="section.group" class="setting-group" data-page="settings"
           :data-group="section.group" :class="{ off: onSession || (paged && section.group !== current.group) }">
           <h3>{{ groupInfo[section.group].name }}</h3>
@@ -561,6 +565,7 @@ button:focus-visible { outline: var(--size-focus) solid var(--color-accent); out
 .connection-warning { display: block; padding: var(--size-space-2) var(--size-space-3); }
 .sound-reason, .shared-screen { margin: 0; padding: var(--size-space-2) var(--size-space-3); border-bottom: var(--size-hairline) solid var(--color-line); color: var(--color-muted); font-size: var(--size-text-s); }
 .settings-scroll { grid-area: list; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.settings-scroll :deep(.secure-hint) { padding: 0 var(--size-space-3) var(--size-space-2); }
 .setting-group h3 { margin: 0; padding: var(--size-space-3) var(--size-space-3) var(--size-space-1); color: var(--color-accent); font-size: var(--size-text-s); }
 .paged .setting-group h3, .off { display: none; }
 .measuring [data-page="settings"], .measuring .setting-group h3 { display: block; }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from './i18n'
+import type { SecureWays } from './secure-hint'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watchEffect, type Ref } from 'vue'
 import { preferences } from './join/preferences'
 import PlayControls from './PlayControls.vue'
@@ -16,6 +17,7 @@ import type { CoreAdapter, WebPack } from './core-api'
 const props = defineProps<{
   unencrypted?: boolean
   otherPage?: string
+  secureWays?: SecureWays
   /** The last picture remains mounted while its replacement connects. */
   held?: Ref<boolean>
   pack?: WebPack; api: CoreAdapter; anchor?: string; profile?: SessionProfile
@@ -121,7 +123,7 @@ async function closeSettings() {
         @settings="openSettings" />
       <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
         <SettingsPanel v-if="settingsOpen" :api="api" :joining="!pack" :memory="memory" :stats-pill-on="statsPillOn" :awake="pack ? undefined : preferences.awake" :unencrypted="unencrypted"
-          :other-page="otherPage"
+          :other-page="otherPage" :secure-ways="secureWays"
           :sound-reason="soundReason?.value" :host-shaders="hostShaders" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
           @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake">
           <template #stats><StatsStrip :api="api" /></template>

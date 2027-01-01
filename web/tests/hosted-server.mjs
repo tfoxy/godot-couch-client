@@ -32,25 +32,46 @@ export async function serve(out, port, secure) {
   const files = new Set(readdirSync(site, { recursive: true }))
   assert(![...files].some(path => path.endsWith('.json')))
   const headers = Object.fromEntries(readFileSync(join(site, 'headers.txt'), 'utf8').trim().split('\n')
-    .map(line => line.split(': ')))
+    .map(line => {
+      const separator = line.indexOf(': ')
+      return [line.slice(0, separator), line.slice(separator + 2)]
+    }))
   const cert = readFileSync(join(out, 'cert.pem'))
   const tls = { cert, key: readFileSync(join(out, 'key.pem')) }
-  const state = { legacy: secure, offline: false, corrupt: false, profiles: 0, pages: 0, workers: 0 }
+  const state = { legacy: secure, offline: false, corrupt: false, profiles: 0, pages: 0, workers: 0, probes: 0, probeFails: false }
   const server = secure ? createSecureServer(tls) : createServer()
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const host = 'game.local:' + server.address().port
   const origin = (secure ? 'https://' : 'http://') + host
 
-  // The browser's proxy maps only this name to loopback, including WebSocket tunnels.
+  // The HTTP offer advertises the game's HTTPS address through the same proxy.
+  const probeServer = !secure ? createSecureServer(tls, (req, res) => {
+    state.probes++
+    // A router can drop the request without a response. Let the client's deadline end it.
+    if (state.probeFails) return
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' })
+    res.end(readFileSync(join(site, 'index.html')))
+  }) : undefined
+  let probeHost, address
+  if (probeServer) {
+    probeServer.listen(0, '127.0.0.1')
+    await once(probeServer, 'listening')
+    probeHost = 'game.local:' + probeServer.address().port
+    address = 'https://' + probeHost + '/'
+  }
+
+  // The browser's proxy maps these names to loopback, including WebSocket tunnels.
   const proxy = secure ? createServer((req, res) => res.writeHead(403).end()) : server
   if (secure) {
     proxy.listen(0, '127.0.0.1')
     await once(proxy, 'listening')
   }
   proxy.on('connect', (req, socket, head) => {
-    if (req.url !== host) return socket.destroy()
-    const target = connect(server.address().port, '127.0.0.1')
+    const port = req.url === host ? server.address().port
+      : req.url === probeHost ? probeServer.address().port : undefined
+    if (!port) return socket.destroy()
+    const target = connect(port, '127.0.0.1')
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     target.write(head)
     bridge(socket, target)
@@ -79,14 +100,33 @@ export async function serve(out, port, secure) {
     if (req.headers.host !== host) return res.writeHead(403).end()
     if (state.offline) return req.socket.destroy()
     const { pathname, search } = new URL(req.url, origin)
+    if (pathname === '/client/session/players.json' && state.players) {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      return res.end(JSON.stringify(state.players))
+    }
     if (pathname.startsWith('/client/session/') || pathname.startsWith('/render-stream/')) {
       const headers = req.headers.authorization ? { authorization: req.headers.authorization } : {}
       request({ ...backend, path: pathname + search, headers }, async response => {
-        res.writeHead(response.statusCode, response.headers)
-        if (pathname !== '/client/session/profile.json') return response.pipe(res)
+        const offer = !secure && pathname === '/client/session/offer.json' &&
+          response.statusCode === 200 && new URLSearchParams(search).has('minor')
+        if (!offer && pathname !== '/client/session/profile.json') {
+          res.writeHead(response.statusCode, response.headers)
+          return response.pipe(res)
+        }
         const chunks = []
         for await (const chunk of response) chunks.push(chunk)
         const profile = Buffer.concat(chunks).toString()
+        if (offer) {
+          const body = Buffer.from(JSON.stringify({ ...JSON.parse(profile),
+            secure: state.secureWays ?? { address, way: 'Domain name' },
+            ...(state.players ? { players: true } : {}),
+          }))
+          const headers = { ...response.headers, 'content-length': body.byteLength }
+          delete headers['transfer-encoding']
+          res.writeHead(response.statusCode, headers)
+          return res.end(body)
+        }
+        res.writeHead(response.statusCode, response.headers)
         // Still a valid profile of the advertised length. Only its digest is wrong.
         const changed = profile.replace('Confirm', 'Decline')
         assert.notEqual(profile, changed)
@@ -113,7 +153,8 @@ export async function serve(out, port, secure) {
       'Content-Type': file.endsWith('/build.txt') ? 'application/json' : types[extname(file)] })
     res.end(body)
   })
-  return { origin, state, proxy: { server: 'http://127.0.0.1:' + proxy.address().port }, close() {
+  return { origin, address, state, proxy: { server: 'http://127.0.0.1:' + proxy.address().port }, close() {
+    probeServer?.close()
     if (secure) proxy.close()
     server.close()
   } }

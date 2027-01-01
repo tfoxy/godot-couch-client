@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { devices, expect, test, type Page } from '@playwright/test'
 import { preview, type PreviewServer } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { receiverVersion } from '../receiver-version'
@@ -47,10 +47,12 @@ test('dedicated entry requests the offer without loading the host application', 
 
 test('submits bare local addresses with and without a port', async ({ page }, info) => {
   const requests: string[] = []
+  let secureAddress: string | undefined
   await page.route('http://192.168.1.5:*/**', async route => {
     requests.push(route.request().url())
     await route.fulfill({ headers: { 'Access-Control-Allow-Origin': origin }, json: {
       gameId: 'example', sessionVersion: 1, streamVersions: [24], autoSeat: true, hostLobby: false,
+      ...(secureAddress ? { minor: 1, secure: { address: secureAddress } } : {}),
       layers: [
         { layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] },
         { layer: 'B', features: [{ id: 'controls', label: 'Controls' }], fallback: 'Live view only',
@@ -93,6 +95,69 @@ test('submits bare local addresses with and without a port', async ({ page }, in
     await entry.evaluate(element => { element.scrollTop = element.scrollHeight })
     await capture('-scrolled')
   }
+
+  if (info.project.name === 'desktop') return
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Network.setUserAgentOverride', { userAgent: devices['iPhone 13'].userAgent })
+  const ordinary = 'https://192-168-1-5.' + 'a'.repeat(32) + '.example.net:13337/'
+  const long = ordinary + 'x'.repeat(251 - ordinary.length)
+  for (const address of [ordinary, long]) {
+    secureAddress = address
+    await page.route(address, route => route.fulfill({ body: 'OK' }))
+    await page.goto(origin)
+    await page.addStyleTag({ content: ':root { font-size: 32px }' })
+    await page.getByLabel('Host address').fill('192.168.1.5')
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await expect(page.locator('#hosts .secure-hint')).toContainText(address)
+    const gear = page.locator('#hosts .entry-gear')
+    await gear.click()
+    const panel = page.locator('#settings-panel')
+    const list = panel.locator('#settings-list')
+    const copy = panel.getByRole('button', { name: 'Copy', exact: true })
+    const row = list.locator('.setting-row:visible').first()
+    await expect(copy).toBeVisible()
+    await expect(panel.locator('.panel-resume')).toBeInViewport({ ratio: 1 })
+    const listBox = (await list.boundingBox())!
+    const rowBox = (await row.boundingBox())!
+    expect(listBox.height, `${address.length}-character address leaves a full row`).toBeGreaterThanOrEqual(rowBox.height)
+    await row.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    // Fractional CSS pixels can clip the edge of an otherwise reachable control.
+    await expect(row).toBeInViewport({ ratio: 0.99 })
+    await copy.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    await expect(copy).toBeInViewport({ ratio: 0.99 })
+    await page.screenshot({ path: fileURLToPath(new URL(
+      `../../artifacts/web/entry-http-https-hint-${address.length}-${info.project.name}.png`, import.meta.url)) })
+  }
+})
+
+test('an HTTPS client with an HTTP host never offers or probes HTTPS ways', async ({ page }) => {
+  const client = 'https://client.example'
+  const host = 'http://192.168.1.5:13337'
+  const address = 'https://192-168-1-5.example:13337/'
+  let probes = 0
+  await page.route(client + '/**', async route => {
+    const response = await route.fetch({ url: route.request().url().replace(client, origin) })
+    await route.fulfill({ response })
+  })
+  await page.route(address, route => { probes++; return route.abort() })
+  await page.route(host + '/client/session/offer.json*', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': client }, json: {
+      gameId: 'example', sessionVersion: 1, minor: 1, streamVersions: [24], autoSeat: true, hostLobby: false,
+      secure: { address, site: client + '/#host=' + host, way: 'Domain name' },
+      layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Live view' }], fallback: 'Required', requires: ['stream'] }],
+    },
+  }))
+  await page.context().grantPermissions(['local-network-access'], { origin: client })
+  await page.goto(client)
+  await page.getByLabel('Host address').fill(host)
+  await page.getByRole('button', { name: 'Connect' }).click()
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible()
+  await expect(page.getByText('Unencrypted local connection')).toBeVisible()
+  await expect(page.locator('.secure-hint')).toHaveCount(0)
+  await page.locator('#hosts .entry-gear').click()
+  await expect(page.locator('#settings-panel .connection-warning')).toBeVisible()
+  await expect(page.locator('.secure-hint')).toHaveCount(0)
+  expect(probes).toBe(0)
 })
 
 test('a host without players gets a single scrolling name page', async ({ page }) => {

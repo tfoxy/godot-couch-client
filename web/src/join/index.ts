@@ -1,7 +1,9 @@
 import { t } from '../i18n'
 import type { Core } from '../../core'
 import { refusalText, type SessionHost } from '../session-host'
-import { createApp, watch } from 'vue'
+import { createApp, h, ref, watch } from 'vue'
+import SecureHint from '../SecureHint.vue'
+import type { SecureWays } from '../secure-hint'
 import { ResourceMemory } from '@scenewire/render-stream-client'
 import ReconnectOverlay from '../ReconnectOverlay.vue'
 import { icons } from '../icons'
@@ -121,6 +123,11 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   const settings = createApp(ReconnectOverlay, { entry, onLeave: leave })
     .mount(entry.appendChild(document.createElement('div'))) as InstanceType<typeof ReconnectOverlay>
+  const selectionWays = ref<SecureWays>()
+  const selectionHint = document.createElement('div')
+  selectionHint.className = 'selection-hint'
+  form.querySelector('header')!.after(selectionHint)
+  createApp({ render: () => h(SecureHint, { ways: selectionWays.value }) }).mount(selectionHint)
   const gear = form.querySelector<HTMLButtonElement>('.entry-gear')!
   gear.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${icons.settings}"/></svg>`
   gear.onclick = () => settings.open(gear)
@@ -229,6 +236,8 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     finishRecovery()
     older.remove()
     settings.otherPage = undefined
+    settings.secureWays = undefined
+    selectionWays.value = undefined
     if (!keepSteps) warning.hidden = true
     settings.unencrypted = false
     player.readOnly = false
@@ -342,6 +351,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     // A refused name or place leads to another choice on this host; anything else ends the session.
     if (code !== 'name-unknown' && code !== 'place-taken') forgetResources()
     settings.otherPage = otherPage
+    settings.secureWays = host.secureWays
     status.textContent = text
     if (code === 'picture-unsupported') {
       if (otherPage) {
@@ -355,6 +365,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       settings.unencrypted = origin.startsWith('http:')
       warning.hidden = !settings.unencrypted
       showSelection()
+      selectionWays.value = host.secureWays
       rememberSelection()
       status.textContent = ''
       if (text) showNotice(text)
@@ -487,6 +498,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
         return
       }
       settings.otherPage = host.otherPage
+      settings.secureWays = host.secureWays
       recovery?.connecting()
       let selected: Layer = offer.selected
       const connection = play(core, session, host, offer.viewGeneration, offer.settingsAnchor,
@@ -604,6 +616,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       else if (resume) join(resume.name)
       else if (!manual && preferences.automatic && validName(preferences.name)) join()
       else {
+        selectionWays.value = host.secureWays
         rememberSelection()
         if (offer.players) await selectPlayer(core, host, !manual)
         else {

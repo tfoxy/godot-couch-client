@@ -585,6 +585,60 @@ valid path omit both controls. Only the player's action opens the path on
 the origin that made the offer, in the same tab on the web or in the system
 browser from the app.
 
+### HTTPS way
+
+An HTTP offer to a client that sent a [minor](#session-minor) may include
+top-level `secure`, for example,
+
+```json
+{
+  "site": "https://client.example/#host=http://192.168.1.5:13337",
+  "address": "https://192-168-1-5.example:13337/",
+  "way": "Domain name"
+}
+```
+
+All three members are optional. `site` is the dedicated client site that
+reaches the PC through local network access. `address` is the host's own
+HTTPS page, present only while it works. `way` names the HTTPS option in
+the PC's connection window, in the PC's language. It may be present before
+anyone sets that option up.
+
+Both addresses are absolute URLs starting with `https://`, with a host,
+an optional port, no credentials, and at most 256 characters each. `way`
+is nonblank display text at most 64 characters long with no control
+characters. After the usual encoding checks, the core ignores an invalid
+`secure` value and any invalid or unknown member. `session_start` returns
+only the valid members unchanged, including on a refused offer, and omits
+`secure` when none remain. See the [HTTPS way vectors](vectors/session/secure.json).
+
+Only a web page itself served over HTTP uses this hint. Show it below
+**Unencrypted local connection** in Settings and as a quiet line in player
+selection. Before showing `address`, probe it once per page visit with a
+no-CORS fetch limited to 5 seconds. A failed probe removes the
+address and also prevents the WebKit fallback to `way`.
+
+Chromium links to `site` if it has local network access and a `site` is
+advertised, without probing `address`. Otherwise it can link to `address`, as
+can Firefox and the remaining browsers outside WebKit, iPhone and iPad.
+WebKit and all browsers on iPhone and iPad show `address` as selectable text
+with **Copy**, below a single instruction to paste it into the address bar
+that includes the benefit of HTTPS. Without
+an advertised `address`, they can instead instruct the player to choose
+`way` on the PC and scan its code. That instruction includes the benefit of
+HTTPS and explains in one paragraph that the router may block the page
+and the player can keep using the current one.
+These browsers never link to the address. On iOS 27, a link from the HTTP
+page keeps the slow browser mode even after reloading HTTPS. On iPhone and
+iPad, the hint can promise that HTTPS is often much faster. Elsewhere it can
+describe the benefits HTTPS actually brings, such as keeping the screen on
+and installation. A dedicated HTTPS site reaching an HTTP host cannot
+offer local prediction on that connection.
+
+Show no hint if there is no usable way for this browser. An HTTPS page,
+including the dedicated client with an HTTP host, does not show the hint
+or perform its probe. The native client does neither.
+
 ### Player selection
 
 A host that offers player selection adds top-level `players: true` to an offer
@@ -1024,7 +1078,7 @@ instead of the plain path. With a [host language](#host-language), append
 With a negotiated minor, fields this version does not list are ignored and left
 out of what the shell receives:
 
-* in the offer, its refusal, layers and their feature entries;
+* in the offer, its refusal, its `secure` object, layers and their feature entries;
 * in the profile and each of its entries: settings, their `deviceDefaults`,
   options, visibility rules, presets, actions, seats and gesture switches;
 * in host control records, including a stream descriptor, the `gestures` of a

@@ -216,7 +216,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
         dispatch({ type: 'settings', values: { refreshRate: live.refresh_rate } })
     })
     const app = createApp(App, { api: adapter, held, profile, anchor, access, sharedScreen, unencrypted: !host.secure,
-      otherPage: host.otherPage,
+      otherPage: host.otherPage, secureWays: host.secureWays,
       picture: descriptor.presentation, soundReason: sound?.reason,
       hostShaders: host.hostShaders, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })

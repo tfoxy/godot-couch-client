@@ -68,6 +68,7 @@ body.pad-focus :is(button, input, select, [tabindex]):focus { outline: var(--siz
 #hosts #action button:disabled { border-color: var(--color-edge); background: var(--color-raised); color: var(--color-muted); }
 #hosts #action button:focus-visible { outline-color: var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
 #unencrypted, .connection-warning { color: var(--color-warn); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+.selection-hint:empty { display: none; }
 #unencrypted { margin-right: auto; line-height: 1.5; }
 #hosts.offered h1 { flex: 0 0 auto; max-width: 50%; }
 @media (orientation: portrait) {

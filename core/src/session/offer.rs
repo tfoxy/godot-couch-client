@@ -1,6 +1,7 @@
 use super::{exact, id, known_refusal_code, lower_hex, number, plain, wire, Object};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub(super) const TIERS: [&str; 3] = ["C", "B", "A"];
 /// The session minor this client speaks. A higher offer negotiates down to it.
@@ -138,6 +139,63 @@ fn copy_other_page(offer: &Value, reply: &mut Value) {
     }
 }
 
+fn secure_url(value: &Value) -> Option<&str> {
+    let url = plain(value, 256 * 4)?;
+    if url.chars().count() > 256 || url.chars().any(|c| c.is_whitespace() || c == '\\') {
+        return None;
+    }
+    let authority = url
+        .strip_prefix("https://")?
+        .split(['/', '?', '#'])
+        .next()?;
+    // Check only the authority for credentials. The site link can carry a
+    // second URL in its fragment.
+    let port = if let Some(ipv6) = authority.strip_prefix('[') {
+        let (host, suffix) = ipv6.split_once(']')?;
+        host.parse::<Ipv6Addr>().ok()?;
+        suffix
+    } else {
+        let host = authority.split(':').next()?;
+        if !host.chars().any(char::is_alphanumeric)
+            || !host
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return None;
+        }
+        // A host ending in a numeric label is parsed as IPv4 by browsers.
+        let last = host.strip_suffix('.').unwrap_or(host).rsplit('.').next()?;
+        if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+            host.parse::<Ipv4Addr>().ok()?;
+        }
+        // Keep the colon for the shared port check below.
+        &authority[host.len()..]
+    };
+    if !port.is_empty() {
+        let digits = port.strip_prefix(':')?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u16>().ok()?;
+    }
+    Some(url)
+}
+
+fn copy_secure(offer: &Value, reply: &mut Value) {
+    let mut secure = Object::new();
+    for name in ["site", "address"] {
+        if let Some(url) = secure_url(&offer["secure"][name]) {
+            secure.insert(name.into(), url.into());
+        }
+    }
+    if let Some(way) = plain(&offer["secure"]["way"], 64 * 4).filter(|s| s.chars().count() <= 64) {
+        secure.insert("way".into(), way.into());
+    }
+    if !secure.is_empty() {
+        reply["secure"] = secure.into();
+    }
+}
+
 pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     let installed = args.get("installed").and_then(ids).ok_or("invalid_input")?;
     let preference = match args.get("preference") {
@@ -206,6 +264,7 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
             }
         }
         copy_other_page(&offer, &mut reply);
+        copy_secure(&offer, &mut reply);
         return Ok(Negotiated::Refused(reply));
     }
     let layers = offer["layers"].as_array().ok_or("invalid_offer")?;
@@ -240,6 +299,7 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
             result["languages"] = tags.clone();
         }
         copy_other_page(&offer, &mut result);
+        copy_secure(&offer, &mut result);
     }
     // Each is used when the host offers it and the shell has it.
     for (name, offered) in [

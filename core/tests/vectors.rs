@@ -218,6 +218,15 @@ fn session_other_page() {
 }
 
 #[test]
+fn session_secure() {
+    replay(
+        "session/secure",
+        include_str!("../../docs/vectors/session/secure.json"),
+        true,
+    );
+}
+
+#[test]
 fn session_refusals() {
     replay(
         "session/refusals",

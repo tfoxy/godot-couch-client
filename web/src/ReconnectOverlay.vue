@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from './i18n'
+import type { SecureWays } from './secure-hint'
 import { nextTick, ref } from 'vue'
 import { preferences } from './join/preferences'
 import type { PanelMemory } from './panel-place'
@@ -12,6 +13,7 @@ const returning = ref<{ anchor: string; text: string }>()
 const controls = ref<InstanceType<typeof PlayControls>>()
 const unencrypted = ref(false)
 const otherPage = ref<string>()
+const secureWays = ref<SecureWays>()
 const shown = ref(false)
 // Opening device settings must never change the place saved for a host.
 const memory: PanelMemory = {}
@@ -36,7 +38,7 @@ function dismiss() {
   })
 }
 
-defineExpose({ open, close, shown, unencrypted, otherPage, returning })
+defineExpose({ open, close, shown, unencrypted, otherPage, secureWays, returning })
 </script>
 
 <template>
@@ -47,7 +49,7 @@ defineExpose({ open, close, shown, unencrypted, otherPage, returning })
   </div>
   <!-- The scrolling entry is inert while the panel owns focus. -->
   <Teleport to="body">
-    <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted" :other-page="otherPage"
+    <SettingsPanel v-if="shown" joining :memory="memory" :unencrypted="unencrypted" :other-page="otherPage" :secure-ways="secureWays"
       :stats-pill-on="preferences.stats" :awake="preferences.awake"
       @close="dismiss" @toggle-stats="preferences.stats = $event" @toggle-awake="preferences.awake = $event">
       <template v-if="returning" #stats>

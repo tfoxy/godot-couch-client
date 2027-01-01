@@ -3,6 +3,7 @@ import { hostLanguage } from './locale'
 import { sha256 } from '@scenewire/render-stream-client/sha256'
 import type { Core, CoreSession } from '../core'
 import type { SessionMinor } from './core-api'
+import type { SecureWays } from './secure-hint'
 
 const routes = {
   offer: ['/client/session/offer.json', 16384],
@@ -96,7 +97,7 @@ export function isLoopback(origin: string) {
 }
 
 /** The permission that guards this host, where the browser knows one. */
-async function accessPermission(origin: string) {
+export async function accessPermission(origin: string) {
   const loopback = isLoopback(origin)
   // Older Chromium versions have one permission for both kinds of address.
   for (const name of [loopback ? 'loopback-network' : 'local-network', 'local-network-access']) {
@@ -172,6 +173,7 @@ export class SessionHost {
   lang?: string
   /** The current offer's validated path, pinned to the host that answered. */
   otherPage?: string
+  secureWays?: SecureWays
   /** Set once any request here got a response, however its body ends. */
   answered = false
 
@@ -305,6 +307,7 @@ export class SessionHost {
     }
     this.lang = lang
     this.otherPage = result.otherPage ? this.origin + result.otherPage : undefined
+    this.secureWays = result.secure
     this.hostShaders = result.hostShaders === true
     return result
   }
