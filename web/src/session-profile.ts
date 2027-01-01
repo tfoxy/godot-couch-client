@@ -316,12 +316,9 @@ export class SessionProfile {
   }
 
   private sync() {
-    const picture = this.receiver.movementPicture()
-    const priorPoses = this.receiver.movementPoses(this.activeIds)
+    const { picture, priorPoses, nextRoots, recentRoots, recentPoses } =
+      this.receiver.movementEvidence(this.activeIds, this.pendingIds, this.recordIds)
     const priorRoots = priorPoses.map(({ instanceId, root, itemGeneration }) => ({ instanceId, root, itemGeneration }))
-    const nextRoots = this.receiver.movementRoots(this.pendingIds)
-    const recentRoots = this.receiver.movementRoots(this.recordIds)
-    const recentPoses = this.receiver.movementPoses(this.recordIds)
     const state = this.session.require<Gesture>('gesture_sync', { ...this.args(), picture, priorPoses, priorRoots, nextRoots,
       recentRoots, recentPoses })
     this.process(state)

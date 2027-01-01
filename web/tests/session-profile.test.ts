@@ -108,6 +108,10 @@ function start(seatId?: string, layer: 'A' | 'B' | 'missing' = 'B', dragContinui
   vi.spyOn(movement, 'movementRoots').mockImplementation(ids => roots.filter(r => ids.includes(r.instanceId)))
   vi.spyOn(movement, 'movementPoses').mockImplementation(ids => roots.flatMap((r, i) =>
     ids.includes(r.instanceId) ? [{ ...r, pose: objects[i].pose as [number, number, number, number, number, number] }] : []))
+  vi.spyOn(movement, 'movementEvidence').mockImplementation((prior, next, recent) => ({
+    picture: movement.movementPicture(), priorPoses: movement.movementPoses(prior), nextRoots: movement.movementRoots(next),
+    recentRoots: movement.movementRoots(recent), recentPoses: movement.movementPoses(recent),
+  }))
   const apply = vi.spyOn(movement, 'movementApply').mockReturnValue(true)
   const clear = vi.spyOn(movement, 'movementClear')
   const pick = vi.spyOn(movement, 'movementPick').mockImplementation(([x, y]) => {
