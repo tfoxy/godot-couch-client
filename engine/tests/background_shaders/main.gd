@@ -8,12 +8,14 @@ var failures := 0
 var delay := 0.0
 var started := 0.0
 var salt := 0
+var frame_ended := 0.0
 
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	delay = float(args[2]) / 1000.0
 	RenderingServer.set_default_clear_color(BACKGROUND)
+	get_tree().process_frame.connect(pace)
 	await get_tree().process_frame
 	started = now()
 	await call(args[0], args[1])
@@ -23,6 +25,15 @@ func _ready() -> void:
 
 func now() -> float:
 	return Time.get_ticks_usec() / 1e6
+
+
+## With --fixed-fps the engine does not wait between frames, so its time would run ahead of the clock that the worker
+## runs on, and an emitter's life could be over before its shader is ready. No frame is shorter than the time it counts for.
+func pace() -> void:
+	var left := frame_ended + 1.0 / 60.0 - now()
+	if left > 0:
+		OS.delay_usec(int(left * 1e6))
+	frame_ended = now()
 
 
 ## The engine's own time. With --fixed-fps 60 it does not depend on how fast this machine is.
@@ -327,6 +338,61 @@ func slow(_out: String) -> void:
 		check(seen.size() == 6, "%d pictures a second: %d of 6 emitters appeared, after %s" % [fps, seen.size(), seen.values().map(func(t: float) -> String: return "%.1f s" % t)])
 		for p in emitters:
 			p.free()
+
+
+## A canvas shader does not wait for the particle programs that were asked for before it.
+func order(_out: String) -> void:
+	var rows := [60, 120, 180]
+	for y: int in rows:
+		emitter(Vector2(20, y), 60.0, true)
+	for i in 3:
+		await picture()  # The emitters are processed, and so their programs asked for.
+	var asked := now()
+	rect(Rect2(10, 300, 40, 40), canvas_material(GREEN))
+	var item := -1.0
+	var emitters := -1.0
+	var before_item := -1  # Emitters that were drawn when the item first was.
+	while (item < 0 or emitters < 0) and now() - asked < delay * 10 + 5.0:
+		var image := await picture()
+		var drawn := rows.filter(func(y: int) -> bool: return red_at(image, y) >= 0).size()
+		if item < 0 and is_near(image.get_pixel(30, 320), GREEN):
+			item = now() - asked
+			before_item = drawn
+		if emitters < 0 and drawn == rows.size():
+			emitters = now() - asked
+	print("  first: item after %.2f s with %d of 3 emitters drawn, all emitters after %.2f s" % [item, before_item, emitters])
+	check(before_item >= 0 and before_item < 3 and emitters >= 0, "the item is drawn while particle programs still compile")
+	check(item >= 0 and item < delay * 2, "the item waits for no particle program (%.2f s, one compile %.2f s)" % [item, delay])
+
+
+## Two item requests about 300 ms apart extend the gap before particles compile.
+## On a mixed-cache start only the first process program has new code.
+func wave(_out: String, mixed := false) -> void:
+	emitter(Vector2(20, 60), 60.0, true, SPEED + (1.0 if mixed else 0.0))
+	rect(Rect2(10, 260, 40, 40), canvas_material(GREEN))
+	await picture()
+	await wait(0.3)
+	emitter(Vector2(20, 120), 60.0, true)
+	rect(Rect2(70, 260, 40, 40), canvas_material(GREEN))
+	var until := now() + 5.0
+	var image := await picture()
+	while (red_at(image, 60) < 0 or red_at(image, 120) < 0 or not is_near(image.get_pixel(90, 280), GREEN)) and now() < until:
+		image = await picture()
+	check(red_at(image, 60) >= 0 and red_at(image, 120) >= 0 and is_near(image.get_pixel(90, 280), GREEN), "both emitters and the second item are drawn")
+
+
+func mixed_cache(out: String) -> void:
+	await wave(out, true)
+
+
+## Quit after asking for a particle program but before the gap has elapsed.
+func quit_held(_out: String) -> void:
+	var birth := now()
+	emitter(Vector2(20, 60), 60.0, true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(now() - birth < 0.2, "quit before the particle compile is due")
+	print("  quit at %.6f" % Time.get_unix_time_from_system())
 
 
 ## A shader changed during its compile is drawn with the new code, never with the old.

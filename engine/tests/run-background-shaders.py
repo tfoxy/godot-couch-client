@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,15 @@ def finish(job):
     except subprocess.TimeoutExpired:
         process.kill()
         text = process.communicate()[0] + '\nTIMEOUT'
+    ended = time.time()
+    if label == 'quit-held':
+        quit_at = re.search(r'^  quit at ([0-9.]+)$', text, re.M)
+        elapsed = ended - float(quit_at[1]) if quit_at else float('inf')
+        text += f'\n  first: shutdown took {elapsed * 1000:.0f} ms\n'
+        if not 0 <= elapsed < 0.35:
+            text += '  FAIL shutdown did not finish promptly with a particle compile held back\n'
+    if label in ('wave', 'wave-again', 'wave-mixed'):
+        text += check_priority(label, text)
     (out / f'{label}.log').write_text(text)
     problems = [line for line in text.split('\n') if re.search(r'^\s*(FAIL |ERROR|SCRIPT ERROR|TIMEOUT)|GL ERROR|FAILED', line)]
     if ('Shader worker started.' in text) != enabled:
@@ -65,12 +75,44 @@ def finish(job):
     return text
 
 
+def check_priority(label, text):
+    # Millisecond fields are independently rounded down. A gap of 499 ms in the log can be 500 ms.
+    jobs = [(name, kind, int(queued), int(waited)) for name, kind, queued, waited in re.findall(
+        r'Shader worker: (\w+) (compiled|loaded) [^,]+, queued at (\d+) ms, waited (\d+) ms', text)]
+    particles = [job for job in jobs if job[0] in ('ParticlesShaderGLES3', 'ParticlesCopyShaderGLES3')]
+    items = [job for job in jobs if job[0] == 'CanvasShaderGLES3']
+    compiled = [job for job in particles if job[1] == 'compiled']
+    loaded = [job for job in particles if job[1] == 'loaded']
+    ok = len(items) == 2 and len(particles) == 3
+    detail = ''
+    if label == 'wave':
+        if ok:
+            first, second = sorted(job[2] for job in items)
+            first_compile = min((job[2] + job[3] for job in compiled), default=0)
+            ok = len(compiled) == 3 and 200 <= second - first < 500 and first_compile - second >= 499
+            detail = f'first particle compile {first_compile - second} ms after the second item request ({second - first} ms apart); '
+    elif label == 'wave-again':
+        ok = ok and len(loaded) == 3 and all(job[3] < 499 for job in loaded)
+    elif label == 'wave-mixed':
+        if ok and len(compiled) == 1 and len(loaded) == 2:
+            miss = compiled[0]
+            ok = all(job[2] >= miss[2] and job[3] < 499 and job[2] + job[3] < miss[2] + miss[3] for job in loaded)
+        else:
+            ok = False
+    return f'\n  {"ok   " if ok else "FAIL "}{label}: {detail}{particles}, canvas requests {[job[2] for job in items]}\n'
+
+
 out.mkdir(parents=True, exist_ok=True)
 for group in (
     [('still-off', 'still', 0, False), ('still-on', 'still', 500), ('particles-off', 'particles', 0, False)],
     [('particles-on', 'particles', 300), ('once', 'once', 300), ('churn', 'churn', 5)],
     [('warmup-off', 'warmup', 0, False), ('warmup', 'warmup', 50), ('changes', 'changes', 200)],
     [('stale', 'stale', 300), ('slow', 'slow', 50), ('churn-slow', 'churn', 60)],
+    [('order', 'order', 500)],
+    [('wave', 'wave', 0)],
+    [('wave-again', 'wave', 0, True, 'wave')],
+    [('wave-mixed', 'mixed_cache', 0, True, 'wave')],
+    [('quit-held', 'quit_held', 1500)],
     [('still-again', 'still', 0, True, 'still-on')],
     [('still-cut', 'still', 0, True, 'still-on')],
     [('still-damaged', 'still', 0, True, 'still-on')],

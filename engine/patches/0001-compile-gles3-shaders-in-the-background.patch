@@ -156,7 +156,7 @@
  			bool ok = false;
  			Specialization() {
  				id = 0;
-@@ -103,8 +113,34 @@
+@@ -103,8 +113,35 @@
  		};
  
  		LocalVector<AHashMap<uint64_t, Specialization>> variants;
@@ -170,6 +170,7 @@
 +	static bool wait_for_background;
 +	static bool last_bind_pending;
 +	BackgroundMode background_mode = BACKGROUND_NONE;
++	bool background_particle = false;
 +
 +	static void _worker_main(void *p_worker);
 +	static bool _worker_usable();
@@ -178,7 +179,7 @@
 +	bool _job_load(Job *p_job, const String &p_path);
 +	void _job_save(const Job *p_job, const String &p_path);
 +	void _job_compile(Job *p_job, const String *p_code);
-+	void _job_run(Job *p_job);
++	bool _job_run(Job *p_job, bool p_compile, uint32_t p_delay_msec);
 +	Job *_job_queue(const Version *p_version, uint32_t p_variant, uint64_t p_specialization);
 +	static void _job_abandon(Job *p_job);
 +	bool _job_take(Version *p_version, uint32_t p_variant, uint64_t p_specialization, Version::Specialization *p_spec);
@@ -191,7 +192,7 @@
  	void _get_uniform_locations(Version::Specialization &spec, Version *p_version);
  	void _compile_specialization(Version::Specialization &spec, uint32_t p_variant, Version *p_version, uint64_t p_specialization);
  
-@@ -188,29 +224,29 @@
+@@ -188,29 +225,29 @@
  		Version *version = version_owner.get_or_null(p_version);
  		ERR_FAIL_NULL_V(version, false);
  
@@ -237,13 +238,16 @@
  		}
  
  		if (!spec || !spec->ok) {
-@@ -245,6 +281,20 @@
+@@ -245,6 +282,23 @@
  
  	bool version_free(RID p_version);
  
 +	// Asks for a program without binding it. Returns false while the worker still has it; a failed compile returns true.
 +	bool version_prepare(RID p_version, int p_variant, uint64_t p_specialization);
-+	void set_background_mode(BackgroundMode p_mode) { background_mode = p_mode; }
++	void set_background_mode(BackgroundMode p_mode, bool p_particle = false) {
++		background_mode = p_mode;
++		background_particle = p_particle;
++	}
 +
 +	// The render thread's context must be current.
 +	static void start_worker();
@@ -260,7 +264,7 @@
  	static void set_shader_cache_save_compressed_zstd(bool p_enable);
 --- a/drivers/gles3/shader_worker_gles3.cpp
 +++ b/drivers/gles3/shader_worker_gles3.cpp
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,563 @@
 +/**************************************************************************/
 +/*  shader_worker_gles3.cpp                                               */
 +/**************************************************************************/
@@ -333,6 +337,7 @@
 +	uint32_t variant = 0;
 +	uint64_t specialization = 0;
 +	bool use_cache = false;
++	bool particle = false;
 +
 +	// Guarded by the worker's mutex.
 +	State state = STATE_QUEUED;
@@ -340,6 +345,9 @@
 +
 +	// Written by the worker while running, read by the render thread once done.
 +	Version::Specialization result;
++	String code[STAGE_TYPE_MAX];
++	String cache_path;
++	bool cache_checked = false;
 +	bool from_cache = false;
 +	String error;
 +	String error_code;
@@ -354,8 +362,10 @@
 +	BinaryMutex mutex;
 +	ConditionVariable work_changed; // A job was queued, or the worker must stop.
 +	ConditionVariable job_finished;
-+	List<Job *> queue;
-+	Job *running = nullptr;
++	List<Job *> item_queue;
++	List<Job *> particle_queue;
++	Job *waiting = nullptr; // The render thread waits for this job.
++	uint64_t last_item_usec = 0;
 +	bool stop = false;
 +	bool failed = false; // The context could not be used: everything compiles on the render thread.
 +	bool log = false;
@@ -366,6 +376,10 @@
 +	EGLContext context = EGL_NO_CONTEXT;
 +	EGLSurface surface = EGL_NO_SURFACE;
 +#endif
++
++	List<Job *> &queue_for(Job *p_job) {
++		return p_job->particle ? particle_queue : item_queue;
++	}
 +};
 +
 +void _display_error_with_code(const String &p_error, const String &p_code); // In shader_gles3.cpp.
@@ -476,28 +490,46 @@
 +	}
 +}
 +
-+void ShaderGLES3::_job_run(Job *p_job) {
-+	String code[STAGE_TYPE_MAX];
-+	for (int i = 0; i < STAGE_TYPE_MAX; i++) {
-+		StringBuilder builder;
-+		_build_variant_code(builder, p_job->variant, &p_job->source, StageType(i), p_job->specialization);
-+		code[i] = builder.as_string();
++// Returns false when the cache missed and compilation must wait.
++bool ShaderGLES3::_job_run(Job *p_job, bool p_compile, uint32_t p_delay_msec) {
++	if (!p_job->cache_checked) {
++		p_job->started_usec = OS::get_singleton()->get_ticks_usec();
++		for (int i = 0; i < STAGE_TYPE_MAX; i++) {
++			StringBuilder builder;
++			_build_variant_code(builder, p_job->variant, &p_job->source, StageType(i), p_job->specialization);
++			p_job->code[i] = builder.as_string();
++		}
++		if (p_job->use_cache) {
++			// The key is what the driver gets: both texts, which name the feedback outputs as well.
++			p_job->cache_path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join((p_job->code[0] + "[fragment]" + p_job->code[1]).sha1_text()) + ".program";
++			p_job->from_cache = _job_load(p_job, p_job->cache_path);
++		}
++		p_job->cache_checked = true;
 +	}
-+	String path;
-+	if (p_job->use_cache) {
-+		// The key is what the driver gets: both texts, which name the feedback outputs as well.
-+		path = shader_cache_dir.path_join(name).path_join(base_sha256).path_join((code[0] + "[fragment]" + code[1]).sha1_text()) + ".program";
++	if (!p_job->from_cache) {
++		if (!p_compile) {
++			return false;
++		}
++		p_job->started_usec = OS::get_singleton()->get_ticks_usec();
 +	}
-+	if (p_job->use_cache && _job_load(p_job, path)) {
-+		p_job->from_cache = true;
-+	} else {
-+		_job_compile(p_job, code);
++	if (p_delay_msec > 0) {
++		OS::get_singleton()->delay_usec(p_delay_msec * 1000);
++	}
++	if (!p_job->from_cache) {
++		_job_compile(p_job, p_job->code);
 +		if (p_job->use_cache && p_job->result.id != 0) {
-+			_job_save(p_job, path);
++			_job_save(p_job, p_job->cache_path);
 +		}
 +	}
 +	// The other context may use the program only after these commands are complete.
 +	glFinish();
++	for (String &code : p_job->code) {
++		code = String();
++	}
++	p_job->cache_path = String();
++
++	p_job->finished_usec = OS::get_singleton()->get_ticks_usec();
++	return true;
 +}
 +
 +void ShaderGLES3::_set_feedback(GLuint p_program, uint64_t p_specialization) const {
@@ -534,34 +566,63 @@
 +		w->job_finished.notify_all();
 +		return;
 +	}
++	// Item programs are requested in waves and a compile cannot be interrupted. Wait for a gap before
++	// compiling particle programs. There is no upper limit: the programs of a scene are finite.
++	static constexpr uint64_t particle_compile_gap_usec = 500000;
 +	while (true) {
-+		while (!w->stop && w->queue.is_empty()) {
++		while (!w->stop && w->item_queue.is_empty() && w->particle_queue.is_empty()) {
 +			w->work_changed.wait(lock);
 +		}
 +		if (w->stop) {
 +			break;
 +		}
-+		Job *job = w->queue.front()->get();
-+		w->queue.pop_front();
-+		w->running = job;
++		Job *job = w->waiting;
++		bool compile = true;
++		if (!job && !w->item_queue.is_empty()) {
++			job = w->item_queue.front()->get();
++		}
++		if (!job) {
++			// Check every particle program's cache before starting a compile, even behind a cache miss.
++			for (Job *particle : w->particle_queue) {
++				if (!particle->cache_checked) {
++					job = particle;
++					compile = false;
++					break;
++				}
++			}
++		}
++		if (!job) {
++			job = w->particle_queue.front()->get();
++			uint64_t gap_start = MAX(w->last_item_usec, job->queued_usec);
++			uint64_t elapsed = OS::get_singleton()->get_ticks_usec() - gap_start;
++			if (elapsed < particle_compile_gap_usec) {
++				// ConditionVariable has no timed wait. Leave the mutex free for new jobs and shutdown.
++				lock.temp_unlock();
++				OS::get_singleton()->delay_usec(MIN(uint64_t(20000), particle_compile_gap_usec - elapsed));
++				lock.temp_relock();
++				continue;
++			}
++		}
++
 +		job->state = Job::STATE_RUNNING;
 +		lock.temp_unlock();
-+
-+		job->started_usec = OS::get_singleton()->get_ticks_usec();
-+		if (w->test_delay_msec > 0) {
-+			OS::get_singleton()->delay_usec(w->test_delay_msec * 1000);
-+		}
-+		job->shader->_job_run(job);
-+		job->finished_usec = OS::get_singleton()->get_ticks_usec();
-+
++		bool done = job->shader->_job_run(job, compile, w->test_delay_msec);
 +		lock.temp_relock();
-+		w->running = nullptr;
-+		job->state = Job::STATE_DONE;
-+		if (job->abandoned) {
-+			_delete_programs(job->result);
-+			memdelete(job);
++
++		if (done || job->abandoned) {
++			w->queue_for(job).erase(job);
++			if (w->waiting == job) {
++				w->waiting = nullptr;
++			}
++			job->state = Job::STATE_DONE;
++			if (job->abandoned) {
++				_delete_programs(job->result);
++				memdelete(job);
++			}
++			w->job_finished.notify_all();
++		} else {
++			job->state = Job::STATE_QUEUED; // A cache miss stays in its place in the queue.
 +		}
-+		w->job_finished.notify_all();
 +	}
 +	eglMakeCurrent(w->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 +	eglReleaseThread();
@@ -665,10 +726,14 @@
 +	job->variant = p_variant;
 +	job->specialization = p_specialization;
 +	job->use_cache = shader_cache_dir_valid && !(feedback_count > 0 && GLES3::Config::get_singleton()->disable_transform_feedback_shader_cache);
-+	job->queued_usec = OS::get_singleton()->get_ticks_usec();
++	job->particle = background_particle;
 +
 +	MutexLock lock(worker->mutex);
-+	worker->queue.push_back(job);
++	job->queued_usec = OS::get_singleton()->get_ticks_usec();
++	worker->queue_for(job).push_back(job);
++	if (!job->particle) {
++		worker->last_item_usec = job->queued_usec;
++	}
 +	worker->work_changed.notify_one();
 +	return job;
 +}
@@ -680,7 +745,7 @@
 +		return;
 +	}
 +	if (p_job->state == Job::STATE_QUEUED) {
-+		worker->queue.erase(p_job);
++		worker->queue_for(p_job).erase(p_job);
 +	} else {
 +		_delete_programs(p_job->result);
 +	}
@@ -700,9 +765,9 @@
 +	Job *job = p_spec->job;
 +	{
 +		MutexLock lock(worker->mutex);
-+		if (wait_for_background && job->state == Job::STATE_QUEUED && !worker->failed) {
-+			worker->queue.erase(job);
-+			worker->queue.push_front(job);
++		if (wait_for_background && job->state != Job::STATE_DONE && !worker->failed) {
++			// A blocking caller has priority, including when the worker is checking this job's cache.
++			worker->waiting = job;
 +		}
 +		while (wait_for_background && job->state != Job::STATE_DONE && !worker->failed) {
 +			worker->job_finished.wait(lock);
@@ -711,7 +776,7 @@
 +			if (!worker->failed) {
 +				return false;
 +			}
-+			worker->queue.erase(job);
++			worker->queue_for(job).erase(job);
 +		}
 +	}
 +
@@ -777,7 +842,7 @@
  		String global_defines;
  		global_defines += "#define GLOBAL_SHADER_UNIFORM_TEXTURE_WIDTH_SHIFT " + itos(GLES3::GlobalShaderUniforms::TEXTURE_WIDTH_SHIFT) + "\n";
  		material_storage->shaders.particles_process_shader.initialize(global_defines, 1);
-+		material_storage->shaders.particles_process_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL);
++		material_storage->shaders.particles_process_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL, true);
  	}
  	{
  		// default material and shader for particles shader
@@ -785,7 +850,7 @@
  	}
  	{
  		particles_shader.copy_shader.initialize();
-+		particles_shader.copy_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL);
++		particles_shader.copy_shader.set_background_mode(ShaderGLES3::BACKGROUND_ALL, true);
  		particles_shader.copy_shader_version = particles_shader.copy_shader.version_create();
  	}
  }
