@@ -1545,6 +1545,8 @@ Refresh active state at least every 250 ms even with no picture changes.
   The receiver advances item generation on replacement, removal and reuse,
   reparenting or ancestor changes that invalidate the resolved subtree.
   Recheck on every applied transaction, including changes within a frame.
+  The shell may compare the receiver’s root, item generation and pose with
+  its last synchronization when using `gesture_same`.
   Keep a binding across later frames only with uninterrupted identity.
   Removal, ambiguity, reparenting, generation change or mismatch invalidates
   it immediately. Clear overrides and capture before accepting a new grant.
@@ -1692,6 +1694,28 @@ monotonic clock. Dispatch in order on the shell thread.
   missing or ambiguous instances individually. Synchronize on arrival,
   every applied transaction, before picking, and on a scheduled deadline.
   Never treat redraw as a newly applied picture.
+* `profile_same` takes `frame` and `sequence` instead of `text`. Use it only
+  when the message is byte-for-byte equal to the last `objects` text that
+  `profile_route` queued, except for those two top-level JSON integers (each
+  occurring once), and fits the 32,768-byte limit. Choices and control records
+  in between do not matter. `route:"same"` queues
+  the stored record and ids with the new counters and receipt time. Keep the
+  same pending and latest record ids in the shell. `ignored` has the usual
+  counter and arrival-limit meaning. `full` leaves state untouched; route the
+  original text in the same turn. Only an accepted, entirely writable grant at
+  rest can use this call. A grant at its deadline requires full routing.
+* `gesture_same` takes `picture` when the complete receiver poses of the
+  granted objects (including root and item generation) compare equal to the
+  last `gesture_sync`. `taken:true` advances the applied-picture history and
+  accepts a waiting same-record when due, using its original receipt time and
+  the usual late-picture and acceptance-rate limits. The shell clears its
+  pending ids when the record is due. `taken:false` leaves state untouched;
+  synchronize in full in the same turn. The core requires an active grant
+  without a pointer, watch, predictor, outstanding outcome or stale host
+  gestures, and refuses whenever full synchronization would give effects,
+  change active ids or expire the grant. Synchronize in full for timers and
+  pointer events. Forget both comparisons on cancellation, lost access,
+  invalidation, view or seat change, and failed effects.
 * `gesture_event` takes an `event`. A `down`, `move` or `up` carries a
   positive local `pointer`, `device` (`mouse` or `touch`), logical
   coordinates `logical`, presentation coordinates `at` and receiver
@@ -1703,7 +1727,7 @@ monotonic clock. Dispatch in order on the shell thread.
   consume input first. Non-primary mouse buttons, keyboard, pad and
   unconsumed contacts retain the usual stream input path.
 
-Both gesture calls return `consumed`, `capture` (null or
+`gesture_sync` and `gesture_event` return `consumed`, `capture` (null or
 `{pointer,handle,generation}`), `activeIds`, `pendingIds`, the earliest
 absolute `nextMs` (null when idle), and ordered `effects`. Apply a
 `replace` only at its exact `frame` and transaction `sequence`. Its full
@@ -1726,6 +1750,7 @@ wire release and the shell performs only local cleanup.
 
 The [gesture vectors](vectors/session/gestures.json) replay these calls
 in all three bindings against the [shared traces](vectors/session/replay.json).
+The [same-record vectors](vectors/session/same.json) exercise the two small calls.
 
 #### The host's gestures
 

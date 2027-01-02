@@ -1,6 +1,6 @@
 import { t } from './i18n'
 import { shallowRef } from 'vue'
-import { MovementReceiver, type MovementPicture, type MovementRow } from '@scenewire/render-stream-client'
+import { MovementReceiver, type MovementPicture, type MovementPose, type MovementRow } from '@scenewire/render-stream-client'
 import type { Core } from '../core'
 import type { SessionMinor, Settings, SettingsManifest } from './core-api'
 import { HeldSettings } from './held-settings'
@@ -42,6 +42,71 @@ interface Routed {
   choices?: Choices
   expiresMs?: number
 }
+interface Counters { frame: number; sequence: number }
+interface RecordText {
+  prefix: string
+  middle: string
+  suffix: string
+  first: 'frame' | 'sequence'
+  counters: Counters
+}
+
+function boundedRecord(text: string) {
+  return text.length <= 32768 && (text.length <= 10922 || new TextEncoder().encode(text).length <= 32768)
+}
+
+// A lexical comparison, leaving validation of the first message to the core.
+// Skip quoted strings and nested values so only the two top-level counters
+// can be omitted from the byte-for-byte comparison.
+function recordText(text: string): RecordText | undefined {
+  if (!boundedRecord(text)) return
+  let depth = 0
+  const spans: { name: 'frame' | 'sequence'; start: number; end: number; value: number }[] = []
+  for (const token of text.matchAll(/"(frame|sequence)":(0|[1-9][0-9]*)(?=[,} \t\r\n])|"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
+    if (token[1] && depth === 1) {
+      const name = token[1] as 'frame' | 'sequence'
+      const value = Number(token[2])
+      if (token[2].length > 10 || spans.some(span => span.name === name)) return
+      const end = token.index + token[0].length
+      spans.push({ name, start: end - token[2].length, end, value })
+    } else if (token[0] === '{' || token[0] === '[') depth++
+    else if (token[0] === '}' || token[0] === ']') depth--
+  }
+  if (spans.length !== 2 || depth !== 0) return
+  const [a, b] = spans as [typeof spans[number], typeof spans[number]]
+  return { prefix: text.slice(0, a.start), middle: text.slice(a.end, b.start), suffix: text.slice(b.end),
+    first: a.name, counters: a.name === 'frame' ? { frame: a.value, sequence: b.value } : { frame: b.value, sequence: a.value } }
+}
+
+// Match the same two integer tokens in their original surroundings. A change
+// anywhere else, including any nested counter, fails the literal comparison.
+function sameCounters(text: string, last: RecordText): Counters | undefined {
+  if (!text.startsWith(last.prefix)) return
+  const integer = /(?:0|[1-9][0-9]*)(?=[,} \t\r\n])/y
+  integer.lastIndex = last.prefix.length
+  const first = integer.exec(text)
+  if (!first || !text.startsWith(last.middle, integer.lastIndex)) return
+  integer.lastIndex += last.middle.length
+  const second = integer.exec(text)
+  if (!second || text.length !== integer.lastIndex + last.suffix.length || !text.startsWith(last.suffix, integer.lastIndex) ||
+      !boundedRecord(text)) return
+  const a = Number(first[0]), b = Number(second[0])
+  if (first[0].length > 10 || second[0].length > 10) return
+  return last.first === 'frame' ? { frame: a, sequence: b } : { frame: b, sequence: a }
+}
+
+function sameIds(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((id, i) => id === b[i])
+}
+
+function samePoses(a: readonly MovementPose[], b: readonly MovementPose[]) {
+  return a.length === b.length && a.every((row, i) => {
+    const other = b[i]!
+    return row.instanceId === other.instanceId && row.root === other.root && row.itemGeneration === other.itemGeneration &&
+      row.pose.length === other.pose.length && row.pose.every((value, j) => Object.is(value, other.pose[j]))
+  })
+}
+
 interface View {
   canvas: HTMLCanvasElement
   presentation: readonly [number, number]
@@ -83,6 +148,10 @@ export class SessionProfile {
   // The objects of the host's last record. Their roots in each picture let the
   // core take a record that comes after its picture has been replaced.
   private recordIds: string[] = []
+  private lastRecord?: RecordText
+  private lastPoses?: readonly MovementPose[]
+  private lastPicture?: MovementPicture
+  private pendingFrame?: number
   private capture: Gesture['capture'] = null
   private pointers = new Map<number, number>()
   private captured = new Set<number>()
@@ -173,6 +242,7 @@ export class SessionProfile {
   }
 
   attach(view: View) {
+    if (this.view && this.view !== view) this.forgetSame()
     this.view = view
     const module = this.module
     if (!module) return
@@ -276,14 +346,41 @@ export class SessionProfile {
       this.pending.value = false
       this.selection = undefined
       this.status.value = outcome === 'ok' ? '' : t('session.choice_declined')
-      if (selection.kind === 'seat' && outcome === 'ok') this.view?.switchSeat(selection.id)
+      if (selection.kind === 'seat' && outcome === 'ok') {
+        this.forgetSame()
+        this.view?.switchSeat(selection.id)
+      }
       return
     }
     this.event({ type: 'result', requestId, outcome, hostFrame })
   }
 
   route(text: string) {
-    const result = this.session.require<Routed>('profile_route', { ...this.args(), text })
+    const counters = this.lastRecord && this.allowed && !this.predictor && !this.pointers.size
+      ? sameCounters(text, this.lastRecord) : undefined
+    const args = this.args()
+    if (counters) {
+      const { route } = this.session.require<{ route: 'same' | 'ignored' | 'full' }>('profile_same', {
+        ...args, frame: counters.frame, sequence: counters.sequence,
+      })
+      if (route === 'ignored') return true
+      if (route === 'same') {
+        this.pendingIds = this.recordIds
+        this.pendingFrame = counters.frame
+        if (this.view) {
+          // While the same transaction is still displayed, an ahead record
+          // needs no new pose evidence. The core still checks its deadline.
+          const last = this.lastPicture
+          const picture = last && counters.frame > last.frame ? this.receiver.movementPicture() : null
+          if (!last || !picture || picture.frame !== last.frame || picture.sequence !== last.sequence || !this.syncSame(picture)) {
+            this.sync(true)
+          }
+        }
+        return true
+      }
+    }
+    // Only a record that the core queues replaces the one it compares with.
+    const result = this.session.require<Routed>('profile_route', { ...args, text })
     if (result.route === 'control') return false
     if (!this.allowed) {
       // A late objects record cannot seed a grant after access returns.
@@ -296,7 +393,9 @@ export class SessionProfile {
       this.choiceTimer = window.setTimeout(() => { this.choices.value = undefined },
         Math.max(0, result.expiresMs! - this.now()))
     } else if (result.route === 'objects') {
+      this.lastRecord = recordText(text)
       this.pendingIds = this.recordIds = result.ids!
+      this.pendingFrame = this.lastRecord?.counters.frame
       if (this.view) this.sync()
     }
     return true
@@ -312,15 +411,46 @@ export class SessionProfile {
       return
     }
     this.sawPicture = true
-    if (this.allowed) this.sync()
+    if (this.allowed) this.sync(true)
   }
 
-  private sync() {
-    const { picture, priorPoses, nextRoots, recentRoots, recentPoses } =
-      this.receiver.movementEvidence(this.activeIds, this.pendingIds, this.recordIds)
+  private forgetSame() {
+    this.lastRecord = undefined
+    this.lastPoses = undefined
+    this.lastPicture = undefined
+  }
+
+  private syncSame(picture: MovementPicture) {
+    if (!this.session.require<{ taken: boolean }>('gesture_same', { ...this.args(), picture }).taken) return false
+    if (this.pendingFrame !== undefined && this.pendingFrame <= picture.frame) {
+      this.pendingIds = []
+      this.pendingFrame = undefined
+    }
+    this.lastPicture = { ...picture }
+    // The existing one-shot deadline may fire early. Its full sync rearms it.
+    return true
+  }
+
+  private sync(allowSame = false) {
+    const compare = allowSame && this.lastPoses && this.activeIds.length && sameIds(this.activeIds, this.recordIds) &&
+      (!this.pendingIds.length || sameIds(this.pendingIds, this.activeIds)) && !this.predictor && !this.pointers.size
+    // The comparison needs the same evidence as the full call if it is refused.
+    const evidence = compare
+      ? this.receiver.movementEvidence([], [], this.activeIds)
+      : this.receiver.movementEvidence(this.activeIds, this.pendingIds, this.recordIds)
+    const { picture, recentRoots, recentPoses } = evidence
+    const priorPoses = compare ? recentPoses : evidence.priorPoses
+    const nextRoots = compare ? (this.pendingIds.length ? recentRoots : []) : evidence.nextRoots
+    if (compare && this.lastPoses && picture && samePoses(this.lastPoses, priorPoses) && this.syncSame(picture)) return
+
     const priorRoots = priorPoses.map(({ instanceId, root, itemGeneration }) => ({ instanceId, root, itemGeneration }))
     const state = this.session.require<Gesture>('gesture_sync', { ...this.args(), picture, priorPoses, priorRoots, nextRoots,
       recentRoots, recentPoses })
+    if (!picture && this.lastPicture) this.forgetSame()
+    this.lastPicture = picture ? { ...picture } : undefined
+    this.lastPoses = picture && state.activeIds.length && sameIds(state.activeIds, this.recordIds)
+      ? recentPoses.map(row => ({ ...row, pose: [...row.pose] as MovementPose['pose'] })) : undefined
+    if (!state.pendingIds.length) this.pendingFrame = undefined
     this.process(state)
   }
 
@@ -344,6 +474,7 @@ export class SessionProfile {
   private process(state: Gesture, tapMs?: number) {
     this.activeIds = state.activeIds
     this.pendingIds = state.pendingIds
+    if (!this.pendingIds.length) this.pendingFrame = undefined
     this.capture = state.capture
     if (state.evidenceIds) this.evidenceIds = state.evidenceIds
     window.clearTimeout(this.timer)
@@ -360,7 +491,7 @@ export class SessionProfile {
       if (!this.view || this.disposed) return
       const { canvas } = this.view
       switch (effect.type) {
-        case 'clear': this.receiver.movementClear(); break
+        case 'clear': this.forgetSame(); this.receiver.movementClear(); break
         case 'replace': {
           const picture = this.receiver.movementPicture()
           if (picture?.frame !== effect.frame || picture.sequence !== effect.sequence ||
@@ -393,6 +524,7 @@ export class SessionProfile {
     }
     // A failed speculative replacement first restores the B rows. Only
     // failure of that restoration (or lost capture) balances the held press.
+    if (failed || rejected || state.predictionFallback) this.forgetSame()
     if (this.predictor && (rejected || state.predictionFallback)) {
       this.predictionFailed(state.predictionReason ?? 'replace_failed')
     } else if (rejected) failed = true
@@ -441,6 +573,7 @@ export class SessionProfile {
 
   cancel(reason: string) {
     if (this.disposed) return
+    this.forgetSame()
     this.event({ type: 'cancel', reason })
     const canvas = this.view?.canvas
     for (const id of this.pointers.keys()) {
@@ -454,6 +587,7 @@ export class SessionProfile {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.forgetSame()
     this.stopPrediction()
     this.view = undefined
     this.pointers.clear()

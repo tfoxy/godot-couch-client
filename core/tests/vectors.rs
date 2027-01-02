@@ -306,3 +306,12 @@ fn guest_batch() {
         true,
     );
 }
+
+#[test]
+fn session_same() {
+    replay(
+        "session/same",
+        include_str!("../../docs/vectors/session/same.json"),
+        true,
+    );
+}

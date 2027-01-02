@@ -29,6 +29,10 @@ struct Edge {
 }
 
 impl Outcomes {
+    pub fn at_rest(&self) -> bool {
+        self.prediction.is_none() && self.edges.is_empty() && self.settled.is_empty()
+    }
+
     pub fn begin(&mut self) {
         self.gesture = self.gesture.saturating_add(1);
         if let Some(p) = &mut self.prediction {

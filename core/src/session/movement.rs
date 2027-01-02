@@ -221,6 +221,13 @@ impl Movement {
         self.evidence_enabled && evidence(row)
     }
 
+    // Starting a predictor can reclassify an old writable record before the
+    // next snapshot arrives. It must pass full candidate validation again.
+    pub(super) fn entirely_writable(&self, objects: &[Value]) -> bool {
+        self.writable == self.current.len()
+            && (!self.evidence_enabled || objects.iter().all(|row| !evidence(row)))
+    }
+
     pub(super) fn enable_drag_continuity(&mut self) {
         self.drag_continuity = true;
     }
@@ -242,11 +249,54 @@ impl Movement {
         (old_index >= self.writable) == readonly
     }
 
+    pub(super) fn counters(&self, frame: u32, sequence: u32) -> bool {
+        frame < u32::MAX && frame >= self.recorded && sequence > self.sequence
+    }
+
+    // A previously accepted, entirely writable snapshot with unchanged bindings.
+    pub(super) fn same_check(&self, now: u32, frame: u32) -> bool {
+        self.active
+            && self.writable == self.current.len()
+            && frame >= self.frame
+            && now - self.refreshed < 500
+    }
+
+    pub(super) fn same_update(&self, now: u32, received: u32, record: u32, sequence: u32) -> bool {
+        received >= self.refreshed
+            && now - received < 500
+            && self.counters(record, sequence)
+            && !self.rate_limited(now)
+    }
+
+    pub(super) fn same_picture(&mut self, frame: u32) {
+        self.frame = frame;
+    }
+
+    pub(super) fn refresh(
+        &mut self,
+        now: u32,
+        received: u32,
+        frame: u32,
+        record: u32,
+        sequence: u32,
+    ) {
+        self.accepted.retain(|t| now - t < 1000);
+        self.accepted.push_back(now);
+        self.refreshed = received;
+        self.sequence = sequence;
+        self.frame = frame;
+        self.recorded = record;
+    }
+
+    fn rate_limited(&self, now: u32) -> bool {
+        self.accepted.len() == 60 && now - self.accepted[0] < 1000
+    }
+
     // Reject impossible candidates before they can evict a waiting full picture.
     // Root and item-generation evidence is deliberately deferred until apply.
     pub(super) fn candidate(&self, view: u32, v: &Value) -> Option<(u32, u32)> {
         let (frame, sequence) = snapshot(view, v, self.drag_continuity)?;
-        if frame < self.recorded || sequence <= self.sequence {
+        if !self.counters(frame, sequence) {
             return None;
         }
         let mut count = self.generations.len();
@@ -388,7 +438,7 @@ impl Movement {
         if count > MAX_HANDLES {
             return Err("handle_limit");
         }
-        if self.accepted.len() == 60 && now - self.accepted[0] < 1000 {
+        if self.rate_limited(now) {
             return Err("rate_limit");
         }
         let cancel = self.active
@@ -396,12 +446,7 @@ impl Movement {
                 || self.current[..self.writable]
                     .iter()
                     .any(|old| !bindings[..writable].contains(old)));
-        self.accepted.retain(|t| now - t < 1000);
-        self.accepted.push_back(now);
-        self.refreshed = received;
-        self.sequence = sequence;
-        self.frame = frame;
-        self.recorded = record;
+        self.refresh(now, received, frame, record, sequence);
         self.generations.extend(updates);
         self.active = writable != 0;
         self.writable = writable;

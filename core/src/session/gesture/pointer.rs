@@ -304,6 +304,10 @@ pub(super) fn matches_root(row: &Value, other: &Value) -> bool {
 }
 
 impl Pointers {
+    pub fn at_rest(&self) -> bool {
+        self.held.is_none() && self.scroll.is_none()
+    }
+
     pub fn sent(&mut self, event: &Value) {
         if let Some(t) = self.held.as_mut().and_then(|p| p.transfer.as_mut()) {
             if t.press_token.is_some() && t.press_token == number(&event["token"]) {

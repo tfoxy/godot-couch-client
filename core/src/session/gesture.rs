@@ -15,7 +15,7 @@ use crate::{required, CoreResult};
 use outcomes::Outcomes;
 use pointer::Pointers;
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 type Point = [f64; 2];
 
@@ -49,6 +49,9 @@ impl HostGestures {
 #[derive(Default)]
 pub(super) struct Gestures {
     pending: Option<Waiting>,
+    last_record: Option<Arc<Record>>,
+    accepted_record: Option<Arc<Record>>,
+    rest_evidence: Option<RestEvidence>,
     // A queued but later discarded record must not be replayed after a reset.
     highest: u32,
     arrivals: VecDeque<u32>,
@@ -65,17 +68,44 @@ pub(super) struct Gestures {
     stale: bool,
 }
 
-struct Waiting {
+struct Record {
     text: String,
-    frame: u32,
-    received: u32,
     ids: Vec<Value>,
+    poses: Vec<Value>,
+}
+
+struct Waiting {
+    record: Arc<Record>,
+    frame: u32,
+    sequence: u32,
+    received: u32,
+    same: bool,
+}
+
+impl Waiting {
+    fn parse(&self) -> Option<Value> {
+        let mut full = wire::parse_bounded(&self.record.text, 32768)?;
+        if self.same {
+            full["frame"] = self.frame.into();
+            full["sequence"] = self.sequence.into();
+        }
+        Some(full)
+    }
+}
+
+// The complete last receiver evidence matched the active grant. An exact
+// record uses the host pose; a late one keeps it if the receiver agrees in
+// binary32. Either can require a new published table.
+struct RestEvidence {
+    roots: Arc<Vec<Value>>,
+    exact_pose: bool,
+    late_pose: bool,
 }
 
 struct Seen {
     frame: u32,
     sequence: u32,
-    roots: Vec<Value>,
+    roots: Arc<Vec<Value>>,
 }
 
 // A record can still count eight pictures late; the present one is kept too.
@@ -93,6 +123,10 @@ fn row<'a>(rows: &'a [Value], instance: &Value) -> Option<&'a Value> {
     let mut found = rows.iter().filter(|row| row["instanceId"] == *instance);
     let row = found.next()?;
     found.next().is_none().then_some(row)
+}
+
+fn pose_bits(pose: &Value) -> Option<[u32; 6]> {
+    geometry::<6>(pose).map(|p| p.map(f32::to_bits))
 }
 
 fn ids(objects: &[Value]) -> Vec<Value> {
@@ -127,25 +161,89 @@ impl Gestures {
         raw: &str,
         record: &Value,
     ) -> Option<Value> {
-        if sequence <= self.highest || self.pending.as_ref().is_some_and(|w| frame < w.frame) {
+        if !self.admit(now, frame, sequence) {
             return None;
+        }
+        let objects = record["objects"].as_array()?;
+        let record = Arc::new(Record {
+            text: raw.to_owned(),
+            ids: ids(objects),
+            poses: objects.iter().map(|o| o["pose"].clone()).collect(),
+        });
+        let reply = json!({"ok":true,"route":"objects","frame":frame,"ids":record.ids,
+            "expiresMs":now.saturating_add(500)});
+        self.last_record = Some(record.clone());
+        self.pending = Some(Waiting {
+            record,
+            frame,
+            sequence,
+            received: now,
+            same: false,
+        });
+        Some(reply)
+    }
+
+    fn admit(&mut self, now: u32, frame: u32, sequence: u32) -> bool {
+        if sequence <= self.highest || self.pending.as_ref().is_some_and(|w| frame < w.frame) {
+            return false;
         }
         self.arrivals.retain(|t| now - t < 1000);
         if self.arrivals.len() == 60 {
-            return None;
+            return false;
         }
-        let ids = ids(record["objects"].as_array()?);
         self.arrivals.push_back(now);
         self.highest = sequence;
-        let reply = json!({"ok":true,"route":"objects","frame":frame,"ids":ids,
-            "expiresMs":now.saturating_add(500)});
+        true
+    }
+
+    pub(super) fn forget_record(&mut self) {
+        self.last_record = None;
+        self.rest_evidence = None;
+    }
+
+    fn at_rest(&self, now: u32, movement: &Movement) -> bool {
+        !self.stale
+            && self.pointers.at_rest()
+            && self.outcomes.at_rest()
+            && self.expires.is_some_and(|deadline| now < deadline)
+            && self.pending.as_ref().is_none_or(|w| w.same)
+            && !self.objects.is_empty()
+            && movement.entirely_writable(&self.objects)
+            && self
+                .last_record
+                .as_ref()
+                .zip(self.accepted_record.as_ref())
+                .is_some_and(|(last, accepted)| {
+                    Arc::ptr_eq(last, accepted) && last.ids.len() == self.objects.len()
+                })
+    }
+
+    pub(super) fn queue_same(
+        &mut self,
+        now: u32,
+        args: &Object,
+        movement: &Movement,
+    ) -> &'static str {
+        if !self.at_rest(now, movement) {
+            return "full";
+        }
+        let Some(frame) = args.get("frame").and_then(number) else {
+            return "ignored";
+        };
+        let Some(sequence) = args.get("sequence").and_then(number) else {
+            return "ignored";
+        };
+        if !movement.counters(frame, sequence) || !self.admit(now, frame, sequence) {
+            return "ignored";
+        }
         self.pending = Some(Waiting {
+            record: self.last_record.as_ref().unwrap().clone(),
             frame,
+            sequence,
             received: now,
-            text: raw.to_owned(),
-            ids,
+            same: true,
         });
-        Some(reply)
+        "same"
     }
 
     fn clear(&mut self, movement: &mut Movement, effects: &mut Vec<Value>) {
@@ -160,6 +258,8 @@ impl Gestures {
             p.invalidate();
             p.clear_grants();
         }
+        self.accepted_record = None;
+        self.rest_evidence = None;
         self.objects.clear();
         self.bindings.clear();
         movement.clear();
@@ -191,8 +291,8 @@ impl Gestures {
         let now = args.get("recentRoots")?.as_array()?;
         let poses = args.get("recentPoses")?.as_array()?;
         let then = self.seen.iter().rev().find(|s| s.frame <= record.frame)?;
-        let mut full = wire::parse_bounded(&record.text, 32768)?;
-        let mut roots = Vec::with_capacity(record.ids.len());
+        let mut full = record.parse()?;
+        let mut roots = Vec::with_capacity(record.record.ids.len());
         for item in full["objects"].as_array_mut()? {
             let id = &item["instanceId"];
             let new = row(now, id)?;
@@ -207,7 +307,10 @@ impl Gestures {
             if !movement.observes(item) {
                 let drawn = row(poses, id)?;
                 same(drawn)?;
-                item["pose"] = drawn["pose"].clone();
+                // Keep the host spelling when both describe the same binary32 pose.
+                if pose_bits(&item["pose"]) != pose_bits(&drawn["pose"]) {
+                    item["pose"] = drawn["pose"].clone();
+                }
             }
         }
         Some((full, Value::Array(roots)))
@@ -249,8 +352,7 @@ impl Gestures {
             }
             // Godot reserializes integer components with a decimal part.
             // Compare the binary32 components, including signed zeros.
-            let pose = geometry::<6>(&row["pose"])?;
-            if pose.map(f32::to_bits) != geometry::<6>(&item["pose"])?.map(f32::to_bits) {
+            if pose_bits(&row["pose"])? != pose_bits(&item["pose"])? {
                 item["pose"] = row["pose"].clone();
                 object(item)?;
             }
@@ -281,6 +383,149 @@ impl Gestures {
             && geometry(&pose["pose"])
                 .and_then(|a| super::movement::check_pose([0., 0., 1., 1.], a))
                 .is_some()
+    }
+
+    fn remember(&mut self, frame: u32, sequence: u32, changed: bool, roots: Arc<Vec<Value>>) {
+        // A cancel forgets the pictures, but the present one goes on.
+        if changed || self.seen.is_empty() {
+            if self.seen.len() == SEEN {
+                self.seen.pop_front();
+            }
+            self.seen.push_back(Seen {
+                frame,
+                sequence,
+                roots,
+            });
+        } else if let Some(last) = self.seen.back_mut() {
+            // A record has come since, and may name other objects. What the picture
+            // showed of the earlier ones still holds.
+            if Arc::ptr_eq(&last.roots, &roots) || *last.roots == *roots {
+                return;
+            }
+            let previous = Arc::make_mut(&mut last.roots);
+            previous.retain(|old| !roots.iter().any(|r| r["instanceId"] == old["instanceId"]));
+            previous.extend(roots.iter().cloned());
+        }
+    }
+
+    fn cache_rest_evidence(&mut self, args: &Object, now: u32, movement: &Movement) {
+        self.rest_evidence = None;
+        if !self.at_rest(now, movement) || self.rows().as_ref() != Some(&self.published) {
+            return;
+        }
+        // The shell caches the poses in recentPoses when the last record names
+        // precisely the active ids, including the picture of the first grant.
+        let roots = rows(args, "recentRoots");
+        let poses = rows(args, "recentPoses");
+        if roots.len() != self.bindings.len() || poses.len() != roots.len() {
+            return;
+        }
+        let mut exact_pose = true;
+        let mut late_pose = true;
+        let record = self.last_record.as_ref().unwrap();
+        for ((binding, object), host_pose) in
+            self.bindings.iter().zip(&self.objects).zip(&record.poses)
+        {
+            let Some(root) = row(&roots, &binding["instanceId"]) else {
+                return;
+            };
+            let Some(pose) = row(&poses, &binding["instanceId"]) else {
+                return;
+            };
+            if !pointer::matches_root(binding, root)
+                || !pointer::matches_root(binding, pose)
+                || exact(root, &["instanceId", "root", "itemGeneration"]).is_none()
+                || pose_bits(&pose["pose"]) != pose_bits(&object["pose"])
+            {
+                return;
+            }
+            // Signed zeros compare equal as JSON values. Also keep the spelling
+            // check for a pose reflowed away from the host's and back again:
+            // an exact refresh can restore the host representation.
+            let host_matches = pose_bits(host_pose) == pose_bits(&object["pose"]);
+            let exact = host_matches && *host_pose == object["pose"];
+            exact_pose &= exact;
+            late_pose &= if host_matches {
+                exact
+            } else {
+                pose["pose"] == object["pose"]
+            };
+        }
+        self.rest_evidence = Some(RestEvidence {
+            roots: Arc::new(roots),
+            exact_pose,
+            late_pose,
+        });
+    }
+
+    pub(super) fn sync_same(&mut self, args: &Object, now: u32, movement: &mut Movement) -> bool {
+        if !self.at_rest(now, movement) {
+            return false;
+        }
+        let Some(evidence) = &self.rest_evidence else {
+            return false;
+        };
+        let Some(picture) = args.get("picture") else {
+            return false;
+        };
+        if exact(picture, &["frame", "sequence"]).is_none() {
+            return false;
+        }
+        let Some(frame) = number(&picture["frame"]).filter(|f| *f < u32::MAX) else {
+            return false;
+        };
+        let Some(seq) = number(&picture["sequence"]) else {
+            return false;
+        };
+        if self
+            .picture
+            .is_none_or(|(f, s)| frame < f || seq < s || (seq == s && frame != f))
+            || !movement.same_check(now, frame)
+        {
+            return false;
+        }
+        let changed = self.picture != Some((frame, seq));
+        let pending = self.pending.as_ref().filter(|w| w.frame <= frame);
+        if let Some(w) = pending {
+            // A new picture would evict the oldest one before testing late evidence.
+            let resolves = if w.frame == frame {
+                evidence.exact_pose
+            } else {
+                let skip = usize::from(changed && self.seen.len() == SEEN);
+                evidence.late_pose
+                    && self
+                        .seen
+                        .iter()
+                        .skip(skip)
+                        .rev()
+                        .find(|s| s.frame <= w.frame)
+                        .is_some_and(|then| {
+                            Arc::ptr_eq(&then.roots, &evidence.roots)
+                                || evidence.roots.iter().all(|root| {
+                                    row(&then.roots, &root["instanceId"])
+                                        .is_some_and(|old| pointer::matches_root(root, old))
+                                })
+                        })
+            };
+            if !resolves || !movement.same_update(now, w.received, w.frame, w.sequence) {
+                return false;
+            }
+        }
+        // Everything below has the same outcome as the full sync, with no effects.
+        let roots = evidence.roots.clone();
+        self.picture = Some((frame, seq));
+        self.remember(frame, seq, changed, roots);
+        movement.same_picture(frame);
+        if self.pending.as_ref().is_some_and(|w| w.frame <= frame) {
+            let w = self.pending.take().unwrap();
+            movement.refresh(now, w.received, frame, w.frame, w.sequence);
+            self.expires = Some(w.received.saturating_add(500));
+        }
+        self.outcomes.marks = movement.tolerant;
+        if changed {
+            self.outcomes.picture(frame, seq);
+        }
+        true
     }
 
     fn sync(
@@ -319,23 +564,7 @@ impl Gestures {
         let mut granted = rows(args, "priorRoots");
         granted.retain(|p| !recent.iter().any(|r| r["instanceId"] == p["instanceId"]));
         recent.extend(granted);
-        // A cancel forgets the pictures, but the present one goes on.
-        if changed || self.seen.is_empty() {
-            if self.seen.len() == SEEN {
-                self.seen.pop_front();
-            }
-            self.seen.push_back(Seen {
-                frame,
-                sequence: seq,
-                roots: recent.clone(),
-            });
-        } else if let Some(last) = self.seen.back_mut() {
-            // A record has come since, and may name other objects. What the picture
-            // showed of the earlier ones still holds.
-            last.roots
-                .retain(|old| !recent.iter().any(|r| r["instanceId"] == old["instanceId"]));
-            last.roots.extend(recent.iter().cloned());
-        }
+        self.remember(frame, seq, changed, Arc::new(recent));
         if let Some(p) = &mut self.outcomes.prediction {
             p.displayed = self.picture;
         }
@@ -390,7 +619,8 @@ impl Gestures {
             let evidence = if pending.frame < frame {
                 self.late(movement, &pending, args)
             } else {
-                wire::parse_bounded(&pending.text, 32768)
+                pending
+                    .parse()
                     .zip(Some(required(args, "nextRoots")?.clone()))
             };
             if let Some((full, roots)) = evidence {
@@ -433,6 +663,7 @@ impl Gestures {
                     }
                     self.objects = objects;
                     self.bindings = bindings;
+                    self.accepted_record = Some(pending.record);
                 } else if self.pointers.watch().is_some() {
                     self.clear(movement, effects);
                 }
@@ -546,7 +777,11 @@ impl Gestures {
             }
         } else {
             let event = required(args, "event")?;
-            match event["type"].as_str().ok_or("invalid_input")? {
+            let kind = event["type"].as_str().ok_or("invalid_input")?;
+            if !matches!(kind, "tick" | "sent" | "result") {
+                self.rest_evidence = None;
+            }
+            match kind {
                 "sent" => {
                     self.outcomes.sent(event)?;
                     self.pointers.sent(event);
@@ -682,7 +917,7 @@ impl Gestures {
             self.outcomes.prediction = None;
             self.publish(movement, &mut effects);
         }
-        let pending_ids = self.pending.as_ref().map_or(&[][..], |w| &w.ids);
+        let pending_ids = self.pending.as_ref().map_or(&[][..], |w| &w.record.ids);
         let next = [
             self.pointers.deadline(),
             choices_expire,
@@ -717,6 +952,9 @@ impl Gestures {
             }
         }
         self.outcomes.drain(&mut response);
+        if method == "gesture_sync" {
+            self.cache_rest_evidence(args, now, movement);
+        }
         Ok(response)
     }
 }

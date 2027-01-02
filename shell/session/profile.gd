@@ -22,6 +22,12 @@ var active_ids := []
 var pending_ids := []
 # The objects of the last record: their roots in each picture let the core take a late one.
 var _record_ids: Array = []
+var _last_record := {}
+var _last_poses := PackedByteArray()
+var _last_picture := {}
+var _pending_frame := -1
+var _counter_tokens := RegEx.create_from_string(r'"(frame|sequence)":(0|[1-9][0-9]*)(?=[,} \t\r\n])|"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]')
+var _counter_integer := RegEx.create_from_string(r'\G(?:0|[1-9][0-9]*)(?=[,} \t\r\n])')
 var capture := {}
 var rows := []
 var prediction_reason := ""
@@ -62,6 +68,7 @@ func start(generation: int, bytes: PackedByteArray, drag_continuity := false, se
 	if bytes.is_empty() or bytes.size() > 65536 or raw.length() != bytes.size() \
 			or bytes.slice(0, 3) == PackedByteArray([239, 187, 191]) or JsonDocument._utf8.search(raw) == null:
 		return false
+	_forget_same()
 	_core = ClassDB.instantiate(&"CouchCore") as RefCounted
 	_generation = generation
 	_start_ms = Time.get_ticks_msec()
@@ -96,6 +103,7 @@ func enable_prediction(bytes: PackedByteArray) -> bool:
 func attach(view: Node, presentation: Array = []) -> bool:
 	if not view.has_method("enable_movement") or not view.has_method("movement_poses"):
 		return false
+	_forget_same()
 	_view = view
 	_view.call("enable_movement")
 	_view.connect("movement_applied", _applied)
@@ -221,6 +229,7 @@ func _exit_tree() -> void:
 
 
 func shutdown() -> void:
+	_forget_same()
 	_closed = true
 	stop_prediction()
 	_deadline.stop()
@@ -258,9 +267,77 @@ func access(allowed: bool) -> void:
 		choices_changed.emit()
 
 
+func _forget_same() -> void:
+	_last_record = {}
+	_last_poses = PackedByteArray()
+	_last_picture = {}
+
+
+func _bounded_record(text: String) -> bool:
+	return text.length() <= 32768 and (text.length() <= 8192 or text.to_utf8_buffer().size() <= 32768)
+
+
+# Read only the literal top-level counter tokens of a fully routed record.
+# Quoted strings and nested objects are skipped by the lexical pattern.
+func _record_text(text: String) -> Dictionary:
+	if not _bounded_record(text):
+		return {}
+	var depth := 0
+	var spans: Array[RegExMatch] = []
+	var names := {}
+	for token: RegExMatch in _counter_tokens.search_all(text):
+		var key := token.get_string(1)
+		if depth == 1 and not key.is_empty():
+			if names.has(key) or token.get_string(2).length() > 10:
+				return {}
+			names[key] = int(token.get_string(2))
+			spans.append(token)
+		elif token.get_string() in ["{", "["]:
+			depth += 1
+		elif token.get_string() in ["}", "]"]:
+			depth -= 1
+	if spans.size() != 2 or depth != 0:
+		return {}
+	var first := spans[0]
+	var second := spans[1]
+	return {"prefix": text.substr(0, first.get_start(2)),
+		"middle": text.substr(first.get_end(2), second.get_start(2) - first.get_end(2)),
+		"suffix": text.substr(second.get_end(2)), "first": first.get_string(1),
+		"frame": names.frame, "sequence": names.sequence}
+
+
+# Only the integer tokens may differ. Match them at the original positions,
+# accounting for their lengths, with exactly the same surrounding text.
+func _same_counters(text: String) -> Dictionary:
+	if _last_record.is_empty() or not text.begins_with(_last_record.prefix):
+		return {}
+	var first := _counter_integer.search(text, _last_record.prefix.length())
+	if first == null or text.substr(first.get_end(), _last_record.middle.length()) != _last_record.middle:
+		return {}
+	var second := _counter_integer.search(text, first.get_end() + _last_record.middle.length())
+	if (second == null or text.substr(second.get_end()) != _last_record.suffix or not _bounded_record(text)
+			or first.get_string().length() > 10 or second.get_string().length() > 10):
+		return {}
+	var a := int(first.get_string())
+	var b := int(second.get_string())
+	return {"frame": a, "sequence": b} if _last_record.first == "frame" else {"frame": b, "sequence": a}
+
+
 # Control records pass through byte-for-byte to the original session decoder.
 func route(text: String) -> bool:
-	var reply := _timed("profile_route", {"text": text})
+	var counters := _same_counters(text) if _allowed and _predictor == null and _owned.is_empty() else {}
+	var now := _now()
+	if not counters.is_empty():
+		var same := _invoke("profile_same", counters.merged({"viewGeneration": _generation, "nowMs": now}))
+		match same.get("route"):
+			"ignored": return true
+			"same":
+				pending_ids = _record_ids
+				_pending_frame = counters.frame
+				sync_picture(true, true)
+				return true
+	# Only a record that the core queues replaces the one it compares with.
+	var reply := _invoke("profile_route", {"text": text, "viewGeneration": _generation, "nowMs": now})
 	match reply.get("route", "control"):
 		"control": return false
 		"choices":
@@ -271,8 +348,10 @@ func route(text: String) -> bool:
 				choices_changed.emit()
 		"objects":
 			if _allowed:
+				_last_record = _record_text(text)
 				pending_ids = reply.ids
 				_record_ids = reply.ids
+				_pending_frame = _last_record.get("frame", -1)
 				sync_picture()
 	if not _allowed:
 		cancel("accessLost")
@@ -282,7 +361,10 @@ func route(text: String) -> bool:
 func selection(kind: String, id: String, revision: int) -> Dictionary:
 	if not _allowed:
 		return {}
-	return _timed("profile_select", {"kind": kind, "id": id, "revision": revision}).get("selection", {})
+	var selected: Dictionary = _timed("profile_select", {"kind": kind, "id": id, "revision": revision}).get("selection", {})
+	if kind == "seat" and not selected.is_empty():
+		_forget_same()
+	return selected
 
 
 ## The values a change or a preset names.
@@ -409,23 +491,56 @@ func acknowledge(values: Dictionary) -> void:
 
 func _applied(_frame: int, _sequence: int) -> void:
 	if _allowed and not _closed:
-		sync_picture()
+		sync_picture(true)
 
 
-func sync_picture() -> void:
+func _sync_same(picture: Dictionary) -> bool:
+	if not _timed("gesture_same", {"picture": picture}).get("taken", false):
+		return false
+	if _pending_frame >= 0 and _pending_frame <= picture.frame:
+		pending_ids = []
+		_pending_frame = -1
+	_last_picture = picture.duplicate()
+	# An early deadline still synchronizes in full and rearms the timer.
+	updated.emit()
+	return true
+
+
+func sync_picture(allow_same := false, arrival := false) -> void:
 	if _closed or not is_instance_valid(_view):
 		return
 	var picture: Dictionary = _view.call("movement_picture")
 	var current := not picture.is_empty()
+	# An ahead record cannot change a still-displayed transaction. Reuse its
+	# checked evidence and let the core perform the deadline check.
+	if arrival and current and picture == _last_picture and _pending_frame > picture.frame and _sync_same(picture):
+		return
+	var poses: Array = _view.call("movement_poses", active_ids) if current and not active_ids.is_empty() else []
+	if (allow_same and current and not _last_poses.is_empty() and not active_ids.is_empty()
+			and active_ids == _record_ids and (pending_ids.is_empty() or pending_ids == active_ids)
+			and _predictor == null and _owned.is_empty() and var_to_bytes(poses) == _last_poses):
+		# Use the receiver's native values, including the bits of signed zero.
+		if _sync_same(picture):
+			return
+	var prior_roots: Array = _view.call("movement_roots", active_ids) if current and not active_ids.is_empty() else []
 	var args := {
 		"picture": picture if current else null,
-		"priorRoots": _view.call("movement_roots", active_ids) if current and not active_ids.is_empty() else [],
-		"priorPoses": _view.call("movement_poses", active_ids) if current and not active_ids.is_empty() else [],
-		"nextRoots": _view.call("movement_roots", pending_ids) if current and not pending_ids.is_empty() else [],
-		"recentRoots": _view.call("movement_roots", _record_ids) if current and not _record_ids.is_empty() else [],
-		"recentPoses": _view.call("movement_poses", _record_ids) if current and not _record_ids.is_empty() else [],
+		"priorRoots": prior_roots,
+		"priorPoses": poses,
+		"nextRoots": prior_roots if pending_ids == active_ids else (
+			_view.call("movement_roots", pending_ids) if current and not pending_ids.is_empty() else []),
+		"recentRoots": prior_roots if _record_ids == active_ids else (
+			_view.call("movement_roots", _record_ids) if current and not _record_ids.is_empty() else []),
+		"recentPoses": poses if _record_ids == active_ids else (
+			_view.call("movement_poses", _record_ids) if current and not _record_ids.is_empty() else []),
 	}
-	_apply(_timed("gesture_sync", args))
+	var reply := _timed("gesture_sync", args)
+	if not current and not _last_picture.is_empty():
+		_forget_same()
+	_last_picture = picture.duplicate()
+	_last_poses = var_to_bytes(args.recentPoses) if (current and reply.get("ok", false)
+		and not reply.activeIds.is_empty() and reply.activeIds == _record_ids) else PackedByteArray()
+	_apply(reply)
 
 
 func _arm(at: int) -> void:
@@ -465,6 +580,7 @@ func result(reply: Dictionary) -> void:
 
 
 func cancel(reason: String = "cancel") -> void:
+	_forget_same()
 	if not _closed:
 		_gesture({"type": "cancel", "reason": reason})
 		_owned.clear()
@@ -474,12 +590,15 @@ func _apply(reply: Dictionary) -> bool:
 	if _closed:
 		return false
 	if not reply.get("ok", false):
+		_forget_same()
 		unavailable.emit()
 		return true
 	active_ids = reply.activeIds
 	if _predictor != null:
 		_evidence_ids = reply.get("evidenceIds", [])
 	pending_ids = reply.pendingIds
+	if pending_ids.is_empty():
+		_pending_frame = -1
 	capture = reply.capture if reply.capture != null else {}
 	if reply.nextMs != null:
 		_arm(reply.nextMs)
@@ -496,6 +615,7 @@ func _apply(reply: Dictionary) -> bool:
 				else:
 					rows = effect.rows
 			"clear":
+				_forget_same()
 				if is_instance_valid(_view):
 					_view.call("movement_clear")
 				rows = []
@@ -506,6 +626,8 @@ func _apply(reply: Dictionary) -> bool:
 				_owned[effect.pointer] = true
 			"releasePointer":
 				_owned.erase(effect.pointer)
+	if failed or reply.get("predictionFallback", false):
+		_forget_same()
 	if _predictor != null and (failed or reply.get("predictionFallback", false)):
 		_prediction_failed(reply.get("predictionReason", "replace_failed"))
 		return failed or reply.consumed

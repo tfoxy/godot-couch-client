@@ -230,6 +230,8 @@ impl Profile {
                 }
             }
             Some("objects") => {
+                // Choices and control records between two of these change nothing here.
+                self.gestures.forget_record();
                 if let Some((frame, sequence)) = self.movement.candidate(self.view, &record) {
                     if let Some(reply) = self.gestures.queue(now, frame, sequence, raw, &record) {
                         return reply;
@@ -251,6 +253,22 @@ impl Profile {
         let raw = || required(args, "text")?.as_str().ok_or("invalid_input");
         let result = match method {
             "profile_route" => self.route(raw()?, now),
+            "profile_same" => {
+                let route = self.gestures.queue_same(now, args, &self.movement);
+                if route == "full" {
+                    return Ok(json!({"ok":true,"route":route}));
+                }
+                json!({"ok":true,"route":route})
+            }
+            "gesture_same" => {
+                if !self.gestures.sync_same(args, now, &mut self.movement) {
+                    return Ok(json!({"ok":true,"taken":false}));
+                }
+                if now - self.received >= 500 {
+                    self.choices = None;
+                }
+                json!({"ok":true,"taken":true})
+            }
             "gesture_sync" | "gesture_event" => {
                 let event = args.get("event");
                 if now - self.received >= 500
@@ -308,9 +326,15 @@ impl Profile {
                 // A direct update is for the applied picture alone.
                 let frame = number(required(args, "appliedFrame")?).ok_or("invalid_input")?;
                 let full = wire::parse_bounded(raw()?, 32768).ok_or("invalid_snapshot")?;
-                self.movement.update(self.view, now, full, frame, args)?
+                let updated = self.movement.update(self.view, now, full, frame, args)?;
+                self.gestures.forget_record();
+                updated
             }
-            "movement_check" => self.movement.check(now, args)?,
+            "movement_check" => {
+                let checked = self.movement.check(now, args)?;
+                self.gestures.forget_record();
+                checked
+            }
             _ => return Err("unknown_method"),
         };
         self.now = now;

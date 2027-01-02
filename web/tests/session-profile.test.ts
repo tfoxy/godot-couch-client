@@ -473,6 +473,150 @@ it('keeps a held drag while each record comes after its picture has been replace
   expect(released()).toHaveLength(1)
 })
 
+it('keeps 60 identical records and applied pictures on the small calls, including early timers', () => {
+  const { socket, profile, movement, apply } = start()
+  const calls = vi.spyOn(profile.session, 'require')
+  socket.receive(grant)
+  calls.mockClear()
+  const count = (method: string) => calls.mock.calls.filter(([name]) => name === method).length
+  for (let n = 1; n <= 60; n++) {
+    vi.advanceTimersByTime(17)
+    const shown = { frame: frame + n, sequence: sequence + n }
+    if (n === 20) socket.receive({ type: 'choices', seats: ['01'], actions: [], revision: 1 })
+    socket.receive({ ...grant, ...shown }) // waits for the picture
+    vi.mocked(movement.movementPicture).mockReturnValue(shown)
+    movement['applied'](shown)
+  }
+  expect(count('profile_same')).toBe(60)
+  expect(count('profile_route')).toBe(1) // the choices alone, which leave the record remembered
+  expect(count('gesture_sync')).toBe(2) // the initial deadline and its early rearm
+  expect(count('gesture_same')).toBe(120)
+  expect(apply).toHaveBeenCalledTimes(1)
+  calls.mockClear()
+  socket.receive({ ...grant, frame: frame + 60, sequence: sequence + 60 })
+  socket.receive({ ...grant, frame: frame + 59, sequence: sequence + 61 })
+  expect(count('profile_same')).toBe(2)
+  expect(count('profile_route')).toBe(0)
+  expect(count('gesture_same')).toBe(0)
+  expect(count('gesture_sync')).toBe(0)
+  vi.advanceTimersByTime(499)
+  expect(profile['activeIds']).toEqual(roots.map(row => row.instanceId))
+  vi.advanceTimersByTime(1)
+  expect(profile['activeIds']).toEqual([])
+})
+
+it('resolves a queued same record in full when the next picture moves a card', () => {
+  const { socket, profile, movement } = start()
+  const calls = vi.spyOn(profile.session, 'require')
+  socket.receive(grant)
+  vi.advanceTimersByTime(300)
+  const shown = { frame: frame + 1, sequence: sequence + 1 }
+  socket.receive({ ...grant, ...shown })
+  expect(profile['pendingIds']).toEqual(roots.map(row => row.instanceId))
+  vi.mocked(movement.movementPoses).mockImplementation(ids => roots.flatMap((r, i) =>
+    ids.includes(r.instanceId) ? [{ ...r, pose: [objects[i].pose[0], objects[i].pose[1], objects[i].pose[2],
+      objects[i].pose[3], objects[i].pose[4] + 1, objects[i].pose[5]] }] : []))
+  vi.mocked(movement.movementPicture).mockReturnValue(shown)
+  calls.mockClear()
+  vi.mocked(movement.movementEvidence).mockClear()
+  vi.mocked(movement.movementPoses).mockClear()
+  movement['applied'](shown)
+  expect(movement.movementEvidence).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(movement.movementPoses).mock.calls.filter(([ids]) => ids.length)).toHaveLength(1)
+  expect(calls.mock.calls.find(([name]) => name === 'gesture_sync')?.[1]).toMatchObject({ nextRoots: roots })
+  expect(profile['pendingIds']).toEqual([])
+  vi.advanceTimersByTime(200)
+  expect(profile['activeIds']).toEqual(roots.map(row => row.instanceId)) // past the old deadline
+  vi.advanceTimersByTime(300)
+  expect(profile['activeIds']).toEqual([])
+})
+
+it('takes full paths for changed records, changed root identity, pointer events and cancel', () => {
+  const { socket, profile, movement, touch } = start()
+  const calls = vi.spyOn(profile.session, 'require')
+  const count = (method: string) => calls.mock.calls.filter(([name]) => name === method).length
+  socket.receive(grant)
+  const changed = [{ ...objects[0], pose: [1, 0, 0, 1, 21, 30] }, objects[1]]
+  const added = { ...objects[0], handle: 'c', instanceId: 'extra' }
+  const extraRoot = { instanceId: added.instanceId, root: 'rc', itemGeneration: 1 }
+  vi.mocked(movement.movementRoots).mockImplementation(ids => [...roots, extraRoot].filter(r => ids.includes(r.instanceId)))
+  vi.mocked(movement.movementPoses).mockImplementation(ids => [...roots, extraRoot].flatMap((r, i) =>
+    ids.includes(r.instanceId) ? [{ ...r, pose: [...(changed[i] ?? added).pose] as [number, number, number, number, number, number] }] : []))
+  for (const [n, cards] of [[1, changed], [2, [...changed, added]], [3, changed]] as const) {
+    calls.mockClear()
+    socket.receive({ ...grant, sequence: sequence + n, objects: cards })
+    expect(count('profile_route')).toBe(1)
+    expect(count('gesture_sync')).toBe(1)
+  }
+  calls.mockClear()
+  touch('pointerdown')
+  expect(count('gesture_sync')).toBe(1)
+  expect(count('gesture_event')).toBeGreaterThan(0)
+  socket.receive({ ...grant, sequence: sequence + 4, objects: changed })
+  expect(count('profile_route')).toBe(1)
+  profile.cancel('invalidated')
+  calls.mockClear()
+  socket.receive({ ...grant, sequence: sequence + 5, objects: changed })
+  expect(count('profile_route')).toBe(1)
+  // A released alias must not disable idle refreshes for the rest of the view.
+  calls.mockClear()
+  const idle = { frame: frame + 1, sequence: sequence + 1 }
+  socket.receive({ ...grant, frame: idle.frame, sequence: sequence + 6, objects: changed })
+  vi.mocked(movement.movementPicture).mockReturnValue(idle)
+  movement['applied'](idle)
+  expect(count('profile_same')).toBe(1)
+  expect(count('gesture_same')).toBe(2)
+  expect(count('profile_route')).toBe(0)
+  expect(count('gesture_sync')).toBe(0)
+  vi.mocked(movement.movementRoots).mockImplementation(ids => roots
+    .filter(r => ids.includes(r.instanceId)).map(r => ({ ...r, itemGeneration: r.itemGeneration + 1 })))
+  vi.mocked(movement.movementPoses).mockImplementation(ids => roots.flatMap((r, i) =>
+    ids.includes(r.instanceId) ? [{ ...r, itemGeneration: r.itemGeneration + 1,
+      pose: changed[i]!.pose as [number, number, number, number, number, number] }] : []))
+  const shown = { frame: frame + 2, sequence: sequence + 2 }
+  vi.mocked(movement.movementPicture).mockReturnValue(shown)
+  calls.mockClear()
+  movement['applied'](shown)
+  expect(count('gesture_sync')).toBe(1)
+  expect(profile['activeIds']).toEqual([])
+})
+
+it('only compares unique literal top-level JSON counters within the UTF-8 record limit', () => {
+  const { profile } = start(undefined, 'B', false, { minor: 1 })
+  const calls = vi.spyOn(profile.session, 'require')
+  const raw = JSON.stringify({ ...grant, viewGeneration, sequence: 10, future: { frame: 1, sequence: 1, text: '' } })
+  const length = new TextEncoder().encode(raw).length
+  const pad = 'é'.repeat(Math.floor((32768 - length) / 2)) + 'x'.repeat((32768 - length) % 2)
+  const exact = raw.replace('"text":""', `"text":"${pad}"`)
+  expect(new TextEncoder().encode(exact)).toHaveLength(32768)
+  expect(profile.route(exact)).toBe(true)
+  calls.mockClear()
+  expect(profile.route(exact.replace('"sequence":10', '"sequence":11'))).toBe(true)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_same')).toBe(true)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_route')).toBe(false)
+  calls.mockClear()
+  expect(profile.route(exact.replace('"sequence":10', '"sequence":100'))).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_route')).toBe(true)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_same')).toBe(false)
+  // The leading zero and nested-counter changes fit the byte limit. Only the
+  // strict top-level integer comparison should send them through the full path.
+  expect(profile.route(raw.replace('"sequence":10', '"sequence":12'))).toBe(true)
+  calls.mockClear()
+  expect(profile.route(raw.replace('"sequence":10', '"sequence":013'))).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_same')).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_route')).toBe(true)
+  expect(profile.route(raw.replace('"sequence":10', '"sequence":13'))).toBe(true)
+  calls.mockClear()
+  const nestedChanged = raw.replace('"frame":1,', '"frame":2,').replace('"sequence":10', '"sequence":14')
+  expect(profile.route(nestedChanged)).toBe(true)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_same')).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_route')).toBe(true)
+  calls.mockClear()
+  expect(profile.route(nestedChanged.slice(0, -1) + ',"sequence":15}')).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_same')).toBe(false)
+  expect(calls.mock.calls.some(([name]) => name === 'profile_route')).toBe(true)
+})
+
 it('drops access-revoked snapshots and sends no duplicate release after host cancellation', () => {
   const { socket, touch, inputs, apply } = start()
   socket.receive(grant)

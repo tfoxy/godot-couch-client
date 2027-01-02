@@ -145,6 +145,21 @@ class DelayedRunner extends "res://shell/session/predictor.gd":
 		return reply
 
 
+class CountedProfile extends "res://shell/session/profile.gd":
+	var clock := 0
+	var calls := {}
+	var last_sync := {}
+
+	func _now() -> int:
+		return clock
+
+	func _invoke(method: String, args: Dictionary) -> Dictionary:
+		calls[method] = int(calls.get(method, 0)) + 1
+		if method == "gesture_sync":
+			last_sync = args.duplicate(true)
+		return super(method, args)
+
+
 class Receiver extends Node:
 	signal movement_applied(frame: int, sequence: int)
 	signal movement_invalidated
@@ -156,6 +171,8 @@ class Receiver extends Node:
 	var bounds_x := 0
 	var applied_x := []
 	var target_generation := 1
+	var pose_x := 0
+	var pose_queries := 0
 	var rows := []
 	var frame := 7
 	var sequence := 1
@@ -181,9 +198,10 @@ class Receiver extends Node:
 		return roots
 
 	func movement_poses(ids: Array) -> Array:
+		pose_queries += 1
 		var roots := movement_roots(ids)
 		for row: Dictionary in roots:
-			row.pose = [1, 0, 0, 1, 0, 0]
+			row.pose = [1, 0, 0, 1, pose_x, 0]
 		return roots
 
 	func movement_apply(picture_frame: int, table: Array) -> bool:
@@ -288,6 +306,8 @@ func _run() -> void:
 	check(profile.selection("seat", "02", 1).get("id") == "02", "seat ID is opaque")
 	check(profile.selection("action", "go", 2).is_empty(), "stale revision")
 	late_record()
+	idle_records()
+	same_record_text()
 	var fields := Fields.new()
 	root.add_child(fields)
 	fields.theme = load("res://shell/ui/theme.tres")
@@ -437,6 +457,145 @@ func late_record() -> void:
 		"sequence": 4, "objects": [next]}))
 	check(late.active_ids.is_empty(), "a late record of the item before is refused")
 	late.free()
+	picture.free()
+
+
+func idle_text(number: int, picture_frame: int, cards := [TARGET]) -> String:
+	return JSON.stringify({"type": "objects", "viewGeneration": 1, "frame": picture_frame,
+		"sequence": number, "objects": cards})
+
+
+func idle_records() -> void:
+	var idle := CountedProfile.new()
+	var picture := Receiver.new()
+	root.add_child(idle)
+	root.add_child(picture)
+	idle.start(1, JSON.stringify(DEFINITION).to_utf8_buffer())
+	idle.attach(picture)
+	idle.access(true)
+	picture.applied = true
+	idle.route(idle_text(1, 7))
+	idle.calls.clear()
+	for n: int in range(1, 61):
+		idle.clock = n * 17
+		if n in [30, 59]:
+			# Emulate the one-shot timer firing at its old deadline.
+			idle._deadline.stop()
+			idle._timeout()
+		if n == 20:
+			idle.route(JSON.stringify({"type": "choices", "viewGeneration": 1, "revision": 1, "actions": [], "seats": []}))
+		idle.route(idle_text(n + 1, picture.frame + 1))
+		picture.frame += 1
+		picture.sequence += 1
+		picture.movement_applied.emit(picture.frame, picture.sequence)
+	check(idle.calls.get("profile_same", 0) == 60 and idle.calls.get("profile_route", 0) == 1,
+		"sixty rest records avoid full routing")
+	check(idle.calls.get("gesture_same", 0) == 120 and idle.calls.get("gesture_sync", 0) == 2,
+		"sixty rest pictures use full synchronization only for two deadline timers")
+	check(picture.applied_x.size() == 1 and idle.active_ids == [TARGET.instanceId],
+		"rest pictures preserve the grant without replacing the table")
+	idle.calls.clear()
+	idle.route(idle_text(61, picture.frame))
+	idle.route(idle_text(62, picture.frame - 1))
+	check(idle.calls.get("profile_same", 0) == 2 and idle.calls.get("profile_route", 0) == 0
+		and idle.calls.get("gesture_sync", 0) == 0 and idle.calls.get("gesture_same", 0) == 0,
+		"repeated sequence or lower frame changes nothing")
+	# A same-record ahead of the next picture must retain its ids for a full sync.
+	idle.clock += 300
+	idle.route(idle_text(62, picture.frame + 1))
+	check(idle.pending_ids == [TARGET.instanceId], "same record is pending until its picture")
+	picture.pose_x = 1
+	picture.frame += 1
+	picture.sequence += 1
+	idle.calls.clear()
+	picture.pose_queries = 0
+	picture.movement_applied.emit(picture.frame, picture.sequence)
+	check(picture.pose_queries == 1, "changed pose fallback reads the granted poses once")
+	check(idle.calls.get("gesture_sync", 0) == 1 and idle.last_sync.nextRoots.size() == 1
+		and idle.pending_ids.is_empty(), "changed pose resolves the queued same record in full")
+	idle.clock += 200
+	idle.sync_picture()
+	check(idle.active_ids == [TARGET.instanceId], "queued same record refreshes past the old deadline")
+	var changed := TARGET.duplicate(true)
+	changed.pose = [1, 0, 0, 1, 1, 0]
+	var added := changed.duplicate(true)
+	added.handle = "b"
+	added.instanceId = "extra"
+	var number := 63
+	for cards: Array in [[changed], [changed, added], [changed]]:
+		idle.calls.clear()
+		idle.route(idle_text(number, picture.frame, cards))
+		check(idle.calls.get("profile_route", 0) == 1 and idle.calls.get("gesture_sync", 0) == 1,
+			"changed, added or removed card routes and synchronizes in full")
+		number += 1
+	idle.calls.clear()
+	var press := InputEventScreenTouch.new()
+	press.position = Vector2(120, 110)
+	press.pressed = true
+	idle.forward(press, FIT, CONTENT, CONTENT.size, 2.0)
+	check(idle.calls.get("gesture_sync", 0) == 1 and idle.calls.get("gesture_event", 0) == 1,
+		"pointer input synchronizes in full at once")
+	idle.cancel("invalidated")
+	idle.calls.clear()
+	idle.route(idle_text(number, picture.frame, [changed]))
+	check(idle.calls.get("profile_route", 0) == 1, "cancel forgets the previous record text")
+	# The trailing alias must not keep the fresh grant on the full path.
+	idle.calls.clear()
+	idle.route(idle_text(number + 1, picture.frame + 1, [changed]))
+	picture.frame += 1
+	picture.sequence += 1
+	picture.movement_applied.emit(picture.frame, picture.sequence)
+	check(idle.calls.get("profile_same", 0) == 1 and idle.calls.get("gesture_same", 0) == 2
+		and idle.calls.get("profile_route", 0) == 0 and idle.calls.get("gesture_sync", 0) == 0,
+		"an idle grant after cancellation recovers both small calls")
+	picture.target_generation += 1
+	picture.frame += 1
+	picture.sequence += 1
+	idle.calls.clear()
+	picture.movement_applied.emit(picture.frame, picture.sequence)
+	check(idle.calls.get("gesture_sync", 0) == 1 and idle.active_ids.is_empty(),
+		"changed root generation withdraws the grant in full")
+	idle.free()
+	picture.free()
+
+
+func same_record_text() -> void:
+	var idle := CountedProfile.new()
+	var picture := Receiver.new()
+	root.add_child(idle)
+	root.add_child(picture)
+	idle.start(1, JSON.stringify(DEFINITION).to_utf8_buffer(), false, 1)
+	idle.attach(picture)
+	idle.access(true)
+	picture.applied = true
+	var raw := idle_text(10, 7).trim_suffix("}") + ',"future":{"frame":1,"sequence":1,"text":""}}'
+	var remaining := 32768 - raw.to_utf8_buffer().size()
+	var padded := raw.replace('"text":""', '"text":"' + "é".repeat(remaining >> 1) + "x".repeat(remaining % 2) + '"')
+	check(padded.to_utf8_buffer().size() == 32768 and idle.route(padded), "exact UTF-8 size limit routes")
+	idle.calls.clear()
+	idle.route(padded.replace('"sequence":10', '"sequence":11'))
+	check(idle.calls.get("profile_same", 0) == 1 and idle.calls.get("profile_route", 0) == 0,
+		"exact UTF-8 size limit permits a same record")
+	idle.calls.clear()
+	check(not idle.route(padded.replace('"sequence":10', '"sequence":100'))
+		and idle.calls.get("profile_same", 0) == 0 and idle.calls.get("profile_route", 0) == 1,
+		"counter growth across the UTF-8 limit routes in full")
+	idle.route(raw.replace('"sequence":10', '"sequence":12'))
+	idle.calls.clear()
+	check(not idle.route(raw.replace('"sequence":10', '"sequence":013'))
+		and idle.calls.get("profile_same", 0) == 0 and idle.calls.get("profile_route", 0) == 1,
+		"leading zero in a top-level JSON integer routes in full")
+	idle.route(raw.replace('"sequence":10', '"sequence":13'))
+	idle.calls.clear()
+	var nested_changed := raw.replace('"frame":1,', '"frame":2,').replace('"sequence":10', '"sequence":14')
+	idle.route(nested_changed)
+	check(idle.calls.get("profile_same", 0) == 0 and idle.calls.get("profile_route", 0) == 1,
+		"changed nested counter is part of the full record text")
+	idle.calls.clear()
+	check(not idle.route(nested_changed.trim_suffix("}") + ',"sequence":15}')
+		and idle.calls.get("profile_same", 0) == 0 and idle.calls.get("profile_route", 0) == 1,
+		"duplicate top-level counter is routed in full for refusal")
+	idle.free()
 	picture.free()
 
 
