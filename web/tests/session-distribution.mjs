@@ -12,6 +12,8 @@ import { photoFrame, writeCamera } from './fake-camera.ts'
 import { siteHeaders } from './site-headers.mjs'
 
 const [out, site] = process.argv.slice(2)
+// The full Chromium build puts a socket under TMPDIR, whose path a deep scratch directory makes too long.
+const browserTmp = out.startsWith('/dev/shm/') ? out : '/tmp'
 const tls = { cert: readFileSync(join(out, 'cert.pem')), key: readFileSync(join(out, 'key.pem')) }
 const contentTypes = new Map([
   ['.css', 'text/css'], ['.html', 'text/html'], ['.js', 'text/javascript'],
@@ -247,7 +249,7 @@ async function verifyLanguage(launch, origin) {
   const { root, messages } = languageRelease()
   const files = releases.get(root)
   const profile = join(out, 'language-profile')
-  const options = { ...launch, channel: 'chromium', locale: 'tr-TR', env: { ...process.env, TMPDIR: '/tmp' } }
+  const options = { ...launch, channel: 'chromium', locale: 'tr-TR', env: { ...process.env, TMPDIR: browserTmp } }
   async function check(page, language) {
     const catalogue = messages.get(language)
     await expect(page.locator('html')).toHaveAttribute('lang', language)
@@ -665,8 +667,7 @@ async function verifyOffline(launch, server, origin, hostOrigin, hostTraffic) {
   // The scan needs a camera, which the headless shell does not have.
   const video = join(out, 'camera.y4m')
   writeCamera(video, photoFrame())
-  // The full build also puts a socket under TMPDIR, whose path the caller's deep scratch directory makes too long.
-  const options = { ...launch, channel: 'chromium', env: { ...process.env, TMPDIR: '/tmp' }, args: [...launch.args,
+  const options = { ...launch, channel: 'chromium', env: { ...process.env, TMPDIR: browserTmp }, args: [...launch.args,
     '--use-fake-device-for-media-stream', '--use-file-for-fake-video-capture=' + video] }
   const profile = join(out, 'profile')
   const install = await chromium.launchPersistentContext(profile, options)

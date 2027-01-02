@@ -319,8 +319,8 @@ try {
     GRC_ITEM_META: 'instance_id,mouse_filter', GRC_HC_FORMATION: 'inline',
   })
   for (const [engine, options] of [
-    // Keep Chromium's SingletonSocket path short even under a deep Playwright profile directory.
-    [chromium, { channel: 'chromium', env: { ...process.env, TMPDIR: '/tmp' },
+    // Chromium puts a socket under TMPDIR, whose path a deep scratch directory makes too long.
+    [chromium, { channel: 'chromium', env: { ...process.env, TMPDIR: out.startsWith('/dev/shm/') ? out : '/tmp' },
       args: ['--enable-unsafe-swiftshader', '--ignore-certificate-errors-spki-list=' + pin] }],
     [firefox, { headless: false, firefoxUserPrefs: { 'webgl.force-enabled': true, 'gfx.webrender.software': true } }],
     [webkit, {}],

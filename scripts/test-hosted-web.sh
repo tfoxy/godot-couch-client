@@ -14,8 +14,11 @@ project="${SESSION_HOST_PROJECT:-$fixture/tests/CouchCoop.Mod.Tests}"
 if [[ -z "${SESSION_HOST_DLL:-}" ]]; then
   (cd "$fixture" && mise exec -- dotnet build "$project" -p:CouchCoopBuildToLocalMods=false)
 fi
-mkdir -p .local
-out=$(mktemp -d "$PWD/.local/web-hosted.XXXXXX")
+# Sites, browser profiles and logs of one run are removed at its end, so they stay in memory where possible.
+scratch=/dev/shm
+[[ -w $scratch ]] || { scratch="$PWD/.local"; mkdir -p "$scratch"; }
+out=$(mktemp -d "$scratch/couch-hosted.XXXXXX")
+[[ $scratch != /dev/shm ]] || export TMPDIR="$out"
 RS_DISPLAY_MODE=gamescope
 source "$RS/scripts/lib/gamescope.sh"
 cleanup() {

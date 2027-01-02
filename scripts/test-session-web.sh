@@ -16,8 +16,11 @@ elif [[ $# != 1 || "$1" != --distribution-only ]]; then
   exit 2
 fi
 scripts/prepare-web.sh --from-dist
-mkdir -p .local
-out=$(mktemp -d "$PWD/.local/web-session.XXXXXX")
+# Sites, browser profiles and logs of one run are removed at its end, so they stay in memory where possible.
+scratch=/dev/shm
+[[ -w $scratch ]] || { scratch="$PWD/.local"; mkdir -p "$scratch"; }
+out=$(mktemp -d "$scratch/couch-session.XXXXXX")
+[[ $scratch != /dev/shm ]] || export TMPDIR="$out"
 trap 'rm -rf "$out"' EXIT
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
   -keyout "$out/key.pem" -out "$out/cert.pem" 2>/dev/null
