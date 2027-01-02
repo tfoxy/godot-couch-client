@@ -2201,8 +2201,9 @@ of ascending order then bytewise handle, retaining their descendants. Pick in
 reverse draw order using the same transforms, visibility, clips and
 receiver pointer filters. Shell targets win, then existing capture, then
 the top visible enabled target. Inverse-map the initial hit into half-open
-local bounds. Latch handle, generation, contact and prior focus. Map each
-drawn point through the inverse displayed pose then the host pose.
+local bounds. Latch handle, generation, contact and prior focus. For the
+receiver hit, map each drawn point through the inverse displayed pose then
+the host pose.
 
 1. Travel strictly over 8 logical pixels starts eligible drag even from
    peek. Otherwise an eligible hold peeks at 100 ms. Raise and apply lift.
@@ -2321,8 +2322,10 @@ monotonic clock. Dispatch in order on the shell thread.
   coordinates `logical`, presentation coordinates `at` and receiver
   `hit` (`{handle,local,drawn,mapped}` or null). Points are pairs.
   Pick the latched handle during capture, including outside its local
-  bounds. Use null `at` outside the presentation. Send `tick` after
-  synchronizing on the one-shot deadline. Send `cancel` with a `reason`
+  bounds. While prediction is active, include `presentation` and preserve the
+  receiver's `hit` for a captured touch even when its `mapped` point lies
+  outside the presentation. Use null `at` outside the presentation. Send
+  `tick` after synchronizing on the one-shot deadline. Send `cancel` with a `reason`
   for invalidation, including `accessLost` when access ends. Shell controls
   consume input first. Non-primary mouse buttons, keyboard, pad and
   unconsumed contacts retain the usual stream input path.
@@ -2588,7 +2591,11 @@ the first picture sync. An earlier queued update retains its original
 arrival deadline. Access loss, invalidation and resize retire the current
 layout, as does a cancel with reason `suspended`. Start again with new
 dimensions from the new attempt's stream descriptor if the host presentation
-changes.
+changes. For a captured touch, the core uses B's ordinary mapping, including
+its lifted pose where applicable, and checks the resulting point against the
+presentation. A drag starting on a predicted target uses the ordinary down
+grab if its local point is inside the card, so the same finger path yields
+the same host coordinates in both layers.
 
 In an A snapshot an ungrouped object with flags 0 or 1 supplies read-only
 drawing evidence. Resolve `pendingIds` together on the displayed picture.

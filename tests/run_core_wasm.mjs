@@ -86,7 +86,7 @@ for (const file of coreFiles) {
   }
 }
 
-for (const suite of ['v1', 'players', 'refused-offer', 'other-page', 'secure', 'refusals', 'aspect', 'languages', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch', 'pairing', 'pairing-offer', 'pairing-session']) {
+for (const suite of ['v1', 'players', 'refused-offer', 'other-page', 'secure', 'refusals', 'aspect', 'languages', 'profile', 'movement', 'gestures', 'predicted-drag', 'guest-module', 'guest-snapshot', 'guest-batch', 'pairing', 'pairing-offer', 'pairing-session']) {
   for (const [name, calls] of readVectors(`session/${suite}.json`)) {
     if (suite === 'pairing' && name.startsWith('native-')) {
       skipped++

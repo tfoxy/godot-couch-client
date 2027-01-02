@@ -18,10 +18,43 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Arc};
 
 type Point = [f64; 2];
+// Sparse deviations from the nominal poses, indexed by the current grant.
+type ActualPoses = Vec<(usize, [f32; 6])>;
 
 fn point(value: &Value) -> Option<Point> {
     geometry::<2>(value)?;
     Some([value[0].as_f64()?, value[1].as_f64()?])
+}
+
+// Each row is absolute. A granted child receives the same translation
+// as its granted ancestor only once, independently of its local rotation.
+fn ordinary_pose(
+    object: &Value,
+    grants: &[Value],
+    motion: Option<(&Value, Point)>,
+) -> Option<(Value, bool)> {
+    let mut drawn = object["pose"].clone();
+    let mut raised = false;
+    if let Some((target, shift)) = motion {
+        let mut node = object;
+        loop {
+            if node["handle"] == target["handle"] {
+                drawn[4] = json!(drawn[4].as_f64()? + shift[0]);
+                drawn[5] = json!(drawn[5].as_f64()? + shift[1]);
+                let mut checked = object.clone();
+                checked["pose"] = drawn.clone();
+                super::movement::object(&checked)?;
+                raised = true;
+                break;
+            }
+            if node["parent"].is_null() {
+                break;
+            }
+            node = grants.iter().find(|o| o["handle"] == node["parent"])?;
+        }
+        raised |= !target["group"].is_null() && object["group"] == target["group"];
+    }
+    Some((drawn, raised))
 }
 
 /// What the host's `gestures` change in this service. `returnsCanceled` is the
@@ -62,6 +95,8 @@ pub(super) struct Gestures {
     objects: Vec<Value>,
     bindings: Vec<Value>,
     published: Vec<Value>,
+    // The receiver may have rounded its actual host pose differently.
+    actual_poses: ActualPoses,
     pointers: Pointers,
     outcomes: Outcomes,
     // The host's gestures changed after the last drawing.
@@ -262,6 +297,7 @@ impl Gestures {
         self.rest_evidence = None;
         self.objects.clear();
         self.bindings.clear();
+        self.actual_poses.clear();
         movement.clear();
         if !self.published.is_empty() {
             self.published.clear();
@@ -669,42 +705,38 @@ impl Gestures {
                 }
             }
         }
+        if self.outcomes.prediction.is_some() {
+            self.cache_actual_poses(args);
+        }
         if changed {
             self.outcomes.picture(frame, seq);
         }
         Ok(())
     }
 
-    // Each row is absolute. A granted child receives the same translation
-    // as the granted ancestor only once, independently of its local rotation.
+    fn cache_actual_poses(&mut self, args: &Object) {
+        self.actual_poses.clear();
+        let poses = |key: &str, binding: &Value| {
+            row(args.get(key)?.as_array()?, &binding["instanceId"])
+                .filter(|pose| pointer::matches_root(binding, pose))
+                .and_then(|pose| geometry::<6>(&pose["pose"]))
+        };
+        for (index, (binding, object)) in self.bindings.iter().zip(&self.objects).enumerate() {
+            if let Some(actual) =
+                poses("recentPoses", binding).or_else(|| poses("priorPoses", binding))
+            {
+                if Some(actual.map(f32::to_bits)) != pose_bits(&object["pose"]) {
+                    self.actual_poses.push((index, actual));
+                }
+            }
+        }
+    }
+
     fn rows(&self) -> Option<Vec<Value>> {
         let motion = self.pointers.motion(&self.objects);
         let mut rows = Vec::with_capacity(self.objects.len());
         for (object, binding) in self.objects.iter().zip(&self.bindings) {
-            let mut drawn = object["pose"].clone();
-            let mut raised = false;
-            if let Some((target, shift)) = motion {
-                let mut node = object;
-                loop {
-                    if node["handle"] == target["handle"] {
-                        drawn[4] = json!(drawn[4].as_f64()? + shift[0]);
-                        drawn[5] = json!(drawn[5].as_f64()? + shift[1]);
-                        let mut checked = object.clone();
-                        checked["pose"] = drawn.clone();
-                        super::movement::object(&checked)?;
-                        raised = true;
-                        break;
-                    }
-                    if node["parent"].is_null() {
-                        break;
-                    }
-                    node = self
-                        .objects
-                        .iter()
-                        .find(|o| o["handle"] == node["parent"])?;
-                }
-                raised |= !target["group"].is_null() && object["group"] == target["group"];
-            }
+            let (mut drawn, mut raised) = ordinary_pose(object, &self.objects, motion)?;
             if let Some(command) = self
                 .outcomes
                 .prediction
@@ -820,6 +852,7 @@ impl Gestures {
                 }
                 "prediction_stop" => {
                     self.outcomes.prediction = None;
+                    self.actual_poses.clear();
                     // The receiver may have rejected the last replace. Restore B
                     // explicitly even if its computed rows compare equal.
                     if !self.objects.is_empty() {
@@ -871,6 +904,7 @@ impl Gestures {
                         flags,
                         &self.published,
                         &self.objects,
+                        &self.actual_poses,
                         &mut self.outcomes,
                         &mut effects,
                     )?;
@@ -915,6 +949,7 @@ impl Gestures {
             .filter(|_| !sent);
         if fallback.is_some() {
             self.outcomes.prediction = None;
+            self.actual_poses.clear();
             self.publish(movement, &mut effects);
         }
         let pending_ids = self.pending.as_ref().map_or(&[][..], |w| &w.record.ids);

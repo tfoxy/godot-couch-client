@@ -1515,3 +1515,211 @@ fn a_grant_without_a_gesture_uses_no_number() {
         .collect();
     assert_eq!(rows, [(2, 30, 99), (3, 40, 100)]);
 }
+
+#[test]
+fn predicted_touch_uses_the_applied_host_pose() {
+    // Picks from the receiver's binary32 composition with the actual pose,
+    // which differs from the exact-frame grant within its pose tolerance.
+    fn sample(f: &mut Fixture, kind: &str, x: u32, local: Value, mapped: Value) -> Value {
+        let result = f.event(json!({"type":kind,"pointer":1,"device":"touch","presentation":[1280,720],
+            "bounds":[],"logical":[x,10],"at":[x,10],"hit":{"handle":"h1","drawn":[x,10],"local":local,"mapped":mapped}}));
+        for effect in result["effects"].as_array().unwrap() {
+            if effect["type"] == "input" {
+                f.request += 1;
+                f.event(json!({"type":"sent","token":effect["token"],"requestId":f.request}));
+            }
+        }
+        assert_eq!(result["capture"]["pointer"], 1, "{result}");
+        result
+    }
+    let mut actions = Vec::new();
+    for (predict, recent) in [(false, true), (true, true), (true, false)] {
+        let mut f = Fixture::start(false, "touch", true);
+        if !predict {
+            f.event(json!({"type":"prediction_stop"}));
+        }
+        let card = object("1", 15);
+        let text =
+            json!({"type":"objects","frame":20,"viewGeneration":1,"sequence":2,"objects":[card]});
+        f.invoke("profile_route", json!({"text":text.to_string()}));
+        let mut actual = root("1");
+        actual["pose"] = json!([1.00005, 0, 0, 0.99995, 0.01, -0.01]);
+        let mut sync = json!({"picture":{"frame":20,"sequence":2},"priorRoots":[root("1")],
+            "priorPoses":[actual],"nextRoots":[root("1")]});
+        if recent {
+            sync["recentPoses"] = json!([actual]);
+        }
+        f.invoke("gesture_sync", sync);
+        sample(
+            &mut f,
+            "down",
+            10,
+            json!([9.989501953125, 10.01050090789795]),
+            json!([10.000000953674316, 10]),
+        );
+        sample(
+            &mut f,
+            "move",
+            20,
+            json!([19.989002227783203, 10.01050090789795]),
+            json!([20, 10]),
+        );
+        let (local, mapped) = if predict {
+            assert!(f.take().get("snapshot").is_some());
+            assert_eq!(f.apply(&[1])["effects"][0]["rows"][0]["pose"], card["pose"]);
+            (
+                json!([-49.00755310058594, 10.01050090789795]),
+                json!([-49.000003814697266, 10]),
+            )
+        } else {
+            (
+                json!([10.978954315185547, 10.021002769470215]),
+                json!([10.989502906799316, 10.010501861572266]),
+            )
+        };
+        let moved = sample(&mut f, "move", 21, local, mapped);
+        actions.push(moved["effects"][0]["action"].clone());
+    }
+    assert_eq!(
+        actions,
+        vec![
+            json!({"kind":"move","pointer":"touchGesture","x":10.989502906799316,"y":10.010501861572266});
+            3
+        ]
+    );
+
+    // A host with gestures treats a hold past its deadline as a peek even
+    // before the tick. Both motion and release must use the ordinary point.
+    let mut actions = Vec::new();
+    for kind in ["move", "up"] {
+        let mut f = Fixture::start(false, "touch", true);
+        f.invoke(
+            "host_settings",
+            json!({"values":{},"gestures":{"oneTapActs":false,
+            "releaseClearsFocus":false,"returnsCanceled":false,"peekLift":0,"dragLift":0}}),
+        );
+        f.input("down", 80, 80);
+        assert!(f.take().get("snapshot").is_some());
+        assert_eq!(
+            f.apply(&[1])["effects"][0]["rows"][0]["drawn"],
+            json!([1, 0, 0, 1, 70, 0])
+        );
+        f.now += 120;
+        let reply = f.input(kind, 84, 14);
+        actions.push(
+            reply["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["type"] == "input")
+                .unwrap()["action"]
+                .clone(),
+        );
+    }
+    assert_eq!(
+        actions,
+        vec![json!({"kind":"move","pointer":"touchGesture","x":84.0,"y":10.0}); 2]
+    );
+}
+
+#[test]
+fn predicted_regrab_keeps_the_ordinary_drag_grab() {
+    fn after_release(predicted: bool) -> Fixture {
+        let mut f = Fixture::start(false, "touch", true);
+        if !predicted {
+            f.event(json!({"type":"prediction_stop"}));
+        }
+        f.input("down", 10, 10);
+        f.input("move", 20, 20);
+        f.input("up", 20, 10);
+        if predicted {
+            assert!(f.take().get("snapshot").is_some());
+            assert_eq!(
+                f.apply(&[1])["effects"][0]["rows"][0]["drawn"],
+                json!([1, 0, 0, 1, 70, 0])
+            );
+        }
+        f
+    }
+    for predicted in [false, true] {
+        let mut f = after_release(predicted);
+        f.input("down", 80, if predicted { 10 } else { 80 });
+        let started = f.input("move", 90, 90);
+        let moved = f.input("move", 60, 50);
+        assert_eq!(
+            started["effects"][0]["action"],
+            json!({"kind":"button","button":"left","pointer":"touchGesture","pressed":true,"x":80.0,"y":10.0})
+        );
+        assert_eq!(
+            started["effects"][1]["action"],
+            json!({"kind":"move","pointer":"touchGesture","x":90.0,"y":10.0})
+        );
+        assert_eq!(
+            moved["effects"][0]["action"],
+            json!({"kind":"move","pointer":"touchGesture","x":50.0,"y":10.0})
+        );
+        assert_eq!(moved["capture"]["pointer"], 1);
+    }
+    // Regrabbing a prediction must also hover and tap at the ordinary point.
+    for predicted in [false, true] {
+        let mut f = after_release(predicted);
+        f.input("down", 80, if predicted { 10 } else { 80 });
+        f.now += 120;
+        let peek = f.event(json!({"type":"tick"}));
+        f.request += 1;
+        f.event(json!({"type":"sent","token":peek["effects"][0]["token"],"requestId":f.request}));
+        f.input("up", 80, 80);
+        if predicted {
+            assert!(f.take().get("snapshot").is_some());
+            assert_eq!(
+                f.apply(&[1])["effects"][0]["rows"][0]["drawn"],
+                json!([1, 0, 0, 1, 70, 0])
+            );
+        }
+        f.input("down", 80, if predicted { 10 } else { 80 });
+        let tap = f.input("up", 80, 80);
+        let actions: Vec<_> = peek["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(tap["effects"].as_array().unwrap())
+            .filter(|e| e["type"] == "input")
+            .map(|e| e["action"].clone())
+            .collect();
+        assert_eq!(
+            actions,
+            vec![
+                json!({"kind":"move","pointer":"touchGesture","x":80.0,"y":10.0}),
+                json!({"kind":"button","button":"left","pointer":"touchGesture","pressed":true,"x":80.0,"y":10.0}),
+                json!({"kind":"button","button":"left","pointer":"touchGesture","pressed":false,"x":80.0,"y":10.0}),
+            ],
+            "prediction {predicted}"
+        );
+    }
+    // Outside the ordinary local bounds there is no matching B grab.
+    let mut f = after_release(true);
+    f.input("down", 220, 150);
+    let started = f.input("move", 230, 230);
+    assert_eq!(started["effects"][0]["action"]["x"], json!(150.0));
+    assert_eq!(f.input("move", 220, 140)["capture"]["pointer"], 1);
+
+    // The ordinary grab is inside the card but outside the presentation.
+    // A later valid move must cancel before sending a press at that point.
+    let mut f = Fixture::start(false, "touch", true);
+    let mut card = object("1", 15);
+    card["bounds"] = json!([-100, 0, 300, 200]);
+    card["focus"] = json!([100, 0]);
+    f.grant_table(2, 20, 2, vec![card], vec![root("1")]);
+    f.input("down", 10, 10);
+    f.input("up", 10, 10);
+    assert!(f.take().get("snapshot").is_some());
+    f.apply(&[1]);
+    f.input("down", 80, 10);
+    let rejected = f.input("move", 110, 10);
+    assert!(rejected["capture"].is_null(), "{rejected}");
+    assert!(rejected["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["type"] != "input"));
+}

@@ -281,6 +281,15 @@ fn session_gestures() {
 }
 
 #[test]
+fn session_predicted_drag() {
+    replay(
+        "session/predicted-drag",
+        include_str!("../../docs/vectors/session/predicted-drag.json"),
+        true,
+    );
+}
+
+#[test]
 fn guest_module() {
     replay(
         "session/guest-module",

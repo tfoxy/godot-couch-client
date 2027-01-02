@@ -542,11 +542,12 @@ export class SessionProfile {
     const pointer = this.pointers.get(event.pointerId) ?? ++this.nextPointer
     if (type === 'down') this.pointers.set(event.pointerId, pointer)
     const at = point ? [point.x, point.y] as const : null
-    let hit = at ? this.receiver.movementPick(at, this.capture?.pointer === pointer ? this.capture.handle : undefined) : null
-    // A lifted target can map a point inside the canvas past the host edge.
-    // A missing hit balances any press at its last valid mapped position.
+    const held = this.capture?.pointer === pointer ? this.capture.handle : undefined
+    let hit = at ? this.receiver.movementPick(at, held) : null
+    // The core maps a predicted held touch through its ordinary gesture pose.
+    // Preserve its receiver evidence even when the drawn hit maps offscreen.
     const outside = !!hit && !hit.mapped.every((n, i) => n >= 0 && n < this.view!.presentation[i])
-    if (outside) hit = null
+    if (outside && !(held && !mouse && this.predicting)) hit = null
     const consumed = this.event({
       type, pointer, device: mouse ? 'mouse' : 'touch', logical: [event.clientX, event.clientY],
       presentation: this.view.presentation, at, hit,

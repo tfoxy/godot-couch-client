@@ -796,6 +796,41 @@ it.each(['pointermove', 'pointerup'])('balances at the last valid host point on 
   expect(inputs().every(a => (a as { y: number }).y < 720)).toBe(true)
 })
 
+it('keeps a predicted touch drag when its drawn hit maps beyond the host edge', () => {
+  const { socket, touch, inputs, profile } = start(undefined, 'A', false, { minor: 1 })
+  socket.receive(grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  const binding = runner.hooks.current()!.bindings.find(b => b.instanceId === objects[1].instanceId)!
+  runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: binding.handle, generation: binding.generation,
+    ops: 3, palette: 0, pose: [0, 1, -1, 0, 150, 20] }] })
+  touch('pointermove', 56)
+  expect(profile.owns(7)).toBe(true)
+  expect(inputs().at(-1)).toEqual({ kind: 'move', x: 47, y: 42 })
+  touch('pointerup', 56)
+  expect(inputs().filter(a => (a as { pressed?: boolean }).pressed === false)).toEqual([
+    { kind: 'button', button: 'left', pressed: false, x: 45, y: 42 },
+  ])
+})
+
+it('still cancels a predicted drag when the ordinary pose maps offscreen', () => {
+  const { socket, touch, inputs, profile } = start(undefined, 'A', false, { minor: 1 })
+  socket.receive(grant)
+  touch('pointerdown')
+  touch('pointermove', 54)
+  profile.predictionFrame()
+  const binding = runner.hooks.current()!.bindings.find(b => b.instanceId === objects[1].instanceId)!
+  runner.hooks.apply({ ok: true, redraw: false, commands: [{ handle: binding.handle, generation: binding.generation,
+    ops: 3, palette: 0, pose: [0, 1, -1, 0, 70, 20] }] })
+  touch('pointermove', 1)
+  expect(profile.owns(7)).toBe(false)
+  touch('pointerup', 1)
+  expect(inputs().filter(a => (a as { pressed?: boolean }).pressed === false)).toEqual([
+    { kind: 'button', button: 'left', pressed: false, x: 54, y: 30 },
+  ])
+})
+
 it('joins B with the selected seat when prediction is unavailable before join', () => {
   const { socket, profile, touch, inputs } = start('01', 'missing')
   expect(socket.sent[0]).toMatchObject({ layer: 'B', seatId: '01' })

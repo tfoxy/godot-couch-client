@@ -1,4 +1,4 @@
-use super::{id, json, number, point, HostGestures, Outcomes, Point, Value, LIMIT};
+use super::{id, json, number, point, ActualPoses, HostGestures, Outcomes, Point, Value, LIMIT};
 
 #[derive(Default)]
 pub(super) struct Pointers {
@@ -22,6 +22,8 @@ struct Press {
     generation: u32,
     start: u32,
     local_grab: Point,
+    // Keep an offscreen ordinary grab for a later drag start.
+    ordinary_grab: Option<(Point, Point)>,
     logical: Point,
     grab: Point,
     original: Point,
@@ -261,6 +263,60 @@ fn transform(affine: &Value, [x, y]: Point) -> Option<Point> {
     Some([a * x + c * y + e, b * x + d * y + f])
 }
 
+// Match the receiver's binary32 delta composition with the applied host
+// pose, then invert the effective drawn pose exactly as its picker does.
+fn map_drawn(
+    pose: [f32; 6],
+    drawn: [f32; 6],
+    actual: [f32; 6],
+    at: Point,
+) -> Option<(Point, Point)> {
+    fn xform([a, b, c, d, e, f]: [f32; 6], [x, y]: [f32; 2]) -> [f32; 2] {
+        [(a * x + c * y) + e, (b * x + d * y) + f]
+    }
+    fn inverse([a, b, c, d, e, f]: [f32; 6]) -> [f32; 6] {
+        let idet = 1.0f32 / (a * d - b * c);
+        let (a, b, c, d) = (d * idet, b * -idet, c * -idet, a * idet);
+        [a, b, c, d, a * -e + c * -f, b * -e + d * -f]
+    }
+    fn mul([a, b, c, d, e, f]: [f32; 6], [g, h, i, j, k, l]: [f32; 6]) -> [f32; 6] {
+        [
+            a * g + c * h,
+            b * g + d * h,
+            a * i + c * j,
+            b * i + d * j,
+            (a * k + c * l) + e,
+            (b * k + d * l) + f,
+        ]
+    }
+    let delta = if pose == drawn {
+        [1., 0., 0., 1., 0., 0.]
+    } else {
+        mul(drawn, inverse(pose))
+    };
+    let local = xform(inverse(mul(delta, actual)), at.map(|v| v as f32));
+    let mapped = xform(actual, local);
+    local
+        .iter()
+        .chain(&mapped)
+        .all(|n| n.is_finite())
+        .then_some((local.map(f64::from), mapped.map(f64::from)))
+}
+
+fn inside_bounds(item: &Value, local: Point) -> bool {
+    super::geometry::<4>(&item["bounds"]).is_some_and(|[x, y, w, h]| {
+        (x..x + w).contains(&(local[0] as f32)) && (y..y + h).contains(&(local[1] as f32))
+    })
+}
+
+fn predicted_pose(state: &Outcomes, item: &Value) -> bool {
+    state
+        .prediction
+        .as_ref()
+        .and_then(|p| p.overrides.get(item["handle"].as_str()?))
+        .is_some_and(|command| number(&command["ops"]).is_some_and(|ops| ops & 1 != 0))
+}
+
 // A captured pointer can leave its local bounds, but must still map through
 // the displayed pose of the latched, enabled target.
 fn hit<'a>(
@@ -281,11 +337,8 @@ fn hit<'a>(
         if press.handle != handle || Some(press.generation) != number(&item["generation"]) {
             return None;
         }
-    } else {
-        let [x, y, w, h] = super::geometry::<4>(&item["bounds"])?;
-        if !(x..x + w).contains(&(local[0] as f32)) || !(y..y + h).contains(&(local[1] as f32)) {
-            return None;
-        }
+    } else if !inside_bounds(item, local) {
+        return None;
     }
     // The receiver maps in binary32. Permit subpixel rounding, never a
     // point sampled against a stale lift or a different host transform.
@@ -506,6 +559,26 @@ impl Pointers {
         }
     }
 
+    fn ordinary_pick(
+        &self,
+        item: &Value,
+        grants: &[Value],
+        actual_poses: &ActualPoses,
+        at: Point,
+    ) -> Option<(Point, Point)> {
+        let index = grants
+            .iter()
+            .position(|grant| grant["handle"] == item["handle"])?;
+        let item = &grants[index];
+        let pose = super::geometry::<6>(&item["pose"])?;
+        let (drawn, _) = super::ordinary_pose(item, grants, self.motion(grants))?;
+        let actual = actual_poses
+            .iter()
+            .find_map(|(i, pose)| (*i == index).then_some(*pose))
+            .unwrap_or(pose);
+        map_drawn(pose, super::geometry::<6>(&drawn)?, actual, at)
+    }
+
     pub fn event(
         &mut self,
         event: &Value,
@@ -513,6 +586,7 @@ impl Pointers {
         config: &Value,
         objects: &[Value],
         grants: &[Value],
+        actual_poses: &ActualPoses,
         state: &mut Outcomes,
         effects: &mut Vec<Value>,
     ) -> Result<bool, &'static str> {
@@ -632,7 +706,24 @@ impl Pointers {
                         || p.deadline().is_some_and(|t| now >= t)
                         || logical.is_some_and(|xy| distance(xy, p.logical) > 8.))
             });
-        let own = at.and_then(|at| hit(event, objects, at, self.held.as_ref()));
+        let own = at.and_then(|at| {
+            let (item, mut mapped) = hit(event, objects, at, self.held.as_ref())?;
+            // Shells preserve the raw receiver hit for a predicted, captured
+            // touch even if its mapped point is outside the presentation.
+            if self.held.as_ref().is_some_and(|p| !p.mouse && !mouse) && state.prediction.is_some()
+            {
+                if predicted_pose(state, item) {
+                    // The displayed hit is valid; recover B's point even before drag starts.
+                    mapped = self.ordinary_pick(item, grants, actual_poses, at)?.1;
+                    if !inside(mapped, point(&event["presentation"])?) {
+                        return None;
+                    }
+                } else if point(&event["presentation"]).is_some_and(|size| !inside(mapped, size)) {
+                    return None;
+                }
+            }
+            Some((item, mapped))
+        });
         let Some((at, logical, (item, mapped))) = at.zip(logical).and_then(|(at, logical)| {
             match &self.held {
                 Some(p) if free => {
@@ -677,6 +768,24 @@ impl Pointers {
             if kind != "down" {
                 return Ok(false);
             }
+            let ordinary_grab = if !mouse && predicted_pose(state, item) {
+                self.ordinary_pick(item, grants, actual_poses, at)
+                    .filter(|(local, _)| inside_bounds(item, *local))
+            } else {
+                None
+            };
+            let (local_grab, mapped, ordinary_grab) = match ordinary_grab {
+                Some((local, grab))
+                    if point(&event["presentation"]).is_some_and(|size| inside(grab, size)) =>
+                {
+                    (local, grab, None)
+                }
+                _ => (
+                    point(&event["hit"]["local"]).unwrap(),
+                    mapped,
+                    ordinary_grab,
+                ),
+            };
             let focused = self.focus.as_ref().is_some_and(|f| f.handle == handle);
             if !focused {
                 self.focus = None;
@@ -686,7 +795,8 @@ impl Pointers {
                 handle: handle.into(),
                 generation,
                 start: now,
-                local_grab: point(&event["hit"]["local"]).unwrap(),
+                local_grab,
+                ordinary_grab,
                 logical,
                 grab: mapped,
                 original: at,
@@ -719,6 +829,16 @@ impl Pointers {
         if travelled && !p.dragging {
             p.can_peek = false;
             if config["drag"] == true && flags(item) & 8 != 0 {
+                if let Some((local, grab)) = p.ordinary_grab.take() {
+                    if point(&event["presentation"]).is_none_or(|size| !inside(grab, size)) {
+                        // The ordinary down would not have sent a host press.
+                        self.held = Some(p);
+                        self.cancel(state, effects);
+                        return Ok(true);
+                    }
+                    p.local_grab = local;
+                    p.grab = grab;
+                }
                 p.dragging = true;
                 p.peeking = false;
                 self.focus = None;

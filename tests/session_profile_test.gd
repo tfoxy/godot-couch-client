@@ -407,6 +407,7 @@ func _run() -> void:
 	prediction_cases(true)
 	prediction_cases(false, true)
 	prediction_cases(false, true, true)
+	predicted_drag_at_edge()
 	continued_drag(false)
 	continued_drag(true)
 	await advancing_prediction()
@@ -709,6 +710,39 @@ func prediction_cases(change_generation := false, moving := false, corrupt := fa
 	profile.free()
 	view.free()
 	Input.use_accumulated_input = saved
+
+
+func predicted_drag_at_edge() -> void:
+	profile = Profile.new()
+	view = Receiver.new()
+	root.add_child(profile)
+	root.add_child(view)
+	view.applied = true
+	sent.clear()
+	var runner := DelayedRunner.new()
+	check(profile.start(1, JSON.stringify(DEFINITION).to_utf8_buffer(), false, 1), "edge prediction profile")
+	profile._predictor = runner
+	profile.input_requested.connect(_sent)
+	check(profile.attach(view, [100, 100]), "edge prediction receiver")
+	profile.access(true)
+	snapshot(1)
+	touch(true)
+	drag(18)
+	prediction_step()
+	runner.complete = true
+	profile._drain_prediction()
+	check(view.rows[0].drawn[4] == 35.0, "predicted pose before edge move")
+	# At x=30, the predicted row maps to -5, while the normal row maps to 21.
+	drag(-40)
+	check(not profile.capture.is_empty() and sent.size() == 3 and sent.back().kind == "move"
+		and sent.back().x == 21.0 and sent.back().y == 62.0, "predicted drag keeps normal mapped point")
+	touch(false, 0, false, Vector2(80, 110))
+	check(sent.size() == 4 and sent.back().kind == "button" and not sent.back().pressed
+		and not sent.back().has("cancelled") and sent.back().x == 50.0 and sent.back().y == 62.0,
+		"predicted drag releases only on touch up")
+	profile.shutdown()
+	profile.free()
+	view.free()
 
 
 func reject_replacement(runner: DelayedRunner, attempt: OfflineAttempt) -> void:

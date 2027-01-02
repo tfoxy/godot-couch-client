@@ -684,14 +684,15 @@ func forward(event: InputEvent, fit: Rect2, content: Rect2, presentation: Vector
 	var at := content.position + (point - fit.position) * content.size / fit.size if inside else Vector2.ZERO
 	var held: String = capture.handle if capture.get("pointer") == pointer else ""
 	var hit: Dictionary = _view.call("movement_pick", at, held) if inside and not active_ids.is_empty() else {}
-	# A lift can map an on-screen point outside the host presentation.
-	# A missing hit makes a held drag release at its last valid position.
+	# The core maps a predicted held touch through its ordinary gesture pose.
+	# Preserve its receiver evidence even when the drawn hit maps offscreen.
 	var mapped: Array = hit.get("mapped", [])
 	var valid: bool = mapped.size() == 2 and mapped[0] >= 0 and mapped[0] < presentation.x \
 		and mapped[1] >= 0 and mapped[1] < presentation.y
+	var predicted_touch := _predictor != null and device == "touch" and not held.is_empty()
 	var consumed := _gesture({"type": kind, "device": device, "pointer": pointer,
 		"logical": [point.x / scale, point.y / scale], "at": [at.x, at.y] if inside else null,
-		"presentation": [presentation.x, presentation.y], "hit": hit if valid else null})
+		"presentation": [presentation.x, presentation.y], "hit": hit if valid or predicted_touch and not hit.is_empty() else null})
 	if not hit.is_empty() and not valid:
 		consumed = true
 	if consumed and kind == "down":
