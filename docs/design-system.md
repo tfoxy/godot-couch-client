@@ -196,6 +196,9 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
 - After a failed web check, show the cause below the form, then the two addresses in two columns with the differing
   number bold in `warn`, then what to do, as a list when there is more than one check, and **Copy report**.
   **Connect** reads **Try again**. **Open the game's page** is the main button where the browser blocks the host.
+- Sideways game: a phone or tablet browser that stays upright draws the game turned by a quarter, the picture's top at the page's
+  right edge, from the first picture until the game is left. No iPhone browser can lock the screen to landscape. Everything over the
+  game turns with it; the host list, the joining steps and the player list stay upright.
 - Scan screen: the camera picture covers the screen in every orientation, with one line above a square outline and
   Cancel below; a code counts anywhere in the picture. With no picture to show (camera refused or failed), the
   message and its buttons stand together in the middle. The web client's scanner is laid out the same way. There,

@@ -56,7 +56,7 @@ onBeforeUnmount(() => props.api.removeEventListener('settings_changed', refreshS
 .fixture-hand button { display: grid; justify-items: center; align-content: center; gap: var(--size-space-3); width: var(--size-touch); height: calc(var(--size-touch) * 2); background: var(--color-raised); color: var(--color-text); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-s); font-size: var(--size-text-s); font-weight: bold; }
 .fixture-hand button.selected { background: var(--color-selected); border-color: var(--color-accent); transform: translateY(calc(-1 * var(--size-space-2))); }
 .tile-symbol { width: var(--size-space-6); aspect-ratio: 1; border: var(--size-hairline) solid currentColor; transform: rotate(45deg); }
-@media (orientation: portrait) {
+@container picture (orientation: portrait) {
   .fixture-board { top: 23%; left: 50%; height: auto; width: 72%; }
   .fixture-hand { left: 50%; }
 }

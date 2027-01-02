@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { createApp, ref, type Ref } from 'vue'
+import { createApp, ref, watch, type Ref } from 'vue'
 import { createRenderStreamClient, type RenderStreamClientOptions, type ResourceMemory } from '@scenewire/render-stream-client'
 import { carrierTransport } from '@scenewire/render-stream-client/transport'
 import type { Core } from '../core'
@@ -15,6 +15,7 @@ import { followPictureResolution, pictureResolution } from './picture-resolution
 import { forThisSeat, sentToHost } from './setting-kinds'
 import { panelMemory } from './panel-place'
 import { extensionView } from './extensions'
+import { pictureSideways } from './picture-turn'
 
 /** How long a finished old picture stays in front of one that still misses images. */
 const imageWaitMs = 2000
@@ -176,7 +177,21 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   }
   profile?.attach({ canvas, presentation: descriptor.presentation, send, fallback, disablePrediction, switchSeat })
   const input = attachInput(canvas, client, (action, tapMs) => send(action, undefined, tapMs), signal, canSample, profile)
-  function refresh() { input(submitted && access.value && !blocked && focused && !document.hidden) }
+  function refresh() { input.active(submitted && access.value && !blocked && focused && !document.hidden) }
+  // Follow the turn even while the last picture is held during a reconnect.
+  const stopTurn = watch(pictureSideways, (sideways, previous) => {
+    if (previous !== undefined && !signal.aborted) {
+      input.cancelTurn()
+      profile?.cancel('resize')
+    }
+    client.setPictureTurn?.(sideways ? 1 : 0)
+  }, { immediate: true, flush: 'sync' })
+  canvas.addEventListener('touchstart', event => {
+    // Safari's back swipe starts at the page's left edge, the bottom of the
+    // sideways picture. Prevent that gesture without consuming pointer events.
+    if (pictureSideways.value && Array.from(event.changedTouches).some(touch => touch.clientX <= 30))
+      event.preventDefault()
+  }, { signal, passive: false })
   // A touch grants activation on release, a mouse on press. Observe both
   // without consuming the input, including on a view without control.
   canvas.addEventListener('pointerdown', unlockSound, { signal })
@@ -228,7 +243,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   root.style.visibility = 'hidden'
   document.body.append(root)
   let { adapter: api, app } = mountControls()
-  const overlay = extensionView()
+  const overlay = extensionView(root.querySelector('.game-view')!)
   function hold() {
     root.inert = true
     overlay?.hold()
@@ -240,6 +255,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
   }
   function dispose() {
     lifetime.abort()
+    stopTurn()
     stopMotion()
     stopResolution()
     overlay?.dispose()
@@ -259,11 +275,12 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       profile = undefined
       blocked = false
       ;({ adapter: api, app } = mountControls())
+      overlay?.place(root.querySelector('.game-view')!)
       refresh()
     },
     access(value: boolean) {
       access.value = value
-      if (!value) input(false, false)
+      if (!value) input.active(false, false)
       refresh()
     },
     /** The profile's settings took a record of the host. */

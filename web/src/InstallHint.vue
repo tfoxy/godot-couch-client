@@ -89,7 +89,7 @@ function key(event: KeyboardEvent) {
 button { min-height: var(--size-touch); min-width: var(--size-touch); padding: var(--size-space-2) var(--size-space-3); border: 0; border-radius: var(--size-radius-s); background: var(--color-accent); color: var(--color-on-accent); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 button:focus-visible, body.pad-focus button:focus { outline: var(--size-focus) solid var(--color-on-accent); outline-offset: calc(-1 * var(--size-space-1)); }
 .install-show { flex: 1 1 auto; max-width: 100%; }
-.install-dialog { width: min(calc(var(--size-dialog) * 4 / 3), 100% - var(--size-space-4) * 2); max-height: calc(100% - var(--size-space-6)); overflow-y: auto; padding: var(--size-space-4); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-m); background: var(--color-raised); color: var(--color-text); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+.install-dialog { width: min(calc(var(--size-dialog) * 4 / 3), var(--dialog-room-width, 100%) - var(--size-space-4) * 2); max-height: calc(var(--dialog-room-height, 100%) - var(--size-space-6)); overflow-y: auto; padding: var(--size-space-4); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-m); background: var(--color-raised); color: var(--color-text); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 .install-dialog::backdrop { background: var(--color-dim); }
 h2 { margin: 0 0 var(--size-space-3); font-size: var(--size-text-l); }
 ol { display: flex; flex-direction: column; gap: var(--size-space-3); margin: 0; padding: 0; list-style: none; }

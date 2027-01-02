@@ -31,6 +31,8 @@ export default {
 - `view` runs for each game view, while it is still hidden. `root` is a layer over the picture and is removed with the
   view. It lets touches and clicks through; an element that needs them sets `pointer-events: auto`. A large one can cover the
   buttons at the top of the screen.
+- On an upright phone or tablet the layer is turned with the picture, so it stays wider than tall. Size what you draw by the
+  layer, not by the window, and use `--safe-top`, `--safe-right`, `--safe-bottom` and `--safe-left` instead of the browser's insets.
 - The function that `view` returns runs once, when that view goes away. After a reconnect or a change of the picture's shape,
   the next view is made before the old one goes.
 - An error in these calls is logged and the client goes on. A file that throws while it loads stops the client.

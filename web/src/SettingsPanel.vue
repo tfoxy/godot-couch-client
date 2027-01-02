@@ -33,6 +33,7 @@ const props = withDefaults(defineProps<{
   /** The host says that this player's settings also change a screen that others look at. */
   sharedScreen?: boolean
   memory?: PanelMemory
+  sideways?: boolean
 }>(), { awake: undefined, viewOnly: false, sharedScreen: false, memory: undefined })
 const emit = defineEmits<{
   close: []; toggleStats: [on: boolean]; toggleAwake: [on: boolean]
@@ -134,7 +135,7 @@ const refusedPresets = computed(() => presets.value.filter(preset => !kindNow(pr
   props.viewOnly && changesHost(manifest.settings, state.value.saved, valuesNow(preset))).map(preset => preset.id))
 const firstGroup = computed(() => sections.value[0]!.group)
 
-const isWide = () => window.innerWidth > window.innerHeight
+const isWide = () => props.sideways ? window.innerHeight > window.innerWidth : window.innerWidth > window.innerHeight
 const wide = ref(isWide())
 // One page holds every category while it fits; `paged` is one category at a time.
 const paged = ref(false)
@@ -417,6 +418,8 @@ function keepFocusInView() {
   active.scrollIntoView({ block: 'nearest' })
 }
 
+watch(() => props.sideways, resized, { flush: 'post' })
+
 let observer: ResizeObserver | undefined
 let built = false
 
@@ -474,8 +477,10 @@ function firstControl(inView: boolean): HTMLElement | undefined {
   if (left) rows.sort((a, b) => Number(b.matches('[data-selected]')) - Number(a.matches('[data-selected]')))
   const bounds = list.value?.getBoundingClientRect()
   return rows.filter(row => {
-    const { top, bottom } = row.getBoundingClientRect()
-    return !inView || !bounds || top >= bounds.top - 1 && bottom <= bounds.bottom + 1
+    const box = row.getBoundingClientRect()
+    return !inView || !bounds || (props.sideways
+      ? box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+      : box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1)
   }).map(row => onSession.value ? row.matches(':disabled') ? null : row : controlIn(row)).find(control => control !== null)
 }
 
@@ -516,7 +521,7 @@ onBeforeUnmount(() => {
             @apply="applyPreset" @select="picked = PRESETS" @focused="focusedPreset = $event"
             @stepping="presetStepping = $event" />
           <SettingRow v-for="setting in section.settings" :key="setting.key" :setting="setting" :value="value(setting)"
-            :selected="selected === setting.key" :describedby="describedby(setting.key)"
+            :selected="selected === setting.key" :describedby="describedby(setting.key)" :sideways="sideways"
             :disabled="(viewOnly && sentToHost(setting)) || (setting === volumeRow && !preferences.sound)
               || (setting.key === 'shell:join-prediction' && preferences.layer === 'C')"
             @change="change(setting.key, $event)" @select="picked = setting.key" />
@@ -542,8 +547,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings-panel { position: absolute; z-index: 5; min-height: 0; background: var(--color-surface); container-type: inline-size; }
-.settings-panel.wide { inset: 0 0 0 auto; width: min(var(--size-panel), 66%); border-left: var(--size-hairline) solid var(--color-line); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; }
-.settings-panel.tall { inset: auto 0 0; height: var(--size-sheet); border-top: var(--size-hairline) solid var(--color-line); border-radius: var(--size-radius-l) var(--size-radius-l) 0 0; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.settings-panel.wide { inset: 0 0 0 auto; width: min(var(--size-panel), 66%); border-left: var(--size-hairline) solid var(--color-line); padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0; }
+.settings-panel.tall { inset: auto 0 0; height: var(--size-sheet); border-top: var(--size-hairline) solid var(--color-line); border-radius: var(--size-radius-l) var(--size-radius-l) 0 0; padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left); }
 .panel-grid { display: grid; height: 100%; min-height: 0; }
 .wide .panel-grid {
   /* The rail widens to the longest word of its names, which differs by language. */

@@ -27,7 +27,9 @@ function writtenColourNames(css: string): string[] {
 
 function written(text: string, css: string): string[] {
   return [
-    ...[...text.matchAll(length)].filter(match => Number(match[1]) !== 0).map(match => match[0]),
+    // A whole dynamic viewport axis is room for layout, like 100% of a box.
+    ...[...text.matchAll(length)].filter(match => Number(match[1]) !== 0 &&
+      !['100dvw', '100dvh'].includes(match[0])).map(match => match[0]),
     ...[...text.matchAll(colour)].map(match => match[0]),
     ...writtenColourNames(css),
   ]
@@ -56,7 +58,7 @@ describe('shared design values', () => {
     for (const body of ['width: 44px', 'margin-top: -.5rem', 'height: 10dvh', 'color: #fff', 'color: white',
       'background: rgb(0, 0, 0)', 'border: var(--size-hairline) solid red', 'box-shadow: 0 0 0 2pt'])
       expect(style(body), body).not.toEqual([])
-    for (const body of ['margin: 0', 'gap: 0px', 'width: 66%', 'grid-template-columns: 1fr 2fr', 'line-height: 1.5',
+    for (const body of ['margin: 0', 'gap: 0px', 'width: 66%', 'width: 100dvh', 'height: 100dvw', 'grid-template-columns: 1fr 2fr', 'line-height: 1.5',
       'border: var(--size-hairline) solid var(--color-line)', 'background: transparent', 'color: currentColor',
       'padding: env(safe-area-inset-top)', 'width: calc(var(--size-touch) * 2)'])
       expect(style(body), body).toEqual([])

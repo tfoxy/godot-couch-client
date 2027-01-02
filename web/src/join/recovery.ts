@@ -7,7 +7,8 @@ export const shapeQuietMs = 4000
 /** Keep the picture across offers and sockets. Only unanswered attempts
  * share a deadline. After an answer the control connection owns its limits. */
 export function recoveryView(anchor: string, disposePicture: (() => void) | undefined, quiet: number, expired: () => void) {
-  const overlay = reactive({ anchor, text: '' })
+  const holdsPicture = disposePicture !== undefined
+  const overlay = reactive({ anchor, text: '', holdsPicture })
   let progress = ''
   const connecting = () => { overlay.text = progress || t('session.reconnecting') }
   let delay = 500
@@ -27,7 +28,7 @@ export function recoveryView(anchor: string, disposePicture: (() => void) | unde
   return {
     overlay,
     /** An old picture stands behind this return. */
-    holdsPicture: disposePicture !== undefined,
+    holdsPicture,
     connecting() {
       if (overlay.text) connecting()
     },

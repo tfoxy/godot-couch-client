@@ -30,13 +30,13 @@ export function startExtensions(entry: HTMLElement) {
  * the picture, beside the view's own element, which a fallback clears and fills again. It takes no
  * pointer input itself: an element that needs some sets `pointer-events: auto`.
  */
-export function extensionView() {
+export function extensionView(picture: Element) {
   if (!extensions.some(extension => extension?.view)) return
   const root = document.createElement('div')
   root.className = 'extension-view'
-  Object.assign(root.style, { position: 'absolute', inset: '0', pointerEvents: 'none', visibility: 'hidden' })
+  Object.assign(root.style, { pointerEvents: 'none', visibility: 'hidden' })
   root.inert = true
-  document.body.append(root)
+  picture.after(root)
   const disposers: (() => void)[] = []
   for (const extension of extensions) {
     guarded(() => {
@@ -45,6 +45,7 @@ export function extensionView() {
     })
   }
   return {
+    place(picture: Element) { picture.after(root) },
     show() {
       root.style.visibility = ''
       root.inert = false

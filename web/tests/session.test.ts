@@ -24,11 +24,11 @@ class Control extends EventTarget {
   receive(record: object) { this.onmessage({ data: JSON.stringify({ viewGeneration: 1, ...record }) }) }
 }
 
-function playingPad() {
+function playingPad(aspect = false) {
   IntersectionDouble.install()
   vi.stubGlobal('WebSocket', Control)
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
-  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
   const buttons = Array.from({ length: 16 }, () => ({ pressed: false }))
   const axes = [0, 0, 0, 0]
   let connected = true
@@ -38,17 +38,19 @@ function playingPad() {
   entry.hidden = true
   menuGamepad(entry)
   vi.mocked(createRenderStreamClient).mockReturnValue({
-    connect: vi.fn(), dispose: vi.fn(),
+    connect: vi.fn(), dispose: vi.fn(), setPictureTurn: vi.fn(),
   } as unknown as RenderStreamClient)
   const session = core.createSession()
   // Settings remember the last focused row per host, including across sessions.
   const host = new SessionHost('https://gamepad.example')
-  const offer = JSON.stringify({ sessionVersion: 1, gameId: 'example', autoSeat: true, hostLobby: false,
+  const offer = JSON.stringify({ sessionVersion: 1, ...(aspect ? { minor: 1, aspect: true } : {}), gameId: 'example', autoSeat: true, hostLobby: false,
     streamVersions: [24], layers: [{ layer: 'C', features: [{ id: 'stream', label: 'Stream' }],
       fallback: 'Stream required', requires: ['stream'] }] })
-  const { viewGeneration, settingsAnchor } = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed: ['stream'] })))
+  const installed = aspect ? ['stream', 'aspect'] : ['stream']
+  const { viewGeneration, settingsAnchor } = JSON.parse(session.call('session_start', JSON.stringify({ offer, installed })))
   const closed = vi.fn()
-  const attempt = play(core, session, host, viewGeneration, settingsAnchor, vi.fn(), vi.fn(), closed)
+  const attempt = play(core, session, host, viewGeneration, settingsAnchor, vi.fn(), vi.fn(), closed,
+    undefined, undefined, false, aspect)
   onTestFinished(() => {
     attempt.leave()
     session.free()
@@ -81,6 +83,43 @@ function playingPad() {
 
 const padEdge = (input: string, pressed: boolean) => ({ kind: 'pad', input, pressed })
 const pressAndRelease = (input: string) => [padEdge(input, true), padEdge(input, false)]
+
+it.each([[0, true], [1, true], [1, false]] as const)('joins using the uncovered picture box with %i touch points (aspect %s)', async (touches, aspect) => {
+  const touch = vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(touches)
+  const { innerWidth, innerHeight } = window
+  const resize = (width: number, height: number) => {
+    vi.stubGlobal('innerWidth', width)
+    vi.stubGlobal('innerHeight', height)
+    window.dispatchEvent(new Event('resize'))
+  }
+  const field = document.createElement('input')
+  document.body.append(field)
+  try {
+    resize(400, 889)
+    field.focus()
+    resize(400, 300)
+    const { socket } = playingPad(aspect)
+    if (aspect) expect(socket.sent[0]).toMatchObject({ type: 'join', aspect: touches ? 889 / 400 : 400 / 889 })
+    else expect(socket.sent[0]).not.toHaveProperty('aspect')
+    const receiver = vi.mocked(createRenderStreamClient).mock.results.at(-1)!.value
+    expect(receiver.setPictureTurn).toHaveBeenCalledExactlyOnceWith(touches ? 1 : 0)
+    field.blur()
+    resize(400, 889)
+    expect(receiver.setPictureTurn).toHaveBeenCalledTimes(1)
+    field.focus()
+    resize(400, 325)
+    resize(889, 410)
+    expect(receiver.setPictureTurn).toHaveBeenCalledTimes(1)
+    field.blur()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(receiver.setPictureTurn.mock.calls).toEqual(touches ? [[1], [0]] : [[0]])
+    expect(socket.sent.filter(m => m.type === 'aspect').map(m => m.aspect)).toEqual(aspect ? [889 / 410] : [])
+  } finally {
+    field.remove()
+    touch.mockRestore()
+    resize(innerWidth, innerHeight)
+  }
+})
 
 it('sends every pad name, releasing each stick direction before its opposite', async () => {
   const { axes, frame, actions } = playingPad()
@@ -439,8 +478,8 @@ it('paces pointer samples on core results without delaying input edges or replay
     const canvas = options.canvas
     canvas.setPointerCapture = vi.fn()
     canvas.hasPointerCapture = () => false
-    const pointer = (type: string, x: number) => canvas.dispatchEvent(new PointerEvent(type,
-      { isPrimary: true, pointerId: 1, button: 0, clientX: x, clientY: 5 }))
+    const pointer = (type: string, x: number, buttons = 0) => canvas.dispatchEvent(new PointerEvent(type,
+      { isPrimary: true, pointerId: 1, button: 0, buttons, clientX: x, clientY: 5 }))
     // Happy DOM models WheelEvent as UIEvent, without MouseEvent coordinates.
     const wheel = (x: number) => canvas.dispatchEvent(Object.assign(
       new WheelEvent('wheel', { deltaY: 1 }), { clientX: x, clientY: 5 }))
@@ -505,10 +544,24 @@ it('paces pointer samples on core results without delaying input edges or replay
     tick(208)
     expect(inputs().at(-1)?.action).toEqual({ kind: 'move', x: 204, y: 5 })
     expect(closed).not.toHaveBeenCalled()
+
+    vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(1)
+    pointer('pointerdown', 205, 1)
+    pointer('pointermove', 206, 1) // A sample that has not reached the next frame yet.
+    vi.stubGlobal('innerWidth', 400)
+    vi.stubGlobal('innerHeight', 889)
+    window.dispatchEvent(new Event('resize'))
+    pointer('pointermove', 207, 1)
+    pointer('pointerup', 208)
+    tick(209)
+    expect(inputs().slice(count + 3).map(m => m.action)).toEqual([
+      { kind: 'button', button: 'left', x: 205, y: 5, pressed: true },
+      { kind: 'button', button: 'left', x: 206, y: 5, pressed: false },
+    ])
     wheel(205)
     socket.onclose()
-    tick(209)
-    expect(inputs()).toHaveLength(count + 3)
+    tick(210)
+    expect(inputs()).toHaveLength(count + 5)
   } finally {
     attempt.leave()
     session.free()

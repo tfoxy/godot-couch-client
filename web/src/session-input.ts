@@ -25,6 +25,8 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   let enabled = false
   let frame = 0
   let held: { id: number; button: string; point: Point; mark: Mark } | undefined
+  const pressedPointers = new Set<number>()
+  const cancelledPointers = new Set<number>()
   const keys = new Set<string>()
   const pad = new Set<string>()
   let stopPad: (() => void) | undefined
@@ -75,6 +77,7 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
       for (const input of pad) send({ kind: 'pad', input, pressed: false })
     } else if (held && canvas.hasPointerCapture(held.id)) canvas.releasePointerCapture(held.id)
     held = undefined
+    pressedPointers.clear()
     keys.clear()
     pad.clear()
   }
@@ -99,21 +102,29 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
 
   canvas.addEventListener('contextmenu', event => event.preventDefault(), options)
   canvas.addEventListener('pointerdown', event => {
+    cancelledPointers.delete(event.pointerId)
     if (!enabled || held || !buttons[event.button]) return
     const point = client.cssToPresentation(event.clientX, event.clientY)
     if (!point) return
     canvas.focus({ preventScroll: true })
     if (profile?.pointer('down', event, point)) {
+      pressedPointers.add(event.pointerId)
       samples.clear()
       return
     }
     if (!event.isPrimary) return
     canvas.setPointerCapture(event.pointerId)
+    pressedPointers.add(event.pointerId)
     held = { id: event.pointerId, point, button: buttons[event.button], mark: mark(event) }
     send({ kind: 'button', ...point, button: held.button, pressed: true, ...held.mark })
   }, options)
   canvas.addEventListener('pointermove', event => {
     if (!enabled || (held && held.id !== event.pointerId)) return
+    // A contact that lost its press during a turn cannot start a new motion.
+    if (cancelledPointers.has(event.pointerId)) {
+      if (event.buttons || event.pointerType === 'touch') return
+      cancelledPointers.delete(event.pointerId)
+    }
     const point = client.cssToPresentation(event.clientX, event.clientY)
     if (!held && profile) {
       // Preserve every measured position while captured, including contacts
@@ -139,6 +150,8 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     sample({ kind: 'move', ...point, ...mark(event) })
   }, options)
   canvas.addEventListener('pointerup', event => {
+    pressedPointers.delete(event.pointerId)
+    if (cancelledPointers.delete(event.pointerId)) return
     if (!held && enabled && profile) {
       profile.pointer('up', event, client.cssToPresentation(event.clientX, event.clientY))
       return
@@ -149,8 +162,17 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
   }, options)
   for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     canvas.addEventListener(type, event => {
+      pressedPointers.delete(event.pointerId)
+      if (type === 'pointercancel') cancelledPointers.delete(event.pointerId)
       if (held?.id === event.pointerId) releasePointer()
       else profile?.lost(event.pointerId)
+    }, options)
+  }
+  // A cancelled contact may lift outside the canvas after its capture ends.
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    window.addEventListener(type, event => {
+      pressedPointers.delete(event.pointerId)
+      cancelledPointers.delete(event.pointerId)
     }, options)
   }
   canvas.addEventListener('wheel', event => {
@@ -171,13 +193,21 @@ export function attachInput(canvas: HTMLCanvasElement, client: RenderStreamClien
     if (keys.delete(event.code)) send({ kind: 'key', key: event.code, pressed: false })
   }, options)
   signal.addEventListener('abort', () => reset(false), { once: true })
-  return (active: boolean, balance = true) => {
-    if (active === enabled || signal.aborted) return
-    if (!active) reset(balance)
-    else {
-      enabled = true
-      stopPad = listenToGamepad(gameButton)
-      frame = requestAnimationFrame(onFrame)
-    }
+  return {
+    active(active: boolean, balance = true) {
+      if (active === enabled || signal.aborted) return
+      if (!active) reset(balance)
+      else {
+        enabled = true
+        stopPad = listenToGamepad(gameButton)
+        frame = requestAnimationFrame(onFrame)
+      }
+    },
+    cancelTurn() {
+      for (const id of pressedPointers) cancelledPointers.add(id)
+      pressedPointers.clear()
+      samples.clear()
+      releasePointer()
+    },
   }
 }

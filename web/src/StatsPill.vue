@@ -29,8 +29,8 @@ defineExpose({ focus: () => surface.value?.focus({ preventScroll: true }) })
 <style scoped>
 .stats-pill {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + var(--size-touch) + var(--size-space-3));
-  left: max(var(--size-space-3), env(safe-area-inset-left));
+  top: calc(var(--safe-top) + var(--size-touch) + var(--size-space-3));
+  left: max(var(--size-space-3), var(--safe-left));
   z-index: 2;
   display: flex;
   align-items: center;
@@ -50,7 +50,7 @@ defineExpose({ focus: () => surface.value?.focus({ preventScroll: true }) })
 .stats-pill[data-level="bad"] .health-dot { background: var(--color-danger); }
 .pill-divider { color: var(--color-muted); }
 .stats-pill:hover, .stats-pill[aria-expanded="true"] { background: var(--color-raised); }
-@media (orientation: portrait) {
-  .stats-pill { top: calc(max(var(--size-space-3), env(safe-area-inset-top)) + var(--size-touch) + var(--size-space-3)); }
+@container picture (orientation: portrait) {
+  .stats-pill { top: calc(max(var(--size-space-3), var(--safe-top)) + var(--size-touch) + var(--size-space-3)); }
 }
 </style>

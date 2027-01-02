@@ -5,6 +5,14 @@
   background: var(--color-ground);
   font-synthesis: none;
   color-scheme: dark;
+  --page-safe-top: env(safe-area-inset-top);
+  --page-safe-right: env(safe-area-inset-right);
+  --page-safe-bottom: env(safe-area-inset-bottom);
+  --page-safe-left: env(safe-area-inset-left);
+  --safe-top: var(--page-safe-top);
+  --safe-right: var(--page-safe-right);
+  --safe-bottom: var(--page-safe-bottom);
+  --safe-left: var(--page-safe-left);
 }
 * { box-sizing: border-box; }
 /* Korean writes spaces between words, and a line breaks there rather than inside one. */
@@ -15,10 +23,35 @@ button { cursor: pointer; color: inherit; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: var(--size-focus); }
 /* A gamepad can follow a tap, when focus-visible still expects a pointer. */
 body.pad-focus :is(button, input, select, [tabindex]):focus { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
-.shell, .game-view { position: absolute; inset: 0; }
+.picture-layer, .game-view, .extension-view { position: absolute; inset: 0; }
+.picture-layer { container: picture / size; }
+.picture-layer.sideways {
+  width: 100dvh;
+  height: 100dvw;
+  overflow: clip;
+  --safe-top: var(--page-safe-right);
+  --safe-right: var(--page-safe-bottom);
+  --safe-bottom: var(--page-safe-left);
+  --safe-left: var(--page-safe-top);
+  --dialog-room-width: calc(100dvh - var(--safe-left) - var(--safe-right));
+  --dialog-room-height: calc(100dvw - var(--safe-top) - var(--safe-bottom));
+}
+/* Modal dialogs escape their ancestor's transform in the browser's top layer. */
+.picture-layer.sideways, .picture-layer.sideways dialog {
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+.picture-layer.sideways dialog {
+  position: fixed;
+  top: calc((100% + var(--page-safe-top) - var(--page-safe-bottom)) / 2);
+  left: calc((100% + var(--page-safe-left) - var(--page-safe-right)) / 2);
+  max-width: none;
+  margin: 0;
+}
 
 /* The last picture stays under the controls until the new stream draws. */
 .entry:has(.reconnect) { position: relative; z-index: 1; }
+.entry:has(.reconnect.sideways) { overflow: hidden; }
 #hosts[hidden] { display: none; }
 /* Hosts. A tall screen scrolls as one page. */
 .entry {

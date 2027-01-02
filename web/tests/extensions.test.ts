@@ -22,7 +22,7 @@ vi.mock('@scenewire/render-stream-client', () => ({
 const own = [...extensions]
 const inject = (...modules: Extension[]) => { extensions.splice(0, extensions.length, ...modules) }
 const views: ReturnType<typeof streamView>[] = []
-const layers = () => [...document.querySelectorAll<HTMLElement>('body > .extension-view')]
+const layers = () => [...document.querySelectorAll<HTMLElement>('.extension-view')]
 
 beforeEach(() => {
   document.body.replaceChildren()
@@ -89,9 +89,10 @@ it('gives a view a hidden layer over the picture until the picture is shown', ()
   expect(draw).toHaveBeenCalledOnce()
   const [layer] = layers()
   expect(draw.mock.lastCall![0]).toEqual({ root: layer })
+  expect(layer.parentElement).toBe(document.querySelector('.shell'))
   expect(layer.previousElementSibling!.querySelector('canvas.stream')).not.toBeNull()
-  expect([layer.style.position, layer.style.pointerEvents, layer.style.visibility, layer.inert])
-    .toEqual(['absolute', 'none', 'hidden', true])
+  expect([layer.style.pointerEvents, layer.style.visibility, layer.inert])
+    .toEqual(['none', 'hidden', true])
   present()
   expect([layer.style.visibility, layer.inert]).toEqual(['', false])
   expect(done).not.toHaveBeenCalled()
@@ -112,10 +113,12 @@ it('keeps the layer and its elements through a fallback, and removes them once',
   const { made, present } = view(profile())
   present()
   const [layer] = layers()
-  const shell = layer.previousElementSibling!.querySelector('.shell')
+  const shell = layer.parentElement
   made.fallback()
-  // The view's own element was mounted again; the layer beside it was not.
-  expect(layer.previousElementSibling!.querySelector('.shell')).not.toBe(shell)
+  // The shell was mounted again, with the same layer beside the picture.
+  expect(layer.parentElement).toBe(document.querySelector('.shell'))
+  expect(layer.parentElement).not.toBe(shell)
+  expect(layer.previousElementSibling!.classList.contains('game-view')).toBe(true)
   expect(layers()).toEqual([layer])
   expect(added.parentElement).toBe(layer)
   expect(draw).toHaveBeenCalledOnce()

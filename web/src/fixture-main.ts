@@ -36,6 +36,7 @@ function sessionFixture(core: Core) {
   // canvas's box on the page to the picture letterboxed in it.
   const receiver = (({ canvas, onPresentation }: Parameters<typeof createRenderStreamClient>[0]) => {
     const page = canvas as HTMLCanvasElement
+    let turn: 0 | 1 = 0
     return {
       connect() {
         ;[page.width, page.height] = picture
@@ -44,13 +45,17 @@ function sessionFixture(core: Core) {
       },
       dispose() {},
       setInputEcho() {},
+      setPictureTurn(quarterTurns: 0 | 1) { turn = quarterTurns },
       nextTapEcho: () => null,
       cssToPresentation(x: number, y: number) {
         const box = page.getBoundingClientRect()
-        const scale = Math.min(box.width / picture[0], box.height / picture[1])
+        const width = turn ? box.height : box.width
+        const height = turn ? box.width : box.height
+        const [localX, localY] = turn ? [y - box.top, box.right - x] : [x - box.left, y - box.top]
+        const scale = Math.min(width / picture[0], height / picture[1])
         const at = {
-          x: (x - box.left - (box.width - picture[0] * scale) / 2) / scale,
-          y: (y - box.top - (box.height - picture[1] * scale) / 2) / scale,
+          x: (localX - (width - picture[0] * scale) / 2) / scale,
+          y: (localY - (height - picture[1] * scale) / 2) / scale,
         }
         return at.x >= 0 && at.x < picture[0] && at.y >= 0 && at.y < picture[1] ? at : null
       },

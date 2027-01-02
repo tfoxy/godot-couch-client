@@ -148,6 +148,35 @@ it('keeps picture and motion choices through a disconnect and takes edits made w
   expect([movingEffects.value, movingParticles.value, movingBackground.value]).toEqual([true, true, true])
 })
 
+it.each([true, false])('turns a reconnect cover and its settings only with a held picture (%s)', async held => {
+  const touch = vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(1)
+  const { innerWidth, innerHeight } = window
+  try {
+    resize(400, 889)
+    await createJoin(document.querySelector('form')!).start(origin)
+    const first = open(0)
+    first.stream()
+    if (held) options(0).onPresentation!([640, 360], 'first')
+    first.onclose()
+    await tick()
+    const cover = control('.reconnect')
+    expect(cover.classList.contains('sideways')).toBe(held)
+    control('.reconnect .settings-button').click()
+    await tick()
+    const panel = control('#settings-panel')
+    expect(!!panel.closest('.picture-layer.sideways')).toBe(held)
+    expect(panel.classList.contains('wide')).toBe(held)
+    resize(889, 400)
+    await tick()
+    expect(cover.classList.contains('sideways')).toBe(false)
+    expect(!!panel.closest('.picture-layer.sideways')).toBe(false)
+    expect(panel.classList.contains('wide')).toBe(true)
+  } finally {
+    touch.mockRestore()
+    resize(innerWidth, innerHeight)
+  }
+})
+
 it('reports the fitting box once after the last resize, including before the first draw', async () => {
   resize(2400, 1080)
   await createJoin(document.querySelector('form')!).start(origin)
@@ -274,7 +303,7 @@ it('keeps the uncovered box across attempts during a text edit', async () => {
   expect(updates(next)).toEqual([])
 })
 
-it.each(['blur', 'focus retained'])('waits for the keyboard after rotation with %s', async mode => {
+it.each(['blur', 'focus retained', 'silent resize'])('waits for the keyboard after rotation with %s', async mode => {
   resize(1080, 2400)
   const first = await play()
   control('[aria-label=Settings]').click()
@@ -294,8 +323,12 @@ it.each(['blur', 'focus retained'])('waits for the keyboard after rotation with 
   next.stream()
   await tick(500)
   expect(document.activeElement).toBe(field)
-  if (mode === 'blur') field.blur()
-  resize(2400, 1080)
+  if (mode !== 'focus retained') field.blur()
+  if (mode === 'silent resize') {
+    vi.stubGlobal('innerHeight', 1080)
+    await tick(400)
+    expect(updates(next)).toEqual([])
+  } else resize(2400, 1080)
   await tick(399)
   expect(updates(next)).toEqual([])
   await tick(1)

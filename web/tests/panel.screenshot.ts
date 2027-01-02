@@ -33,6 +33,17 @@ const settingsPanel = (page: Page) => page.getByRole('dialog', { name: 'Settings
 const list = (page: Page) => page.locator('.settings-scroll')
 const tabNames = (page: Page) => page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label')!))
 const wide = (page: Page) => page.viewportSize()!.width > page.viewportSize()!.height
+const widePanel = (page: Page) => settingsPanel(page).evaluate(element => element.classList.contains('wide'))
+
+// Layout assertions use the picture's axes even when its boxes are measured on the page.
+function localBox(locator: Locator) {
+  return locator.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return element.closest('.picture-layer.sideways')
+      ? { x: y, y: innerWidth - x - width, width: height, height: width }
+      : { x, y, width, height }
+  })
+}
 /** Two frames: the panel decides its pages in the one after a size change. */
 const settled = (page: Page) => page.evaluate(() => new Promise<void>(done =>
   requestAnimationFrame(() => requestAnimationFrame(() => done()))))
@@ -85,7 +96,10 @@ function layoutFaults(page: Page) {
       !element.closest('.segment-measure')
     const name = (element: Element) => `${element.tagName.toLowerCase()}.${element.getAttribute('class') ?? ''} ` +
       `"${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 40)}"`
-    const outside = (inner: DOMRect, outer: DOMRect) => inner.left < outer.left - 1 || inner.right > outer.right + 1
+    const sideways = !!panel.closest('.picture-layer.sideways')
+    const outside = (inner: DOMRect, outer: DOMRect) => sideways
+      ? inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1
+      : inner.left < outer.left - 1 || inner.right > outer.right + 1
 
     const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -216,26 +230,27 @@ test('the long list shows its rows, with the stats and categories on screen', as
     const view = scroll.getBoundingClientRect()
     const rows = [...scroll.querySelectorAll('.setting-group:not(.off) :is(.setting-row, .preset-row)')]
       .map(row => row.getBoundingClientRect())
+    const sideways = !!scroll.closest('.picture-layer.sideways')
     return {
-      width: Math.round(view.width), height: scroll.clientHeight, rows: rows.length,
-      full: rows.filter(row => row.top >= view.top - 0.5 && row.bottom <= view.bottom + 0.5).length,
-      heights: [...new Set(rows.map(row => Math.round(row.height)))].join('/'),
+      width: scroll.clientWidth, height: scroll.clientHeight, rows: rows.length,
+      full: rows.filter(row => sideways ? row.left >= view.left - 0.5 && row.right <= view.right + 0.5
+        : row.top >= view.top - 0.5 && row.bottom <= view.bottom + 0.5).length,
+      heights: [...new Set(rows.map(row => Math.round(sideways ? row.width : row.height)))].join('/'),
     }
   })
   const panel = (await settingsPanel(page).boundingBox())!
   console.log(`rows ${info.project.name}: ${measured.full} of ${measured.rows} fully visible, row height ${measured.heights}, ` +
     `list ${measured.width}x${measured.height}, panel ${Math.round(panel.width)}x${Math.round(panel.height)}`)
   expect(measured.rows).toBe(16)
-  if (info.project.name === 'phone-landscape') expect(measured.full).toBeGreaterThanOrEqual(6)
-  if (info.project.name === 'phone-portrait') {
-    expect(measured.height).toBeGreaterThanOrEqual(440)
-    expect(measured.full).toBeGreaterThanOrEqual(10)
-  }
+  if (info.project.name.startsWith('phone')) expect(measured.full).toBeGreaterThanOrEqual(6)
   await expect(page.locator('.stats-strip')).toBeInViewport({ ratio: 1 })
   // One line at normal text size, also with a metric that will not come.
   await expect(page.locator('.stats-strip .visually-hidden').first()).toHaveText('Unavailable')
   const lines = await page.locator('.stats-strip > span').evaluateAll(items =>
-    new Set(items.map(item => Math.round(item.getBoundingClientRect().top))).size)
+    new Set(items.map(item => {
+      const box = item.getBoundingClientRect()
+      return Math.round(item.closest('.picture-layer.sideways') ? box.right : box.top)
+    })).size)
   expect(lines).toBe(1)
   for (const tab of await page.getByRole('tab').all()) await expectInside(tab, page.locator('.panel-tabs'))
   await expectTouchTargets(settingsPanel(page))
@@ -276,8 +291,9 @@ test('Performance groups picture resolution and the device switches with or with
       await background.focus()
       await expect(page.locator('.panel-help')).toHaveText(
         'This device. Show motion behind the game. Turn off to hold it still and save battery. Takes effect now.')
-      for (const row of await rows.all()) await expect(row).toBeInViewport({ ratio: 1 })
-      await expect(resolution).toBeInViewport({ ratio: 1 })
+      // A rotated edge can round to a fractional pixel in IntersectionObserver.
+      for (const row of await rows.all()) await expectInside(row, list(page))
+      await expectInside(resolution, list(page))
       expect(await layoutFaults(page)).toEqual([])
       await capture(page, info, 'performance')
       await background.click()
@@ -445,7 +461,7 @@ for (const [variant, query] of [['Spanish', '&labels=es'], ['Chinese', '&labels=
       if (await control.evaluate(element => !!element.closest('.settings-scroll, .panel-tabs') &&
         !element.matches('.settings-scroll'))) continue
       const box = (await control.boundingBox())!
-      expect(box.x).toBeGreaterThanOrEqual(wide(page) ? 0 : insets.left - 0.5)
+      expect(box.x).toBeGreaterThanOrEqual(insets.left - 0.5)
       expect(box.x + box.width).toBeLessThanOrEqual(width - insets.right + 0.5)
       expect(box.y).toBeGreaterThanOrEqual(insets.top - 0.5)
       expect(box.y + box.height).toBeLessThanOrEqual(height - insets.bottom + 0.5)
@@ -611,7 +627,7 @@ test('the keyboard alone covers category, row, value, dialog and close', async (
 
   // Category.
   await pressUntil(page, 'Shift+Tab', at => at.tab === 'performance')
-  const [next, previous] = wide(page) ? ['ArrowDown', 'ArrowUp'] : ['ArrowRight', 'ArrowLeft']
+  const [next, previous] = await widePanel(page) ? ['ArrowDown', 'ArrowUp'] : ['ArrowRight', 'ArrowLeft']
   await page.keyboard.press(next!)
   expect(await focused(page)).toMatchObject({ ring: true, tab: 'display' })
   // Row and value.
@@ -640,7 +656,7 @@ test('the keyboard alone covers category, row, value, dialog and close', async (
 
   // Close: Resume on the rail, and after it the sheet's own button.
   await pressUntil(page, 'Tab', at => at.name === 'Resume')
-  if (!wide(page)) await pressUntil(page, 'Tab', at => at.name === 'Close settings')
+  if (!await widePanel(page)) await pressUntil(page, 'Tab', at => at.name === 'Close settings')
   await page.keyboard.press('Enter')
   await expect(settingsPanel(page)).toHaveCount(0)
   await expect(gear).toBeFocused()
@@ -665,7 +681,7 @@ test('names, roles and states are in the accessibility tree', async ({ page }) =
     return found!
   }
   node('dialog', 'Settings')
-  expect(node('tablist', 'Categories').orientation).toBe(wide(page) ? 'vertical' : 'horizontal')
+  expect(node('tablist', 'Categories').orientation).toBe(await widePanel(page) ? 'vertical' : 'horizontal')
   expect(node('tab', 'Performance').selected).toBe(true)
   for (const name of ['Session', 'Display', 'Controls', 'Sound', 'Advanced']) expect(node('tab', name).selected).toBe(false)
   node('tabpanel', 'Performance')
@@ -839,8 +855,8 @@ test('install suggestion is on Display and the steps return focus', async ({ bro
     await expect(card).toBeVisible()
     await expectTouchTargets(card)
     expect(await layoutFaults(page)).toEqual([])
-    const summary = (await card.locator('.install-summary').boundingBox())!
-    const button = (await show.boundingBox())!
+    const summary = await localBox(card.locator('.install-summary'))
+    const button = await localBox(show)
     if (portrait) {
       expect(button.y).toBeGreaterThanOrEqual(summary.y + summary.height)
       expect(button.width).toBeCloseTo(summary.width, 0)
@@ -971,6 +987,179 @@ test('safe area keeps both controls within the visible edges', async ({ page }) 
   expect(await gear.boundingBox()).toMatchObject({ x: width - 98, y: height - 76 })
 })
 
+test('touches follow the sideways picture and a turn releases a held finger', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the portrait touch page draws sideways')
+  await page.goto(`${origin}/fixture.html?session=live`)
+  const canvas = page.locator('canvas.stream')
+  await expect(canvas).toBeVisible()
+  const actions = () => page.evaluate(() => (window as unknown as {
+    fixtureSent: { action?: { kind: string; x: number; y: number; pressed?: boolean } }[]
+  }).fixtureSent.flatMap(event => event.action ? [event.action] : []))
+  const { width, height } = page.viewportSize()!
+  const scale = Math.min(height / 1280, width / 720)
+  const at = (x: number, y: number) => ({ x: width / 2 + (360 - y) * scale, y: height / 2 + (x - 640) * scale })
+  for (const [x, y] of [[160, 180], [896, 480], [1120, 290]]) {
+    const point = at(x, y)
+    await page.touchscreen.tap(point.x, point.y)
+    const edges = (await actions()).filter(action => action.kind === 'button').slice(-2)
+    expect(edges.map(edge => edge.pressed)).toEqual([true, false])
+    for (const edge of edges) {
+      expect(Math.abs(edge.x - x)).toBeLessThan(2)
+      expect(Math.abs(edge.y - y)).toBeLessThan(2)
+    }
+  }
+  const cdp = await page.context().newCDPSession(page)
+  const start = (await actions()).length
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(520, 300)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(540, 310)] })
+  await page.setViewportSize({ width: height, height: width })
+  await settled(page)
+  const turned = (await actions()).slice(start)
+  expect(turned.filter(action => action.kind === 'button').map(action => action.pressed)).toEqual([true, false])
+  expect(turned.at(-1)?.pressed).toBe(false)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 450, y: 200 }] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await settled(page)
+  expect((await actions()).slice(start)).toEqual(turned)
+})
+
+// A finger moves in page coordinates, which are swapped by the turned settings.
+async function touchDrag(page: Page, x: number, y: number, dx: number, dy: number) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+  for (let step = 1; step <= 6; step++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{
+      x: x + dx * step / 6, y: y + dy * step / 6,
+    }] })
+  }
+  await settled(page)
+  return async (type: 'touchEnd' | 'touchCancel' = 'touchEnd', move?: { x: number; y: number }) => {
+    if (move) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [move] })
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] })
+    await cdp.detach()
+  }
+}
+
+test('a touch drag changes a sideways slider along its track', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the settings are turned on this touch page')
+  await openSession(page)
+  const slider = page.getByRole('slider', { name: 'Refresh rate' })
+  await slider.scrollIntoViewIfNeeded()
+  await expect(slider).toHaveValue('30')
+  const range = (await slider.boundingBox())!
+  // Its track runs down the page. Start on the thumb, a third of the way along.
+  const lift = await touchDrag(page, range.x + range.width / 2, range.y + range.height * 0.35, 0, range.height * 0.6)
+  const during = await slider.inputValue()
+  await lift()
+  expect(during).toBe('60')
+  await expect(slider).toHaveValue('60')
+
+  // The track can also be tapped away from the thumb.
+  await page.touchscreen.tap(range.x + range.width / 2, range.y + range.height * 0.05)
+  await expect(slider).toHaveValue('15')
+  const towardsMax = () => touchDrag(page, range.x + range.width / 2, range.y + range.height * 0.05, 0, range.height * 0.9)
+  const cancel = await towardsMax()
+  await expect(slider).toHaveValue('60')
+  await cancel('touchCancel')
+  await expect(slider).toHaveValue('15')
+
+  const endAfterTurn = await towardsMax()
+  await expect(slider).toHaveValue('60')
+  await page.setViewportSize({ width: 889, height: 400 })
+  await settled(page)
+  await expect(slider).toHaveValue('15')
+  await endAfterTurn()
+  await expect(slider).toHaveValue('15')
+
+  // With the track upright again, Chromium handles the horizontal drag itself.
+  await slider.scrollIntoViewIfNeeded()
+  const upright = (await slider.boundingBox())!
+  const nativeLift = await touchDrag(page, upright.x + upright.width * 0.05, upright.y + upright.height / 2, upright.width * 0.9, 0)
+  await expect(slider).toHaveValue('60')
+  await page.setViewportSize({ width: 400, height: 889 })
+  await settled(page)
+  await expect(slider).toHaveValue('15')
+  await nativeLift('touchEnd', { x: 175, y: 460 })
+  await expect(slider).toHaveValue('15')
+})
+
+test('touch scrolling works in sideways settings', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the settings are turned on this touch page')
+  await openSession(page)
+  const scroll = () => list(page).evaluate(element => element.scrollTop)
+  const box = (await list(page).boundingBox())!
+  const before = await scroll()
+  // Moving right on the page moves up the rows in the turned list.
+  const lift = await touchDrag(page, box.x + box.width * 0.2, box.y + 30, box.width * 0.6, 0)
+  await lift()
+  await expect.poll(scroll).toBeGreaterThan(before + 40)
+})
+
+test('swiping across a sideways slider scrolls without changing its saved value', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the settings are turned on this touch page')
+  await openSession(page)
+  const slider = page.getByRole('slider', { name: 'Refresh rate' })
+  await slider.scrollIntoViewIfNeeded()
+  const range = (await slider.boundingBox())!
+  const scroll = () => list(page).evaluate(element => element.scrollTop)
+  const before = await scroll()
+  await expect(slider).toHaveValue('30')
+  const lift = await touchDrag(page, range.x + range.width / 2, range.y + range.height * 0.8, 80, 0)
+  await lift()
+  await expect.poll(scroll).toBeGreaterThan(before + 40)
+  await expect(slider).toHaveValue('30')
+})
+
+test('a turned slider commits once on touch release', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the settings are turned on this touch page')
+  await openSession(page, '=live')
+  const slider = page.getByRole('slider', { name: 'Frame limit' })
+  await slider.focus()
+  await expect(slider).toHaveValue('60')
+  const sent = () => page.evaluate(() => (window as unknown as {
+    fixtureSent: { type: string; values?: { refreshRate?: number } }[]
+  }).fixtureSent.filter(event => event.type === 'settings' && event.values?.refreshRate !== undefined)
+    .map(event => event.values!.refreshRate))
+  const before = await sent()
+  const range = (await slider.boundingBox())!
+  const lift = await touchDrag(page, range.x + range.width / 2, range.y + range.height * 0.95, 0, -range.height * 0.9)
+  await expect(slider).toHaveValue('4')
+  await page.keyboard.press('ArrowRight')
+  expect(await sent()).toEqual(before)
+  await lift()
+  await expect.poll(sent).toEqual([...before, 4])
+  await settled(page)
+  expect(await sent()).toEqual([...before, 4])
+  await expect(slider).toHaveValue('4')
+})
+
+test('a pen on a sideways slider commits on lift and abandons on a turn', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the settings are turned on this touch page')
+  await openSession(page)
+  const slider = page.getByRole('slider', { name: 'Refresh rate' })
+  await slider.scrollIntoViewIfNeeded()
+  const range = (await slider.boundingBox())!
+  const cdp = await page.context().newCDPSession(page)
+  const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', at: number) => cdp.send('Input.dispatchMouseEvent', {
+    type, pointerType: 'pen', x: range.x + range.width / 2, y: range.y + range.height * at,
+    button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1,
+  })
+  await pen('mousePressed', 0.35)
+  await pen('mouseMoved', 0.95)
+  await expect(slider).toHaveValue('60')
+  await pen('mouseReleased', 0.95)
+  await expect(slider).toHaveValue('60')
+  await pen('mousePressed', 0.95)
+  await pen('mouseMoved', 0.05)
+  await expect(slider).toHaveValue('15')
+  await page.setViewportSize({ width: 889, height: 400 })
+  await settled(page)
+  await expect(slider).toHaveValue('60')
+  await pen('mouseReleased', 0.05)
+  await expect(slider).toHaveValue('60')
+  await cdp.detach()
+})
+
 // The session-backed fixture runs the real stream view and profile: taps reach
 // its stub control connection as game positions.
 async function pictureUnderSettings(page: Page, safeTop: number) {
@@ -1010,7 +1199,7 @@ async function pictureUnderSettings(page: Page, safeTop: number) {
   const sheet = (await panel.boundingBox())!
   const moved = (await canvas.boundingBox())!
   expect(await size()).toEqual(sized)
-  if (height >= width) {
+  if (sized[3] > sized[2]) {
     const picture = Math.min(moved.height, moved.width * 720 / 1280)
     const top = moved.y + (moved.height - picture) / 2
     // Under the safe area when taller than the band above the sheet, centred in it otherwise.
@@ -1035,14 +1224,14 @@ test('the picture clears the sheet and a tap maps as before once it is closed', 
   await pictureUnderSettings(page, 0)
 })
 
-test('the picture stays under the top safe area while the sheet is open', async ({ page }) => {
+test('the picture stays under the top safe area while the sheet is open', async ({ page }, info) => {
+  if (info.project.name === 'desktop') await page.setViewportSize({ width: 400, height: 889 })
   await pictureUnderSettings(page, 31)
 })
 
-test('a short picture is centred in the band above the sheet', async ({ page }) => {
-  const { width, height } = page.viewportSize()!
-  test.skip(height < width, 'only a tall screen has a sheet')
-  await page.setViewportSize({ width, height: 1200 })
+test('a short picture is centred in the band above the sheet', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'a narrow mouse window keeps the upright sheet')
+  await page.setViewportSize({ width: 400, height: 1200 })
   await pictureUnderSettings(page, 31)
 })
 
@@ -1068,6 +1257,73 @@ test('reconnecting keeps the drawn picture under the controls', async ({ page },
   await expect(page.locator('canvas.stream')).toHaveCount(0)
 })
 
+test('the whole session turns inside the safe areas on an upright phone and tablet', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the two upright touch sizes are set here')
+  await safeArea(page)
+  for (const [width, height, device] of [[400, 889, 'phone'], [820, 1180, 'tablet']] as const) {
+    await page.setViewportSize({ width, height })
+    const safe = async (element: Locator) => {
+      await expect(element).toBeVisible()
+      const box = (await element.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(insets.left - 1)
+      expect(box.y).toBeGreaterThanOrEqual(insets.top - 1)
+      expect(box.x + box.width).toBeLessThanOrEqual(width - insets.right + 1)
+      expect(box.y + box.height).toBeLessThanOrEqual(height - insets.bottom + 1)
+    }
+    await page.goto(`${origin}/fixture.html?session`)
+    const shell = page.locator('.shell')
+    await expect(shell).toHaveClass(/sideways/)
+    expect(await shell.boundingBox()).toEqual({ x: 0, y: 0, width, height })
+    expect(await shell.evaluate(element => [element.clientWidth, element.clientHeight])).toEqual([height, width])
+    await expect(page.locator('canvas.stream')).toBeVisible()
+    const gear = page.getByRole('button', { name: 'Settings', exact: true })
+    await safe(gear)
+    await safe(page.getByRole('button', { name: 'Enter fullscreen' }))
+    await capture(page, info, `sideways-game-${device}`)
+
+    await openSettings(page)
+    await expect(settingsPanel(page)).toHaveClass(/wide/)
+    await safe(page.locator('.panel-tabs'))
+    await safe(list(page))
+    await safe(page.locator('.panel-resume'))
+    await capture(page, info, `sideways-settings-${device}`)
+    await page.getByRole('tab', { name: 'Display' }).click()
+    const stats = page.getByRole('switch', { name: 'Show stats pill' })
+    if (!await stats.isChecked()) await stats.click()
+    await page.getByRole('button', { name: 'Resume' }).click()
+    const pill = page.getByRole('button', { name: /Connection health,/ })
+    await safe(pill)
+    await pill.click()
+    const health = page.getByRole('dialog', { name: 'Connection health' })
+    await safe(health)
+    await capture(page, info, `sideways-health-${device}`)
+    await health.getByRole('button', { name: 'Close health card' }).click()
+    await openSettings(page)
+    await page.getByRole('tab', { name: 'Performance' }).click()
+    await page.getByRole('switch', { name: 'Freeze background on host' }).click()
+    const dialog = page.getByRole('alertdialog')
+    await safe(dialog)
+    expect(await dialog.evaluate(element => getComputedStyle(element).transform)).toMatch(/^matrix\(0, 1, -1, 0,/)
+    await capture(page, info, `sideways-dialog-${device}`)
+
+    await page.goto(`${origin}/fixture.html?session=live&reconnect`)
+    await expect(page.locator('.reconnect')).toHaveClass(/sideways/)
+    await expect(page.getByRole('status')).toHaveText('Reconnecting…')
+    await safe(page.getByRole('status'))
+    await safe(page.getByRole('button', { name: 'Leave', exact: true }))
+    await safe(gear)
+    await capture(page, info, `sideways-reconnect-${device}`)
+    await openSettings(page)
+    await expect(settingsPanel(page)).toHaveClass(/wide/)
+    await safe(list(page))
+    await capture(page, info, `sideways-reconnect-settings-${device}`)
+    await page.setViewportSize({ width: height, height: width })
+    await expect(page.locator('.reconnect')).not.toHaveClass(/sideways/)
+    await expect(page.locator('.reconnect-settings')).not.toHaveClass(/sideways/)
+    await expect(settingsPanel(page)).toBeVisible()
+  }
+})
+
 test('Controls settings reopen at the last row and scroll', async ({ page }) => {
   await openSession(page)
   await page.addStyleTag({ content: '.settings-scroll { max-height: 140px }' })
@@ -1084,4 +1340,26 @@ test('Controls settings reopen at the last row and scroll', async ({ page }) => 
   await expect(controls).toHaveAttribute('aria-selected', 'true')
   await expect(row).toBeFocused()
   expect(await list(page).evaluate(element => element.scrollTop)).toBe(before)
+})
+
+test('the picture follows rotation after the name keyboard closes', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-portrait', 'the upright touch page draws sideways')
+  for (const intermediate of [false, true]) {
+    await page.setViewportSize({ width: 400, height: 889 })
+    await openSession(page, '=live')
+    await page.getByRole('tab', { name: 'Controls' }).click()
+    await page.getByLabel('Player name').focus()
+    await page.setViewportSize({ width: 400, height: 325 })
+    await settled(page)
+    const viewport = await page.evaluate(() => [innerWidth, innerHeight, document.documentElement.scrollWidth])
+    if (intermediate) {
+      await page.setViewportSize({ width: 889, height: 150 })
+      await settled(page)
+    }
+    await page.setViewportSize({ width: 889, height: 400 })
+    await page.getByRole('button', { name: 'Resume' }).click()
+    await expect(page.locator('.shell')).not.toHaveClass(/sideways/)
+    expect(await page.locator('canvas.stream').evaluate(canvas => [canvas.clientWidth, canvas.clientHeight])).toEqual([889, 400])
+    expect(viewport).toEqual([400, 325, 400])
+  }
 })

@@ -44,10 +44,10 @@ function p95(key: MetricKey): string {
 .metric[data-state="bad"] .metric-reading { color: var(--color-danger); }
 .metric-reading small { color: var(--color-muted); font-size: var(--size-text-s); font-weight: 500; }
 .metric-details { display: flex; flex-direction: column; margin-top: var(--size-space-1); color: var(--color-muted); font-size: var(--size-text-s); font-variant-numeric: tabular-nums; }
-@media (orientation: portrait), (max-width: 340px) {
+@container picture (orientation: portrait) or (max-width: 340px) {
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-height: 440px) and (orientation: landscape) {
+@container picture (max-height: 440px) and (orientation: landscape) {
   .metric { padding: var(--size-space-1); }
   .metric-reading.ready { font-size: var(--size-text-l); }
 }

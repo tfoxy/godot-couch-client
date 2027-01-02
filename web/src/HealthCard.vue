@@ -88,13 +88,13 @@ function applyFix(id: string) {
 
 <style scoped>
 .health-card {
-  --card-top: calc(env(safe-area-inset-top) + var(--size-touch) * 2 + var(--size-space-3) + var(--size-space-2));
+  --card-top: calc(var(--safe-top) + var(--size-touch) * 2 + var(--size-space-3) + var(--size-space-2));
   position: absolute;
   z-index: 3;
   top: var(--card-top);
-  left: max(var(--size-space-3), env(safe-area-inset-left));
-  width: min(var(--size-health-card), 100% - var(--size-space-3) * 2);
-  max-height: calc(100% - var(--card-top) - var(--size-space-3) - env(safe-area-inset-bottom));
+  left: max(var(--size-space-3), var(--safe-left));
+  width: min(var(--size-health-card), 100% - max(var(--size-space-3), var(--safe-left)) - max(var(--size-space-3), var(--safe-right)));
+  max-height: calc(100% - var(--card-top) - var(--size-space-3) - var(--safe-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--size-space-3);
@@ -116,10 +116,10 @@ function applyFix(id: string) {
 .health-fixes button:disabled { opacity: .65; cursor: default; }
 .health-fixes small { color: var(--color-text); font-size: var(--size-text-s); font-weight: 400; }
 .health-settings { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: var(--size-touch); padding: var(--size-space-1) 0 0; border: 0; border-top: var(--size-hairline) solid var(--color-line); background: transparent; color: var(--color-accent); font-size: var(--size-text-m); font-weight: 650; margin-top: var(--size-space-2); }
-@media (orientation: portrait) {
-  .health-card { top: auto; bottom: max(var(--size-space-3), env(safe-area-inset-bottom)); right: max(var(--size-space-3), env(safe-area-inset-right)); width: auto; }
+@container picture (orientation: portrait) {
+  .health-card { top: auto; bottom: max(var(--size-space-3), var(--safe-bottom)); right: max(var(--size-space-3), var(--safe-right)); width: auto; }
 }
-@media (max-height: 440px) and (orientation: landscape) {
+@container picture (max-height: 440px) and (orientation: landscape) {
   .health-card { padding: var(--size-space-2) var(--size-space-3); }
   .health-heading { margin-bottom: var(--size-space-1); }
   .health-guidance, .health-fixes { margin-block: var(--size-space-1); }

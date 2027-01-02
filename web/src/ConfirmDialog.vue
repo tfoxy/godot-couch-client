@@ -65,7 +65,7 @@ function text(setting: Setting, value: SettingValue | undefined): string {
 </template>
 
 <style scoped>
-.confirm-dialog { width: min(var(--size-dialog), 100% - var(--size-space-6)); max-height: calc(100% - var(--size-space-6)); overflow-y: auto; padding: var(--size-space-4); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-m); background: var(--color-raised); color: var(--color-text); font-size: var(--size-text-m); overflow-wrap: anywhere; }
+.confirm-dialog { width: min(var(--size-dialog), var(--dialog-room-width, 100%) - var(--size-space-6)); max-height: calc(var(--dialog-room-height, 100%) - var(--size-space-6)); overflow-y: auto; padding: var(--size-space-4); border: var(--size-hairline) solid var(--color-edge); border-radius: var(--size-radius-m); background: var(--color-raised); color: var(--color-text); font-size: var(--size-text-m); overflow-wrap: anywhere; }
 .confirm-dialog::backdrop { background: var(--color-dim); }
 h2 { margin: 0 0 var(--size-space-2); font-size: var(--size-text-l); }
 ul { margin: 0 0 var(--size-space-4); padding: 0; list-style: none; }

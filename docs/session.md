@@ -1341,7 +1341,9 @@ The negotiation lasts through a downgrade.
 With negotiated `aspect`, the `join` event and wire message may include an
 `aspect` number. It is the width divided by the height of the box in which the
 shell fits the picture, a finite number from 0.25 through 5. Include any
-letterboxing in the box. The web client uses the layout viewport. A client
+letterboxing in the box. The web client uses the layout viewport. On a taller
+than wide page with a coarse primary pointer, it turns the game picture by
+90 degrees and uses the viewport's height divided by its width. A client
 that automatically enters full screen after the first picture uses the
 screen size at join. One that turns the phone for the game sends the turned
 shape in `join`, before the turn is done if need be. Opening the client's keyboard, menus or settings does

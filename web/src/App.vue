@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from './i18n'
 import type { SecureWays } from './secure-hint'
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watchEffect, type Ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { preferences } from './join/preferences'
 import PlayControls from './PlayControls.vue'
 import HealthCard from './HealthCard.vue'
@@ -13,6 +13,7 @@ import SettingsPanel from './SettingsPanel.vue'
 import StatsPill from './StatsPill.vue'
 import StatsStrip from './StatsStrip.vue'
 import type { CoreAdapter, GameFixture } from './core-api'
+import { pictureSideways } from './picture-turn'
 
 const props = defineProps<{
   unencrypted?: boolean
@@ -39,6 +40,7 @@ const settingsOpen = ref(false)
 const settingsKept = keptWhileClosed(settingsOpen)
 const memory = props.panelMemory ?? {}
 const controls = computed(() => !props.held?.value)
+const sideways = computed(() => !props.fixture && pictureSideways.value)
 const fixtureStats = ref(false)
 const statsPillOn = computed({
   get: () => props.fixture ? fixtureStats.value : preferences.stats,
@@ -63,11 +65,12 @@ function measurePicture() {
   pictureHeight.value = `${Math.min(1, view.clientWidth * height / width / view.clientHeight) * 100}%`
 }
 
-watchEffect(onCleanup => {
-  if (!controls.value || !settingsOpen.value || !props.picture) return
+watch([controls, settingsOpen, sideways], ([visible, open], _, onCleanup) => {
+  if (!visible || !open || !props.picture) return
+  measurePicture()
   window.addEventListener('resize', measurePicture)
   onCleanup(() => window.removeEventListener('resize', measurePicture))
-})
+}, { flush: 'post' })
 
 onMounted(() => {
   if (!props.fixture && preferences.awake) props.api.set_keep_screen_on(true)
@@ -112,7 +115,7 @@ async function closeSettings() {
 </script>
 
 <template>
-  <main class="shell">
+  <main class="shell picture-layer" :class="{ sideways }">
     <div ref="host" class="game-view" :class="{ 'under-sheet': controls && settingsOpen && pictureHeight }"
       :style="{ '--picture-height': pictureHeight }"></div>
     <template v-if="controls">
@@ -122,7 +125,7 @@ async function closeSettings() {
       <HealthCard v-if="healthOpen && !settingsOpen" :api="api" :view-only="viewOnly" @close="closeHealth"
         @settings="openSettings" />
       <KeepAlive :exclude="settingsKept ? [] : 'SettingsPanel'">
-        <SettingsPanel v-if="settingsOpen" :api="api" :joining="!fixture" :memory="memory" :stats-pill-on="statsPillOn" :awake="fixture ? undefined : preferences.awake" :unencrypted="unencrypted"
+        <SettingsPanel v-if="settingsOpen" :api="api" :joining="!fixture" :sideways="sideways" :memory="memory" :stats-pill-on="statsPillOn" :awake="fixture ? undefined : preferences.awake" :unencrypted="unencrypted"
           :other-page="otherPage" :secure-ways="secureWays"
           :sound-reason="soundReason?.value" :host-shaders="hostShaders" :view-only="viewOnly" :shared-screen="sharedScreen?.value"
           @close="closeSettings" @toggle-stats="statsPillOn = $event" @toggle-awake="setAwake">
@@ -144,9 +147,8 @@ async function closeSettings() {
 /* A sheet covers the bottom of a tall screen. The picture goes to the band left
    above it: under the top safe area when it is taller than that band, centred in
    the band otherwise. */
-@media (orientation: portrait) {
+@container picture (orientation: portrait) {
   .game-view.under-sheet {
-    --safe-top: env(safe-area-inset-top);
     transform: translateY(calc(var(--safe-top)
       + max(0px, (100% - var(--size-sheet) - var(--safe-top) - var(--picture-height)) / 2)
       - (100% - var(--picture-height)) / 2));

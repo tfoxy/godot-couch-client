@@ -38,8 +38,8 @@ async function toggle() {
 <style scoped>
 .play-controls {
   position: absolute;
-  inset: calc(var(--size-space-2) + env(safe-area-inset-top)) calc(var(--size-space-2) + env(safe-area-inset-right))
-         calc(var(--size-space-2) + env(safe-area-inset-bottom)) calc(var(--size-space-2) + env(safe-area-inset-left));
+  inset: calc(var(--size-space-2) + var(--safe-top)) calc(var(--size-space-2) + var(--safe-right))
+         calc(var(--size-space-2) + var(--safe-bottom)) calc(var(--size-space-2) + var(--safe-left));
   pointer-events: none;
   display: flex;
   flex-direction: row-reverse;

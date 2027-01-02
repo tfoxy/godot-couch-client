@@ -400,8 +400,9 @@ async function run(browser: Browser, origin: string, capture: boolean) {
   const jobs = sizes.flatMap(([width, height, scale]) => languages.map(tag => async () => {
     const size = `${width}x${height}`
     if (capture && ![...pictures].some(id => id.startsWith(tag + '-' + size + '-'))) return
+    // Tall mouse windows retain the upright sheet this checker measures.
     const page = await browser.newPage({ viewport: { width: Math.round(width / scale), height: Math.round(height / scale) },
-      deviceScaleFactor: scale, isMobile: scale > 1, hasTouch: scale > 1 })
+      deviceScaleFactor: scale, isMobile: scale > 1, hasTouch: scale > 1 && width > height })
     try {
       await screens(page, origin, tag, size, capture)
     } finally {

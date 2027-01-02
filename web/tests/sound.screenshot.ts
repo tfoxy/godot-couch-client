@@ -137,7 +137,7 @@ async function settings(page: Page, reason?: string) {
   const notice = page.locator('.panel-banner .sound-reason')
   if (reason) {
     await expect(notice).toHaveText(reason)
-    await expect(notice).toBeInViewport({ ratio: 1 })
+    await expect(notice).toBeInViewport({ ratio: 0.998 })
   }
   const tab = page.getByRole('tab', { name: 'Sound' })
   if (await tab.isVisible()) await tab.click()
@@ -147,7 +147,7 @@ async function settings(page: Page, reason?: string) {
     await volume.focus()
     await expect(volume).toBeFocused()
     await expect(notice).toHaveText(reason)
-    await expect(notice).toBeInViewport({ ratio: 1 })
+    await expect(notice).toBeInViewport({ ratio: 0.998 })
   }
   return { sound, volume, notice }
 }

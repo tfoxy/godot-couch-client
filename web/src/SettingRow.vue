@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
-import type { SettingValue } from './core-api'
+import type { Setting, SettingValue } from './core-api'
 import type { PanelSetting } from './panel-pages'
 import { segmented } from './choice-rule'
 import ChoiceControl from './ChoiceControl.vue'
 import { lastTick, rangeText, sameValue, settingKind, tickOf, tickValue } from './setting-kinds'
 
 const props = defineProps<{
-  setting: PanelSetting; value: SettingValue; selected: boolean; describedby?: string; disabled?: boolean
+  setting: PanelSetting; value: SettingValue; selected: boolean; describedby?: string; disabled?: boolean; sideways?: boolean
 }>()
 const emit = defineEmits<{ change: [value: SettingValue]; select: [] }>()
 const labelId = computed(() => `setting-${props.setting.key}-label`)
@@ -23,8 +23,32 @@ const slider = ref<HTMLInputElement | null>(null)
 const preview = ref(props.value)
 let edited = false
 let held = false
+let cancelledPress = false
 let pause: number | undefined
 watch(() => props.value, value => { if (!edited && !held) preview.value = value })
+
+type Range = Extract<Setting, { type: 'range' }>
+function fraction(range: Range, value: number) {
+  const span = range.max - range.min
+  if (!span) return 0
+  return Number.isFinite(span) ? (value - range.min) / span
+    : (value / 2 - range.min / 2) / (range.max / 2 - range.min / 2)
+}
+const fill = computed(() => props.setting.type === 'range' ? `${100 * fraction(props.setting, Number(preview.value))}%` : '0%')
+
+// The native range recognises a horizontal page gesture, even under a CSS turn.
+// Own those touch and pen presses.
+let drag: {
+  id: number; x: number; y: number; start: number; span: number; offset: number
+  direction?: 'range' | 'scroll'; scroll?: HTMLElement; scrollStart: number; frame: number
+} | undefined
+
+function show(value: number) {
+  stopPause()
+  edited = true
+  preview.value = value
+  if (slider.value) slider.value.value = String(value)
+}
 
 function stopPause() {
   window.clearTimeout(pause)
@@ -41,13 +65,18 @@ function commit(value: SettingValue) {
   if (props.setting.type === 'range' && !props.disabled && !sameValue(props.setting, value, props.value)) emit('change', value)
 }
 
-function slide(event: Event) {
-  stopPause()
-  edited = true
-  preview.value = (event.currentTarget as HTMLInputElement).valueAsNumber
+function nativeValue(event: Event, done: boolean) {
+  const input = event.currentTarget as HTMLInputElement
+  if (cancelledPress) {
+    input.value = String(preview.value)
+    return
+  }
+  if (done) commit(input.valueAsNumber)
+  else show(input.valueAsNumber)
 }
 
 function release() {
+  if (cancelledPress) return
   held = false
   if (edited) commit(preview.value)
   else preview.value = props.value
@@ -57,19 +86,104 @@ function abandon() {
   held = edited = false
   stopPause()
   preview.value = props.value
+  if (slider.value) slider.value.value = String(props.value)
+}
+
+function releaseCapture() {
+  const id = drag?.id
+  if (drag) cancelAnimationFrame(drag.frame)
+  drag = undefined
+  if (id !== undefined && slider.value?.hasPointerCapture(id)) slider.value.releasePointerCapture(id)
+}
+
+function cancelDrag() {
+  releaseCapture()
+  abandon()
+}
+
+function dragValue(event: PointerEvent, final = false) {
+  if (!drag || drag.id !== event.pointerId || props.setting.type !== 'range') return
+  const dx = Math.abs(event.clientX - drag.x), dy = Math.abs(event.clientY - drag.y)
+  if (!drag.direction && Math.max(dx, dy) >= 8) {
+    drag.direction = dx > dy ? 'scroll' : 'range'
+    if (drag.direction === 'scroll') {
+      abandon()
+      drag.scroll = slider.value?.closest<HTMLElement>('.settings-scroll') ?? undefined
+      drag.scrollStart = drag.scroll?.scrollTop ?? 0
+    }
+  }
+  if (drag.direction === 'scroll') {
+    // Native touch handling is disabled on the range, so scroll the list here.
+    const { scroll, scrollStart, x } = drag
+    if (scroll) {
+      const top = scrollStart + event.clientX - x
+      cancelAnimationFrame(drag.frame)
+      if (final) scroll.scrollTop = top
+      else drag.frame = requestAnimationFrame(() => { scroll.scrollTop = top })
+    }
+    return
+  }
+  const at = Math.min(1, Math.max(0, (event.clientY - drag.start - drag.offset) / drag.span))
+  const range = props.setting
+  show(tickValue(range, tickOf(range, range.min * (1 - at) + range.max * at)))
+}
+
+function press(event: PointerEvent) {
+  const manual = props.sideways && (event.pointerType === 'touch' || event.pointerType === 'pen') && props.setting.type === 'range'
+  if (drag) {
+    if (manual) event.preventDefault()
+    return
+  }
+  if (manual && (!event.isPrimary || props.disabled || event.button !== 0)) return
+  cancelledPress = false
+  held = true
+  if (!manual || props.setting.type !== 'range') return
+  event.preventDefault()
+  const input = event.currentTarget as HTMLInputElement
+  const box = input.getBoundingClientRect()
+  const thumb = parseFloat(getComputedStyle(input).getPropertyValue('--size-slider-thumb')) * box.height / input.clientWidth
+  const start = box.top + thumb / 2, span = Math.max(1, box.height - thumb)
+  const distance = event.clientY - (start + fraction(props.setting, Number(preview.value)) * span)
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, start, span,
+    offset: Math.abs(distance) <= thumb / 2 ? distance : 0, scrollStart: 0, frame: 0 }
+  input.setPointerCapture(event.pointerId)
+  dragValue(event)
+}
+
+function lift(event: PointerEvent) {
+  if (drag?.id === event.pointerId) {
+    event.preventDefault()
+    dragValue(event, true)
+    const across = drag.direction === 'scroll'
+    releaseCapture()
+    if (!across) {
+      commit(preview.value)
+      slider.value?.focus({ preventScroll: true })
+    }
+  } else if (!drag) release()
+}
+
+function pointerCancelled(event: PointerEvent) {
+  if (drag?.id === event.pointerId) cancelDrag()
+  else if (!drag && event.type === 'pointercancel') abandon()
+}
+
+function touchStarted(event: TouchEvent) {
+  // Cancel native range handling and compatibility mouse events at the start.
+  if (props.sideways && !props.disabled) event.preventDefault()
 }
 
 function sliderKey(event: KeyboardEvent) {
   const setting = props.setting
   if (setting.type !== 'range' || props.disabled) return
   // Escape closes the panel without a question: a number that would need one is dropped.
-  if (event.key === 'Escape') {
+  if (!drag && event.key === 'Escape') {
     if (!edited) return
     if (kind.value?.marked && !sameValue(setting, preview.value, props.value)) abandon()
     else commit(preview.value)
     return
   }
-  if (event.key === 'Enter') {
+  if (!drag && event.key === 'Enter') {
     if (!edited) return
     // The dialog takes focus on Cancel: the same key must not press it.
     event.preventDefault()
@@ -85,6 +199,8 @@ function sliderKey(event: KeyboardEvent) {
   }[event.key]
   if (next === undefined) return
   event.preventDefault()
+  if (drag) return
+  cancelledPress = false
   stopPause()
   edited = true
   preview.value = tickValue(setting, Math.min(Math.max(next, 0), last))
@@ -95,9 +211,17 @@ function leftRow(event: FocusEvent) {
   const row = event.currentTarget as HTMLElement
   if (pause !== undefined && !row.contains(event.relatedTarget as Node | null)) commit(preview.value)
 }
-onBeforeUnmount(stopPause)
+watch(() => props.sideways, () => {
+  if (held || drag) {
+    // Native range events may still arrive from a contact that began before the turn.
+    cancelledPress = true
+    cancelDrag()
+  }
+}, { flush: 'sync' })
+watch(() => props.disabled, disabled => { if (disabled && drag) cancelDrag() })
+onBeforeUnmount(cancelDrag)
 // A kept panel opens again without an edit that its closing cut off.
-onDeactivated(abandon)
+onDeactivated(cancelDrag)
 
 function choose(value: string) {
   if (value !== props.value) emit('change', value)
@@ -130,9 +254,10 @@ function singleLine(text: string): string { return text.replace(/\s+/g, ' ').tri
       <div v-else class="range-control">
         <output>{{ rangeText(setting, Number(preview)) }}</output>
         <input ref="slider" type="range" :min="setting.min" :max="setting.max" :step="setting.step" :value="preview"
-          :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled" @input="slide"
-          @change="commit(($event.currentTarget as HTMLInputElement).valueAsNumber)" @keydown="sliderKey"
-          @pointerdown="held = true" @pointerup="release" @pointercancel="abandon" />
+          :class="{ sideways }" :style="sideways ? { '--range-fill': fill } : undefined"
+          :aria-labelledby="labelId" :aria-describedby="describedby" :disabled="disabled" @input="nativeValue($event, false)"
+          @change="nativeValue($event, true)" @keydown="sliderKey" @pointerdown="press" @pointermove="dragValue" @pointerup="lift"
+          @pointercancel="pointerCancelled" @lostpointercapture="pointerCancelled" @touchstart="touchStarted" />
       </div>
     </div>
   </div>
@@ -162,6 +287,17 @@ a.setting-label { display: flex; align-items: center; width: 100%; min-height: v
 .range-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--size-space-2); min-width: 0; max-width: 100%; }
 .range-control output { min-width: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .range-control input { width: var(--size-slider); max-width: 100%; height: var(--size-touch); margin: 0; accent-color: var(--color-accent); cursor: pointer; }
+.range-control input.sideways {
+  appearance: none; --range-ink: var(--color-accent); padding: 0; border: 0;
+  background: linear-gradient(to right, var(--range-ink) var(--range-fill), var(--color-edge) var(--range-fill))
+    center / calc(100% - var(--size-slider-thumb)) var(--size-slider-track) no-repeat;
+}
+.range-control input.sideways:not(:disabled) { touch-action: none; }
+/* Keep the drawn thumb size and the hit mapping consistent in every engine. */
+.range-control input.sideways:disabled { --range-ink: var(--color-muted); }
+.range-control input.sideways::-webkit-slider-thumb { appearance: none; width: var(--size-slider-thumb); height: var(--size-slider-thumb); border-radius: 50%; background: var(--range-ink); }
+.range-control input.sideways::-moz-range-thumb { width: var(--size-slider-thumb); height: var(--size-slider-thumb); border: 0; border-radius: 50%; background: var(--range-ink); }
+.range-control input.sideways::-moz-range-track, .range-control input.sideways::-moz-range-progress { background: transparent; }
 .switch-control:disabled, .range-control input:disabled { cursor: default; }
 .switch-control:disabled .switch-track { border-color: var(--color-line); }
 .switch-control:disabled .switch-track span { background: var(--color-muted); }
