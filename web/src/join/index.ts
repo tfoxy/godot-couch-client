@@ -15,6 +15,7 @@ import { recoveryView, shapeQuietMs } from './recovery'
 import { playerPicker } from './players'
 import { loadProfile } from '../session-profile'
 import { stepsView } from './steps-view'
+import { answered, enterFullScreen, enterLandscape, joinsByItself, leaveLandscape } from '../landscape'
 import { directOffer, offerSession, type HostPage, type Layer } from './offer'
 
 const localConnectionHelp = t('join.local_help')
@@ -232,6 +233,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
 
   /** With `keepSteps` the join goes on: its list stays over the form, with its warning. */
   function reset(keepSteps = false) {
+    leaveLandscape()
     clearAttempt(keepSteps)
     finishRecovery()
     older.remove()
@@ -291,7 +293,11 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
   function endSteps() {
     if (steps.active) warning.hidden = true
     steps.end()
+    if (!recovery && !accessWait) leaveLandscape()
   }
+
+  /** The game follows this start with no other press. */
+  const joins = ({ resume, manual }: StartOptions) => Boolean(resume) || (!hosted && !manual && joinsByItself())
 
   function tryAgain(origin: string, options: StartOptions) {
     if (accessWait) return waitForAccess(origin, options, accessWait.text, false)
@@ -321,6 +327,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       recovery.waitForAccess(text, again, answered)
       return
     }
+    if (joins(options)) enterFullScreen()
     status.textContent = text
     const timer = setTimeout(again, 2000)
     pending = new AbortController()
@@ -446,7 +453,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     if (recovery && reconnect) {
       recovery.cancelRetry()
       clearAttempt()
-    } else reset(goesOn)
+    } else {
+      reset(goesOn)
+      if (joins(options)) enterFullScreen()
+    }
     if (accessText !== undefined) accessWait = { options, text: accessText }
     target = reconnect ?? resume
     page?.update()
@@ -457,8 +467,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     // A return and a wait for access keep their quiet texts. A join that follows the
     // offer by itself asks for no list of players.
     if (!goesOn && !recovery && accessText === undefined) {
-      const joins = resume || (!manual && preferences.automatic && validName(preferences.name))
-      steps.connecting(origin, !joins)
+      steps.connecting(origin, !joins(options))
     }
     try {
       const installed = supportsMovement ? ['stream', 'profile', 'movement', 'dragContinuity', 'streamIdentity'] : ['stream']
@@ -605,6 +614,13 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
           connection.fallback()
           status.textContent = t('join.view')
         }
+        // Without an answer to wait for, the join goes out in the press.
+        const landscape = answered()
+        if (landscape) await landscape
+        if (attempt.signal.aborted) {
+          profile?.dispose()
+          return
+        }
         connection.join(choice.name, profile, seatId, offer.players ? choice.playerId : undefined)
       }
       warning.hidden = host.secure
@@ -614,7 +630,7 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
       if (options.notice) showNotice(options.notice)
       if (reconnect) join(reconnect.name)
       else if (resume) join(resume.name)
-      else if (!manual && preferences.automatic && validName(preferences.name)) join()
+      else if (joins(options)) join()
       else {
         selectionWays.value = host.secureWays
         rememberSelection()
@@ -661,7 +677,10 @@ export function createJoin(form: HTMLFormElement, page?: HostPage) {
     status.textContent = ''
     if (pickedRow) button.focus()
     // A return keeps its quiet cover over the last picture.
-    if (!recovery) steps.joining(target.name)
+    if (!recovery) {
+      enterLandscape()
+      steps.joining(target.name)
+    }
     void begin?.(target)
   }
 

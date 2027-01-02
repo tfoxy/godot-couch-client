@@ -44,6 +44,9 @@ var _anchor: String
 var _previous_mode := -1
 var display := Display.new()
 var _unobscured_box := Vector2i.ZERO
+## Landscape was asked for, the window is still upright, and no picture of this join has shown yet.
+var _turning := false
+var _landscape := false
 var _window_obscured := false
 var _typed := false
 var _keep_on := false
@@ -291,6 +294,7 @@ func _end_connection() -> void:
 	_guard.session_over()
 	_suspended = false
 	_way.finish()
+	_hold_landscape(false)
 	if _previous_mode >= 0:
 		get_window().mode = _previous_mode
 		_previous_mode = -1
@@ -568,6 +572,7 @@ func _join(player_id: String) -> void:
 	_choosing = false
 	_selection.discard_draft()
 	_player_id = player_id
+	_hold_landscape(true)
 	if _offer.is_empty():
 		_retry_offer()
 		if not _way.active:
@@ -687,6 +692,10 @@ func _choose(layer: String) -> void:
 class Display:
 	var mobile := OS.has_feature("mobile")
 
+	func hold_landscape(on: bool) -> void:
+		DisplayServer.screen_set_orientation(
+			DisplayServer.SCREEN_SENSOR_LANDSCAPE if on else DisplayServer.SCREEN_SENSOR)
+
 	func screen_size(window: Window) -> Vector2i:
 		return DisplayServer.screen_get_size(window.current_screen)
 
@@ -713,8 +722,19 @@ func _remember_window() -> void:
 	if _window_obscured:
 		return
 	_unobscured_box = get_window().size
+	_turning = _turning and _unobscured_box.x < _unobscured_box.y
 	if _attempt != null:
 		_attempt.picture_resized()
+
+
+## In landscape from the start of a join until the game is left. Elsewhere the screen turns
+## with the phone, unless the player locked its rotation.
+func _hold_landscape(on: bool) -> void:
+	if not display.mobile or _landscape == on:
+		return
+	_landscape = on
+	_turning = on and _unobscured_box.x < _unobscured_box.y
+	display.hold_landscape(on)
 
 
 func _picture_box() -> Vector2i:
@@ -722,6 +742,9 @@ func _picture_box() -> Vector2i:
 	# Before the first desktop picture, anticipate the switch in _submitted.
 	if _auto_fullscreen():
 		return display.screen_size(get_window())
+	# The join can go out before the phone has turned.
+	if _turning:
+		return Vector2i(_unobscured_box.y, _unobscured_box.x)
 	return _unobscured_box
 
 
@@ -820,6 +843,10 @@ func _set_sound_volume(percent: int) -> void:
 func _submitted() -> void:
 	var layer_changed := _panel.close()
 	_playing = true
+	if _turning:
+		# A window beside another app does not turn. From here on its real shape counts.
+		_turning = false
+		_attempt.picture_resized()
 	_way.finish()
 	_connecting.hide()
 	if _auto_fullscreen():

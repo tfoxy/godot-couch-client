@@ -758,7 +758,8 @@ With negotiated `aspect`, the `join` event and wire message may include an
 shell fits the picture, a finite number from 0.25 through 5. Include any
 letterboxing in the box. The web client uses the layout viewport. A client
 that automatically enters full screen after the first picture uses the
-screen size at join. Opening the client's keyboard, menus or settings does
+screen size at join. One that turns the phone for the game sends the turned
+shape in `join`, before the turn is done if need be. Opening the client's keyboard, menus or settings does
 not change the box.
 
 The shell includes the ratio in `join` whenever it knows the box, and

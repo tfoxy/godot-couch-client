@@ -15,6 +15,10 @@ class Clock extends Entry.ConnectionCheck.Services:
 class Screen extends Entry.Display:
 	var keyboard := false
 	var field := true
+	var landscape := false
+
+	func hold_landscape(on: bool) -> void:
+		landscape = on
 
 	func screen_size(_window: Window) -> Vector2i:
 		return Vector2i(1920, 1080)
@@ -323,6 +327,27 @@ func check_keyboard_rotation() -> void:
 	await entry._fetch(entry._host)
 	await until_true(func() -> bool: return joins.size() == 1, "join after keyboard closes")
 	check(is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080), "join sees rotation under keyboard")
+
+
+func check_landscape() -> void:
+	prepare()
+	var screen := entry.display as Screen
+	screen.mobile = true
+	root.size = Vector2i(1080, 2400)
+	check(not screen.landscape, "the screen turns freely before the join")
+	await entry._fetch(entry._host)
+	await until_true(func() -> bool: return joins.size() == 1, "join from an upright phone")
+	check(screen.landscape and is_equal_approx(joins[0].get("aspect", 0.0), 2400.0 / 1080),
+		"join turns the phone and reports the turned box")
+	await stream()
+	submit()
+	await advance(500)
+	check(aspects.size() == 1 and is_equal_approx(aspects[0].aspect, 1080.0 / 2400),
+		"a window that did not turn is reported with the first picture")
+	await lose()
+	check(screen.landscape, "a reconnect stays in landscape")
+	entry._leave()
+	check(not screen.landscape, "the screen turns freely after leaving")
 
 
 func check_left_over_keyboard() -> void:
@@ -1109,6 +1134,7 @@ func run() -> void:
 	await check_reload()
 	await check_shape()
 	await check_keyboard_rotation()
+	await check_landscape()
 	await check_left_over_keyboard()
 	await check_ending(false)
 	await check_ending(true)

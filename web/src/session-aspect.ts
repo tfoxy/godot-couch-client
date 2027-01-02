@@ -1,3 +1,5 @@
+import { heldShape } from './landscape'
+
 // The shell and .game-view both fill the layout viewport, even before the
 // canvas exists. A settings sheet only translates the picture. Measuring the
 // visual viewport instead would include zoom and the on-screen keyboard.
@@ -30,7 +32,8 @@ window.addEventListener('resize', rememberWindow)
 document.addEventListener('fullscreenchange', rememberWindow)
 
 function ratio() {
-  const value = width / height
+  const box = heldShape() ?? { width, height }
+  const value = box.width / box.height
   return value >= 0.25 && value <= 5 ? value : undefined
 }
 

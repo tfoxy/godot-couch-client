@@ -11,6 +11,7 @@ import { appUpdates } from './app-update'
 import { cannotConnect } from './scan-rules'
 import { cameraAvailable, scanView } from './scan-view'
 import { icons } from '../icons'
+import { enterFullScreen, joinsByItself, leaveLandscape } from '../landscape'
 
 export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) => Join) {
   const entry = form.parentElement!
@@ -268,7 +269,7 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
     status.textContent = t('hosts.blocked')
     offerGamePage(origin)
     openGame.scrollIntoView({ block: 'nearest' })
-  })
+  }, leaveLandscape)
   const scanSettings = document.querySelector<HTMLButtonElement>('#scanner .entry-gear')!
   scanSettings.innerHTML = form.querySelector('.entry-gear')!.innerHTML
   scanSettings.onclick = () => {
@@ -278,6 +279,8 @@ export function mountAddress(form: HTMLFormElement, connect: (page: HostPage) =>
   scanButton.onclick = () => {
     // An outstanding offer could otherwise join automatically under the scanner.
     if (join.checking) join.reset()
+    // A scanned code can lead into the game with no other press.
+    if (joinsByItself()) enterFullScreen()
     scanner.open(scanButton)
   }
   async function offerScanning() {

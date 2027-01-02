@@ -2090,3 +2090,93 @@ it('keeps the resource memory for another choice on the same host and clears it 
   await socketAt(2, 'B', expect.any(Number))
   expect(memory(1)).not.toBe(memory(0))
 })
+
+/** An upright phone that grants full screen, and landscape when `turn` is called. Its window never follows. */
+function phone() {
+  let full: Element | null = null
+  const change = (element: Element | null) => {
+    full = element
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+  const ask = vi.fn(async () => {
+    await null
+    full = document.documentElement
+    // Chrome on Android answers the request before it sends the event.
+    setTimeout(() => change(full))
+  })
+  const end = vi.fn(async () => change(null))
+  let turn = () => {}
+  const orientation = { lock: vi.fn(() => new Promise<void>(resolve => { turn = resolve })), unlock: vi.fn() }
+  const properties = { fullscreenEnabled: { value: true, configurable: true }, exitFullscreen: { value: end, configurable: true },
+    fullscreenElement: { get: () => full, configurable: true } }
+  Object.defineProperties(document, properties)
+  Object.defineProperty(document.documentElement, 'requestFullscreen', { value: ask, configurable: true })
+  vi.stubGlobal('innerWidth', 400)
+  vi.stubGlobal('innerHeight', 700)
+  window.dispatchEvent(new Event('resize'))
+  vi.stubGlobal('screen', { orientation, width: 400, height: 800 })
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse'), addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => {
+    for (const name of Object.keys(properties)) Reflect.deleteProperty(document, name)
+    Reflect.deleteProperty(document.documentElement, 'requestFullscreen')
+  })
+  return { ask, end, lock: orientation.lock, unlock: orientation.unlock, drop: () => change(null),
+    turn: () => turn() }
+}
+
+it('asks for full screen in the press on Join, joins in the shape of the turned screen and ends both on leaving', async () => {
+  const screen = phone()
+  // Live view alone: no file to load delays the join.
+  offered = 1
+  offerExtra = { minor: 1, aspect: true }
+  await checkHost()
+  expect(screen.ask).not.toHaveBeenCalled()
+  button().click()
+  expect(screen.ask).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(screen.lock).toHaveBeenCalledWith('landscape'))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(Control.sockets).toHaveLength(0)
+  screen.turn()
+  await vi.waitFor(() => expect(Control.sockets).toHaveLength(1))
+  openSocket()
+  expect(Control.sockets[0].sent[0]).toMatchObject({ type: 'join', aspect: 2 })
+  button().click()
+  await vi.waitFor(() => expect(screen.end).toHaveBeenCalledOnce())
+  expect(screen.unlock).toHaveBeenCalled()
+})
+
+it('asks in the press on a host only when the join follows by itself, and gives up with a failed check', async () => {
+  const screen = phone()
+  localStorage.setItem(savedHostsKey, JSON.stringify([{ origin, lastUse: 1 }]))
+  localStorage.setItem('couch-client.join', JSON.stringify({ name: 'Alex', automatic: true }))
+  await import('../src/main')
+  missing = offerPath
+  const host = document.querySelector<HTMLButtonElement>('#saved-hosts li .host-choose')!
+  host.click()
+  expect(screen.ask).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(screen.end).toHaveBeenCalledOnce())
+  expect(screen.lock).not.toHaveBeenCalled()
+
+  document.querySelector<HTMLInputElement>('#automatic')!.click()
+  missing = ''
+  host.click()
+  await vi.waitFor(() => expect(button().textContent).toBe('Join'))
+  expect(screen.ask).toHaveBeenCalledOnce()
+})
+
+it('leaves full screen ended in the game to the button, also through a reconnect', async () => {
+  const screen = phone()
+  offered = 1
+  await checkHost()
+  button().click()
+  await vi.waitFor(() => expect(screen.lock).toHaveBeenCalledOnce())
+  screen.turn()
+  const socket = await socketAt(0, 'C')
+  screen.drop()
+  socket.onclose()
+  await socketAt(1, 'C')
+  expect(screen.ask).toHaveBeenCalledOnce()
+  // The button.
+  await document.documentElement.requestFullscreen()
+  await vi.waitFor(() => expect(screen.lock).toHaveBeenCalledTimes(2))
+})

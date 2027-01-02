@@ -1034,7 +1034,8 @@ test('the join steps keep Cancel in place, and the ring stands still with reduce
   const cancel = page.locator('.steps-cancel')
   const ring = () => page.locator('.step.running .step-mark').evaluate(mark => getComputedStyle(mark).animationName)
   await expect(cancel).toBeFocused()
-  expect(await ring()).toBe('step-turn')
+  // The join goes out while the ring is read, and ends the first step.
+  await expect.poll(ring).toBe('step-turn')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await ring()).toBe('none')
   const before = await cancel.boundingBox()

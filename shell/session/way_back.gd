@@ -255,6 +255,8 @@ func refused(code: String, text: String) -> void:
 		shell._drop_attempt()
 		shell._connecting.present(shell._host_name)
 		shell._selection.refused(shell._hosts.settings, shell._host, code, text)
+		if not shell._selection.waits_for_access():
+			shell._hold_landscape(false)
 
 
 ## A failed manual choice must never turn into automatic assignment. A usable
@@ -262,6 +264,7 @@ func refused(code: String, text: String) -> void:
 func choose_again(text: String) -> void:
 	var need_offer := shell._attempt != null
 	finish()
+	shell._hold_landscape(false)
 	shell._drop_attempt()
 	shell._selected_seat = ""
 	shell._joining_as = ""

@@ -38,7 +38,8 @@ const stop = (stream: MediaStream) => stream.getTracks().forEach(track => track.
  * The scanner over the hosts page. The camera and the decoder run only while it is open,
  * and neither a scanned text nor an address is logged.
  */
-export function scanView(dialog: HTMLDialogElement, found: (origin: string, others: string[]) => void) {
+export function scanView(dialog: HTMLDialogElement, found: (origin: string, others: string[]) => void,
+  closed: () => void) {
   const video = dialog.querySelector('video')!
   const warning = dialog.querySelector<HTMLElement>('.scan-warning')!
   const notice = dialog.querySelector<HTMLElement>('.scan-notice')!
@@ -46,6 +47,7 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string, othe
   const canvas = document.createElement('canvas')
   let opener: HTMLElement | undefined
   let attempt = 0
+  let shown = false
   let stream: MediaStream | undefined
   let decoder: ScanDecoder | undefined
   let rules: ScanRules
@@ -80,10 +82,17 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string, othe
     unwarn()
   }
 
+  function gone() {
+    release()
+    if (!shown) return
+    shown = false
+    closed()
+  }
+
   function close() {
     if (!dialog.open) return
-    release()
     dialog.close()
+    gone()
     opener?.focus({ preventScroll: true })
   }
 
@@ -152,7 +161,7 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string, othe
     close()
   })
   // A browser can close a modal dialog without asking first.
-  dialog.addEventListener('close', () => { if (!dialog.open) release() })
+  dialog.addEventListener('close', () => { if (!dialog.open) gone() })
   document.addEventListener('visibilitychange', () => { if (document.hidden) close() })
 
   return {
@@ -165,6 +174,7 @@ export function scanView(dialog: HTMLDialogElement, found: (origin: string, othe
       notice.textContent = ''
       dialog.classList.remove('no-picture')
       dialog.showModal()
+      shown = true
       cancel.focus()
       const own = attempt
       const created = new ScanDecoder(read, () => fail(decoderFailed))
