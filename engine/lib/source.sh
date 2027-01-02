@@ -1,8 +1,9 @@
-# Shared by the engine builds; sourced after CACHE is set.
+# Shared by the engine builds; sourced after CACHE and ENGINE are set.
 # shellcheck shell=bash
 
 # prepare_engine_tree NAME [PATCH...]: bring $CACHE/NAME to the official Godot 4.8 source with the patches and the build's
 # two binary dependencies. Objects of an earlier build stay, so a changed patch recompiles only what it touches.
+# A tree that already holds exactly this source is left as it is. Work on a copy: an edit in the tree itself goes unnoticed.
 engine_fetch() { # name url sha256
   local file="$CACHE/downloads/$1"
   if ! printf '%s  %s\n' "$3" "$file" | sha256sum -c --quiet - 2> /dev/null; then
@@ -12,8 +13,13 @@ engine_fetch() { # name url sha256
   fi
 }
 prepare_engine_tree() {
-  local tree="$CACHE/$1" fresh github p
+  local tree="$CACHE/$1" stamp="$CACHE/$1/.couch-source" key fresh github p
   shift
+  key="$(cat "$ENGINE/lib/source.sh" "$@" | sha256sum)"
+  if [[ -f "$stamp" && "$(< "$stamp")" == "$key" ]]; then
+    echo "Engine source in $tree is unchanged." >&2
+    return
+  fi
   mkdir -p "$CACHE/downloads"
   github=https://github.com/godotengine
   engine_fetch godot-4.8-stable.tar.xz "$github/godot-builds/releases/download/4.8-stable/godot-4.8-stable.tar.xz" \
@@ -24,7 +30,12 @@ prepare_engine_tree() {
   engine_fetch accesskit-c-0.23.1.zip "$github/godot-accesskit-c-static/releases/download/0.23.1/accesskit-c-0.23.1.zip" \
     b9b42ccf2443c880afdb69057347c0d359e10865e29c35bff92ef7a4981ec3f7
 
+  # The unpacked source (400 MB) is only compared with the tree, so it goes to memory where there is room.
   fresh="$tree.source"
+  if [[ -w /dev/shm && "$(df --output=avail -k /dev/shm | tail -1)" -gt 2000000 ]]; then
+    fresh="$(mktemp -d /dev/shm/couch-engine-source.XXXXXX)"
+  fi
+  trap "rm -rf '$fresh'" EXIT
   rm -rf "$fresh"; mkdir -p "$fresh" "$tree"
   tar -xJf "$CACHE/downloads/godot-4.8-stable.tar.xz" -C "$fresh" --strip-components=1
   for p in "$@"; do patch -d "$fresh" -p1 --forward --batch --fuzz=0 --silent < "$p"; done
@@ -35,13 +46,16 @@ prepare_engine_tree() {
     'accesskit-c-0.23.1/lib/android/arm64-v8a/static/*' -d "$fresh/bin/build_deps"
   mv "$fresh/bin/build_deps/accesskit-c-0.23.1" "$fresh/bin/build_deps/accesskit"
   printf 0.23.1 > "$fresh/bin/build_deps/accesskit/version"
+  rm -f "$stamp"
   # SCons decides by content, so copied times do not matter; its own objects and database stay.
   rsync -a --checksum --delete --exclude='*.o' --exclude='*.a' --exclude='.scons*' --exclude='*.gen.*' --exclude='__pycache__' \
     --exclude='/platform/android/java/lib/libs/' --exclude='/bin/*.so' --exclude='/bin/godot.*' "$fresh/" "$tree/"
   mkdir -p "$tree/thirdparty/swappy-frame-pacing" "$tree/bin/build_deps"
-  cp -a "$fresh/thirdparty/swappy-frame-pacing/." "$tree/thirdparty/swappy-frame-pacing/"
-  cp -a "$fresh/bin/build_deps/." "$tree/bin/build_deps/"
+  rsync -a --checksum "$fresh/thirdparty/swappy-frame-pacing/" "$tree/thirdparty/swappy-frame-pacing/"
+  rsync -a --checksum "$fresh/bin/build_deps/" "$tree/bin/build_deps/"
   rm -rf "$fresh"
+  trap - EXIT
+  printf '%s\n' "$key" > "$stamp"
 }
 
 # Set SCONS to the build command.

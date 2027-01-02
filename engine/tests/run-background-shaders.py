@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -16,12 +17,17 @@ PROJECT = HERE / 'background_shaders'
 SETTING = 'rendering/gl_compatibility/background_shader_compilation/'
 godot, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 failed = []
+# Each case needs its own hard link to the program (58 MB). The cache can be on another volume than OUT, so they all link to
+# one copy in memory.
+scratch = tempfile.TemporaryDirectory(prefix='couch-engine-test-', dir='/dev/shm' if os.access('/dev/shm', os.W_OK) else None)
+program_copy = Path(scratch.name) / 'godot'
+shutil.copy2(godot, program_copy)
 
 
 def run(label, case, delay, enabled=True, home=None):
     data = out / 'data' / (home or label)
     data.mkdir(parents=True, exist_ok=True)
-    project = out / 'projects' / label
+    project = Path(scratch.name) / 'projects' / label
     project.mkdir(parents=True, exist_ok=True)
     for name in ('main.gd', 'main.tscn', 'project.godot'):
         text = (PROJECT / name).read_text()
@@ -33,11 +39,7 @@ def run(label, case, delay, enabled=True, home=None):
     (project / '.godot/global_script_class_cache.cfg').write_text('list=[]\n')
     # A template refuses --path and looks for its project beside the executable.
     program = project / 'godot'
-    program.unlink(missing_ok=True)
-    try:
-        os.link(godot, program)
-    except OSError:
-        shutil.copy2(godot, program)
+    os.link(program_copy, program)
     process = subprocess.Popen(
         [program, '--verbose', '--display-driver', 'x11', '--audio-driver', 'Dummy', *(['--fixed-fps', '60'] if case in ('particles', 'warmup', 'changes') else []), '--', case, out, str(delay if enabled else 0)],
         cwd=project, env={**os.environ, 'XDG_DATA_HOME': str(data)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
