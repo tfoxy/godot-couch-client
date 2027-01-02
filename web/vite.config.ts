@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config'
 import { receiverVersion } from './receiver-version.ts'
 
 export default defineConfig({
+  // stage-client.sh rebuilds this package in place. Vite would keep serving the copy it bundled first.
+  optimizeDeps: { exclude: ['@scenewire/render-stream-client'] },
   plugins: [
     vue(),
     {
