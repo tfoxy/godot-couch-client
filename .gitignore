@@ -20,7 +20,8 @@ __pycache__/
 *.uid
 build/
 artifacts/
-# Signing credentials never belong in the public tree.
+# Credentials never belong in the public tree: the site's upload tokens and signing keys.
+.env
 *.keystore
 *.jks
 *.pem
