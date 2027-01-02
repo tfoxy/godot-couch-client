@@ -1,4 +1,4 @@
-use super::{exact, id, known_refusal_code, lower_hex, number, plain, wire, Object};
+use super::{exact, id, known_refusal_code, lower_hex, number, pairing, plain, wire, Object};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -196,7 +196,45 @@ fn copy_secure(offer: &Value, reply: &mut Value) {
     }
 }
 
-pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
+// Return only the v1 admission fields understood by this core, after checking
+// even the method IDs that will be ignored. Unsupported versions or methods
+// leave an ordinary refusal rather than starting an admission exchange.
+fn reduced_pairing(value: &Value) -> Result<Option<Value>, &'static str> {
+    let bad = "invalid_offer";
+    record(value, &["version", "k", "gameName", "ask", "methods"], true).ok_or(bad)?;
+    let version = number(&value["version"]).filter(|n| *n > 0).ok_or(bad)?;
+    if !pairing::valid_digest(&value["k"]) {
+        return Err(bad);
+    }
+    plain(&value["gameName"], 256).ok_or(bad)?;
+    let ask = value["ask"].as_bool().ok_or(bad)?;
+    ids(&value["methods"]).ok_or(bad)?;
+    let methods: Vec<_> = value["methods"]
+        .as_array()
+        .ok_or(bad)?
+        .iter()
+        .filter(|method| match method.as_str() {
+            Some("appQr" | "digits" | "webQr" | "webName") => true,
+            Some("guest") => !ask,
+            _ => false,
+        })
+        .cloned()
+        .collect();
+    let usable = methods.iter().any(|method| match method.as_str() {
+        Some("webQr" | "webName" | "guest") => true,
+        Some("appQr" | "digits") => !cfg!(target_arch = "wasm32"),
+        _ => false,
+    });
+    if version != 1 || !usable {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"version":version,"k":value["k"],"gameName":value["gameName"],
+        "ask":ask,"methods":methods}),
+    ))
+}
+
+pub(super) fn negotiate(args: &Object, ticketed: bool) -> Result<Negotiated, &'static str> {
     let installed = args.get("installed").and_then(ids).ok_or("invalid_input")?;
     let preference = match args.get("preference") {
         Some(value) => tier(value).ok_or("invalid_input")?,
@@ -217,6 +255,9 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
         ),
         None => None,
     };
+    if ticketed && (minor != Some(1) || offer.get("pairing").is_some()) {
+        return Err("invalid_offer");
+    }
     let tolerant = minor.is_some();
     let mut fields = vec![
         "gameId",
@@ -252,6 +293,10 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
     }
     let auto = offer["autoSeat"].as_bool().ok_or("invalid_offer")?;
     let lobby = offer["hostLobby"].as_bool().ok_or("invalid_offer")?;
+    let pairing = offer.get("pairing");
+    if pairing.is_some() && (!tolerant || auto || lobby) {
+        return Err("invalid_offer");
+    }
     if !auto && !lobby {
         let mut reply = json!({"error":"seat_unavailable"});
         if let Some(refusal) = offer.get("refusal") {
@@ -262,6 +307,16 @@ pub(super) fn negotiate(args: &Object) -> Result<Negotiated, &'static str> {
             if known_refusal_code(code) {
                 reply["code"] = code.into();
             }
+        }
+        if let Some(value) = pairing {
+            if reply["code"] != "approval-needed" {
+                return Err("invalid_offer");
+            }
+            if let Some(pairing) = reduced_pairing(value)? {
+                reply["gameId"] = game.into();
+                reply["pairing"] = pairing;
+            }
+            return Ok(Negotiated::Refused(reply));
         }
         copy_other_page(&offer, &mut reply);
         copy_secure(&offer, &mut reply);

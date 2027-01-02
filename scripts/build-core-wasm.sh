@@ -20,6 +20,8 @@ case "$have" in
 esac
 optimize() { (cd "$repo" && "${wasm_opt[@]}" -Oz "$1" -o "$1"); }
 
+# Pairing hashes short records. Use the compact SHA-256 software backend in Wasm.
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="${CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS:-} --cfg sha2_backend_soft=\"compact\""
 "$repo/scripts/heavy.sh" core-wasm -- cargo build --offline --locked --release \
   --target wasm32-unknown-unknown --manifest-path "$repo/core/wasm/Cargo.toml"
 wasm-bindgen --target web --out-name "$name" --out-dir "$out" \
@@ -37,7 +39,8 @@ for file in "$wasm" "$out/$name.js"; do
   raw_total=$((raw_total + raw_bytes))
   gzip_total=$((gzip_total + gzip_bytes))
 done
-budget=$((150 * 1024))
+# The browser proves itself at every approved join, so pairing belongs in the first load.
+budget=$((166 * 1024))
 printf 'Core + glue: %s raw bytes, %s gzip bytes (budget %s gzip bytes)\n' "$raw_total" "$gzip_total" "$budget"
 if (( gzip_total > budget )); then
   echo "Core wasm exceeds the gzip budget" >&2

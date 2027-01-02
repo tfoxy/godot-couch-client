@@ -27,6 +27,11 @@ separate call identities. The prediction integration tests in
 `core/tests/prediction.rs` also decode and validate segmented jobs, including
 historical geometry, current identity, retirement and re-anchoring.
 
+`session/pairing-session.json` covers the admission-to-session handoff,
+including the reduced offer, approval, full offer and join. It exercises
+WebTransport admission, level and screen records, denials and the ordinary
+minor rules for attempts without a ticket.
+
 ## Discovery messages
 
 `net/announce.json` holds announcements, trouble messages and discovery replies, as
@@ -56,6 +61,12 @@ web client cannot resolve a name, so it expects `unsupported` for those.
 `others` holds the origins of the further addresses that a link lists. Run
 `tests/run_host_network.sh` for the native reader and `scripts/test-web.sh` for
 the web one.
+
+`session/pairing-links.json` records the [pairing QR forms](../session.md#pairing-qr-links),
+including the expected scan results, older native reader behavior and the
+worked examples' QR sizes in bytes and modules. The clients do not read
+these vectors yet. The cases with null results must refuse the pairing link
+without downgrading it to an ordinary join link.
 
 ## Connection verdicts
 

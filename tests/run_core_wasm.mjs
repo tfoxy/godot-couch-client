@@ -16,6 +16,7 @@ assert.equal(await loadCore(), core, 'subsequent callers share the loaded core')
 
 let passed = 0
 let failed = 0
+let skipped = 0
 
 function runCase(name, run) {
   try {
@@ -85,11 +86,32 @@ for (const file of coreFiles) {
   }
 }
 
-for (const suite of ['v1', 'players', 'refused-offer', 'other-page', 'secure', 'refusals', 'aspect', 'languages', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch']) {
+for (const suite of ['v1', 'players', 'refused-offer', 'other-page', 'secure', 'refusals', 'aspect', 'languages', 'profile', 'movement', 'gestures', 'guest-module', 'guest-snapshot', 'guest-batch', 'pairing', 'pairing-offer', 'pairing-session']) {
   for (const [name, calls] of readVectors(`session/${suite}.json`)) {
+    if (suite === 'pairing' && name.startsWith('native-')) {
+      skipped++
+      console.log(`SKIP  session/${suite}/${name} (native only)`)
+      continue
+    }
     runCase(`session/${suite}/${name}`, () => replayCase(calls))
   }
 }
+
+runCase('native pairing is unavailable in the browser core', () => {
+  const cases = Object.fromEntries(readVectors('session/pairing.json'))
+  for (const step of cases['native-certificate-and-wt-prefix']) {
+    assert.deepEqual(parseJson(core.call(step.method, JSON.stringify(step.input))), { error: 'unknown_method' })
+  }
+  const session = core.createSession()
+  try {
+    for (const name of ['native-qr-worked-example', 'native-digits-pc-first-worked-example', 'native-returning']) {
+      const step = cases[name][0]
+      assert.deepEqual(parseJson(session.call(step.method, JSON.stringify(step.input))), { error: 'invalid_input' })
+    }
+  } finally {
+    session.free()
+  }
+})
 
 runCase('player list calls during a session', () => {
   const cases = Object.fromEntries(readVectors('session/players.json'))
@@ -116,5 +138,5 @@ for (const [name, vector] of readVectors('settings-3.json')) {
 }
 
 runCase('vector session cleanup', () => assert.equal(live_sessions(), 0))
-console.log(`Core wasm: ${passed} passed, ${failed} failed, 0 skipped`)
+console.log(`Core wasm: ${passed} passed, ${failed} failed, ${skipped} skipped`)
 if (failed !== 0) process.exitCode = 1

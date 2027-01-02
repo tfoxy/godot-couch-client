@@ -237,7 +237,8 @@ control, stream and resources use that scheme and authority, except the stream
 and resources of an attempt that connects over [WebTransport](#webtransport).
 Reject redirects.
 Automatic reconnect and seat changes reuse the exact origin. A failed HTTPS
-connection is never retried over HTTP.
+connection is never retried over HTTP. [Pairing](#pairing) adds the native app's
+certificate-pinned HTTPS/WSS path and remembered-host rules.
 
 | Entered origin | Accepted hosts | Highest layer |
 | --- | --- | --- |
@@ -348,7 +349,9 @@ Both clients also have a reader for a scanned join link:
 client. The native scanner reads every form below, and so does the native address
 box for text with a scheme. The web client's address box reads neither a site
 link, a PC's name nor a link with a list of addresses.
-[Scan link vectors](vectors/session/scan-links.json) cover both readers.
+[Scan link vectors](vectors/session/scan-links.json) cover both readers. The
+[pairing QR forms](#pairing-qr-links) extend these forms with a fingerprint
+and join secret.
 
 | Text | What it names |
 | --- | --- |
@@ -457,10 +460,584 @@ Display strings are nonblank plain text up to 256 UTF-8 bytes without control
 characters. Render them literally. Descriptor paths have the same text rules
 with a 2048-byte limit. The wire uses camelCase keys except inside the existing render-stream echo tag.
 
+## Pairing
+
+Pairing version 1 approves a device before revealing player or session state.
+Approval belongs to the PC user, across games, and to one host key. The
+`gameId` identifies the game on that PC. Discovery names and IDs are hints.
+Hosts without pairing retain the existing protocol. A pairing-capable host
+requires admission even when asking is off. Approval is enabled by default
+once per-device levels are supported and the exchange has been reviewed.
+
+The app authenticates the PC with a certificate pin. Browser approval over
+HTTP keeps strangers out. A listener can still see play and use a live ticket
+while its owner plays. Approval by name sends a browser key once, which a
+listener can copy. QR approval protects that key from a listener who does
+not also know the QR secret. An interceptor can replace the HTTP page itself.
+
+### Entry and reduced offer
+
+Probe `GET /client/session/offer.json?minor=1&lang=en` with the chosen
+[language](#host-language). Reject redirects. Probes create no prompts or
+player list. For a remembered app address try saved pins first. For a scanned
+app pairing link check the certificate and probe inside pinned TLS.
+
+Without a ticket a pairing-capable host answers 200 with this complete
+minor-1 reduced offer (example values).
+
+```json
+{
+  "sessionVersion": 1,
+  "minor": 1,
+  "gameId": "example",
+  "streamVersions": [24],
+  "autoSeat": false,
+  "hostLobby": false,
+  "layers": [{
+    "layer": "C",
+    "features": [{"id": "stream", "label": "Stream"}],
+    "fallback": "Unavailable",
+    "requires": ["stream"]
+  }],
+  "refusal": {
+    "code": "approval-needed",
+    "text": "Ask the host for access. Update the app or reload the game page to connect."
+  },
+  "pairing": {
+    "version": 1,
+    "k": "PEIac4K_ydVQw4xalGzE97rlbf4KNhXiYe6t9l0xXoc",
+    "gameName": "Example",
+    "ask": true,
+    "methods": ["appQr", "digits", "webQr", "webName"]
+  }
+}
+```
+
+All shown `pairing` members are required. `version` is a positive counter,
+`k` is the certificate fingerprint encoded as below, `gameName` is a display
+string and `ask` is a boolean. `methods` is an array of unique IDs naming
+supported paths, independent of whether a QR is showing. With `ask:false`
+append `guest` and use refusal text “Update the app or reload the game page
+to connect.” Ignore extra members and unknown method IDs with a minor, after
+the encoding checks. A malformed object is `invalid_offer`. An unsupported
+version or no usable method stops with the refusal text. The reduced offer
+carries no player information, availability, icons, profile, predictor or
+routes. It allocates no generation.
+
+`session_start` on a usable v1 reduced offer returns
+`{error:"seat_unavailable",code:"approval-needed",text,gameId,pairing}`.
+Start admission separately. A host answers with minor 1 for any valid positive
+minor query. An older minor client ignores `pairing` and displays the refusal
+text for the unknown code. Without a valid minor query omit `minor`, `refusal`
+and `pairing` together, so that the client shows generic unavailability. Old
+legacy tabs need to reload. If the required pairing library is unavailable,
+the offer alone answers 200 in the reduced shape without `pairing`, with
+`refusal` code `unavailable` and display text. All other service requests
+fail with 503 in that case, even when asking is off. A browser or an app
+probing an unsaved host without a pairing scan shows the offer's text.
+
+For a saved or scanned app host, if the certificate request or the pinned
+connection fails, the app may make one GET of the offer at the same authority
+over the entry's own scheme. Send no credential, ticket or join secret, and
+refuse redirects. Only a valid offer without `pairing` and with refusal code
+`unavailable` counts. In that case the app shows its own localized message
+that pairing is unavailable on that host, discards the unauthenticated text,
+stops, and keeps the pin and any saved credential. The missing-`pairing` stop
+does not apply to this one answer. Any other answer or failure keeps the
+`changed-key` stop. Save or trust nothing from this probe. It never starts
+admission, a guest visit or a session.
+
+### Pairing identity
+
+The host has one self-signed X.509 certificate C and P-256 key per PC user,
+shared by games that can reach the common key and device list, readable only
+by that user. Only the host process loads or creates this state. The fixed name is `couch-host.internal`, with validity from the past to decades
+ahead. A run-only key has its own in-memory list. Replacing a key invalidates
+all approvals for that key. An unreadable key requires explicit repair or
+replacement.
+
+For new app enrollment, `GET /client/session/certificate.der` on the chosen
+authority (HTTP for local HTTP entry, trusted HTTPS for HTTPS entry). Reply
+200, `application/pkix-cert`, identity encoding, one exact DER certificate
+C, 1…4096 bytes. Refuse PEM, chains, extra bytes and redirects. Hash the
+whole body with SHA-256 as F and construct sole-certificate trust from those
+same bytes. Match the scanned `k` if present and the reduced offer's
+fingerprint. A returning app uses saved C directly.
+
+Connect to the same host and port using HTTPS/WSS, SNI and expected name
+`couch-host.internal`, exact leaf C, no early data or public-root fallback.
+Obtain the reduced offer there and fix its `gameId` for this attempt. For
+digits the initial offer is only a consistency check and the certificate
+is a candidate until both confirmations. Save the pin only as specified in
+the enrollment exchange. Guests retain the original transport and layer
+limits. Every paired app TCP path uses the verified pin. Send a saved app
+secret only inside that pin.
+
+Index hosts by F and games on them by game ID. Remember all verified
+addresses beside F. Compare addresses by canonical host and effective port
+across schemes, including resolved IP and original name. Try every saved pin
+for an address first, regardless of announcements. For a saved or scanned
+pairing host a failed pin, changed fingerprint or missing pairing stops for
+explicit re-pairing or removal. No HTTP fallback except the single
+unavailable-offer probe in [entry and reduced offer](#entry-and-reduced-offer).
+Pairing another fingerprint at that address moves only the address, keeping
+the earlier PC's pin, credential and other addresses. Reconnect, rename,
+another seat, address or game on that PC require no new approval for a known
+app.
+
+### Admission records and bytes
+
+Use one control WebSocket at `/client/session/control`, or primary `/ws`
+for the older page, through approval, selection and play. Use WS or WSS
+according to the selected transport. Admission follows upgrade and precedes
+session creation, subscriptions and any legacy envelope. A fresh local
+handle owns callbacks and the socket. Keep WebSocket keepalives enabled.
+
+Below, `>` is device to host and `<` is host to device. `record(a,b)` denotes
+one JSON text message with `type:"record"` and exactly fields `a` and `b`.
+Admission (including secondary socket attach) follows
+[encoding and limits](#encoding-and-limits) with a 4096-byte limit including
+combined fragments. Reject unknown fields, duplicate keys, unexpected
+binary, invalid UTF-8, malformed binary strings, wrong order or state and
+extra records. There is no generation, minor tolerance or `session_event`
+for admission records.
+
+Every binary field is a canonical unpadded base64url string, checked by
+decoding and re-encoding.
+
+| Field | Bytes | Characters | Meaning |
+| --- | --- | --- | --- |
+| `clientId` (I) | 16 | 22 | Local requester ID, one per fingerprint and storage namespace, shared across tabs |
+| `requestId` (R) | 16 | 22 | Fresh enrollment ID, retained for recovery of that enrollment |
+| `session` (L) | 16 | 22 | Digits session ID |
+| `deviceId` (Dv) | 16 | 22 | Persistent device ID |
+| `s` (J) | 16 | 22 | QR join secret |
+| `k` (F) | 32 | 43 | Certificate fingerprint |
+| `secret` (S0) | 32 | 43 | Native device secret |
+| `key` (B) | 32 | 43 | Browser key |
+| `claimSecret` (K) | 32 | 43 | Digits claim secret |
+| `nonce` (Nd) | 32 | 43 | Device nonce |
+| `challenge` (Nh) | 32 | 43 | Host challenge |
+| `claim`, `commit`, `proof` | 32 each | 43 each | Hashes or MACs |
+| `ticket` (T) | 32 | 43 | Control admission ticket |
+| `admission` (A) | 32 | 43 | WebTransport admission value |
+
+Use independent cryptographic randomness for non-derived values and fail
+closed if it is unavailable. Device samples I, R, K and Nd. Host samples L,
+Dv, Nh, S0, J, T, A and by-name B. Never reuse fresh values across exchanges.
+I only limits requests. Compare secrets, hashes and MACs in constant time.
+`name` (N) is a display string (1…256 UTF-8 bytes, nonblank, no controls),
+exactly as entered without normalization. It labels the device without
+fixing the player. Choose it before asking. `level` is `player`, `play` or
+`full`. `expiresMs` is integer milliseconds 1…90000, rounded down from the
+host's remaining deadline, expiring at zero.
+
+Browser `address` (O) is its selected game HTTP(S) origin, ASCII 1…320
+bytes, lowercase scheme, URL-serialized hostname (ASCII IDNA, canonical IP,
+IPv6 bracketed), explicit decimal effective port including 80/443. No final
+slash, user info, trailing dot, query or fragment. Use the
+[host address rules](#transport-and-host-identity), also allowing a game's
+own page at its serving origin. Compute O from the chosen game target before
+the exchange. The challenge, launcher site and forwarded headers cannot
+supply it.
+
+The host reconstructs O independently from the actual listener scheme,
+local port and validated Host. Require equal port and an accepted address
+(the local destination IP, `localhost` for loopback, the machine's name or
+its exact `.local` form, the advertised-host override or a name in the
+certificate used). HTTPS also requires the matching TLS name. A tunnel uses
+its actual published game endpoint. Reject arbitrary Host, suffix-only
+`.local` matches, proxies claiming another authority and O mismatch. Reject
+duplicate, missing or malformed Host on public HTTP/1.1 and duplicate or
+null Origin. Separately check any Origin against the exact same origin or
+configured client or legacy site including port. Missing Origin confers no
+authority. The listener reports the certificate used (pinned, domain or
+direct IP), TLS name, local address and port, and repeated Host, Origin and
+X-Couch-Ticket. A handler unable to take these answers 503. The `appQr`,
+`appProof` and `digits` flows require the pinned listener, and the `webQr`,
+`webName` and `webOpen` flows forbid it.
+
+#### Digests
+
+Let H be SHA-256 and M(key,data) be HMAC-SHA-256, yielding all 32 bytes.
+E(label,fields…) encodes the ASCII string `couch-pair/1/` plus label as its
+first field, followed by the listed fields in order. Prefix every field,
+including the first, with an unsigned two-byte big-endian byte count. Use
+decoded binary and exact UTF-8 text bytes without BOM, terminator or JSON.
+
+| Value | Computation |
+| --- | --- |
+| F, stored native verifier | H(C), H(S0) respectively, raw |
+| `claim` | H(E("claim", K)) |
+| `commit` | H(E("commit", Nd, claim, N, F)) |
+| Comparison | H(E("code", L, F, claim, N, Nh, Nd)), first 8 bytes interpreted as unsigned big-endian integer, modulo 1000000 |
+| Browser QR field sequence Q | F, O, I, Dv, N, Nd, Nh (separate fields) |
+| QR key B | HKDF extract P = M(Nh,J), expand B = M(P,E("browser-key", Q) followed by the single raw byte 0x01) |
+| QR proof | M(B,E("browser-qr", Q)) |
+| Browser possession proof | M(B,E("browser-proof", F, O, Dv, Nh, Nd)) with fresh challenge and nonce |
+| WebTransport prefix | First 16 bytes of H(E("wt-prefix", A)), in order |
+
+Display the comparison as exactly six decimal digits with leading zeros
+and one space after the third digit, for example `046 992`. Never transmit
+the digits.
+
+### Native admission
+
+| Order | Checks |
+| --- | --- |
+| `> appQr(clientId,requestId,name,s)` | Only after QR fingerprint and TLS checks. Check J, time and count atomically. QR grants `player`. |
+| `> digits(clientId,requestId,name,claim,commit)` then `< digitsChallenge(session,challenge,expiresMs)` | Device samples K and Nd first. Host reserves a wait, fixes the commitment, then samples fresh Nh. No second commitment on this socket. |
+| `> reveal(session,nonce)` then `< compare(session,expiresMs)` | Consume the sole reveal, recompute commit with host's own F, destroy the wait on mismatch. Both compute the digits. PC shows N and the digits, device asks whether PC shows the same digits. |
+| PC Yes yields `< claimReady(session,expiresMs)` | Both human answers are required, in either order. Both prompts start on No and ignore presses for 500 ms. |
+| Device Yes and `claimReady` yield `> claimDevice(session,claimSecret)` | Match L throughout on this socket. Check live PC consent and H(E("claim",K)) once before consuming L. No saved pin on PC Yes alone. |
+| Either approved path yields `< appKey(deviceId,secret)` then `> appProof(deviceId,secret)` | Host first saves only H(S0) provisionally. Device atomically saves C, F, verified addresses, Dv and S0 before proving. Storage failure cancels. Host checks type, ID and hash, promoting on first proof. |
+| Returning first message `> appProof(deviceId,secret)` | Use saved credential inside saved pin, remembering newly verified addresses on successful proof. A matching native secret arriving over plaintext is revoked immediately and refused. ID alone cannot revoke it. |
+
+The QR path skips the digits records. A key can be issued in the digits
+path only after both confirmations. Wrong state or an exchange on another
+socket fails.
+
+### Browser admission (including older page)
+
+| Order | Checks |
+| --- | --- |
+| `> webQr(clientId,requestId,name,address,nonce)` then `< qrChallenge(deviceId,challenge)` | Match scanned F to offer. Host samples fresh Dv and Nh for this socket. No QR use charged yet. |
+| `> qrProof(deviceId,proof)` then `< webChallenge(deviceId,challenge)` | Device derives B, saves Dv and B before sending the QR MAC. Host checks it once against every live code, charges the matching code atomically and provisions at `player`. Send a new Nh only on success. |
+| `> webName(clientId,requestId,name,address)` then `< waiting(expiresMs)` | Wait for PC consent by name, without digits. |
+| PC Yes yields `< webKey(deviceId,key)` then `< webChallenge(deviceId,challenge)` | Provision random B and send it exactly once followed by fresh Nh. Device saves Dv and B. |
+| Returning first message `> webOpen(deviceId,address)` then `< webChallenge(deviceId,challenge)` | Fresh Nh bound to this socket, Dv, F and O. |
+| All three end with `> webProof(deviceId,nonce,proof)` | Sample fresh Nd, match Dv and use possession proof. Consume Nh before comparing, promote on first proof. |
+
+Store Dv and B indexed by F in the page's origin storage before first proof,
+or keep them in memory for the visit and warn when storage is unavailable.
+Use `crypto.getRandomValues` on HTTP too. A browser on the game's own page
+knows a device only in that origin (including address and port). The
+dedicated site can know a PC across games. Keep J and derivation intermediates
+in memory until `admitted` or abandonment. Host keeps J for its QR lifetime.
+The browser QR path never sends J to the host. A browser over either scheme
+has at most `play`.
+
+A saved proof takes precedence over QR and guest. Otherwise use the scan
+first, then `guest` if allowed, else `digits` or `webName` according to client.
+`> guest(name)` as first message is allowed only with `ask:false`. It needs
+no credential and gives unremembered `play`. A changed saved identity stops
+for explicit pairing. A new browser origin without a saved device asks anew.
+
+### Deadlines, recovery and refusal
+
+Allow 10 s to open and per machine reply. Host allows 10 s for the first
+record and each machine response. Challenges are single-use. Suspend the
+machine reply limit for human decisions, allowing 90 s total from accepting
+`digits` or `webName`, including both answers and `claimDevice`. Use monotonic
+time. The device caps its deadline by 90 s from sending the request and by
+now plus each received `expiresMs`, taking the shorter remaining time. No
+late reply extends a deadline. Push answers. Never retry on the same socket.
+
+Before admission `> cancel()` abandons the exchange and closes, as does a
+local No. Disconnect abandons consent and invalidates challenges too. A
+cancel crossing `admitted` keeps the saved key and ends only the connection.
+Reconnect while waiting needs new R, L, nonces and human answers. A deliberate
+PC No for `digits` or `webName` refuses new asks from I for 600 s. Under the
+shared per-user lock allow four human waits total, one per I, two per source
+IP and one in-flight enrollment per I. A concurrent duplicate loses with
+`too-many-requests`, except the exact native QR recovery below. A human wait
+occupies its quota until the 90 s end unless the PC answers sooner. Once
+`digitsChallenge` is sent the global and address places stay reserved even
+on close, cancel, error or bad commitment. Free the in-flight I reservation
+on close, error or first proof. QR skips the human wait queue. Challenges
+are bounded by connection limits and 10 s.
+
+Each opening of a QR in a game generates fresh J and a random code ID. It
+is valid while shown and for 120 s after hiding. Reopening preserves the
+earlier code's own remaining time and count. **New code** ends all earlier
+codes immediately. Count eight distinct successful provisions per code,
+including pending first uses, with no refunds. Every such device keeps the
+code ID. Show the name and Forget on provisioning, mark joined on first
+proof. Forgetting a device provisioned by a code ends that code if still
+live and redraws a new one before the displaying game acknowledges Forget.
+PC approval by name or digits grants `player` by default with optional `play`.
+
+Reserve list space atomically on provisioning. A provisional credential
+expires 120 s from first issue. For a lost `appKey`, accept an exact repeat
+of I, R, N and J if both provisional record and code are still live. Close
+the earlier socket if open, take over its reservation, keep Dv and replace
+S0 and its hash. No second use or timer reset, even at eight uses. Check this
+before capacity checks. Never overwrite a promoted record or reissue a
+forgotten or expired provisional record. Refuse a changed tuple or any other
+remembered repeat as replay. Scope R to I and the accepting game. Keep QR
+request IDs until both code and provisioning lifetimes end, manual request
+IDs until the later of 90 s from request or provisional expiry. Web and
+digits repeats cannot resend a key or reuse consent.
+
+After a lost answer with saved credentials prove again, even against a
+provisional record. For a browser QR loss keep J in memory and send `webOpen`
+first. On `forgotten` only, a new `webQr` with fresh R may use J while still in
+memory. A scanned attempt never switches itself to name approval. Ask for
+another scan if it cannot recover. Other lost first keys need fresh approval
+with a new R, except for the exact app QR recovery above.
+
+At each proof and on insertion expire disconnected browser records at
+5,184,000 seconds (60 days) or more since the later of last valid proof and
+latest connection end across games. Connected devices and permanent app
+approvals never age out. At 64 records remove only expired browser or
+provisional records, else `list-full`.
+
+Before admission `< pairError(code,text)` terminates. `code` is a string,
+`text` is display text in the host default language. Invalidate immediately,
+allow up to 2 s for the peer to close after text, then close with WebSocket
+code 1008. Oversize uses 1009 and invalid UTF-8 uses 1007. Never echo
+credentials. No answer or timeout closes locally. Display the text and stop.
+Offer fresh approval for `forgotten` or `expired`. A denied proof cannot
+fall back to guest automatically.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid` | Syntax, phase, commit mismatch or wrong transport |
+| `replay` | Consumed request |
+| `refused` | No, silence, bad proof or guest forbidden |
+| `forgotten` | Missing saved ID |
+| `expired` | Timeout or record expiring during check |
+| `new-code` | Unknown, expired or exhausted code, or bad QR MAC (ask for a new code) |
+| `too-many-requests` | Request limit |
+| `list-full` | No room (forget a device first) |
+| `changed-key` | Identity mismatch (may also be diagnosed locally) |
+| `unavailable` | Host failure |
+
+A bare old session join with a valid generation gets ordinary `denied`
+with that generation and upgrade text, code `approval-needed` only with a
+minor. It grants no admission. See also [refusals](#refusals).
+
+### Ticket and session handoff
+
+After proof under the shared lock check key, approval switch, device, proof
+material, expiry and level, promote and record use atomically. Register a
+cancellable connection before confirming under lock. Recheck on revision
+change, rejecting deletion, key or credential replacement, level reduction
+or newly forbidden guest. Serialize ticket publication with register
+cancellation. A concurrent Forget either invalidates confirmation or finds
+the registered connection. Never recreate a forgotten ID from a cached
+decision.
+
+The only successful admission finish is `< admitted(ticket,level)`. T is
+fresh random, in memory only, bound to issuing process, control socket,
+principal, effective level, peer IP, transport and game origin, then the
+actual assigned route and allowed lanes. Normalize IPv4-mapped IPv6 to IPv4
+for IP comparison. Check live registration on every request and atomically
+register any child before work.
+
+Stop the admission reader on `admitted`. Fetch the full offer with the ticket
+on the same path and with the same minor and locale negotiation. Require
+negotiated minor 1, the `gameId` fixed by the reduced offer and an ordinary
+offer without `pairing`. Before join authorize only the full offer, list,
+icons, profile and predictor under existing rules and the effective level. Only now run
+`session_start`. A refused full offer closes the socket. The host requires
+that a full offer succeeded before accepting `join`. Allow 5 minutes from
+ticket issuance for selection regardless of refresh. The host then closes
+normally; a client still showing the list proves again silently and keeps
+the list. No ordinary host records before join.
+
+Hand the open socket and single reader to session code with the returned
+`viewGeneration`. The first ordinary message is `join` with no ticket echo
+on its owner socket. Start 30 s and 120 s join limits from join, 30 s picture
+limit from stream. For legacy primary `/ws`, skip full offer, session start
+and generation; send the existing legacy envelope only after `admitted`.
+Check legacy watch and joins separately.
+
+Cancel, loss, timeout or leave ends the socket and ticket, invalidates
+callbacks and cancels linked work. After start use the existing leave or
+disconnect event. Seat change, retry and reconnect require fresh proof,
+ticket and full offer. A secondary socket cannot transfer or renew T.
+
+### Requests with tickets
+
+Keep the shared list and live register outside any reloadable handler. An
+incompatible handler answers 503. Check admission before dispatch, refusing
+by default. Public access is
+GET/HEAD of shipped page files, `/app-boot.json`, certificate and reduced
+offer, restricted upgrades and browser preflights. Discovery is unchanged.
+Internal endpoints retain their loopback and seat token checks. Seat pipes
+inherit the allocating host's authorization. Loopback alone grants nothing.
+Keep capture bearer, stream hello and audio token checks. Routes locate data
+and preserve stable texture cache keys. A host that supports pairing never
+exposes seat capture or seat-mode WebTransport listeners to the network,
+even when asking is off.
+
+Every admitted HTTP request carries exactly one `X-Couch-Ticket: <T>` header
+without a Bearer prefix, including the full offer, list, icons, profile,
+predictor, stream files and sound. Missing, duplicate, malformed, stale or
+foreign credentials give 403 with empty no-store reply, including an invalid
+ticket on the offer. Only absence of the header on offer yields the reduced
+shape. Bad origin gives 403 before upgrade, host unavailability 503. Strip
+ticket before relay. GET of legacy `/res`, `/models`, `/spines`, `/bg` and
+`/geoclips` art may omit the ticket only for a peer IP with a live admitted
+legacy connection. These contain no player data.
+
+Every secondary WebSocket starts with `> attach(ticket)`, then waits for
+`< attached()` before native protocol traffic. Includes
+`/render-stream/ROUTE/ws` (picture and `render-stream-audio.1`), `/audio`,
+`/ws?lane=audio`, `/ws?seat=ROUTE` with or without `lane=stream-audio`,
+`/ws?watch=1` and any extra `/ws`. Only primary `/ws` without seat, watch or
+lane can start legacy admission. Match T, route, lane and watch level. Only
+an authorized legacy owner can attach a watch without prior join. Missing,
+wrong or late attach closes with 1008 within 10 s, without data. Preserve
+subprotocol. Terminate the external upgrade, consume attach and authorize
+before opening upstream, then pass existing hello and frames unchanged.
+
+Allow cross-origin OPTIONS before admission, without credentials or
+application work. Allowed origin gets 204. Send `Access-Control-Allow-Origin`
+with exact page origin on preflight and actual replies including errors, and
+`Vary: Origin`. Allow GET, HEAD, POST, OPTIONS as supported by the route. Allow
+headers `X-Couch-Ticket, Authorization, Accept, Content-Type, Range,
+If-None-Match, If-Modified-Since` and expose `ETag, Content-Encoding,
+Content-Length, Cache-Control, Last-Modified, Content-Range`. No wildcard
+or credentials. Keep Origin checks on WebSockets too. Fetch with the ticket,
+credentials omitted, redirect error and cancellation in the authorized
+local-network permission window. Hand checked icon and art blobs to object
+URLs, revoke after decode or disposal. Fetch sound into ArrayBuffer for Web
+Audio or a blob URL for element playback, revoke on end or replacement.
+Apply the same gate to worker, legacy and tunnel requests.
+
+No credentials in URLs, cookies, redirects, logs, diagnostics or persistent
+request caches. Private immutable textures may keep stable cache keys in
+their authorized context. Never cache control data or credentials. The QR
+fragment is the sole link secret.
+
+### WebTransport admission
+
+In native shared mode sample independent A per control. Before stream reserve
+its prefix H(E("wt-prefix",A)) truncated to 16 bytes against control, peer IP,
+route and assigned hub port. Resample on collision. If reservation fails omit
+WebTransport. In a ticketed attempt with WebTransport,
+`descriptor.webTransport` requires `admission` beside `port` and
+`certificateHashes`. Preserve it through core and shell handoff. Derive the
+prefix from A. Only non-pairing hosts use the [route prefix](#webtransport).
+Browsers stay on relay.
+
+Picture and sound use that prefix with different UDP source ports. The QUIC
+v1 Initial destination ID is the prefix followed by four random bytes.
+Reject wrong source IP and stale prefixes. For a fresh Initial on a reused
+source tuple, validate a different prefix and IP first, then retire the old
+flow before routing the new one. No migration across admissions. Forward
+ciphertext unchanged. Require one lowercase `x-couch-ticket` header inside
+encrypted HTTP/3 CONNECT to `/render-stream` and independently to
+`/render-stream?protocol=render-stream-audio.1`, with the existing certificate
+hash pin. Check before accepting. Resources inherit the checked live
+connection.
+
+For each CONNECT the seat opens a private WebSocket to the allocating host's
+loopback browser port `/internal/wt-check`, using the existing
+`X-CouchCoop-Pipe-Token` (64 hex digits, owning seat). Send
+`> check(ticket,port,lane)` with observed loopback QUIC peer port (integer
+1…65535) and lane `picture` or `audio` from the actual protocol. Host maps
+(authenticated seat, forwarded loopback source port) to live flow, requiring
+the same T, prefix entry, route, lane permission and owner. Atomically
+subscribe then `< checked()` within 1 s. Otherwise close and reject CONNECT
+403. Seat closes check on QUIC end. Host closes it on invalidation. Either
+loss ends the WT session. Seats need no PC key or device list.
+
+Normal leave starts QUIC close before control leave. Invalidate the ticket
+immediately and stop application work on check loss, allowing opaque
+forwarding for at most 2 s to deliver the close. Revocation ends flows
+immediately, including linger. Other viewers continue. Failed opening within
+3 s falls back to relay with the same ticket and descriptor. Loss after
+opening requires fresh control, proof, T, A, prefix, source ports and checks.
+The existing [sound](#sound) limits including 5 s apply.
+
+### Levels and changes during play
+
+Each level includes the preceding one.
+
+| Level | Allows |
+| --- | --- |
+| `player` | Any player's seat, including one in use with a notice to that player. PC screen access is forbidden. |
+| `play` | Also PC gameplay, with its dialog, pause menu, settings and main menu closed to this level |
+| `full` | Every PC game screen including its pairing dialog and controls for approval, level and Forget, only for apps over the pinned connection |
+
+The developer console is unavailable at every level. An unreadable screen
+state is closed. Check screen and level in picture, audio, input, settings
+and the player list. When asking is off approved devices keep saved levels,
+and guests get `play` without storage.
+
+For a ticketed attempt, raising a level updates rights in place. After join
+send these ordinary records with the current positive `viewGeneration`.
+Before join queue the latest level until join.
+
+| Type | Additional fields | Handling |
+| --- | --- | --- |
+| `level` | `level` | Effective access level above |
+| `screen` | `reason`, `text` (display string) | PC screen blocked; cut picture, audio and input before any further frame |
+| `screenOpen` | none | Resume after recheck |
+
+`reason` is one of `dialog`, `menu`, `settings`, `main_menu`, `unreadable`.
+Show the explanation while blocked and remove it on `screenOpen`. A blocked
+join gets `denied` with its generation, `code:"screen-closed"`, `text` and
+`reason` with minor 1. In a ticketed attempt the core preserves the
+WebTransport admission value, passes known refusal codes and reasons to
+the shell and validates the three new records. A session without a ticket
+follows the existing minor rules. Legacy sends these three records without
+generation once its envelope starts.
+
+Owner end revokes T and closes children immediately. Forget, key
+replacement, level decrease and approval re-enabled revoke affected entries
+including pending and lingering flows, and release held inputs. On re-enable
+invalidate all outstanding tickets, disconnect guests and silently re-prove
+approved devices at their saved levels. The shared per-user list revision
+increases with every change. Read, change, write a new file and rename under
+lock. Each
+running game watches the file and checks the revision at least once per
+second, applying changes before acknowledgement. Forget, level decrease
+and re-enable succeed only after every running game applies them. After
+3 s report games still awaiting acknowledgement. Block new admission if the
+file is unreadable or lock unavailable, and end connections after 5 s of
+failure.
+
+### Pairing QR links
+
+Use a single ASCII byte-mode segment, error correction M, smallest fitting
+version, four quiet squares each side. Literal member order below, no
+escaping. X is a canonical allowed HTTP IPv4 and explicit decimal port
+1…65535 without leading zeros. Y is one distinct alternate home IPv4 per
+[other addresses](#other-addresses-in-a-link) inheriting that port. U and V
+are configured HTTPS origins without trailing slash, canonical as serialized
+by URL.origin, with no credentials, paths, query or fragment. F and J are the
+base64url fingerprint and join secret above. Optional `f` is an independent
+32-byte base64url tunnel fingerprint.
+
+| Form | Link |
+| --- | --- |
+| Game page and app | `http://X/#a=Y&k=F&s=J` (omit `a=Y&` if absent) |
+| Dedicated site | `U/#host=http://X&k=F&s=J` |
+| Older site | `V/?h=X#k=F&s=J` or `V/?h=X&f=f#k=F&s=J` |
+
+Apply the 2048-character scan limit, refusing duplicates, unknown members,
+malformed or partial pairing fragments without downgrade, and the usual
+address and text rules. Refuse rendering over QR capacity. Never truncate.
+Follow the usual choice of address and freeze it. Leave J out of the shown
+address and copied link. Extract the QR fragment into memory at browser
+bootstrap before loading other scripts, then immediately remove it with
+`history.replaceState`. Discard it on edit of target, cancel or completion.
+Never store J or send it to telemetry or logs.
+
+Where the browser blocks the HTTP game from the dedicated site, explicit
+**Open the game's page** may carry just the validated `http://X/#k=F&s=J`
+for the selected X. Build this from validated fields. No saved credential
+or ticket crosses origins. The destination's storage applies and the
+dedicated site's saved-device continuity does not.
+
+Old native readers of the first form with `#a=` drop the malformed alternate
+list but retain a valid front origin. A bare `#k` fails. The old `#host=` reader
+takes the whole tail as address and fails. The `?h=` reader ignores the
+fragment and uses `h` and optional tunnel `f` where supported, so the older
+page asks by name. Deploy the new dedicated-site reader before a game
+displays its new form. The pairing forms are additions to the existing
+unpaired link readers.
+
 ## Offer
 
 GET `/client/session/offer.json` before each attempt, with the
-[session minor](#session-minor) and [language](#host-language) queries. For example,
+[session minor](#session-minor) and [language](#host-language) queries. A
+[pairing](#pairing) host first gives the reduced offer and requires a ticket
+for the full offer. For example,
 
 ```json
 {
@@ -713,7 +1290,11 @@ The refusal has a string `code` and a display string `text`. The codes are
 * `name-unknown` when no player matches the supplied name;
 * `place-taken` for compatibility with hosts that refuse a changed place;
 * `access-off` when access to the host's screen is off;
-* `picture-unsupported` when the host cannot stream its picture.
+* `picture-unsupported` when the host cannot stream its picture;
+* `approval-needed` for the [reduced offer](#entry-and-reduced-offer) or
+  a pre-admission join;
+* `unavailable` for a pairing host without its required library;
+* `screen-closed` for a [blocked join](#levels-and-changes-during-play).
 
 `session_start` returns `{"error":"seat_unavailable","code":code,"text":text}`
 for a refused offer with a known code, omitting `code` for an unknown string.
@@ -722,11 +1303,15 @@ the result also includes a valid [`otherPage`](#older-page) if supplied.
 A refusal does not start an attempt or advance
 the generation. A malformed refusal on an otherwise unavailable offer is
 `invalid_offer`. The [refused offer vectors](vectors/session/refused-offer.json)
-contain the complete offers and expected core responses for each code.
+and [pairing offer vectors](vectors/session/pairing-offer.json) contain the
+complete offers and expected core responses for each code.
 
 With a negotiated minor, `denied` may include a `code` alongside `text`, using
-the same words. The core passes a known code and the text to the shell in the
-denied effect, and leaves an unknown code out. The effect is followed by the
+the same words. For a ticketed attempt a `screen-closed` denial also includes
+its [screen reason](#levels-and-changes-during-play), which the core passes
+through. Separate admission failures use
+[`pairError`](#deadlines-recovery-and-refusal). The core passes a known code
+and the text to the shell in the denied effect, and leaves an unknown code out. The effect is followed by the
 usual release and close with reason `denied`. Without the minor, the host
 sends the original `denied` record. For both offers and denials the shell
 explains `access-off` and `picture-unsupported` in its own language. Show the
@@ -883,19 +1468,23 @@ The `stream` descriptor of such an attempt may then also have
 
 `port` is 1…65535. `certificateHashes` holds 1 to 4 SHA-256 digests of the
 server's certificate, each 64 lowercase hexadecimal characters. Both members
-are required. Members besides them are ignored, and any other form is
-`invalid_control`. Without the negotiation, `webTransport` is a field the
-attempt does not know: with a minor it is ignored, otherwise it is refused.
+are required. In a ticketed attempt, `admission` is also required and preserved
+as specified in [WebTransport admission](#webtransport-admission). Ignore
+other members. A malformed required member is `invalid_control`. Without
+the negotiation, `webTransport` is a field the attempt does not know: with a minor it is ignored, otherwise it is refused.
 
-The host supplies the port and the hashes only. The client builds the rest:
+A pairing host also supplies the admission value. The client builds the
+rest of the connection as follows.
 
 * The address is `https://<IPv4>:<port>/render-stream`, from the host the
   player joined. A joined name is resolved to an IPv4 address.
-* The connection ID prefix is the first 16 bytes of SHA-256 over the ASCII text
-  `couch-webtransport/1:` followed by the 32-digit route, exactly as the
+* Without pairing the connection ID prefix is the first 16 bytes of SHA-256
+  over the ASCII text `couch-webtransport/1:` followed by the 32-digit route, exactly as the
   descriptor's `resourceBase` writes it. Route
   `00112233445566778899aabbccddeeff` gives the prefix
-  `027b45f13d8f0271ca76ac8d98eca554`. It is always set.
+  `027b45f13d8f0271ca76ac8d98eca554`. With a ticket instead use the prefix
+  derived from `admission` and put the ticket in the encrypted CONNECT as
+  specified in [Pairing](#webtransport-admission). Always set the prefix.
 
 Resource requests go over the same session. `resourceBase` stays the relay's.
 
@@ -1055,6 +1644,8 @@ sound failure ends the attempt.
 
 A minor lets a later host add to session 1 without ending the attempt of a
 client that does not know the addition. This version speaks minor 1.
+[Pairing](#pairing) uses minor 1 for the reduced offer and ticketed ordinary
+session records, with its own strict pre-session admission records.
 
 A client requests `/client/session/offer.json?minor=1&lang=en` for English.
 A host that predates minors ignores the query and answers without `minor`.
@@ -1121,8 +1712,10 @@ settings and 6 presets count what the host sent.
 ## Control
 
 Open one control WebSocket at `/client/session/control` for the attempt.
-Keep it open during play. The shell calls `session_event` with
-`{viewGeneration, event}`. Every event has a `type` plus the fields below.
+Keep it open during play. With [pairing](#ticket-and-session-handoff) this is
+the socket already opened for admission before the full offer. The rules
+below start with the ordinary join, after admission and player selection.
+The shell calls `session_event` with `{viewGeneration, event}`. Every event has a `type` plus the fields below.
 Use the generation returned by start, including on queued callbacks.
 Process returned `effects` in array order. A `send` effect contains a
 `message` object to serialize compactly as one control record. A failed
@@ -1131,15 +1724,17 @@ Never retry a send within the attempt.
 
 The shell ends an attempt with `disconnect` when one of these limits passes:
 
-* 30 s from the start without a `progress` or `stream` record from the host.
-* After `progress`: 120 s from the start without a `stream` record. A host may
+* 30 s from the start (from `join` for a ticketed attempt) without a
+  `progress` or `stream` record from the host.
+* After `progress`: 120 s from the start (from `join` for a ticketed attempt)
+  without a `stream` record. A host may
   first have to start a game for the player. Its own limits for that are normally
   shorter, and it answers `denied` with a reason when they pass. It sends
   `progress` before it starts that work.
 * 30 s from `stream` without a first picture. The time spent before it does not
   count.
 
-Every wire record in either direction contains `type` and `viewGeneration`
+Every ordinary wire record in either direction contains `type` and `viewGeneration`
 plus exactly the listed fields, subject to the [session minor](#session-minor)
 for host records. Bind the generation to the connection.
 It starts at 1 and increases on every successful start on this handle.
@@ -1165,7 +1760,7 @@ A replacement seat or stream requires a new attempt.
 | Host type | Additional fields | Handling |
 | --- | --- | --- |
 | `progress` | `text` (display string), optional `stage` with a negotiated minor | Show [progress](#join-steps). |
-| `denied` | `text` (display string), optional `code` with a negotiated minor | Report [refusal](#refusals) and terminate with `denied`. |
+| `denied` | `text` (display string), optional `code` with a negotiated minor, `reason` for a ticketed `screen-closed` denial | Report [refusal](#refusals) and terminate with `denied`. |
 | `attempt` | `attemptId` (ID) | Retain internally. Repetition is harmless. A changed ID is invalid. |
 | `seat` | `seatId` (ID), `playerId` (ID) with negotiated [player selection](#player-selection) | Assign once. Host owns routing. |
 | `access` | `allowed` (boolean) | Initially false. Revocation emits release before access, cancels pending requests and allows continued viewing. |
@@ -1174,6 +1769,10 @@ A replacement seat or stream requires a new attempt.
 | `settings` | `values`; see the [host settings record](#host-settings-record) | After seat, report host-effective values. |
 | `audio` | `state` (`on`, `off` or `unavailable`) | After a stream descriptor with [`audio`](#sound). The answer to an `audio` record, or `unavailable` unasked. |
 | `result` | `requestId`, `outcome`, `hostFrame` | Resolve one issued input. Outcome is `ok`, `refused` or `accessDenied`. Host frame is a counter, 4294967295 if unknown. Ignore duplicates and canceled results. |
+
+With a ticket the [level and screen records](#levels-and-changes-during-play)
+also belong to this table. Without a ticket the existing minor rules for
+unknown records apply to them.
 
 The host binds one presentation revision (a counter) to the stream for the
 lifetime of this attempt. It sends the revision from the same ready host view

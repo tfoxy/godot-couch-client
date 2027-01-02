@@ -4,6 +4,7 @@ mod gesture;
 pub mod guest;
 mod movement;
 mod offer;
+pub(crate) mod pairing;
 pub(crate) mod players;
 pub(crate) mod profile;
 mod wire;
@@ -52,13 +53,28 @@ fn id(v: &Value) -> Option<&str> {
 fn known_refusal_code(code: &str) -> bool {
     matches!(
         code,
-        "name-unknown" | "place-taken" | "access-off" | "picture-unsupported"
+        "name-unknown"
+            | "place-taken"
+            | "access-off"
+            | "picture-unsupported"
+            | "approval-needed"
+            | "unavailable"
+            | "screen-closed"
     )
 }
 
 /// The steps of a join a `progress` record may name.
 fn known_stage(stage: &str) -> bool {
     matches!(stage, "seat" | "starting" | "joining" | "picture")
+}
+
+fn screen_reason(value: &Value) -> Option<&str> {
+    value.as_str().filter(|reason| {
+        matches!(
+            *reason,
+            "dialog" | "menu" | "settings" | "main_menu" | "unreadable"
+        )
+    })
 }
 
 // A digest or a stream id of `len` hex digits, as the wire writes them.
@@ -167,6 +183,7 @@ struct Extensions {
     audio: bool,
     players: bool,
     aspect: bool,
+    ticketed: bool,
 }
 
 // The host records this client knows, with the fields of each besides `type`
@@ -175,7 +192,11 @@ fn host_fields(kind: &str, extensions: Extensions) -> Option<&'static [&'static 
     Some(match kind {
         "audio" if extensions.audio => &["state"],
         "ending" if extensions.aspect => &["reason"],
+        "denied" if extensions.ticketed => &["text", "code", "reason"],
         "denied" => &["text", "code"],
+        "level" if extensions.ticketed => &["level"],
+        "screen" if extensions.ticketed => &["reason", "text"],
+        "screenOpen" if extensions.ticketed => &[],
         "progress" => &["text", "stage"],
         "attempt" => &["attemptId"],
         "seat" if extensions.players => &["seatId", "playerId"],
@@ -223,7 +244,7 @@ fn drop_extras(record: &mut Value, extensions: Extensions) {
         if extensions.web_transport {
             kept.push("webTransport");
             if let Some(endpoint) = stream.get_mut("webTransport") {
-                retain_fields(endpoint, &WEB_TRANSPORT);
+                retain_fields(endpoint, web_transport_fields(extensions.ticketed));
             }
         }
         if extensions.audio {
@@ -243,7 +264,13 @@ fn drop_extras(record: &mut Value, extensions: Extensions) {
 }
 
 // Where the host serves WebTransport. The shell supplies the address.
-const WEB_TRANSPORT: [&str; 2] = ["port", "certificateHashes"];
+fn web_transport_fields(ticketed: bool) -> &'static [&'static str] {
+    if ticketed {
+        &["port", "certificateHashes", "admission"]
+    } else {
+        &["port", "certificateHashes"]
+    }
+}
 
 // The credential of the host's sound track, on a stream that has one.
 const AUDIO: [&str; 1] = ["token"];
@@ -253,8 +280,11 @@ fn audio_member(v: &Value) -> Option<()> {
     lower_hex(v["token"].as_str()?, 64).then_some(())
 }
 
-fn web_transport_endpoint(v: &Value) -> Option<()> {
-    exact(v, &WEB_TRANSPORT)?;
+fn web_transport_endpoint(v: &Value, ticketed: bool) -> Option<()> {
+    exact(v, web_transport_fields(ticketed))?;
+    if ticketed && !pairing::valid_digest(&v["admission"]) {
+        return None;
+    }
     matches!(number(&v["port"]), Some(1..=65535)).then_some(())?;
     let hashes = v["certificateHashes"].as_array()?;
     ((1..=4).contains(&hashes.len())
@@ -271,7 +301,7 @@ fn descriptor(v: &Value, extensions: Extensions) -> Option<()> {
         fields.push("inputEcho");
     }
     if let Some(endpoint) = v.get("webTransport").filter(|_| extensions.web_transport) {
-        web_transport_endpoint(endpoint)?;
+        web_transport_endpoint(endpoint, extensions.ticketed)?;
         fields.push("webTransport");
     }
     if let Some(audio) = v.get("audio").filter(|_| extensions.audio) {
@@ -359,7 +389,11 @@ impl Control {
             if self.active.is_some() {
                 return Err("already_active");
             }
-            let (selected, mut result) = match offer::negotiate(args)? {
+            let ticketed = match args.get("ticketed") {
+                Some(value) => value.as_bool().ok_or("invalid_input")?,
+                None => false,
+            };
+            let (selected, mut result) = match offer::negotiate(args, ticketed)? {
                 offer::Negotiated::Ready(selected, result) => (selected, result),
                 offer::Negotiated::Refused(reply) => return Ok(reply),
             };
@@ -377,6 +411,7 @@ impl Control {
                     audio: result["audio"] == true,
                     players: result["players"] == true,
                     aspect: result["aspect"] == true,
+                    ticketed,
                 },
                 languages: result["languages"].as_array().cloned().unwrap_or_default(),
                 minor: number(&result["minor"]),
@@ -693,6 +728,9 @@ impl Attempt {
                         let code = value.as_str().ok_or(bad)?;
                         if known_refusal_code(code) {
                             effect["code"] = code.into();
+                            if self.extensions.ticketed && code == "screen-closed" {
+                                effect["reason"] = screen_reason(&m["reason"]).ok_or(bad)?.into();
+                            }
                         }
                     }
                 } else {
@@ -700,6 +738,23 @@ impl Attempt {
                 }
                 effects.push(effect);
                 return Err("denied");
+            }
+            "level" if self.extensions.ticketed => {
+                check("level")?;
+                matches!(m["level"].as_str(), Some("player" | "play" | "full"))
+                    .then_some(())
+                    .ok_or(bad)?;
+                effects.push(m.clone());
+            }
+            "screen" if self.extensions.ticketed => {
+                exact(m, &["type", "viewGeneration", "reason", "text"]).ok_or(bad)?;
+                screen_reason(&m["reason"]).ok_or(bad)?;
+                plain(&m["text"], 256).ok_or(bad)?;
+                effects.push(m.clone());
+            }
+            "screenOpen" if self.extensions.ticketed => {
+                exact(m, &["type", "viewGeneration"]).ok_or(bad)?;
+                effects.push(m.clone());
             }
             "attempt" => {
                 check("attemptId")?;

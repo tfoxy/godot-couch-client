@@ -315,3 +315,30 @@ fn session_same() {
         true,
     );
 }
+
+#[test]
+fn session_pairing() {
+    replay(
+        "session/pairing",
+        include_str!("../../docs/vectors/session/pairing.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_pairing_offer() {
+    replay(
+        "session/pairing-offer",
+        include_str!("../../docs/vectors/session/pairing-offer.json"),
+        true,
+    );
+}
+
+#[test]
+fn session_pairing_session() {
+    replay(
+        "session/pairing-session",
+        include_str!("../../docs/vectors/session/pairing-session.json"),
+        true,
+    );
+}

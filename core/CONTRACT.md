@@ -418,6 +418,128 @@ contract for these calls. Each named case replays its ordered call array in a
 fresh handle. Both shell bindings can replay the same inputs and compare the
 complete JSON outputs, including arrays, with JSON numeric equality.
 
+## Pairing admission
+
+The device's half of [pairing v1](../docs/session.md#pairing) uses
+`pairing_start` and `pairing_event` on a session handle, independently of
+ordinary session negotiation. The caller selects the method from the checked
+reduced offer and saved credentials, opens the control socket within 10 s,
+and binds a fresh handle to that socket. It owns networking, secure randomness,
+storage and the UI. A returned `admitted` effect ends pairing successfully and
+hands the existing socket to the caller. A new attempt must use a fresh socket
+and handle. No host record goes through the ordinary session reader yet.
+
+Call `session_start` to read the reduced offer. It returns
+`{error:"seat_unavailable",code:"approval-needed",text,gameId,pairing}` for
+usable v1 pairing metadata without allocating a generation. The returned
+`pairing` contains `version`, `k`, `gameName`, `ask` and recognized `methods`.
+Unknown method IDs and extra fields are left out. A caller selects only a
+method appropriate to its transport and client kind, and may use `guest` only
+with `ask:false`. An unsupported pairing version or a list of methods the
+core cannot use leaves the refusal alone. Malformed pairing is `invalid_offer`.
+The refusal `unavailable` without pairing metadata is also passed through.
+The [offer vectors](../docs/vectors/session/pairing-offer.json) exercise the
+reduced offer and ordinary refusal codes.
+
+For a saved or scanned app host whose certificate request or pinned connection
+fails, the caller may use the single unauthenticated offer probe specified in
+[entry and reduced offer](../docs/session.md#entry-and-reduced-offer). Only a
+valid `unavailable` refusal without `pairing` ends the attempt with the app's
+own localized pairing-unavailable message and the pin and saved credential
+kept. Every other result keeps the `changed-key` stop. The probe never starts
+an app flow or session.
+
+All inputs below are JSON objects with exactly the listed fields. Binary
+values are the canonical unpadded base64url strings in the wire contract.
+`nowMs` is the caller's monotonic integer millisecond clock, nondecreasing
+within the attempt. `pairing_start` takes `mode`, `nowMs` and these fields.
+
+| Mode | Additional fields |
+| --- | --- |
+| `webQr` | `k`, `scanK`, `address`, `clientId`, `requestId`, `name`, `nonce`, `s` |
+| `webName` | `k`, `address`, `clientId`, `requestId`, `name` |
+| `webOpen` | `k`, `address`, `deviceId`, `key` |
+| `guest` | `name`, `ask` (must be false) |
+| `appQr` (native) | `certificate`, `k`, `expectedK`, `address`, `tlsVerified`, `clientId`, `requestId`, `name`, `s` |
+| `digits` (native) | `certificate`, `k`, `address`, `tlsVerified`, `clientId`, `requestId`, `name`, `nonce`, `claimSecret` |
+| `appProof` (native) | `certificate`, `k`, `expectedK`, `address`, `tlsVerified`, `deviceId`, `secret` |
+
+`k` is the fingerprint in the selected origin's reduced offer. `scanK` or
+`expectedK` is the scanned or saved fingerprint. `address` is the finalized
+canonical game origin with explicit effective port. The caller enforces the
+session's endpoint policy and fixes that origin before starting. It supplies
+all random values using a cryptographically secure source, including fresh
+nonces for each browser proof. Do not create a request if randomness fails.
+
+Native callers check the certificate response status, content type and
+identity encoding as specified by the wire contract. They then call stateless
+`pairing_certificate` with `certificate`
+(the DER body, base64url) and optional `k` (scanned or saved fingerprint).
+It checks the size and exact single-certificate DER envelope, computes the
+whole-body hash and returns `{"ok":true,"k":"…"}`. A malformed envelope
+returns `invalid_certificate`, a fingerprint mismatch `changed-key`. The TLS
+implementation must validate the X.509 contents, use those exact bytes as the
+sole trust anchor and verify the exact leaf and name `couch-host.internal`.
+Only after doing so and reading the reduced offer inside that connection can
+the caller start an app flow with `tlsVerified:true`. For digits this is
+candidate trust until both confirmations. `pairing_prefix`, also native only,
+takes `{admission}` and returns `{"ok":true,"prefix":"…"}` with the
+16-byte admission prefix in base64url.
+
+`pairing_event` takes `{nowMs,event}`. Event objects are:
+
+| Type | Other fields and meaning |
+| --- | --- |
+| `receive` | `text`, the original complete UTF-8 text record. Optional `nonce` (fresh 32 bytes), mandatory when accepting `webChallenge`. The browser can supply it for every received record. |
+| `stored` | `ok`, acknowledgement of the last `save` effect. |
+| `answer` (native) | `yes`, the local digits comparison answer. The core ignores presses within 500 ms of showing it. |
+| `tick` | None. Call at the deadline to expire an unanswered exchange. |
+| `cancel` | None. Abandon the flow and send cancel. |
+| `disconnect` | None. Abandon without sending on the lost socket. |
+
+Successful calls return `{ok:true,effects:[...]}` and, while pairing is active,
+`deadlineMs` on the same monotonic clock. Arm a one-shot timer for that
+deadline and replace it after each successful call. A successful start sends
+one initial record. A local argument error leaves the attempt intact. Invalid
+host records, pair errors, cancellation, disconnect and timeouts end it with
+`{ok:false,effects:[...]}`. A new attempt needs a new handle even after the
+core has cleared the old state. `pairing_not_started`, `already_active` and
+`wrong_phase` report invalid local call order. The effects are ordered:
+
+| Type | Fields and action |
+| --- | --- |
+| `send` | `message`, serialize as a text admission record on this socket only. |
+| `waiting` | `expiresMs`, remaining human deadline. |
+| `compare` (native) | `digits` (six digits with a space), `expiresMs`. Show the comparison, with No as the initial selection. |
+| `save` | Browser: `k`, `deviceId`, `key`. Native: `certificate`, `k`, `address`, `deviceId`, `secret`. Save atomically indexed by fingerprint, then acknowledge with `stored`. |
+| `saveAddress` (native) | `k`, `address`. Add this verified address to the saved host after successful returning proof. |
+| `pairError` | Host's validated `code` and `text`. Display text and stop. |
+| `admitted` | `ticket`, `level`. Stop the pairing reader and continue with the full offer and the same control socket. |
+| `close` | `reason`. Close and invalidate callbacks; discard any connection ticket. |
+
+A native `save` failure cancels. A browser with unavailable persistent
+storage keeps the key in memory for the visit, warns and acknowledges `stored`
+with `ok:true` only once the in-memory copy is retained. The browser QR key
+is saved before `qrProof`, and the by-name path accepts either storage or the
+web challenge first, sending `webProof` only once both have arrived.
+
+The caller rejects binary frames, invalid UTF-8 and oversized admission
+frames before calling the core, with the wire contract's close codes.
+It keeps the scanned secret in memory separately from the pairing
+handle until admission or abandonment, never in persistent storage. On a
+lost browser QR answer, try saved `webOpen` first. On `forgotten` only, a new
+socket and request ID can retry `webQr` with the retained secret. Never switch
+to name or guest automatically after a failed scan or saved proof. For native
+QR lost before saving, retain the exact request tuple for the protocol's
+recovery rule. If storage succeeded, reconnect by proving the saved credential.
+On a cancel crossing admission preserve the saved credential and close the
+socket. The caller must not log any of these arguments, records or effects.
+
+The shared [pairing vectors](../docs/vectors/session/pairing.json) include
+native-only cases (names beginning `native-`) which the Wasm runner reports
+as skipped. Native certificate handling, digits and the app secret path are
+excluded from the web core build.
+
 ## Layered sessions
 
 The stateful calls `session_start` and `session_event` implement
@@ -433,6 +555,24 @@ includes it. The shell then starts its receiver with
 It returns `webTransport: true` on the same terms. Only then does it accept a
 stream descriptor's [`webTransport`](../docs/session.md#webtransport) and pass it
 to the shell.
+For a [ticketed attempt](../docs/session.md#ticket-and-session-handoff), pass
+`ticketed: true` to `session_start` after admission and after checking that the
+full offer is for the selected game. Omit it or pass `false` for a host without
+pairing. The flag is a JSON boolean, and a ticketed offer must negotiate minor
+1 and have no `pairing` member. The caller owns the ticket and the control
+socket; the core never needs the ticket value or adds it to `join`.
+When WebTransport is negotiated in a ticketed attempt, a stream descriptor's
+optional `webTransport` member must contain the canonical 32-byte `admission`
+value, which the core preserves in the stream effect. Without a ticket it
+ignores that field under the ordinary minor rules. The host can omit the
+whole endpoint to use relay.
+After join, the core validates and returns `level`, `screen` and `screenOpen`
+records as effects, and includes the required screen `reason` in a ticketed
+`screen-closed` denial. See [levels and changes during play](../docs/session.md#levels-and-changes-during-play).
+Unknown fields in those records follow minor tolerance. When `ticketed` is
+false, the three types and the denial's reason are unknown additions. The
+caller applies the effects to its picture, sound and input.
+
 It returns `audio: true` on the same terms. Only then does it accept a stream
 descriptor's [`audio`](../docs/session.md#sound). After such a descriptor it also
 takes the shell's `audio` event and passes the host's `audio` record to the

@@ -63,6 +63,8 @@ pub fn call(method: &str, input: &str) -> String {
         }
         "resolve" => Ok(SettingsSession::start(input)?.resolved()),
         "session_players" => session::players::call(input),
+        #[cfg(not(target_arch = "wasm32"))]
+        "pairing_certificate" | "pairing_prefix" => session::pairing::native_call(method, input),
         _ => Err("unknown_method"),
     })
 }
@@ -71,6 +73,7 @@ pub fn call(method: &str, input: &str) -> String {
 #[derive(Default)]
 pub struct Session {
     control: session::Control,
+    pairing: Option<Box<session::pairing::Pairing>>,
     profile: Option<session::profile::Profile>,
     settings: Option<SettingsSession>,
     metrics: MetricsSession,
@@ -91,6 +94,7 @@ impl Session {
     pub fn call(&mut self, method: &str, input: &str) -> String {
         dispatch(input, |input| match method {
             "session_start" | "session_event" => self.control.call(method, input),
+            "pairing_start" | "pairing_event" => session::pairing::call(&mut self.pairing, method, input),
             "profile_start" => {
                 let (profile, settings, reply) = session::profile::start(input)?;
                 self.profile = Some(profile);
