@@ -8,7 +8,7 @@ import { loadCore, type Core } from '../core'
 import wasmUrl from '../core/pkg/couch_client_core_wasm_bg.wasm?url'
 import { WasmCoreAdapter } from './wasm-core'
 import { parseMetricsScenario } from './fixture-metrics'
-import { fixturePack, sessionFixtureProfile } from './fixture-pack'
+import { fixtureGame, sessionFixtureProfile } from './fixture-game'
 import { SessionHost } from './session-host'
 import { SessionProfile } from './session-profile'
 import { streamView } from './stream-view'
@@ -24,8 +24,8 @@ const core = await loadCore(wasmUrl)
 if (query.has('session')) sessionFixture(core)
 else {
   const scenario = parseMetricsScenario(query.get('metrics'))
-  const api = new WasmCoreAdapter(core, fixturePack.manifest, {}, () => app.unmount(), scenario)
-  const app = createApp(App, { pack: fixturePack, api })
+  const api = new WasmCoreAdapter(core, fixtureGame.manifest, {}, () => app.unmount(), scenario)
+  const app = createApp(App, { fixture: fixtureGame, api })
   app.mount('#app')
 }
 

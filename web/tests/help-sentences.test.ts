@@ -24,16 +24,16 @@ it.each([
   const { default: App } = await import('../src/App.vue')
   const { WasmCoreAdapter } = await import('../src/wasm-core')
   const { core } = await import('./test-core')
-  const { fixturePack } = await import('../src/fixture-pack')
+  const { fixtureGame } = await import('../src/fixture-game')
   const manifest: SettingsManifest = {
-    ...fixturePack.manifest, presets: [],
+    ...fixtureGame.manifest, presets: [],
     settings: [{ key: 'shared', label: 'Shared', type: 'bool', default: false, scope: 'host',
       applies: 'session', help: 'Help words' }],
   }
   const api = new WasmCoreAdapter(core, manifest, {})
   host = document.createElement('div')
   document.body.append(host)
-  app = createApp(App, { pack: { ...fixturePack, manifest }, api })
+  app = createApp(App, { fixture: { ...fixtureGame, manifest }, api })
   app.mount(host)
   await nextTick()
   host.querySelector<HTMLButtonElement>('.settings-button')!.click()

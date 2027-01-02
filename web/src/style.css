@@ -15,7 +15,7 @@ button { cursor: pointer; color: inherit; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--size-focus) solid var(--color-accent); outline-offset: var(--size-focus); }
 /* A gamepad can follow a tap, when focus-visible still expects a pointer. */
 body.pad-focus :is(button, input, select, [tabindex]):focus { outline: var(--size-focus) solid var(--color-accent); outline-offset: calc(-1 * var(--size-focus)); }
-.shell, .pack-view { position: absolute; inset: 0; }
+.shell, .game-view { position: absolute; inset: 0; }
 
 /* The last picture stays under the controls until the new stream draws. */
 .entry:has(.reconnect) { position: relative; z-index: 1; }

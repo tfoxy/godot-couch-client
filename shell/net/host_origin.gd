@@ -269,18 +269,6 @@ static func _home_ipv4(host: String) -> bool:
 		or host.begins_with("192.168.") or host.begins_with("169.254.") or host == "127.0.0.1"
 
 
-static func from_address(address: String) -> String:
-	var authority: String = address.strip_edges()
-	var port_start: int = authority.rfind(":")
-	if authority.begins_with("[") and port_start < authority.rfind("]"):
-		port_start = -1
-	var host: String = authority if port_start < 0 else authority.left(port_start)
-	var port: String = "13337" if port_start < 0 else authority.substr(port_start + 1)
-	if host.trim_prefix("[").trim_suffix("]").length() > 253 or port.length() > 5:
-		return ""
-	return normalize("http://%s:%s" % [host, port])
-
-
 static func _valid_ipv6(host: String) -> bool:
 	var compressed: int = host.find("::")
 	if compressed != host.rfind("::") or host.contains(":::"):

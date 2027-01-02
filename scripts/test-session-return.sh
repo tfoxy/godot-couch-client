@@ -13,7 +13,7 @@ echo "Return evidence $out"
 trap 'rm -f "$out/key.pem" "$out/untrusted.pem"' EXIT
 export XDG_DATA_HOME="$out/data"
 project="$out/project"
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project" --layered
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project"
 cp "$REPO/tests/"{session_download_test,session_return_test,session_transport_test}.gd "$project/"
 # The host's certificate, a trusted one for another name, and one that nobody trusts.
 certificate() {

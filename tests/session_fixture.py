@@ -34,6 +34,10 @@ def read_until(child, log, pattern):
     raise RuntimeError(f"Missing {pattern} in {log.name}")
 
 
+def host_stopped(transcript):
+    return re.search(r"^session (?:stopped|pack requests \d+)$", transcript, re.M) is not None
+
+
 def timed_out(*_):
     raise TimeoutError("Native session fixture exceeded its deadline")
 

@@ -3,7 +3,6 @@ extends Control
 const Texts = preload("res://shell/ui/texts.gd")
 
 signal host_selected(origin: String, host_name: String)
-signal packs_requested
 
 const Discovery = preload("res://shell/net/discovery.gd")
 const HostOrigin = preload("res://shell/net/host_origin.gd")
@@ -18,7 +17,6 @@ const ScanScreen = preload("scan_screen.gd")
 const Resolver = preload("res://shell/scan/resolver.gd")
 static var UNENCRYPTED := Texts.t("hosts.unencrypted")
 
-var layered: bool = false
 var mobile_controls := OS.has_feature("mobile")
 var edge_settings := OS.has_feature("mobile") and not OS.has_feature("android")
 var saved_hosts: SavedHosts
@@ -26,7 +24,7 @@ var saved_hosts: SavedHosts
 var announcements: Discovery.Announcements
 var settings: PlayerSettings
 var gamepad := ConnectingView.Gamepad.new()
-## The layered address box reads every form of join link a scanned code can hold. Not in a browser.
+## The native address box reads every form of join link a scanned code can hold. Not in a browser.
 var native := not OS.has_feature("web")
 ## For a typed or pasted local name. Tests replace it before the screen is ready.
 var resolver := Resolver.new()
@@ -48,7 +46,6 @@ var _discovery: Discovery = Discovery.new()
 var _nearby_rows: Dictionary[String, Control] = {}
 
 @onready var _auto_join: CheckButton = %AutoJoin
-@onready var _keep_screen_on: CheckButton = %KeepScreenOn
 @onready var _area: Control = $SafeArea
 @onready var _status: Label = %Status
 @onready var _nearby: VBoxContainer = %Nearby
@@ -75,7 +72,7 @@ func _ready() -> void:
 	# Leaving the field saves the name. The focus moves on rather than away, since
 	# Tab and the arrows need a control to start from.
 	_player_name.text_submitted.connect(func(_value: String) -> void:
-		(_auto_join if layered else _keep_screen_on).grab_focus())
+		_auto_join.grab_focus())
 	_auto_join.toggled.connect(func(on: bool) -> void:
 		if settings.save_auto_join(on) != OK:
 			_status.text = Texts.t("hosts.could_not_save_automatic_join"))
@@ -85,8 +82,6 @@ func _ready() -> void:
 		retrying = true
 		_select(_retry_origin, _retry_name)
 		retrying = false)
-	%Packs.pressed.connect(_open_packs)
-	_keep_screen_on.toggled.connect(_save_keep_screen_on)
 	_address.get_parent().resized.connect(_fit_address)
 	resized.connect(_fit)
 	_fit()
@@ -127,7 +122,7 @@ func _back() -> void:
 ## The first host, or else the way to enter one: the scanner where there is one. A
 ## focused text field would open a phone's keyboard, so a phone starts on a button.
 func _default_focus() -> Control:
-	for list: VBoxContainer in ([_saved, _nearby] if layered else [_nearby, _saved]):
+	for list: VBoxContainer in [_saved, _nearby]:
 		for row: Node in list.get_children():
 			if row is HBoxContainer:
 				return row.get_child(0) as Control
@@ -167,12 +162,9 @@ func _notification(what: int) -> void:
 func present(reason: String) -> void:
 	%RetryHost.hide()
 	var returned: bool = not reason.is_empty()
-	%Packs.visible = not layered
-	_address.placeholder_text = Texts.t("hosts.address_example") if layered else Texts.t("hosts.host_or_host_port")
 	_fit_address()
-	if layered and %Player.get_parent() != %Lists:
-		# The pack screen keeps its original form. Sessions put the name and
-		# remembered hosts first, with discovery below manual entry.
+	if %Player.get_parent() != %Lists:
+		# The name and remembered hosts come first, with discovery below manual entry.
 		%Player.reparent(%Lists, false)
 		%Lists.move_child(%Player, 0)
 		%Lists.add_theme_constant_override("separation", _size("space_2"))
@@ -181,11 +173,7 @@ func present(reason: String) -> void:
 		%Form.move_child(_status, 0)
 		%Form.move_child(%ScanCode, 2)
 		%Form.move_child(%RetryHost, 1)
-		%NoNearby.hide()
-		%NoSaved.hide()
 		_nearby.visible = not _nearby_rows.is_empty()
-	_keep_screen_on.get_parent().visible = not layered
-	_auto_join.visible = layered
 	_leave_tasks()
 	%ScanCode.visible = _scanner.available
 	# One main button on a screen.
@@ -194,7 +182,6 @@ func present(reason: String) -> void:
 	_fit()
 	_status.text = ScreenLayout.display_text(reason)
 	refresh_settings()
-	_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
 	_refresh_saved()
 	_discovery.announcements = announcements
 	_discovery.start()
@@ -212,10 +199,9 @@ func offer_retry(origin: String, host_name: String) -> void:
 
 
 func refresh_settings() -> void:
-	_player_name.text = settings.session_name if layered else settings.player_name
+	_player_name.text = settings.session_name
 	_auto_join.set_pressed_no_signal(settings.auto_join)
-	if layered:
-		%Lists.visible = not settings.session_name.is_empty() or not saved_hosts.list().is_empty()
+	%Lists.visible = not settings.session_name.is_empty() or not saved_hosts.list().is_empty()
 
 
 func dismiss() -> void:
@@ -294,12 +280,11 @@ func _style() -> void:
 	for box: BoxContainer in [%Form, %Lists]:
 		box.add_theme_constant_override("separation", _size("space_3"))
 	for box: BoxContainer in [%Manual, _nearby, _saved, %Manual.get_node("Entry"),
-			%Player, _keep_screen_on.get_parent()]:
+			%Player]:
 		box.add_theme_constant_override("separation", _size("space_2"))
-	for control: Control in [_address, %ScanCode, %Connect, %RetryHost, _player_name, _keep_screen_on, %Packs, _auto_join]:
+	for control: Control in [_address, %ScanCode, %Connect, %RetryHost, _player_name, _auto_join]:
 		control.custom_minimum_size.y = _size("touch")
 	var switch_drawing := SwitchDrawing.new()
-	switch_drawing.apply(_keep_screen_on)
 	switch_drawing.apply_in_form(_auto_join, %Identity)
 
 
@@ -315,7 +300,7 @@ func _arrange() -> void:
 	var column: float = (_area.size.x - side * 2 - bar - _size("space_6")) / 2
 	var wide: bool = _area.size.x > _area.size.y and column >= _column_width()
 	_sections.vertical = not wide
-	_sections.move_child(%Form, 1 if layered or wide else 0)
+	_sections.move_child(%Form, 1)
 	_sections.add_theme_constant_override("separation", _size("space_6" if wide else "space_4"))
 	for margin: String in ["margin_left", "margin_right"]:
 		_margin.add_theme_constant_override(margin, side)
@@ -356,12 +341,11 @@ func _focus_in_view() -> bool:
 
 
 func _add_nearby(info: Dictionary) -> void:
-	if layered and (not info.origin.begins_with("http://") or HostOrigin.session_origin(info.origin).is_empty()):
+	if not info.origin.begins_with("http://") or HostOrigin.session_origin(info.origin).is_empty():
 		return
 	var host_name: String = info.name if info.name is String else ""
 	_nearby_rows[info.origin] = _add_host(_nearby, info.origin, host_name, false)
 	_nearby.show()
-	%NoNearby.hide()
 	if _focus_in_view():
 		_follow_focus()
 
@@ -377,8 +361,7 @@ func _remove_nearby(origin: String) -> void:
 	_nearby_rows.erase(origin)
 	_nearby.remove_child(row)
 	row.queue_free()
-	_nearby.visible = not layered or not _nearby_rows.is_empty()
-	%NoNearby.visible = not layered and _nearby_rows.is_empty()
+	_nearby.visible = not _nearby_rows.is_empty()
 	if held:
 		var other: Node = _nearby.get_child(mini(index, _nearby.get_child_count() - 1))
 		var next: Control = other.get_child(0) as Control if other is HBoxContainer else _default_focus()
@@ -393,10 +376,8 @@ func _refresh_saved() -> void:
 			_saved.remove_child(row)
 			row.queue_free()
 	var entries: Array[Dictionary] = saved_hosts.list()
-	_saved.visible = not layered or not entries.is_empty()
-	%NoSaved.visible = not layered and entries.is_empty()
-	if layered:
-		%Lists.visible = not settings.session_name.is_empty() or not entries.is_empty()
+	_saved.visible = not entries.is_empty()
+	%Lists.visible = not settings.session_name.is_empty() or not entries.is_empty()
 	for entry: Dictionary in entries:
 		_add_host(_saved, entry.origin, entry.name, true)
 
@@ -418,7 +399,7 @@ func _add_host(list: VBoxContainer, origin: String, host_name: String, can_forge
 	if show_title:
 		_add_line(lines, title, &"")
 	_add_line(lines, address, &"CouchMutedLabel" if show_title else &"")
-	if layered and origin.begins_with("http://"):
+	if origin.begins_with("http://"):
 		var warning := _add_line(lines, UNENCRYPTED, &"CouchMutedLabel")
 		# The warning is never cut short.
 		warning.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -497,21 +478,21 @@ func _connect_address() -> void:
 	resolver.cancel()
 	var entered := _address.text.strip_edges()
 	# Only a link: a name typed by itself is looked up below.
-	var link := native and layered and entered.contains("://")
+	var link := native and entered.contains("://")
 	var target: Dictionary = HostOrigin.scanned_address(entered) if link else {}
 	if target.has("resolve"):
 		_status.text = ScanScreen.LOOKING
 		_looking_others = HostOrigin.listed_others(target)
 		resolver.start(target.resolve, target.port)
 		return
-	var address := HostOrigin.entered_address(entered) if layered else entered
-	var origin: String = HostOrigin.session_origin(address) if layered else HostOrigin.from_address(address)
+	var address := HostOrigin.entered_address(entered)
+	var origin: String = HostOrigin.session_origin(address)
 	# A join link that the box's own reading does not know.
 	if origin.is_empty() and target.has("origin"):
 		origin = target.origin
 		address = origin
 	# A name typed by itself, or left by a link's `#host=`, is looked up too.
-	if origin.is_empty() and native and layered:
+	if origin.is_empty() and native:
 		var typed: Dictionary = HostOrigin.typed_address(address)
 		if typed.has("resolve"):
 			_status.text = ScanScreen.LOOKING
@@ -519,7 +500,7 @@ func _connect_address() -> void:
 			resolver.start(typed.resolve, typed.port)
 			return
 	if origin.is_empty():
-		_status.text = Texts.t("hosts.invalid_address_or_name") if layered else Texts.t("hosts.enter_a_host_or_host_port")
+		_status.text = Texts.t("hosts.invalid_address_or_name")
 		return
 	# An accepted join link gives way to the host it named.
 	if address != entered:
@@ -547,22 +528,11 @@ func _select(origin: String, host_name: String, others: Array[String] = []) -> v
 func _save_name() -> void:
 	if settings == null:
 		return
-	var result := settings.save_session_name(_player_name.text) if layered else settings.save_name(_player_name.text)
+	var result := settings.save_session_name(_player_name.text)
 	if result != OK:
 		_status.text = Texts.t("hosts.could_not_save_your_name")
 		return
-	_player_name.text = settings.session_name if layered else settings.player_name
-
-
-func _open_packs() -> void:
-	_save_name()
-	packs_requested.emit()
-
-
-func _save_keep_screen_on(on: bool) -> void:
-	if settings.save_keep_screen_on(on) != OK:
-		_keep_screen_on.set_pressed_no_signal(settings.keep_screen_on)
-		_status.text = Texts.t("hosts.could_not_save_the_screen_setting")
+	_player_name.text = settings.session_name
 
 
 func _enter_tree() -> void:

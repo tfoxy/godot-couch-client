@@ -140,7 +140,7 @@ const tabs = computed(() => {
 const tab = computed<TabId>(() => onSession.value ? 'session'
   : !paged.value ? 'settings' : current.value.group)
 
-// Outside the grammar of setting keys, so that no pack setting is taken for it.
+// Outside the grammar of setting keys, so that no setting is taken for it.
 const PRESETS = 'shell:presets'
 const pageKeys = computed(() => {
   const page = paged.value ? [current.value] : sections.value

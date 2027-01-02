@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Produce a local distribution without the editor projects, demo or signing inputs.
+# Produce a local distribution without the editor projects or signing inputs.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ $# == 0 || ( $# == 1 && $1 == --debug ) ]] || { echo "usage: $0 [--debug]" >&2; exit 2; }
-export COUCHCLIENT_LAYERED=1
 [[ -z "${COUCHCLIENT_ANDROID_ARGS:-}" ]] || {
   echo 'COUCHCLIENT_ANDROID_ARGS is for device checks. Unset it to prepare files for others.' >&2; exit 1;
 }
@@ -38,8 +37,6 @@ with tempfile.TemporaryDirectory(dir=root) as scratch:
     shutil.copy(linux / "godot-couch-x86_64.AppImage", folder)
     for source, name in [(root, "android"), (windows, "windows"), (linux, "linux")]:
         report = json.loads((source / "build.json").read_text())
-        if report["entry"] != "layered":
-            raise SystemExit(f"Unexpected {name} entry")
         report["template"] = Path(report["template"]).name
         if name == "windows":
             report["files"] = members

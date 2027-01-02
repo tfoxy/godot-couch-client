@@ -1,21 +1,12 @@
-# Pack format 2 test vectors
+# Test vectors
 
-The test-only RSA key pair is public, and no release shell trusts it.
-
-`manifest.json` signs the exact inner bytes in its `manifest` field. `fingerprint.txt`
-pins the SHA-256 fingerprint of the public key's DER SubjectPublicKeyInfo. To reproduce
-the envelope, generate the fixture PCKs with `scripts/make-pck-fixtures.py <dir>` and
-sign `valid.pck` with `fields.json` and `test-only-key.pem`.
-
-`settings.json` supplies the settings field for a valid schema and refusal cases. The vector
-runner feeds each schema to the signing CLI and generates signed manifests with the same
-schemas to verify the shell's decisions.
+`settings.json` supplies format-2 settings validation cases.
 
 `settings-3.json` contains format-3 settings and presets cases. Each named case has
 `settings`, `presets`, and the two expected validation results, `validSettings` and
 `validPresets`. Preset validation requires a valid format-3 schema. Run
-`scripts/test-settings-schema.sh` to exercise both standalone validators against both
-settings vector files and compare their results.
+`scripts/test-settings-schema.sh` to exercise the Python validator against both
+settings vector files.
 
 ## Shared client core
 
@@ -35,35 +26,6 @@ Each replay entry and the live snapshot are ordinary ABI 1 inputs with
 separate call identities. The prediction integration tests in
 `core/tests/prediction.rs` also decode and validate segmented jobs, including
 historical geometry, current identity, retirement and re-anchoring.
-
-## Core API negotiation
-
-`core-api/negotiation.json` defines the demo pack's version negotiation fixtures. The
-core API test runner serves `pack-demo/packs/demo/core_api_fixture.tscn` with each
-declared `coreApi` range and checks the actual entry's API surface and negotiated
-version, or the reason shown on the hosts screen for a disjoint range.
-
-## Core API settings
-
-`core-api/settings.json` replays native format-2 and format-3 settings through the
-version 2 session object. Each case supplies a manifest, optional initial stored
-values and ordered steps with expected method results. The runner checks effective
-values, persisted values and the signal payload where specified. For refused edits
-it also compares the previous state and saved file. The `restart` step creates a
-fresh entry using the saved settings, and `block_save` and `unblock_save` exercise
-a failed atomic replacement. Run `scripts/test-core-api.sh` to replay these vectors
-alongside the actual pack negotiation fixtures.
-
-## Core API metrics
-
-`core-api/metrics.json` supplies ordered calls through the version 2 session API.
-The native runner uses a subscribed test Control and a fake clock (`t_us` in
-microseconds). `snapshot` steps compare the listed complete metrics delivered to
-the listener. The cases cover registered plain and main-thread probe pairs, missing,
-duplicate, expired and stale-run replies, and drawn frame observations. The runner
-also checks the timer, subscription and core buffer lifecycle through surface
-visibility changes, and health hint registration, refusal and eligibility through
-the settings and metrics session. Run `scripts/test-core-api.sh` to replay these cases.
 
 ## Discovery messages
 

@@ -1,31 +1,16 @@
 # Couch Client shell
 
-Android and Windows exports and direct staging default to the layered session client.
+Android, Linux and Windows exports and direct staging use the session client.
 Select a nearby host or enter its address. The available options are live view, extra
-controls and, over HTTPS, prediction. See [layered connections](#layered-session-entry).
+controls and, over HTTPS, prediction. See [session connections](#layered-session-entry).
 
-## Legacy compatibility
-
-Set `COUCHCLIENT_LAYERED=0` on either native build or pass `--legacy` to `scripts/stage-shell.py`
-for the separate legacy client. Launch in a fresh process. The legacy shell opens on a hosts screen. Select a discovered or saved host, or enter a host address.
-The shell mounts the host's client pack after checking its signed manifest, SHA-256 digest, and
-PCK directory. See the [pack format](../docs/pack-format.md).
-The pack sources live in [pack-demo](../pack-demo/). The builds stage the receiver and its native
+The builds stage the receiver and its native
 adapters from the sibling `godot-scenewire` checkout. Set `COUCHCLIENT_SCENEWIRE_ROOT` to use a
 different checkout.
 
-Use `-- --connect=http://host:13337` to start a connection directly. In debug builds,
-`--host-origin=<origin>` can select the host when `--connect` is absent, and `--pack-base=<url>`
-can fetch the pack from a separate server. `--player-name=<name>` sets the session name in debug
-builds while leaving the saved name unchanged. The hosts screen shows the reason when a connection
-or session ends. During a session, press Escape on desktop or Back on Android to open the leave
-confirmation. The shell restarts to switch to a pack with a different SHA-256 digest.
-The restart preserves headless mode. Godot consumes flags such as `--rendering-driver` and
-`--resolution`, so those flags are unavailable to the restarted process.
-
 Run the commands below from the repository root. Use non-mono Godot 4.8.
 
-## Android and desktop check
+## Android export
 
 Build the Linux and Android adapters in Scenewire with `render-stream/scripts/build-rs-core-ext.sh`
 and `render-stream/scripts/build-rs-core-ext-android.sh`. The build installs the official Android
@@ -38,16 +23,10 @@ Build the shared client core extension with `scripts/build-core-ext.sh` (Linux) 
 core vectors through the Linux extension and builds it first when it is missing.
 
 ```sh
-COUCHCLIENT_LAYERED=0 scripts/build-android-shell.sh
-scripts/check-desktop.sh
+scripts/build-android-shell.sh
 ```
 
-The legacy build writes `build/shell.apk` and `build/client-pack/manifest.json`. Pass `--debug` to export a
-debug APK. The demo is signed with the public test key. The desktop check passes its fingerprint
-to the development editor, uses private headless gamescope, and writes its verdict to
-`artifacts/shell/desktop-summary.json`. It takes a screenshot at `artifacts/shell/desktop-hosts.png`
-after the replay returns to the hosts screen. Pass `--bad-sha-only` for the headless hash rejection check.
-To serve the demo pack separately, run `scripts/serve-pack.py`.
+The build writes `build/shell.apk`. Pass `--debug` to export a debug APK.
 
 The APK carries a debug-stripped copy of the Android adapter. `build/build.json` records the digests
 of both copies, the version name and code, the package id and the signer certificate.
@@ -58,11 +37,6 @@ needs Android NDK 29.0.14206865. Set `COUCHCLIENT_ENGINE=official` to export wit
 the expected release certificate. Without the release keystore variables, a release build signs with
 the editor's debug keystore. Tagged releases are built in CI, as `docs/commit-and-release.md`
 describes.
-
-The legacy release shell pins only the `couch-coop` publisher key and ignores the development fingerprint argument.
-The Android demo replay through `scripts/check-device.sh` requires a debug APK that carries its
-arguments, because the app ignores arguments passed at launch. Build it with
-`COUCHCLIENT_LAYERED=0 COUCHCLIENT_ANDROID_ARGS='-- --connect=http://127.0.0.1:8765 --auto-approve-for-test' scripts/build-android-shell.sh --debug`.
 
 ## Linux AppImage
 
@@ -128,8 +102,6 @@ distribution. A local release-mode build may still use a development key.
 reports (`android.json`, `windows.json`, `linux.json`) and SHA256SUMS.
 Verify with `(cd build/native && sha256sum -c SHA256SUMS)`. Keep the Windows executable, application
 resources, DLLs and notices together. The application resource file `shell.pck` belongs to the shell.
-Layered builds do not generate, download or mount an executable demo pack. An older legacy build
-may have left separately served files in `build/client-pack/`. Distribute only the prepared files.
 The Android variants share an application ID. They replace each other on installation.
 
 The release workflow builds the same layered entry, from the Scenewire commit in
@@ -174,8 +146,8 @@ Older hosts show just the name form. If a host supplies
 an empty list, the app uses your saved name or asks for one if you have none. The app remembers
 the name you enter or pick, up to 256 UTF-8 bytes. It trims spaces around a name you type
 and keeps a listed name exactly as the host supplied it, including spaces around it.
-On upgrade it copies a custom name from the legacy client once, leaving the field blank
-for the device default. The two clients then keep separate names.
+When `settings.json` has a custom `player_name` and no `session_name`, the app copies it into
+the session name once, leaving the field blank for the device default.
 
 With **Join automatically next time** on and a name saved, the app joins by name as soon as
 the chosen host offers a session. **Cancel** or Android Back on player selection returns to
@@ -229,7 +201,7 @@ that interface for the HTTP checks. Use a trusted test network.
 Run `scripts/test-session.sh --through C` for live view or `--through B` to include
 local movement. Both clients run HTTPS at 1280×720, 2400×1080 and 1080×2400, plus
 HTTP at 1280×720. The suite checks explicit Join, balanced input, relay URLs and
-zero pack requests. It also checks that the browser shows guidance without local
+host shutdown. It also checks that the browser shows guidance without local
 network permission and that no requests reach the host in that attempt.
 
 Keep the host predictor enabled for B. The runner reads both raw offers on one port,

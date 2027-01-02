@@ -15,16 +15,13 @@ tests=(
   test-gen-dsh-config.py
   test-agents-override-hooks.sh
   test-core-ext.sh
-  test-core-api.sh
   test-session-boundary.sh
   test-session-return.sh
   test-scan.sh
   test-core.sh
-  test-signed-packs.sh
   test-settings-schema.sh
   ../tests/run_host_network.sh
   ../host/scripts/test.sh
-  test-trust.sh
   test-stage-shell.py
   test-prepare-web.py
   test-design.py

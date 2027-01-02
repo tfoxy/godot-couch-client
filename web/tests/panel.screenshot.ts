@@ -43,7 +43,7 @@ async function openSettings(page: Page) {
   await settled(page)
 }
 
-/** The DOM pack of the fixture. */
+/** The DOM game of the fixture. */
 async function openPanel(page: Page, scenario = 'good') {
   await page.goto(`${origin}/fixture.html?metrics=${scenario}`)
   await expect(page.locator('.stats-pill')).toHaveCount(0)
@@ -784,7 +784,7 @@ test('play controls have bare targets, a focus ring, and a gap for game input', 
       expect(box.y).toBe(side === 'top' ? 8 : height - 52)
       expect(box.x).toBe(alignment === 'left' ? 8 : alignment === 'right' ? width - 52 : width / 2 - 22)
       expect(other.x).toBe(box.x + (alignment === 'right' ? -52 : 52))
-      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.pack-view'),
+      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.game-view'),
         [Math.min(box.x, other.x) + 48, box.y + 20])).toBe(true)
     }
   }

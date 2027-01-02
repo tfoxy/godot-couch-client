@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
-import type { CoreApi } from './core-api'
+import type { CoreAdapter } from './core-api'
 
-const props = defineProps<{ api: CoreApi }>()
+const props = defineProps<{ api: CoreAdapter }>()
 const effects = ref(props.api.settings.effects_quality)
 const touchFeedback = ref(props.api.settings.touch_feedback)
 const selected = ref(2)

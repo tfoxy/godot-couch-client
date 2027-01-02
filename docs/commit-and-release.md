@@ -12,7 +12,7 @@ Optional body explaining what changed and why, wrapped at <=100 columns.
 Changelog: One sentence describing the change for a user or integrator.
 ```
 
-The scope is optional. Use an area such as `shell`, `packs`, or `tooling`. Mark a breaking change with
+The scope is optional. Use an area such as `shell`, `session`, or `tooling`. Mark a breaking change with
 `!` and explain what breaks in a `BREAKING CHANGE:` footer.
 
 | Type | Use | Changelog trailer |
@@ -35,11 +35,11 @@ Indent the continuation lines of a wrapped trailer. Each `Changelog:` trailer be
 commit can carry several.
 
 ```text
-fix(packs): report invalid pack metadata when mounting
+fix(session): report invalid profile metadata when joining
 
-Show the validation error so operators can identify a pack they need to rebuild.
+Show the validation error so operators can identify a host profile they need to correct.
 
-Changelog: Couch Client reports invalid pack metadata when a pack fails to mount.
+Changelog: Couch Client reports invalid metadata when a session profile is refused.
 ```
 
 ## Branches and hooks

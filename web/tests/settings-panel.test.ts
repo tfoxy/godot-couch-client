@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
 import SettingsPanel from '../src/SettingsPanel.vue'
 import { preferences } from '../src/join/preferences'
-import type { SettingsManifest, WebPack } from '../src/core-api'
+import type { SettingsManifest, GameFixture } from '../src/core-api'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core } from './test-core'
 import { CloseWatcherDouble } from './close-watcher-double'
-import { fixturePack } from '../src/fixture-pack'
+import { fixtureGame } from '../src/fixture-game'
 import { panelMemory } from '../src/panel-place'
 
 let app: VueApp | undefined
@@ -62,10 +62,10 @@ function key(target: Element, name: string) {
 }
 function help() { return element('.panel-help').textContent }
 
-async function mount(manifest: SettingsManifest = fixturePack.manifest, pack: WebPack | null = fixturePack,
+async function mount(manifest: SettingsManifest = fixtureGame.manifest, fixture: GameFixture | null = fixtureGame,
   stream?: ConstructorParameters<typeof WasmCoreAdapter>[5], access?: Ref<boolean>) {
   api = new WasmCoreAdapter(core, manifest, {}, undefined, undefined, stream)
-  app = createApp(App, { pack: pack ? { ...pack, manifest: { ...pack.manifest, ...manifest } } : undefined, api, access })
+  app = createApp(App, { fixture: fixture ? { ...fixture, manifest: { ...fixture.manifest, ...manifest } } : undefined, api, access })
   app.mount(host)
   await nextTick()
 }
@@ -152,7 +152,7 @@ describe('settings panel', () => {
   it('opens again where it was left, and measures nothing in between', async () => {
     const more = Array.from({ length: 6 }, (_, index) => ({ key: `more_${index}`, type: 'bool' as const,
       default: false, label: `More ${index}`, group: 'display' as const, applies: 'live' as const }))
-    await open({ ...fixturePack.manifest, settings: [...fixturePack.manifest.settings, ...more] })
+    await open({ ...fixtureGame.manifest, settings: [...fixtureGame.manifest.settings, ...more] })
     await resize(100)
     // Rows of 44 from the list's top, moved by its scroll.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -300,7 +300,7 @@ describe('settings panel', () => {
   })
 
   it('offers Session first only when there is something in it', async () => {
-    await open(fixturePack.manifest, null)
+    await open(fixtureGame.manifest, null)
     expect(tabs()).toEqual(['Session', 'Settings'])
     expect(currentTab()).toBe('Settings')
     await click('[data-tab="session"]')
@@ -402,7 +402,7 @@ describe('settings panel', () => {
   })
 
   it('shows one button for a single preset and every match among several', async () => {
-    const { manifest } = fixturePack
+    const { manifest } = fixtureGame
     await open({ settings: manifest.settings, presets: [manifest.presets[1]!] })
     expect(host.querySelectorAll('.preset-row button')).toHaveLength(1)
     expect(preset('balanced')?.getAttribute('aria-pressed')).toBe('true')
@@ -464,7 +464,7 @@ describe('settings panel', () => {
     app = undefined
   })
 
-  it('updates the mounted pack for live settings and names the control groups', async () => {
+  it('updates the mounted fixture for live settings and names the control groups', async () => {
     await open()
     const group = element('[data-setting-key="effects_quality"] [role="group"]')
     expect(document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent).toBe('Effects quality')
@@ -548,7 +548,7 @@ describe('settings panel', () => {
 
   async function openSession(manifest: SettingsManifest, allowed: boolean) {
     const access = ref(allowed)
-    await open(manifest, fixturePack, { hostAccess: () => access.value, inputEcho: false }, access)
+    await open(manifest, fixtureGame, { hostAccess: () => access.value, inputEcho: false }, access)
     return access
   }
   const dialog = () => host.querySelector('[role="alertdialog"]')
@@ -568,7 +568,7 @@ describe('settings panel', () => {
   })
 
   it('says a session is view only and disables only what goes to the host', async () => {
-    const access = await openSession(fixturePack.manifest, false)
+    const access = await openSession(fixtureGame.manifest, false)
     expect(element('.view-only').textContent).toBe('View only. The host has not given you control.')
     expect(button('[data-setting-key="freeze_background"] [role="switch"]').disabled).toBe(true)
     expect(button('[data-setting-key="custom_scale"] [role="switch"]').disabled).toBe(false)
@@ -611,7 +611,7 @@ describe('settings panel', () => {
   })
 
   it('closes the dialog when control of the host is lost', async () => {
-    const access = await openSession(fixturePack.manifest, true)
+    const access = await openSession(fixtureGame.manifest, true)
     const toggle = button('[data-setting-key="freeze_background"] [role="switch"]')
     toggle.focus()
     toggle.click()
@@ -1109,7 +1109,7 @@ describe('settings panel', () => {
 
   it('keeps focus on a category tab when the pages merge or split', async () => {
     room = 200
-    await open(fixturePack.manifest, null)
+    await open(fixtureGame.manifest, null)
     await click('[data-tab="display"]')
     element('[data-tab="display"]').focus()
     // Still paged: the same page's tab.
@@ -1199,7 +1199,7 @@ describe('settings panel', () => {
 })
 
 it.each([true, false])('groups independent device motion switches under Performance (shaders %s)', async hostShaders => {
-  api = new WasmCoreAdapter(core, fixturePack.manifest, {})
+  api = new WasmCoreAdapter(core, fixtureGame.manifest, {})
   app = createApp(SettingsPanel, { api, joining: true, statsPillOn: false, viewOnly: true, hostShaders })
   app.mount(host)
   await settle()

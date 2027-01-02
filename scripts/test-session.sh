@@ -39,18 +39,18 @@ unset COUCHCLIENT_SESSION_A VITE_COUCHCLIENT_SESSION_A COUCHCOOP_SESSION_A SESSI
 unset COUCHCLIENT_SESSION_B VITE_COUCHCLIENT_SESSION_B COUCHCOOP_SESSION_B
 run_session_check native
 for size in 1280x720 2400x1080 1080x2400; do
-  grep -Eq "^$size late=(True|False) checks=[1-9][0-9]* receipts=[1-9][0-9]* packs=0$" "$out/native.log" || {
+  grep -Eq "^$size late=(True|False) checks=[1-9][0-9]* receipts=[1-9][0-9]*$" "$out/native.log" || {
     echo "Missing native playback evidence for $size" >&2
     exit 1
   }
 done
-require_http native 'C native 1280x720 checks=[1-9][0-9]* receipts=4 balanced=1 predictors=0 packs=0'
+require_http native 'C native 1280x720 checks=[1-9][0-9]* receipts=4 balanced=1 predictors=0'
 run_session_check web
-grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* denial, [1-9][0-9]* inputs, [1-9][0-9]* relay requests, 0 pack or host application requests$' "$out/web.log" || {
+grep -Eq '^Web session: [1-9][0-9]* joins, [1-9][0-9]* submissions, [1-9][0-9]* denial, [1-9][0-9]* inputs, [1-9][0-9]* relay requests, 0 host application requests$' "$out/web.log" || {
   echo "Missing browser playback evidence" >&2
   exit 1
 }
-require_http web 'C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0 packs=0'
+require_http web 'C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0'
 echo "Layer C passed on native and web over HTTPS and HTTP"
 SESSION_JOINT_WEB_DIST="$REPO/web/dist" run_session_check joint
 if [[ $(grep -c '^Joint session:' "$out/joint.log") != 1 ]] ||
@@ -63,12 +63,12 @@ if [[ $2 != C ]]; then
     export SESSION_REQUIRE_PREDICTION=1
   fi
   run_session_check movement
-  grep -Fxq 'Layer B movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs' "$out/movement.log" || {
-    echo "Missing movement, release or pack evidence" >&2
+  grep -Fxq 'Layer B movement: 3 native, 3 web, 6 drags, 6 releases' "$out/movement.log" || {
+    echo "Missing movement or release evidence" >&2
     exit 1
   }
   for platform in native web; do
-    require_http movement "B $platform 1280x720 receipts=1 drags=1 releases=1 predictors=0 packs=0"
+    require_http movement "B $platform 1280x720 receipts=1 drags=1 releases=1 predictors=0"
   done
   echo "Layer B passed on native and web over HTTPS and HTTP"
 fi
@@ -77,6 +77,6 @@ if [[ $2 == A ]]; then
   export SESSION_PREDICTION=1
   unset SESSION_MOVEMENT_WEB_DIST
   scripts/test-session-movement.sh 2>&1 | tee "$out/prediction.log"
-  grep -Fxq 'Layer A movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs' "$out/prediction.log"
+  grep -Fxq 'Layer A movement: 3 native, 3 web, 6 drags, 6 releases' "$out/prediction.log"
   echo "Layer A passed on native and web"
 fi

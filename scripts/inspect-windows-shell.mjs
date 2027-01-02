@@ -9,8 +9,8 @@ const platform = process.argv[3] ?? "windows";
 assert(["windows", "linux"].includes(platform), `unexpected platform: ${platform}`);
 const listing = listPck(bytes);
 const files = new Map(listing.files.map((entry) => [entry.path, entry]));
-const entry = process.env.COUCHCLIENT_LAYERED === "0" ? "shell/shell.gd" : "shell/session/entry.gd";
-for (const path of entry === "shell/shell.gd" ? ["shell.gd"] : ["shell.gd", entry]) {
+const entry = "shell/session/entry.gd";
+for (const path of ["shell.gd", entry]) {
   assert(files.has(path), `missing entry script: ${path}`);
   assert.deepEqual(Buffer.from(pckEntryBytes(bytes, listing, files.get(path))),
     fs.readFileSync(new URL("../" + entry, import.meta.url)), "wrong entry in desktop export");
@@ -68,5 +68,4 @@ const extensionList = Buffer.from(
 assert(extensionList.includes("res://ext/rs_core.gdextension"), extensionList);
 assert(extensionList.includes("res://core_ext/couch_core.gdextension"), extensionList);
 assert(!listing.files.some((entry) => /\.(dll|so|wasm)$/i.test(entry.path)));
-assert(!listing.files.some((entry) => entry.path.startsWith("packs/demo/")));
 console.log(JSON.stringify(listing, null, 2));

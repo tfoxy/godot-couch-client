@@ -1,9 +1,9 @@
 extends SceneTree
 
 const SavedHosts = preload("res://net/saved_hosts.gd")
-const HOSTS_PATH: String = "user://hosts.json"
+const HOSTS_PATH: String = "user://session-hosts.json"
 const FIRST: String = "http://127.0.0.1:13337"
-const SECOND: String = "http://[2001:db8::1]:13338"
+const SECOND: String = "https://[2001:db8::1]:13338"
 
 var _failures: int = 0
 var _passed: int = 0
@@ -26,12 +26,12 @@ func _initialize() -> void:
 		and SavedHosts.new().list() == entries, "normalize trailing slash and persist most-recent-first order")
 
 	var refused: Array[String] = [
-		"", "https://lan-host:13337", "http://lan-host", "http://:13337", "http://lan-host:0",
-		"http://lan-host:65536", "http://lan-host:+13337", "http://lan-host:13337/start",
-		"http://lan-host:13337//", "http://user@lan-host:13337", "http://lan-host:13337?key=value",
-		"http://lan-host:13337#fragment", "http://bad host:13337", "http://2001:db8::1:13337",
-		"http://[lan-host]:13337", "http://[:]:13337", "http://[1::2::3]:13337",
-		"http://lan-host:13337\n",
+		"", "http://lan-host:13337", "http://lan-host", "https://:13337", "https://lan-host:0",
+		"https://lan-host:65536", "https://lan-host:+13337", "https://lan-host:13337/start",
+		"https://lan-host:13337//", "https://user@lan-host:13337", "https://lan-host:13337?key=value",
+		"https://lan-host:13337#fragment", "https://bad host:13337", "https://2001:db8::1:13337",
+		"https://[lan-host]:13337", "https://[:]:13337", "https://[1::2::3]:13337",
+		"https://lan-host:13337\n",
 	]
 	for origin: String in refused:
 		hosts.remember(origin, "Refused")
@@ -43,10 +43,10 @@ func _initialize() -> void:
 		and SavedHosts.new().list() == entries, "forget a normalized origin and persist removal")
 	var long_label: String = "é".repeat(512)
 	for port: int in range(13000, 13021):
-		hosts.remember("http://lan-host:%d" % port, long_label)
+		hosts.remember("https://lan-host:%d" % port, long_label)
 	entries = hosts.list()
-	_check(entries.size() == 20 and entries[0].origin == "http://lan-host:13020"
-		and entries[19].origin == "http://lan-host:13001"
+	_check(entries.size() == 20 and entries[0].origin == "https://lan-host:13020"
+		and entries[19].origin == "https://lan-host:13001"
 		and FileAccess.get_file_as_bytes(HOSTS_PATH).size() > 16384 and SavedHosts.new().list() == entries,
 		"cap the list at 20 and reload it even above the discovery packet limit")
 
@@ -73,26 +73,27 @@ func _initialize() -> void:
 		"complete a later replacement after recovery")
 
 	var data: DirAccess = DirAccess.open("user://")
-	_check(data != null and Array(data.get_files()) == ["hosts.json"]
-		and not FileAccess.file_exists(HOSTS_PATH + ".tmp"), "atomic replacement leaves only hosts.json")
+	_check(data != null and Array(data.get_files()) == ["session-hosts.json"]
+		and not FileAccess.file_exists(HOSTS_PATH + ".tmp"), "atomic replacement leaves only session-hosts.json")
 	_check_control_names(hosts)
 	_check_identifiers()
 	_check_session_origins()
 	_finish()
 
 
-## The layered client's own list takes what its connections take.
+## The saved list takes what session connections take.
 func _check_session_origins() -> void:
-	var hosts := SavedHosts.new(true)
+	DirAccess.remove_absolute(HOSTS_PATH)
+	var hosts := SavedHosts.new()
 	hosts.remember("http://localhost:13337", "This PC")
 	hosts.remember("http://100.86.76.72:13337", "Over the VPN")
 	hosts.remember("http://25.0.0.7:13337", "Refused")
 	hosts.remember("http://my-pc:13337", "Refused")
-	var origins: Array = SavedHosts.new(true).list().map(func(entry: Dictionary) -> String: return entry.origin)
+	var origins: Array = SavedHosts.new().list().map(func(entry: Dictionary) -> String: return entry.origin)
 	_check(origins == ["http://100.86.76.72:13337", "http://127.0.0.1:13337"],
 		"saves a 100.64 address, and localhost as 127.0.0.1: %s" % [origins])
 	hosts.forget("http://localhost:13337")
-	_check(SavedHosts.new(true).list().size() == 1, "forgets localhost by the address it was saved as")
+	_check(SavedHosts.new().list().size() == 1, "forgets localhost by the address it was saved as")
 
 
 ## The identifier is an added field: files without it and readers without it both go on.
@@ -140,11 +141,11 @@ func _write(text: String) -> void:
 
 
 func _check_control_names(hosts: SavedHosts) -> void:
-	hosts.remember("http://keep-me:13337", "Good")
+	hosts.remember("https://keep-me:13337", "Good")
 	var controls: Array[int] = [1, 11, 31, 10, 9]
 	var names: Dictionary[String, String] = {}
 	for control: int in controls:
-		var origin: String = "http://lan-host:%d" % (13338 + control)
+		var origin: String = "https://lan-host:%d" % (13338 + control)
 		var host_name: String = "A" + String.chr(control) + r"\vB"
 		hosts.remember(origin, host_name)
 		names[origin] = host_name
@@ -162,10 +163,10 @@ func _check_control_names(hosts: SavedHosts) -> void:
 
 func _check_limited_write() -> void:
 	var hosts: SavedHosts = SavedHosts.new()
-	hosts.remember("http://keep-me:13337", "Good")
+	hosts.remember("https://keep-me:13337", "Good")
 	var before: PackedByteArray = FileAccess.get_file_as_bytes(HOSTS_PATH)
 	var entries: Array[Dictionary] = hosts.list()
-	hosts.remember("http://lan-host:13338", "Second")
+	hosts.remember("https://lan-host:13338", "Second")
 	var after: PackedByteArray = FileAccess.get_file_as_bytes(HOSTS_PATH)
 	_check(before.size() > 0 and before.size() < 100 and entries.size() == 1 and before == after
 		and hosts.list() == entries and SavedHosts.new().list() == entries

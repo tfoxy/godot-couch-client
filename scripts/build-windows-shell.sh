@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build the Windows shell. COUCHCLIENT_LAYERED=0 also stages the legacy demo.
+# Cross-build the Windows shell.
 set -euo pipefail
 ulimit -c 0
 [[ $# = 0 ]] || { echo "usage: $0" >&2; exit 2; }
@@ -21,14 +21,12 @@ bash "$REPO/scripts/fetch-windows-template.sh"
 template="${GRC_WINDOWS_TEMPLATE:-$HOME/.cache/godot-render-stream/templates/4.8-stable/windows_release_x86_64.exe}"
 mkdir -p "$OUT"
 rm -f "$OUT/shell.exe" "$OUT/shell.pck" "$OUT/rs_core_ext.dll" "$OUT/couch_core_ext.dll" "$OUT/build.json"
-# Isolated staging leaves the Android build and its served packs untouched.
+# Isolated staging leaves the Android build untouched.
 python3 - "$REPO" "$RS" "$OUT" "$template" <<'PY'
 from pathlib import Path
-import os
 import shutil, subprocess, sys
 repo, rs, out, template = map(Path, sys.argv[1:])
-legacy = os.getenv('COUCHCLIENT_LAYERED') == '0'
-for name in ['shell', 'pack', 'legal'] if legacy else ['shell', 'legal']:
+for name in ['shell', 'legal']:
     shutil.rmtree(out / name, ignore_errors=True)
     (out / name).mkdir()
 subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
@@ -36,13 +34,9 @@ subprocess.run([sys.executable, str(repo / 'scripts/stage-shell.py'),
 presets = out / 'shell/export_presets.cfg'
 presets.write_text(presets.read_text().replace('[preset.1.options]',
     '[preset.1.options]\ncustom_template/release="' + template.as_posix() + '"'))
-scene = repo / ('shell/shell.tscn' if legacy else 'shell/session/entry.tscn')
+scene = repo / 'shell/session/entry.tscn'
 if (out / 'shell/shell.tscn').read_bytes() != scene.read_bytes():
     raise SystemExit('Unexpected launch scene')
-if legacy:
-    shutil.copytree(repo / 'pack-demo', out / 'pack', dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('.godot', '*.uid', '*.import'))
-    shutil.copy2(rs / 'protocol/golden-24/inline.rs24', out / 'pack/packs/demo/recording.rs24')
 ext = out / 'shell/ext'
 (ext / 'build/windows/x86_64').mkdir(parents=True)
 # A Windows-only descriptor avoids loading the runtime adapter into the Linux
@@ -69,16 +63,6 @@ run_editor() {
 run_editor "$OUT/shell" godot-notices.log --script "$REPO/scripts/godot-notices.gd" -- "$OUT/shell/legal/godot"
 # The licence and notice files also sit beside shell.exe, where a reader of the folder finds them.
 cp -R "$OUT/shell/legal/." "$OUT/legal/"
-if [[ ${COUCHCLIENT_LAYERED:-1} == 0 ]]; then
-  run_editor "$OUT/pack" pack-import.log --import
-  run_editor "$OUT/pack" pack-export.log --export-pack Pack "$OUT/demo.pck"
-  mise exec -- node "$REPO/scripts/inspect-pack.mjs" "$OUT/demo.pck" > "$OUT/pack-files.json"
-  sha="$(sha256sum "$OUT/demo.pck" | cut -d ' ' -f1)"
-  python3 "$REPO/tools/sign-pack.py" --pck "$OUT/demo.pck" \
-    --fields "$(cat "$REPO/scripts/demo-pack-fields.json")" \
-    --key "$REPO/docs/vectors/test-only-key.pem" --out "$OUT/client-pack"
-  rm "$OUT/demo.pck"
-fi
 run_editor "$OUT/shell" shell-import.log --import
 run_editor "$OUT/shell" windows-export.log --export-release 'Windows Desktop' "$OUT/shell.exe"
 mise exec -- node "$REPO/scripts/inspect-windows-shell.mjs" "$OUT/shell.pck" > "$OUT/shell-files.json"
@@ -99,7 +83,6 @@ def digest(path):
 assert (out / 'shell.exe').read_bytes() == template.read_bytes(), 'engine differs from official template'
 assert (out / 'shell.pck').stat().st_size > 0
 metadata = {
-    'entry': 'legacy' if os.getenv('COUCHCLIENT_LAYERED') == '0' else 'layered',
     'schema': 'windows-shell-build/1', 'godot_version': sys.argv[3],
     'app_version': os.environ['COUCHCLIENT_VERSION_NAME'],
     'template': str(template), 'template_sha256': digest(template),
@@ -118,6 +101,3 @@ metadata = {
 print(json.dumps(metadata, indent=2))
 PY
 echo "windows shell: $OUT/shell.exe"
-if [[ ${COUCHCLIENT_LAYERED:-1} == 0 ]]; then
-  echo "script pack manifest: $OUT/client-pack/manifest.json"
-fi

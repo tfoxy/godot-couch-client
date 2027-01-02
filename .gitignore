@@ -24,7 +24,6 @@ artifacts/
 *.keystore
 *.jks
 *.pem
-!docs/vectors/**/*.pem
 /core/target/
 
 /web/node_modules/

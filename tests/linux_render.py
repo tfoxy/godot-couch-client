@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 
-from session_fixture import free_port, hub, process, read_until, timed_out
+from session_fixture import free_port, host_stopped, hub, process, read_until, timed_out
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/lib"))
 from session_http import native_http
@@ -120,9 +120,9 @@ def with_host():
             log.write(host.stdout.read())
             if host.wait():
                 raise RuntimeError("Standalone host failed")
-    transcript = (out / "host.log").read_text().splitlines()
-    if "session release 1" not in transcript or "session pack requests 0" not in transcript:
-        raise RuntimeError("Expected a released live view with no pack requests")
+    transcript = (out / "host.log").read_text()
+    if "session release 1" not in transcript.splitlines() or not host_stopped(transcript):
+        raise RuntimeError("Expected a released live view and host stop")
     print("PASS standalone host join and relay")
 
 

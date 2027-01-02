@@ -22,7 +22,7 @@ signal page_changed
 
 const PlayerSettings = preload("res://shell/storage/player_settings.gd")
 const Layout = preload("res://shell/ui/screen_layout.gd")
-const Schema = preload("res://shell/packs/settings_schema.gd")
+const Schema = preload("res://shell/session/settings_schema.gd")
 const Profile = preload("profile.gd")
 const Kinds = preload("setting_kinds.gd")
 const Row = preload("setting_row.gd")

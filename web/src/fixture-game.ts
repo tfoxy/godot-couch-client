@@ -1,14 +1,9 @@
 import { createApp } from 'vue'
 import FixtureView from './FixtureView.vue'
-import type { WebPack } from './core-api'
+import type { GameFixture } from './core-api'
 
-export const fixturePack: WebPack = {
+export const fixtureGame: GameFixture = {
   manifest: {
-    format: 3,
-    game: 'Fixture game',
-    packId: 'fixture',
-    packVersion: '1',
-    coreApi: { min: 2, max: 2 },
     settings: [
       {
         key: 'refresh_rate', type: 'range', label: 'Refresh rate', default: 30,

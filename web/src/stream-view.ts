@@ -221,7 +221,7 @@ export function streamView(core: Core, host: SessionHost, anchor: string, descri
       hostShaders: host.hostShaders, panelMemory: panelMemory(host.origin),
       onBlocked(value: boolean) { blocked = value; refresh() } })
     app.mount(root)
-    root.querySelector('.pack-view')!.append(canvas)
+    root.querySelector('.game-view')!.append(canvas)
     return { adapter, app }
   }
   root.inert = true

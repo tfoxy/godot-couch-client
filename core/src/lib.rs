@@ -67,7 +67,7 @@ pub fn call(method: &str, input: &str) -> String {
     })
 }
 
-/// One handle per pack session. The shell owns storage and lifecycle.
+/// One handle per session. The shell owns storage and lifecycle.
 #[derive(Default)]
 pub struct Session {
     control: session::Control,

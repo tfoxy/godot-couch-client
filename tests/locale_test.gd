@@ -45,7 +45,7 @@ func check_host_screens() -> void:
 		var address: LineEdit = screen.get_node("%Address")
 		check(heading.text == expected.get("hosts.title") and connect_button.text == expected.get("hosts.connect")
 			and address.accessibility_name == expected.get("hosts.address")
-			and address.placeholder_text == expected.get("hosts.host_or_host_port"), "hosts screen in " + tag)
+			and address.placeholder_text == expected.get("hosts.address_example"), "hosts screen in " + tag)
 		screen.free()
 	Texts.language = original
 

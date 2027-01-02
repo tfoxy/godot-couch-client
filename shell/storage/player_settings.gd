@@ -6,7 +6,7 @@ const PATH: String = "user://settings.json"
 const MAX_NAME_LENGTH: int = 32
 const PICTURE_RESOLUTIONS: Array[float] = [1.0, 0.75, 0.5]
 
-## Session display strings are limited in UTF-8 bytes. Packs keep their own name.
+## Session display strings are limited in UTF-8 bytes.
 const SESSION_NAME_BYTES := 256
 static var _controls := RegEx.create_from_string(r"[\x{0000}-\x{001f}\x{007f}-\x{009f}]")
 static var _edges := RegEx.create_from_string(r"^\p{Z}+|\p{Z}+$")
@@ -66,7 +66,7 @@ func _init(model_name: String = OS.get_model_name()) -> void:
 			sound = data["sound"]
 		if data.get("sound_volume") is float or data.get("sound_volume") is int:
 			sound_volume = clampi(roundi(data["sound_volume"]), 0, 100)
-		# Record even an empty migration so a later change of model or pack name
+		# Record even an empty migration so a later change of model or stored player name
 		# cannot turn the old default into a join name.
 		if not data.has("session_name") and data.get("player_name") is String:
 			_unwritten = true

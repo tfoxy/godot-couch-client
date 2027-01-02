@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check shell staging of trust resources, the core extension and legal files."""
+"""Check shell staging of the session entry, the core extension and legal files."""
 from pathlib import Path
 import os
 import shutil
@@ -12,7 +12,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     scratch = repo / ".local"
     scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="stage-trust.", dir=scratch) as folder:
+    with tempfile.TemporaryDirectory(prefix="stage-shell.", dir=scratch) as folder:
         fixture = Path(folder)
         (fixture / "scripts").mkdir()
         receiver = fixture / "scenewire/render-stream/receiver"
@@ -25,49 +25,27 @@ def main():
         shutil.copy2(repo / "scripts/stage-shell.py", stage)
         shutil.copytree(repo / "shell", fixture / "shell",
                         ignore=shutil.ignore_patterns("build", ".godot"))
-        trust = fixture / "shell/trust"
-        cases = [
-            ("committed resources", {}),
-            ("missing pins", {"pinned.json": None}),
-            ("missing revocations", {"revoked.json": None}),
-            ("invalid JSON", {"pinned.json": "{broken"}),
-            ("publishers array", {"pinned.json": '{"publishers":[]}'}),
-            ("uppercase revocation", {"revoked.json": '{"fingerprints":["' + "A" * 64 + '"]}'}),
-            ("invalid publisher ID", {"pinned.json": '{"publishers":{"-id":{"name":"Test","fingerprints":[]}}}'}),
-            ("extra pin field", {"pinned.json": '{"publishers":{},"extra":true}'}),
-        ]
-        passed = 0
-        for index, (name, files) in enumerate(cases):
-            for filename, contents in files.items():
-                if contents is None:
-                    (trust / filename).unlink()
-                else:
-                    (trust / filename).write_text(contents, encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, stage, receiver, fixture / f"project-{index}"],
-                capture_output=True, text=True, timeout=20,
-            )
-            legal = fixture / f"project-{index}/legal"
-            staged = all(
-                (legal / folder / name).read_bytes() == (root / name).read_bytes()
-                for folder, root in legal_roots.items() for name in ("LICENSE", "NOTICE")
-            ) if result.returncode == 0 else False
-            project = fixture / f"project-{index}"
-            descriptor = project / "core_ext/couch_core.gdextension"
-            staged = staged and (project / "shell/session/entry.gd").is_file() and descriptor.is_file() and (
-                descriptor.read_bytes() == (fixture / "shell/core_ext/couch_core.gdextension").read_bytes()
-                and not (project / "core_ext/build").exists()
-                and not (project / ".godot/extension_list.cfg").exists()
-            )
-            ok = staged if not files else (
-                result.returncode != 0 and f"Invalid shell trust resource {next(iter(files))}" in result.stderr
-            )
-            print(f"{'PASS ' if ok else 'FAIL '} {name}")
-            if not ok:
-                print(f"  exit {result.returncode}: {result.stderr.strip()}")
-            passed += ok
-            for filename in files:
-                shutil.copy2(repo / "shell/trust" / filename, trust / filename)
+        cases = [("committed resources", None)]
+        project = fixture / "project"
+        result = subprocess.run([sys.executable, stage, receiver, project],
+                                capture_output=True, text=True, timeout=20)
+        legal = project / "legal"
+        descriptor = project / "core_ext/couch_core.gdextension"
+        ok = (result.returncode == 0
+              and all((legal / folder / name).read_bytes() == (root / name).read_bytes()
+                      for folder, root in legal_roots.items() for name in ("LICENSE", "NOTICE"))
+              and (project / "shell/session/entry.gd").is_file()
+              and descriptor.is_file()
+              and descriptor.read_bytes() == (fixture / "shell/core_ext/couch_core.gdextension").read_bytes()
+              and not (project / "core_ext/build").exists()
+              and not (project / ".godot/extension_list.cfg").exists()
+              and all((project / f"shell.{suffix}").read_bytes()
+                      == (fixture / f"shell/session/entry.{suffix}").read_bytes()
+                      for suffix in ("gd", "tscn")))
+        print(f"{'PASS ' if ok else 'FAIL '} committed resources")
+        if not ok:
+            print(f"  exit {result.returncode}: {result.stderr.strip()}")
+        passed = int(ok)
         for folder, root in legal_roots.items():
             for name in ("LICENSE", "NOTICE"):
                 label = f"missing {folder or 'client'} {name}"
@@ -85,19 +63,14 @@ def main():
                 passed += ok
                 cases.append((label, None))
         # 6 is DisplayServer.SCREEN_SENSOR. Without the line Godot fixes the app to landscape.
-        for option, wanted in (("--layered", ["window/handheld/orientation=6"]), ("--legacy", [])):
-            project = fixture / f"project-orientation{option}"
-            result = subprocess.run([sys.executable, stage, receiver, project, option],
-                                    capture_output=True, text=True, timeout=20)
-            found = [line for line in (project / "project.godot").read_text(encoding="utf-8").splitlines()
-                     if "handheld/orientation" in line] if result.returncode == 0 else None
-            ok = found == wanted
-            label = f"screen orientation {option}"
-            print(f"{'PASS ' if ok else 'FAIL '} {label}")
-            if not ok:
-                print(f"  exit {result.returncode}: {found} {result.stderr.strip()}")
-            passed += ok
-            cases.append((label, None))
+        found = [line for line in (project / "project.godot").read_text(encoding="utf-8").splitlines()
+                 if "handheld/orientation" in line] if (project / "project.godot").is_file() else []
+        ok = found == ["window/handheld/orientation=6"]
+        print(f"{'PASS ' if ok else 'FAIL '} screen orientation")
+        if not ok:
+            print(f"  {found}")
+        passed += ok
+        cases.append(("screen orientation", None))
         for flags, wanted in (([], False), (["--debug-checks"], True)):
             project = fixture / f"project-checks{len(flags)}"
             result = subprocess.run([sys.executable, stage, receiver, project, *flags],
@@ -214,27 +187,6 @@ def main():
                 print(f"  exit {result.returncode}: {result.stderr.strip()}")
             passed += ok
             cases.append((label, None))
-        for name, mode, flags, entry in [
-            ("default", None, [], "session/entry"),
-            ("legacy environment", "0", [], "shell"),
-            ("explicit legacy", "1", ["--legacy"], "shell"),
-            ("explicit layered", "0", ["--layered"], "session/entry"),
-            ("invalid entry", "other", [], None),
-        ]:
-            env = dict(os.environ)
-            env.pop("COUCHCLIENT_LAYERED", None)
-            if mode is not None:
-                env["COUCHCLIENT_LAYERED"] = mode
-            project = fixture / name
-            result = subprocess.run([sys.executable, stage, receiver, project, *flags],
-                                    capture_output=True, text=True, timeout=20, env=env)
-            ok = result.returncode != 0 if entry is None else result.returncode == 0 and all(
-                (project / f"shell.{suffix}").read_bytes() == (fixture / f"shell/{entry}.{suffix}").read_bytes()
-                for suffix in ("gd", "tscn")
-            )
-            print(f"{'PASS ' if ok else 'FAIL '} {name}")
-            passed += ok
-            cases.append((name, None))
         print(f"Shell staging cases: {passed} passed, {len(cases) - passed} failed, 0 skipped")
         return int(passed != len(cases))
 

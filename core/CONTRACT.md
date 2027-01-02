@@ -7,7 +7,7 @@ own storage, admission, transport, subscriptions and persistence.
 ## JSON interface
 
 The stateless entry point is `couch_client_core::call(method, input)`. Create
-one `couch_client_core::Session::new()` per pack session and use its
+one `couch_client_core::Session::new()` per session and use its
 `call(method, input)` for stateful calls. Method names and inputs are UTF-8
 strings, and each input and response is a JSON document. The handle starts
 empty. Dropping it releases its state and any metrics run.
@@ -22,7 +22,7 @@ The following codes apply across the interface.
 | `invalid_json` | Input is malformed JSON or cannot be represented as JSON values. |
 | `invalid_input` | Input is missing a required argument or has an invalid argument type or value. |
 | `unknown_method` | The method is unavailable on this entry point. |
-| `invalid_schema` | Settings are invalid for the supplied pack format. |
+| `invalid_schema` | Settings are invalid for the supplied settings format. |
 | `invalid_presets` | Presets are invalid for the supplied settings or format. |
 | `settings_not_started` | The handle has no settings session. |
 | `unknown_key` | A patch names an undeclared setting. |
@@ -38,7 +38,7 @@ Array ordering is part of the contract.
 
 ## Settings
 
-The settings and presets definitions follow [pack formats 2 and 3](../docs/pack-format.md).
+The settings and presets definitions follow [settings formats 2 and 3](../docs/settings.md).
 A session profile read with a minor adds a scope, a group and
 `deviceDefaults` that these calls refuse, see
 [profile schema 1](../docs/session.md#profile-schema-1).
@@ -46,7 +46,7 @@ A platform is `"native"` or `"web"`. Resolution uses only platform-supported
 settings and replaces missing or invalid stored values with their defaults.
 Extra keys in stored values are ignored. A stored value that is not an object
 is treated as empty storage. Range acceptance and equality use the selectable
-ticks, including the floating-point tolerances of the pack format validators.
+ticks, including the floating-point tolerances of the settings validators.
 Valid stored numbers retain their JSON value.
 
 Visibility and selected presets describe the saved values being edited by the
@@ -421,7 +421,7 @@ complete JSON outputs, including arrays, with JSON numeric equality.
 ## Layered sessions
 
 The stateful calls `session_start` and `session_event` implement
-[session v1](../docs/session.md) independently of pack settings and metrics.
+[session v1](../docs/session.md) independently of settings and metrics.
 They take the original wire JSON as a string where specified. A terminal
 event returns `ok: false` with ordered cleanup effects, including on malformed
 host traffic. A local argument error leaves the current attempt intact.

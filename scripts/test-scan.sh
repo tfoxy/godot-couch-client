@@ -4,7 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 bash "$REPO/scripts/lib/ensure-core.sh" ext
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/scan.XXXXXX")
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered --debug-checks
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --debug-checks
 cp "$REPO/tests/"scan_*.gd "$dir/project/"
 mkdir -p "$dir/project/fixtures"
 cp -r "$REPO/core/gdext/fixtures/qr" "$dir/project/fixtures/"

@@ -39,21 +39,6 @@ export interface SettingsManifest {
   presets: readonly Preset[]
 }
 
-/** What a signed pack may declare. The seat scope and the readability group come only from a session profile. */
-export type PackSetting = Setting & {
-  scope?: Exclude<SettingScope, 'seat'>
-  group?: Exclude<SettingGroup, 'readability'>
-}
-
-export interface WebPackManifest extends SettingsManifest {
-  settings: readonly PackSetting[]
-  format: 3
-  game: string
-  packId: string
-  packVersion: string
-  coreApi: { min: number; max: number }
-}
-
 export interface SettingsState {
   saved: Settings
   visible_keys: readonly string[]
@@ -103,19 +88,10 @@ export interface CoreEvents {
 }
 export type CoreListener<K extends keyof CoreEvents> = (event: CustomEvent<CoreEvents[K]>) => void
 
-export interface CoreApi {
-  readonly core_api: 2
-  readonly shell_version: string
-  readonly host_origin: string
-  readonly player_name: string
-  config(key: string, fallback?: string): string
+export interface CoreAdapter {
   readonly settings: Settings
-  safe_area(): DOMRectReadOnly
   set_keep_screen_on(on: boolean): void
   leave(reason: string): void
-  log(text: string): void
-  data_dir(name: string): string
-  create_render_stream_view(options: Record<string, string>): HTMLElement | null
   readonly settings_manifest: SettingsManifest
   settings_state(): SettingsState
   change_settings(patch: Settings, confirm_host?: boolean): SettingsResult
@@ -128,20 +104,15 @@ export interface CoreApi {
   track_ping(run: number, tick: number, main: boolean): void
   report_ping(run: number, tick: number, main: boolean, rtt_ms: number): void
   report_draw(run: number, t_us: number): void
-  measure_tap(run: number, tap_us: number, send_us: number): unknown | null
   set_health_hints(hints: HealthHints): void
   addEventListener<K extends keyof CoreEvents>(type: K, listener: CoreListener<K>): void
   removeEventListener<K extends keyof CoreEvents>(type: K, listener: CoreListener<K>): void
-}
-
-// The shell uses this session boundary.
-export interface CoreAdapter extends CoreApi {
   /** The values of a patch or preset that do something in this game now. */
   available(values: Settings): Settings
   dispose(): void
 }
 
-export interface WebPack {
-  manifest: WebPackManifest
-  mount(el: HTMLElement, api: CoreApi): () => void
+export interface GameFixture {
+  manifest: SettingsManifest
+  mount(el: HTMLElement, api: CoreAdapter): () => void
 }

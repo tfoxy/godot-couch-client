@@ -3,18 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../src/App.vue'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core } from './test-core'
-import type { WebPack } from '../src/core-api'
+import type { GameFixture } from '../src/core-api'
 import type { MetricsScenario } from '../src/fixture-metrics'
-import { fixturePack } from '../src/fixture-pack'
+import { fixtureGame } from '../src/fixture-game'
 import { IntersectionDouble } from './intersection-double'
 
 let host: HTMLElement
 let app: VueApp
 let api: WasmCoreAdapter
 
-async function mount(scenario: MetricsScenario = 'good', pack: WebPack = fixturePack, access?: Ref<boolean>) {
-  api = new WasmCoreAdapter(core, pack.manifest, {}, undefined, scenario)
-  app = createApp(App, { pack, api, access })
+async function mount(scenario: MetricsScenario = 'good', fixture: GameFixture = fixtureGame, access?: Ref<boolean>) {
+  api = new WasmCoreAdapter(core, fixture.manifest, {}, undefined, scenario)
+  app = createApp(App, { fixture, api, access })
   app.mount(host)
   await nextTick()
 }
@@ -155,24 +155,24 @@ describe('stats surfaces', () => {
   })
 
   it('offers a view-only player a health fix for what it does now, as soon as the host says so', async () => {
-    const pack: WebPack = {
-      ...fixturePack,
+    const fixture: GameFixture = {
+      ...fixtureGame,
       manifest: {
-        ...fixturePack.manifest,
-        presets: [...fixturePack.manifest.presets, {
+        ...fixtureGame.manifest,
+        presets: [...fixtureGame.manifest.presets, {
           id: 'host_fix', label: 'Host fix', values: { freeze_background: true },
         }],
       },
     }
     const unavailable = new Set<string>()
-    api = new WasmCoreAdapter(core, pack.manifest, {}, undefined, 'slow-game', {
+    api = new WasmCoreAdapter(core, fixture.manifest, {}, undefined, 'slow-game', {
       hostAccess: () => false, inputEcho: false,
       player: {
         available: values => Object.fromEntries(Object.entries(values).filter(([key]) => !unavailable.has(key))),
         chosen: () => {},
       },
     })
-    app = createApp(App, { pack, api, access: ref(false) })
+    app = createApp(App, { fixture, api, access: ref(false) })
     app.mount(host)
     api.set_health_hints({ game: ['host_fix'] })
     await openHealth()
@@ -190,16 +190,16 @@ describe('stats surfaces', () => {
   })
 
   it('requests host confirmation when a health hint includes a host setting', async () => {
-    const pack: WebPack = {
-      ...fixturePack,
+    const fixture: GameFixture = {
+      ...fixtureGame,
       manifest: {
-        ...fixturePack.manifest,
-        presets: [...fixturePack.manifest.presets, {
+        ...fixtureGame.manifest,
+        presets: [...fixtureGame.manifest.presets, {
           id: 'host_fix', label: 'Host fix', values: { freeze_background: true },
         }],
       },
     }
-    await mount('slow-game', pack)
+    await mount('slow-game', fixture)
     api.set_health_hints({ game: ['host_fix'] })
     await openHealth()
     await advance(750)
@@ -223,16 +223,16 @@ describe('stats surfaces', () => {
   })
 
   it('asks again about a health fix whose list changed under the open dialog', async () => {
-    const pack: WebPack = {
-      ...fixturePack,
+    const fixture: GameFixture = {
+      ...fixtureGame,
       manifest: {
-        ...fixturePack.manifest,
-        settings: [...fixturePack.manifest.settings,
+        ...fixtureGame.manifest,
+        settings: [...fixtureGame.manifest.settings,
           { key: 'host_skip', type: 'bool', label: 'Skip frames', default: false, scope: 'host' }],
         presets: [{ id: 'host_fix', label: 'Host fix', values: { freeze_background: true, host_skip: false } }],
       },
     }
-    await mount('slow-game', pack)
+    await mount('slow-game', fixture)
     api.set_health_hints({ game: ['host_fix'] })
     await openHealth()
     await advance(750)
@@ -269,12 +269,12 @@ describe('stats surfaces', () => {
   })
 
   it('refuses a host fix without control and closes its dialog when control is lost', async () => {
-    const pack: WebPack = {
-      ...fixturePack,
-      manifest: { ...fixturePack.manifest, presets: [{ id: 'host_fix', label: 'Host fix', values: { freeze_background: true } }] },
+    const fixture: GameFixture = {
+      ...fixtureGame,
+      manifest: { ...fixtureGame.manifest, presets: [{ id: 'host_fix', label: 'Host fix', values: { freeze_background: true } }] },
     }
     const access = ref(true)
-    await mount('slow-game', pack, access)
+    await mount('slow-game', fixture, access)
     api.set_health_hints({ game: ['host_fix'] })
     await openHealth()
     await advance(750)

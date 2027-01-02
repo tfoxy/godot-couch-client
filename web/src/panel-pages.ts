@@ -13,7 +13,7 @@ export interface Section {
 
 /**
  * Which rows the panel shows, by category in a fixed order. `visible` is the
- * core's answer for the pack's settings; the shell's own rows always show.
+ * core's answer for the session settings; the shell's own rows always show.
  */
 export function shownSections(settings: readonly Setting[], visible: readonly string[], shell: readonly PanelSetting[]): Section[] {
   const keys = new Set(visible)

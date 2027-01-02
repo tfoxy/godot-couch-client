@@ -12,7 +12,7 @@ echo "Rejoin evidence $out"
 trap 'rm -f "$out/key.pem"' EXIT
 export XDG_DATA_HOME="$out/data"
 project="$out/project"
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project" --layered
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project"
 cp "$REPO/tests/session_rejoin_test.gd" "$project/"
 timeout 45 "$editor" --headless --path "$project" --import >"$out/import.log" 2>&1
 timeout 40 "$editor" --headless --path "$project" --check-only -s res://session_rejoin_test.gd >"$out/check.log" 2>&1

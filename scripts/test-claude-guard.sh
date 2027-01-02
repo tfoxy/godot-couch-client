@@ -56,7 +56,7 @@ expect() { # expect <want> <cmd> [cwd]  — asserted under ALL three harnesses
 echo "== must block: xvfb-run =="
 expect deny 'xvfb-run -a godot --path shell'
 expect deny 'timeout 30s xvfb-run -a -s "-screen 0 1920x1080x24" godot'
-expect deny 'env RUN=check /usr/bin/xvfb-run scripts/check-desktop.sh'
+expect deny 'env RUN=check /usr/bin/xvfb-run scripts/check-linux-shell.sh'
 expect deny 'scripts/test.sh && xvfb-run --help'
 expect allow 'echo "the runner uses private headless gamescope instead of xvfb-run"'
 
@@ -93,7 +93,7 @@ expect allow 'mise exec -- godot --version'
 expect allow 'mise exec -- godot --headless --path shell --check-only -s shell.gd'
 expect allow 'scripts/test.sh'
 expect allow 'scripts/build-android-shell.sh'
-expect allow 'scripts/check-desktop.sh'
+expect allow 'scripts/check-linux-shell.sh'
 expect allow 'bash scripts/install-agent-config.sh'
 
 echo "== must warn: git push =="

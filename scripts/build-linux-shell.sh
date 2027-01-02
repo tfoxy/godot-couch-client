@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Export the layered Linux x86-64 shell using the official release template.
+# Export the Linux x86-64 shell using the official release template.
 set -euo pipefail
 ulimit -c 0
-[[ $# = 0 && ${COUCHCLIENT_LAYERED:-1} = 1 ]] || { echo "usage: $0 (layered client only)" >&2; exit 2; }
+[[ $# = 0 ]] || { echo "usage: $0" >&2; exit 2; }
 source "$(dirname "${BASH_SOURCE[0]}")/lib/paths.sh"
 for file in librs_core_ext.so THIRD_PARTY_LICENSES.txt; do
   [[ -f "$RS/receiver/ext/build/$file" ]] || { echo "Missing $file. Run scripts/build-linux-adapter.sh." >&2; exit 1; }
@@ -25,7 +25,7 @@ mkdir -p "$OUT"
 rm -rf "$OUT/shell" "$OUT/export"
 rm -f "$OUT/build.json" "$OUT/godot-couch-x86_64.AppImage"
 mkdir -p "$OUT/export"
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$OUT/shell" --layered --desktop-export
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$OUT/shell" --desktop-export
 python3 - "$RS" "$OUT" "$template" <<'PY'
 from pathlib import Path
 import json, shutil, sys
@@ -88,7 +88,7 @@ check = [json.loads(line) for line in (out / 'self-check.log').read_text().split
 assert check == [{'ok': True, 'version': os.environ['COUCHCLIENT_VERSION_NAME'],
                   'extensions': ['CouchCore', 'RsCore'], 'main_scene': True, 'line_breaks': True}], check
 metadata = {
-    'entry': 'layered', 'schema': 'linux-shell-build/1', 'godot_version': sys.argv[3],
+    'schema': 'linux-shell-build/1', 'godot_version': sys.argv[3],
     'appimage_sha256': digest(out / 'godot-couch-x86_64.AppImage'),
     'app_version': os.environ['COUCHCLIENT_VERSION_NAME'],
     'template': str(template), 'template_sha256': digest(template),

@@ -1,4 +1,4 @@
-"""Validate pack settings and presets using the shell's settings rules."""
+"""Validate settings and presets using the shared settings rules."""
 import math
 import re
 
@@ -138,7 +138,7 @@ def _valid_metadata(item, seen):
 
 
 def valid_settings(schema, format=2):
-    """Validate an array of settings for the given pack format (2 or 3)."""
+    """Validate an array of settings for the given settings format (2 or 3)."""
     if format not in (2, 3) or not isinstance(schema, list) or len(schema) > (32 if format == 2 else 64):
         return False
     seen = {}

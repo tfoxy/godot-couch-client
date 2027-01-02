@@ -82,7 +82,7 @@ https://github.com/actions/checkout/commit/fbc6f3992d24b796d5a048ff273f7fcc4a7b6
 accepts "a fenced block"             'docs(qa): record the test command
 
 ```
-mise exec -- godot --headless --path shell --check-only -s res://tests/pack_loading/test_rejects_incomplete_pack_metadata.gd
+mise exec -- godot --headless --path shell --check-only -s res://tests/session_boundary/test_refuses_incomplete_stream_description.gd
 ```'
 
 echo "== must accept: a raw message file as git hands it over =="

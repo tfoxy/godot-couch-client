@@ -18,7 +18,7 @@ mkdir -p "$REPO/.local"
 out="$(mktemp -d "$REPO/.local/session-motion.XXXXXX")"
 echo "Session motion evidence: $out"
 project="$out/project"
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project" --layered
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project"
 cp "$REPO/tests/session_motion_test.gd" "$project/"
 mkdir -p "$project/ext/build"
 cp "$RS/receiver/ext/"{.gdignore,rs_core.gdextension} "$project/ext/"

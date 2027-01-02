@@ -5,7 +5,7 @@ bash "$REPO/scripts/lib/ensure-core.sh" ext
 [[ ${1:-} == --picker-only ]] || require_adapter librs_core_ext.so build-rs-core-ext.sh
 mkdir -p "$REPO/.local"
 dir=$(mktemp -d "$REPO/.local/session-boundary.XXXXXX")
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project" --layered
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$dir/project"
 cp "$REPO/tests/"{announce_test,connection_test,session_boundary_test,join_steps_test,session_movement_native,session_panel_test,session_settings_test,session_picker_test,session_players_test,session_recovery_test,session_profile_test,session_sound_test,session_transport_test,extension_fixture,theme_test,locale_test}.gd \
   "$REPO/design/"{tokens,icons,locale-cases,number-cases}.json "$REPO/docs/vectors/net/"{announce,verdicts}.json \
   "$REPO/docs/vectors/session/join-steps.json" "$dir/project/"

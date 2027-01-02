@@ -332,10 +332,9 @@ func setup(granted := true, present := true) -> Array:
 	screen.resolver.free()
 	screen.resolver = FakeResolver.new()
 	(screen.resolver as FakeResolver).engine = (scanner.resolver as FakeResolver).engine
-	screen.layered = true
 	screen.mobile_controls = true
 	screen.settings = PlayerSettings.new()
-	screen.saved_hosts = SavedHosts.new(true)
+	screen.saved_hosts = SavedHosts.new()
 	screen._discovery.targets = []
 	screen.host_selected.connect(func(origin: String, _name: String) -> void: chosen.append(origin))
 	root.add_child(screen)
@@ -1007,15 +1006,13 @@ func check_address_box() -> void:
 			"a code of one word is no game code, and starts no lookup")
 	scanner.cancel()
 
-	# [layered, native, text]: read as before, so nothing is looked up or chosen.
-	for old: Array in [[true, false, "http://pc.local:13337/"], [true, false, "my-pc"],
-			[false, true, "https://site.example/?h=192.168.1.5:13337"]]:
-		screen.layered = old[0]
-		screen.native = old[1]
+	# A browser cannot look up a local computer name.
+	screen.native = false
+	for address: String in ["http://pc.local:13337/", "my-pc"]:
 		chosen.clear()
 		status.text = ""
-		submit(screen, old[2])
-		check(chosen.is_empty() and not lookup.running and not status.text.is_empty(), "as before: %s" % str(old))
+		submit(screen, address)
+		check(chosen.is_empty() and not lookup.running and not status.text.is_empty(), "browser refuses: %s" % address)
 	screen.free()
 
 

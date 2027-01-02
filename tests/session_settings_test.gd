@@ -27,6 +27,12 @@ func _initialize() -> void:
 	check(fresh.player_name == "Tablet" and fresh.session_name == "", "no device name on first join")
 	check(fresh.picture_resolution == 1.0, "full resolution by default")
 	check(fresh.moving_effects and fresh.moving_particles and fresh.moving_background, "all motion starts on")
+	var corrupt := FileAccess.open(Settings.PATH, FileAccess.WRITE)
+	corrupt.store_string('{"player_name": "Unexpected", "keep_screen_on": false,}')
+	corrupt.close()
+	var defaults := Settings.new("GenericDevice")
+	check(defaults.player_name == "Couch player" and defaults.session_name.is_empty()
+			and defaults.keep_screen_on, "malformed settings load defaults")
 	check(legacy("Tablet").session_name == "", "stored device default stays out of joins")
 	var player := legacy("Alex")
 	check(player.session_name == "Alex", "import a custom name")
@@ -38,15 +44,15 @@ func _initialize() -> void:
 	check(player.moving_particles and player.moving_background, "old shader choice leaves the new switches on")
 	check(player.save_moving_particles(false) == OK and player.save_moving_background(false) == OK,
 		"save the two new choices")
-	check(player.save_name("Pack") == OK and Settings.new("Tablet").session_name == "Alex",
-		"changing a pack name leaves the imported name alone")
+	check(player.save_name("Previous") == OK and Settings.new("Tablet").session_name == "Alex",
+		"changing the stored player name leaves the imported name alone")
 	var full := "🐈".repeat(64)
-	check(player.save_session_name(full) == OK and player.player_name == "Pack", "a full display name")
+	check(player.save_session_name(full) == OK and player.player_name == "Previous", "a full display name")
 	player.save_auto_join(true)
 	player.save_local_prediction(false)
 	player.save_extra_controls(false)
 	var again := Settings.new("Tablet")
-	check(again.session_name == full and again.player_name == "Pack" and again.auto_join
+	check(again.session_name == full and again.player_name == "Previous" and again.auto_join
 		and again.preferred_layer() == "C", "restart restores the two names, automatic join and layer")
 	check(again.picture_resolution == 0.75, "later writes keep the resolution")
 	check(again.save_picture_resolution(0.5) == OK and Settings.new().picture_resolution == 0.5,

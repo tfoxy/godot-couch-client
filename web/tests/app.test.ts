@@ -5,14 +5,14 @@ import ReconnectOverlay from '../src/ReconnectOverlay.vue'
 import { CloseWatcherDouble } from './close-watcher-double'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core, live_sessions } from './test-core'
-import { fixturePack } from '../src/fixture-pack'
+import { fixtureGame } from '../src/fixture-game'
 
-it('mounts and unmounts the fixture pack through its DOM entry point', async () => {
-  const api = new WasmCoreAdapter(core, fixturePack.manifest)
+it('mounts and unmounts the fixture fixture through its DOM entry point', async () => {
+  const api = new WasmCoreAdapter(core, fixtureGame.manifest)
   const dispose = vi.spyOn(api, 'dispose')
   const host = document.createElement('div')
   document.body.append(host)
-  const app = createApp(App, { pack: fixturePack, api })
+  const app = createApp(App, { fixture: fixtureGame, api })
   app.mount(host)
   expect(live_sessions()).toBe(1)
   expect(host.querySelector('.fixture-scene')).not.toBeNull()
@@ -28,10 +28,10 @@ it('mounts and unmounts the fixture pack through its DOM entry point', async () 
 })
 
 it('moves the picture only while settings are open, and has it back before input is', async () => {
-  const api = new WasmCoreAdapter(core, fixturePack.manifest)
+  const api = new WasmCoreAdapter(core, fixtureGame.manifest)
   const host = document.createElement('div')
   document.body.append(host)
-  const view = () => host.querySelector<HTMLElement>('.pack-view')!
+  const view = () => host.querySelector<HTMLElement>('.game-view')!
   const moved = () => view().classList.contains('under-sheet')
   const heard: [blocked: boolean, moved: boolean][] = []
   const app = createApp(App, { api, picture: [1280, 720], onBlocked: (blocked: boolean) => heard.push([blocked, moved()]) })
@@ -51,7 +51,7 @@ it('moves the picture only while settings are open, and has it back before input
 })
 
 it('keeps focus in Controls when a resize splits the one-page settings', async () => {
-  const api = new WasmCoreAdapter(core, fixturePack.manifest)
+  const api = new WasmCoreAdapter(core, fixtureGame.manifest)
   const host = document.body.appendChild(document.createElement('div'))
   const app = createApp(App, { api, unencrypted: true })
   app.mount(host)
@@ -81,7 +81,7 @@ it.each(['before a session', 'when reconnecting'])('releases settings listeners,
   const held = ref(false)
   const app = when === 'before a session'
     ? createApp(ReconnectOverlay, { entry: host })
-    : createApp(App, { api: new WasmCoreAdapter(core, fixturePack.manifest), held, picture: [1280, 720] })
+    : createApp(App, { api: new WasmCoreAdapter(core, fixtureGame.manifest), held, picture: [1280, 720] })
   const added = vi.spyOn(window, 'addEventListener')
   const removed = vi.spyOn(window, 'removeEventListener')
   try {

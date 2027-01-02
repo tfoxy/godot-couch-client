@@ -1,5 +1,5 @@
 extends Node
-## The layered launch scene has no pack or publisher lifecycle.
+## The session client's launch scene.
 
 const Texts = preload("res://shell/ui/texts.gd")
 
@@ -29,8 +29,7 @@ const Announcements = preload("res://shell/net/announcements.gd")
 const TroubleReport = preload("res://shell/net/trouble_report.gd")
 const HostMessages = preload("res://shell/net/host_messages.gd")
 const ConnectionHelp = preload("res://shell/ui/connection_help.gd")
-## A fork's own code, which this project does not have. It is loaded at startup, before
-## any pack is mounted, and no pack may carry the path.
+## A fork's own code, which this project does not have. It is loaded at startup.
 const EXTENSION := "res://shell/extensions/extension.gd"
 
 ## How often, in seconds, a phone looks for a cutout that changed sides.
@@ -114,10 +113,9 @@ func _ready() -> void:
 	_selection.cancelled.connect(_leave)
 	_selection.join.connect(_join)
 	_selection.retry.connect(_retry_offer)
-	_hosts.layered = true
 	_hosts._scanner.handles_back = false
 	_hosts.settings = PlayerSettings.new()
-	_hosts.saved_hosts = SavedHosts.new(true)
+	_hosts.saved_hosts = SavedHosts.new()
 	announcements.now_ms = func() -> int: return check_services.now_ms()
 	add_child(announcements)
 	_hosts.announcements = announcements

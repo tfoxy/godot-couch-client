@@ -11,8 +11,8 @@ dir="$(mktemp -d "$REPO/.local/language-layout.XXXXXX")"
 echo "Layout logs in $dir"
 project="$dir/project"
 editor="$("$REPO/scripts/lib/godot-editor.sh")"
-python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project" --layered
-cp "$REPO/tests/"{language_layout,session_panel_test}.gd "$REPO/scripts/demo-pack-fields.json" "$project/"
+python3 "$REPO/scripts/stage-shell.py" "$RS/receiver" "$project"
+cp "$REPO/tests/"{language_layout,session_panel_test}.gd "$project/"
 unset DISPLAY WAYLAND_DISPLAY
 XDG_DATA_HOME="$dir/data" timeout 45 "$editor" --headless --path "$project" --import >"$dir/import.log" 2>&1
 if grep -E '^(SCRIPT ERROR:|ERROR:|WARNING:)' "$dir/import.log"; then exit 1; fi

@@ -1,4 +1,4 @@
-// The shell and .pack-view both fill the layout viewport, even before the
+// The shell and .game-view both fill the layout viewport, even before the
 // canvas exists. A settings sheet only translates the picture. Measuring the
 // visual viewport instead would include zoom and the on-screen keyboard.
 let width = window.innerWidth

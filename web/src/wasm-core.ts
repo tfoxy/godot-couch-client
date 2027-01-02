@@ -13,10 +13,6 @@ import { WasmSession } from './wasm-session'
 type SessionState = SettingsState & { effective: Settings }
 
 export class WasmCoreAdapter implements CoreAdapter {
-  readonly core_api = 2 as const
-  readonly shell_version = '0.1.0'
-  readonly host_origin = ''
-  readonly player_name = 'Couch player'
   private readonly events = new EventTarget()
   private readonly session: WasmSession
   private state: SessionState
@@ -138,8 +134,6 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.events.removeEventListener(type, listener as EventListener)
   }
 
-  config(_key: string, fallback = ''): string { return fallback }
-  safe_area(): DOMRectReadOnly { return new DOMRectReadOnly(0, 0, window.innerWidth, window.innerHeight) }
   private onVisibilityChange = (): void => {
     if (this.keepScreenOn && document.visibilityState === 'visible') this.set_keep_screen_on(true)
   }
@@ -173,9 +167,6 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.dispose()
     this.onLeave(reason)
   }
-  log(text: string): void { console.info(`[pack] ${text}`) }
-  data_dir(_name: string): string { return '' }
-  create_render_stream_view(_options: Record<string, string>): HTMLElement { return document.createElement('div') }
 
   get metricsState() { return this.metrics.state }
   subscribe_metrics(surface: HTMLElement, listener: MetricsListener): number {
@@ -207,7 +198,6 @@ export class WasmCoreAdapter implements CoreAdapter {
     this.state = this.session.require<SessionState>('settings_state', {})
     this.emit('settings_changed', { live: {}, reconnect: {}, session: {} })
   }
-  measure_tap(_run: number, _tap_us: number, _send_us: number): null { return null }
   set_health_hints(hints: HealthHints): void {
     this.session.require('set_health_hints', { hints })
   }

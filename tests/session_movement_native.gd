@@ -226,7 +226,7 @@ func run() -> void:
 	folder = args[1]
 	var address := args[0]
 	var local := address.begins_with("http://")
-	Saved.new(true).remember(args[0], "Movement fixture")
+	Saved.new().remember(args[0], "Movement fixture")
 	entry = load("res://shell.tscn").instantiate()
 	# A port of its own, so that no host on the network is heard.
 	entry.announcements.port = 0

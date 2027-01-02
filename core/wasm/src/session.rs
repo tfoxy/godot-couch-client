@@ -8,7 +8,7 @@ pub fn call(method: &str, input: &str) -> String {
     couch_client_core::call(method, input)
 }
 
-/// One handle per pack session. Release it using the generated JS `free()` method.
+/// One handle per session. Release it using the generated JS `free()` method.
 #[wasm_bindgen]
 pub struct Session {
     inner: couch_client_core::Session,

@@ -142,7 +142,7 @@ client tells the player who a change reaches:
 | This seat | `seat` | none | This seat | no |
 | All seats | `host` | "All seats" mark | All seats | yes |
 
-These are display rules. A [pack setting](pack-format.md) has the scope `device` or `host`. A session profile with a
+These are display rules. A [setting](settings.md) has the scope `device` or `host`. A session profile with a
 negotiated [session minor](session.md#session-minor) may also use `seat`.
 
 While the host reports that the player's settings also change a screen that others look at, the panel says so

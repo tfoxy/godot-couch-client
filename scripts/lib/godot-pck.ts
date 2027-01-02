@@ -1,5 +1,4 @@
-// A Godot `.pck` directory reader for the build checks: inspect-pack.mjs (a client pack holds
-// no native code) and inspect-windows-shell.mjs (the shell's own resources). Read from the engine source,
+// A Godot `.pck` directory reader for the desktop build checks. Read from the engine source,
 // `core/io/file_access_pack.cpp` (PackedSourcePCK::try_open_pack) and `file_access_pack.h`:
 //
 //   u32 magic "GDPC" (0x43504447), u32 format version (2 to 4), u32 major, minor, patch,
@@ -8,10 +7,8 @@
 //   then u32 file count and per file: u32 path length (padded), path bytes (NUL padded),
 //   u64 offset, u64 size, 16 bytes md5, u32 flags (bit 0 encrypted, bit 1 removal, bit 2 delta).
 //
-// Only an unencrypted directory at the start of the file is read: the shell and pack exports write
+// Only an unencrypted directory at the start of the file is read: the desktop exports write
 // standalone `.pck` files, never embedded ones, and never encrypt them.
-
-import { createHash } from "node:crypto";
 
 export interface PckEntry {
   path: string;
@@ -89,23 +86,4 @@ export function pckEntryBytes(
   if (start + entry.size > bytes.length)
     throw new Error(`pck: ${entry.path} runs past the end of the pack`);
   return bytes.subarray(start, start + entry.size);
-}
-
-/** The pack's CONTENT digest (R3): sha256 over its entries sorted by path, one
- * `<path>\t<size>\t<md5>\n` line each (md5 is Godot's own per-entry digest of the entry's bytes,
- * which web-build-json.ts verifies against the data).
- *
- * Why not the pack's own sha256: Godot's web export writes the same entries with the same
- * bytes, but the DATA ORDER of some entries is nondeterministic across machines (measured: four
- * class_name scripts written right after ext/rs_core.gdextension came out in three different orders
- * over 16 remote builds and the local one, from identical inputs; the directory is sorted, the data
- * layout is not). So the raw `.pck` sha256 is build identity that drifts with no content change; the
- * content digest is what two builds must agree on. Order-independent by construction (sorted). */
-export function pckContentDigest(
-  files: ReadonlyArray<{ path: string; size: number; md5: string }>,
-): string {
-  const lines = files
-    .map((f) => `${f.path}\t${f.size}\t${f.md5}\n`)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return createHash("sha256").update(lines.join("")).digest("hex");
 }

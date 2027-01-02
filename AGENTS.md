@@ -2,10 +2,11 @@
 
 ## Purpose
 
-godot-couch-client is the native couch co-op client app: a generic Godot shell that discovers hosts, fetches,
-verifies and mounts host-served client packs, and exposes Scenewire's render-stream receiver to them. It owns the
-shell, the pack format and trust model, the pack API (`coreApi`), and the app's builds and releases. It holds no
-game concepts: game-specific behaviour lives in each game's pack (for example couch's `client-pack/`).
+godot-couch-client holds the client apps for couch co-op: a generic native Godot shell and a web client. They find
+hosts, join a host's session and show its picture through Scenewire's receivers. The repo owns both clients, the shared
+client core (`core/`), the session contract, the host library for couch mods (`host/`), and the app's builds and releases.
+It holds no game concepts: what is particular to a game reaches the clients as data from the host, for example in the
+session profile.
 
 ## Godot references
 
@@ -16,11 +17,12 @@ and for what a game sends, use `../godot-4.5.1-stable` and `../godot-docs-4.5`.
 ## Architecture rules
 
 - The shell is generic. Never add a game, product or STS2 concept to it.
-- Packs contain only GDScript, scenes, assets and translations. Native code belongs to the shell.
+- A host sends no code to the clients, except the optional predictor: confined WebAssembly without imports, checked by size
+  and digest (`docs/session.md`).
 - The receiver core (rs-core, capi, GDExtension, receiver GDScript) stays in `../godot-scenewire`. The shell stages
   it at build time from `COUCHCLIENT_SCENEWIRE_ROOT` (default `../godot-scenewire`) and never patches it.
-- Treat `docs/pack-format.md` and `docs/core-api.md` as consumer contracts. Change them deliberately, with their
-  golden vectors.
+- Treat `docs/session.md` and `docs/settings.md` as contracts with the hosts. Change them deliberately, with their vectors in
+  `docs/vectors/`.
 
 ## Tooling
 

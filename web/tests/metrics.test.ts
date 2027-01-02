@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MetricsSnapshot } from '../src/core-api'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core, live_sessions } from './test-core'
-import { fixturePack } from '../src/fixture-pack'
+import { fixtureGame } from '../src/fixture-game'
 import { IntersectionDouble } from './intersection-double'
 
 let api: WasmCoreAdapter
@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => foreground ? 'visible' : 'hidden')
   root = document.createElement('div')
   document.body.append(root)
-  api = new WasmCoreAdapter(core, fixturePack.manifest, {}, undefined, 'good')
+  api = new WasmCoreAdapter(core, fixtureGame.manifest, {}, undefined, 'good')
 })
 afterEach(() => {
   api.dispose()
@@ -80,7 +80,7 @@ describe('visibility-bound core metrics', () => {
 
   it('reports drawn frames only to the active run without fixture samples', () => {
     api.dispose()
-    api = new WasmCoreAdapter(core, fixturePack.manifest)
+    api = new WasmCoreAdapter(core, fixtureGame.manifest)
     const el = surface()
     const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
     api.subscribe_metrics(el, listener)
@@ -102,7 +102,7 @@ describe('visibility-bound core metrics', () => {
 
   it('counts only registered ping replies from the active live run', () => {
     api.dispose()
-    api = new WasmCoreAdapter(core, fixturePack.manifest)
+    api = new WasmCoreAdapter(core, fixtureGame.manifest)
     const el = surface()
     const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()
     api.subscribe_metrics(el, listener)
@@ -186,8 +186,8 @@ describe('visibility-bound core metrics', () => {
   it('offers only current web-visible, unapplied hinted presets', () => {
     api.dispose()
     const manifest = {
-      ...fixturePack.manifest,
-      presets: [...fixturePack.manifest.presets, { id: 'hidden_scale', label: 'Scale', values: { render_scale: 0.7 } }],
+      ...fixtureGame.manifest,
+      presets: [...fixtureGame.manifest.presets, { id: 'hidden_scale', label: 'Scale', values: { render_scale: 0.7 } }],
     }
     api = new WasmCoreAdapter(core, manifest, {}, undefined, 'bad-network')
     api.set_health_hints({ network: ['missing', 'native_only', 'balanced', 'hidden_scale', 'smooth', 'smooth'] })
@@ -339,7 +339,7 @@ describe('visibility-bound core metrics', () => {
 
 it('marks unsupported stream timings unavailable and still allows device edits without host access', () => {
   api.dispose()
-  api = new WasmCoreAdapter(core, fixturePack.manifest, {}, undefined, undefined, {
+  api = new WasmCoreAdapter(core, fixtureGame.manifest, {}, undefined, undefined, {
     hostAccess: () => false, inputEcho: false,
   })
   const listener = vi.fn<(snapshot: MetricsSnapshot) => void>()

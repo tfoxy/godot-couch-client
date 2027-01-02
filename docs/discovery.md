@@ -6,7 +6,7 @@ host, or use **Host address**. Use **Forget** to remove a saved entry.
 
 ## Layered sessions
 
-Discovery suggests HTTP addresses. The layered client only shows suggestions that meet the
+Discovery suggests HTTP addresses. The session client only shows suggestions that meet the
 [session transport rules](session.md#transport-and-host-identity). It accepts canonical IPv4
 addresses in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` and
 `100.64.0.0/10`, plus `127.0.0.1`, which `localhost` also means. Type `192.168.1.5:13337` or
@@ -22,7 +22,7 @@ A failed HTTPS connection never switches to HTTP.
 
 ## When a host does not answer
 
-The layered client looks for the cause beside the connection attempt and leaves the attempt's
+The session client looks for the cause beside the connection attempt and leaves the attempt's
 requests as they are. The check starts 1 s after the player selects a host, or at once if the
 attempt fails first. It resolves an HTTPS host name, then opens a TCP connection to the port,
 sends the discovery request to that address on UDP ports 13337 to 13340 and, where the system
@@ -144,8 +144,7 @@ The client connects using the advertised host and port. The URL and name are adv
 A reader ignores fields it does not know.
 
 Discovery reports hosts by their HTTP origin, including an explicit port and brackets around an
-IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid legacy
-HTTP origin. The layered hosts screen applies the additional IPv4 rule above.
+IPv6 address, for example `http://[2001:db8::10]:13338`. An advertised host must form a valid HTTP origin. The hosts screen applies the additional IPv4 rule above.
 Discovery emits `host_found` once per origin, and each valid
 repeat refreshes that origin's last-seen time. An announcement counts as a reply does, so a host
 that is found both ways is listed once. After 10 seconds without a reply or an announcement for an
@@ -214,12 +213,11 @@ The web client receives no announcements and sends no trouble messages, as a pag
 
 ## Saved hosts
 
-After a valid offer the layered client saves the origin, including its scheme and port, in
+After a valid offer the session client saves the origin, including its scheme and port, in
 `user://session-hosts.json`. HTTP and HTTPS on the same host and port have separate entries.
-Advertisements never change saved names, identifiers or order. The layered client leaves the legacy
-`user://hosts.json` file untouched.
+Advertisements never change saved names, identifiers or order.
 
-Each file contains a JSON array of up to 20 entries ordered from most to least recently used.
+The file contains a JSON array of up to 20 entries ordered from most to least recently used.
 The `last_used_unix` field is Unix time in whole seconds. Array order also preserves usage order
 when entries were used in the same second.
 
@@ -236,12 +234,7 @@ heard leaves the entry's `id` as it was. A file without identifiers loads unchan
 another form is dropped from its entry, and a client that does not know the field reads the list
 and leaves the field out when it next writes it.
 
-Legacy manual entry accepts a host of up to 253 characters and an optional port of up to five
-digits, defaulting to 13337. Legacy origins have the form `http://<host>:<port>` with one host
-and a port from 1 through 65535. Host names can
-contain letters, numbers, combining marks, periods, underscores and hyphens. IPv6 addresses use brackets.
-Other schemes, paths, user info, queries and fragments are rejected. A single trailing slash is removed
-from saved origins. Remembering an origin moves it to the front and evicts the last entry if the list is full.
+Remembering an origin moves it to the front and evicts the last entry if the list is full.
 
 A corrupt or unreadable file is logged and loaded as an empty list. The next successful change writes
 the full list to a temporary file, verifies the bytes after closing it and renames it into place.

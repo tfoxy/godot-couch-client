@@ -1,4 +1,4 @@
-"""Use the standalone host's absent pack root and real relay. Never launch on a desktop.
+"""Use the standalone host and real relay. Never launch on a desktop.
 
 The relay runs, the WebTransport run and the closed UDP port run depend on nothing of each other,
 so each has its own process, hub, ports and folders."""
@@ -16,7 +16,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/lib"))
-from session_fixture import free_port, hub, process, read_until, timed_out
+from session_fixture import free_port, host_stopped, hub, process, read_until, timed_out
 from session_http import before_join, check_key_edges, native_http, probe_offers, requests
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -144,14 +144,14 @@ def run(size, late, port, evidence, *, http=False):
     resumed = transcript.partition("session receipt 3")[2].partition("session allow ")[0]
     check_key_edges(resumed, "KeyA", [True])
     receipts = re.findall(r"session receipt (\d+)", transcript)
-    if "session pack requests 0" not in transcript:
-        raise RuntimeError(f"Expected zero pack requests in {log.name}")
+    if not host_stopped(transcript):
+        raise RuntimeError(f"Expected host stop in {log.name}")
     if receipts != ["1", "2", "3", "4"] or "session release 4" not in transcript:
         raise RuntimeError(f"Expected one receipt and release per generation in {log.name}: {transcript}")
     if http:
-        print(f"HTTP C native {size} checks={passed} receipts=4 balanced=1 predictors=0 packs=0", flush=True)
+        print(f"HTTP C native {size} checks={passed} receipts=4 balanced=1 predictors=0", flush=True)
         return
-    print(f"{size} late={late} checks={passed} receipts={len(receipts)} packs=0", flush=True)
+    print(f"{size} late={late} checks={passed} receipts={len(receipts)}", flush=True)
 
 
 def carried(evidence, expected, unused):
@@ -211,9 +211,9 @@ def run_transport(port, *, closed):
             served, counted = carried(evidence, *(("ws", "wt") if closed else ("wt", "ws")))
             stop(host, log)
         transcript = (directory / "host.log").read_text()
-        if re.findall(r"session receipt (\d+)", transcript) != ["1"] or "session pack requests 0" not in transcript \
+        if re.findall(r"session receipt (\d+)", transcript) != ["1"] or not host_stopped(transcript) \
                 or "session release 1" not in transcript:
-            raise RuntimeError(f"Expected one receipt, one release and no pack request in {log.name}: {transcript}")
+            raise RuntimeError(f"Expected one receipt, one release and host stop in {log.name}: {transcript}")
         waited = re.search(r"^Stream settled after (\d+) ms$", (directory / "client.log").read_text(), re.M)[1]
     print(f"HTTP C native {name} checks={passed} joins=1 receipts=1 carrier={served['name']} "
           f"sessions={served['sessions']} resource_gets={served['resource_gets']} settled_ms={waited} "

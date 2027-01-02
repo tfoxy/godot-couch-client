@@ -36,7 +36,7 @@ stage_session() {
   echo 'list=[]' >"$out/scene/.godot/global_script_class_cache.cfg"
   cp "$RS"/fixtures/capture-scale/{loader.gd,scale.tscn,project.godot} "$out/scene/"
   cp tests/session_shared_capture.gd "$out/scene/scale.gd"
-  python3 scripts/stage-shell.py "$RS/receiver" "$project" --layered
+  python3 scripts/stage-shell.py "$RS/receiver" "$project"
   mkdir -p "$project/ext/build"
   cp "$RS/receiver/ext/"{.gdignore,rs_core.gdextension} "$project/ext/"
   cp "$RS/receiver/ext/build/librs_core_ext.so" "$project/ext/build/"

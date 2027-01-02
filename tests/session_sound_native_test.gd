@@ -118,7 +118,7 @@ func run() -> void:
 	var port := args[3].to_int()
 	capture.buffer_length = 4.0
 	AudioServer.add_bus_effect(0, capture)
-	Saved.new(true).remember(address, "Sound fixture")
+	Saved.new().remember(address, "Sound fixture")
 	entry = load("res://shell.tscn").instantiate()
 	# A port of its own, so that no host on the network is heard.
 	entry.announcements.port = 0

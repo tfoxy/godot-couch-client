@@ -2,7 +2,7 @@
 
 A fork can add its own code to both clients in files that this repository does not have, so that merging a new version
 rarely conflicts there. These places are easy to find, but they may change in any version. Check this page after each
-merge. They are compiled into your build: nothing is loaded from a host, a site or a pack.
+merge. They are compiled into your build.
 
 Put your code in new files and keep changes to existing files small.
 
@@ -60,4 +60,3 @@ func view_ended(_view: Control) -> void:
   `view_ended` of the old one. A change of the connection within one view calls neither.
 - When the app closes during a game, `view_ended` can come after your node has left the tree.
 - A file that does not load or does not extend `Node` is logged and skipped. Godot cannot catch an error inside it.
-- A pack cannot bring this file.

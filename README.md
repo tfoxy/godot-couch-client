@@ -3,7 +3,7 @@
 The native and web clients connect to a selected HTTPS host and draw its 2D canvas through
 [Scenewire](https://github.com/tfoxy/godot-scenewire). The [session client](docs/session.md)
 supports live view, extra controls and an optional confined WebAssembly predictor. The player
-chooses which features to use. A separate legacy shell runs signed client packs for older hosts.
+chooses which features to use.
 
 See the [build instructions](shell/README.md) for local Android, Windows and dedicated web bundles.
 

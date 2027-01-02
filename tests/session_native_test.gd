@@ -117,8 +117,8 @@ func identity() -> void:
 		"token": "fixture", "presentation": [1280, 720], "inputEcho": false}})
 	var view := attempt.view as IdentityView
 	check(view != null and view._echo_run == 0, "identity receiver without echo")
-	var pack_first_frames: Array[bool] = []
-	view.first_frame.connect(func() -> void: pack_first_frames.append(true))
+	var first_frames: Array[bool] = []
+	view.first_frame.connect(func() -> void: first_frames.append(true))
 	var first := "a".repeat(32)
 	var second := "b".repeat(32)
 	view.announce(first)
@@ -150,7 +150,7 @@ func identity() -> void:
 		"attemptId": "first", "streamId": second})
 	check(attempt.first_frames() == expected and attempt.revision == 7
 		and attempt._viewport.size == Vector2i(1280, 720), "second drawn stream ID in the same attempt")
-	check(pack_first_frames.size() == 1, "pack first_frame listener called once without arguments")
+	check(first_frames.size() == 1, "first_frame listener called once without arguments")
 	attempt.event({"type": "fallback", "layer": "C"})
 	view.acknowledge("submitted", 1)
 	await drain_submissions()
@@ -403,7 +403,7 @@ func run() -> void:
 	else:
 		size_label = folder.get_file()
 	pointer_checks()
-	Saved.new(true).remember(args[0], "Stream fixture")
+	Saved.new().remember(args[0], "Stream fixture")
 	entry = load("res://shell.tscn").instantiate()
 	# A port of its own, so that no host on the network is heard.
 	entry.announcements.port = 0

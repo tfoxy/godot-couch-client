@@ -11,7 +11,7 @@ const ShaderGuard = preload("res://shell/session/shader_guard.gd")
 const Host = preload("res://shell/session/host.gd")
 const View = preload("res://shell/session/host.gd").View
 const Layout = preload("res://shell/ui/screen_layout.gd")
-const Schema = preload("res://shell/packs/settings_schema.gd")
+const Schema = preload("res://shell/session/settings_schema.gd")
 const THEME = preload("res://shell/ui/theme.tres")
 ## Long labels for the limits, as a host might send them.
 const LANGUAGES := {
@@ -145,6 +145,7 @@ func _run() -> void:
 	panel = PanelScene.instantiate()
 	root.add_child(panel)
 	panel.hide()
+	frame_metrics()
 	for window: Vector2i in SIZES:
 		await resize(window)
 		await layout(window)
@@ -393,6 +394,43 @@ func sharp_text() -> void:
 		done(attempt)
 	check(is_equal_approx(game.get_oversampling(), 1.0), "the game's picture keeps its own text size")
 	game.free()
+
+
+## Only distinct pictures presented while the panel is open count towards FPS.
+func frame_metrics() -> void:
+	var attempt := attempt_for(null)
+	attempt.view._stream_id = "first"
+	attempt.view._last_applied_frame = 7
+	panel.open(attempt)
+	RenderingServer.frame_post_draw.emit()
+	check(panel._frames == 0, "the picture from before measuring does not count")
+
+	attempt.view._last_applied_frame = 8
+	attempt.view._last_applied_frame = 10
+	RenderingServer.frame_post_draw.emit()
+	RenderingServer.frame_post_draw.emit()
+	attempt.view._last_applied_frame = 11
+	RenderingServer.frame_post_draw.emit()
+	check(panel._frames == 2, "only distinct game pictures drawn count towards FPS")
+	attempt.view._stream_id = "second"
+	RenderingServer.frame_post_draw.emit()
+	check(panel._frames == 3, "a new stream may reuse a frame number")
+	panel.close()
+	attempt.view._last_applied_frame = 12
+	RenderingServer.frame_post_draw.emit()
+	panel.open(attempt)
+	RenderingServer.frame_post_draw.emit()
+	check(panel._frames == 0, "pictures from a closed interval stay out of the next run")
+
+	# An earlier listener can close the panel during the same draw signal.
+	panel.close()
+	RenderingServer.frame_post_draw.connect(panel.close, CONNECT_ONE_SHOT)
+	panel.open(attempt)
+	attempt.view._last_applied_frame = 13
+	RenderingServer.frame_post_draw.emit()
+	check(panel._frames == 0 and attempt.view._metrics_frame == -1 and attempt.view._metrics_stream == "",
+			"closing during a draw leaves frame markers cleared")
+	done(attempt)
 
 
 ## Opening again shows the page, row and scroll the player left, from the same rows for

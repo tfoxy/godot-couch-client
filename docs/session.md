@@ -1,8 +1,7 @@
 # Session v1
 
-A layered session plays a render stream without mounting a pack. Session,
-profile schema, predictor ABI and render stream have independent versions.
-PCK format and coreApi versions do not participate. The shell owns HTTP,
+A session plays a render stream. Session, profile schema, predictor ABI and
+render stream have independent versions. The shell owns HTTP,
 sockets, receiver submission, artifact loading and resource cleanup. The
 [shared core](../core/CONTRACT.md) selects layers and drives control messages.
 [Executable examples](vectors/session/v1.json) use one handle per case.
@@ -341,8 +340,7 @@ In the native box, an entered address that is a [name of the PC](#names-of-the-p
 is then looked up, and the box shows the origin it resolved to.
 
 This applies only to text the player enters in those boxes. Saved hosts,
-discovery, the fragment the web page opens with and the native pack client's
-address box take addresses only.
+discovery and the fragment the web page opens with take addresses only.
 [Link vectors](vectors/session/links.json) cover both clients.
 
 Both clients also have a reader for a scanned join link:
@@ -1424,7 +1422,7 @@ The complete profile is at most 65,536 bytes. For example,
 
 * Validate settings (0…64) and presets (0…6) under format 3 of the
   [settings contract](../core/CONTRACT.md#settings), including defaults,
-  preset values and visibility dependencies. The profile supplies no pack.
+  preset values and visibility dependencies.
 * With a negotiated [session minor](#session-minor), `scope` may also be `seat`,
   a setting of the player's own seat. Changing it needs no host confirmation; a
   change that also touches a `host` setting still asks, naming the `host` keys.
@@ -1448,8 +1446,8 @@ The complete profile is at most 65,536 bytes. For example,
   shows them without movement; particles that play once still end. Offering it
   is optional. It is on from the start in a game without a window and off in
   one with a window. It says nothing about effects that a device draws itself.
-* Signed packs (formats 2 and 3) and a profile read without a minor accept
-  none of `seat`, `readability` and `deviceDefaults`.
+* A profile read without a minor accepts none of `seat`, `readability` and
+  `deviceDefaults`.
 * Actions and seats each contain 0…32 definitions in display order with
   unique IDs within that list and display labels. An action has exactly
   one kind, `trigger` (explicit button) or `confirm` (explicit button

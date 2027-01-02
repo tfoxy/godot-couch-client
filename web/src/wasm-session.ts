@@ -1,7 +1,7 @@
 import type { Core, CoreSession } from '../core'
 
 // JSON boundary shared by the web adapter's settings and metrics calls.
-// Keep the raw session private to the shell, outside the pack API.
+// Keep the raw session private to the shell, behind the adapter.
 export class WasmSession {
   private readonly handle: CoreSession
 

@@ -1,7 +1,7 @@
 extends CanvasLayer
 
-## Asks for confirmation. A CanvasLayer keeps the prompt above a pack's stream and
-## out of the canvas transform a pack may adopt; the panel scales like the shell's screens.
+## Asks for confirmation. A CanvasLayer keeps the prompt above the streamed picture;
+## the panel scales like the shell's screens.
 
 const Texts = preload("res://shell/ui/texts.gd")
 

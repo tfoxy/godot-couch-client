@@ -207,16 +207,16 @@ async function verify(port, local) {
   assert.equal(hellos.length, sockets.filter(url => !url.endsWith('/control')).length)
   if (local) assert(hellos.length > 0)
   for (const hello of hellos) assert.deepEqual(hello.loading_previews, { page: 64, region: 32 })
-  const packs = host.wait(/^session pack requests (\d+)$/)
+  const stopped = host.wait(/^session (?:stopped|pack requests \d+)$/)
   host.command('stop')
-  assert.equal((await packs)[1], '0')
+  await stopped
   await browser.close()
   if (local) {
-    console.log('HTTP C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0 packs=0')
+    console.log('HTTP C web 1280x720 joins=3 submissions=2 deniedRequests=0 balanced=1 predictors=0')
     return
   }
   console.log('Web session: 3 joins, 2 submissions, 1 denial, ' + inputs.length + ' inputs, ' +
-    remote.filter(([url]) => url.startsWith(relay)).length + ' relay requests, 0 pack or host application requests')
+    remote.filter(([url]) => url.startsWith(relay)).length + ' relay requests, 0 host application requests')
 }
 
 try {

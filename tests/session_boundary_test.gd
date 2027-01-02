@@ -93,7 +93,7 @@ func check_hosts(entry: Entry, local: String) -> void:
 	var warning := "Unencrypted local connection"
 	var before := screen.saved_hosts.list()
 	var secure_row := first_saved(screen._saved)
-	check(discovery.is_processing() and not screen._nearby.is_visible_in_tree(), "layered discovery starts")
+	check(discovery.is_processing() and not screen._nearby.is_visible_in_tree(), "session discovery starts")
 	check(screen._status.text.is_empty() and screen._player_name.visible, "saved host without a name")
 	for address: String in ["game.local", "203.0.113.9", "192.168.01.5", "::1", "192.168.1.5"]:
 		var reply := JSON.stringify({"t": "couchcoop-host", "v": 1, "host": address, "port": 13337,
@@ -142,11 +142,6 @@ func check_hosts(entry: Entry, local: String) -> void:
 	screen._address.text_submitted.emit(refused)
 	check(selected.size() == 2 and screen._address.text == refused and screen._status.text == "Enter HTTPS, localhost, the computer’s name, or a home or Tailscale IPv4 address.",
 		"refused link stays in the box")
-	screen.layered = false
-	screen._address.text = "https://client.example/#host=192.168.1.5"
-	screen._connect_address()
-	check(selected.size() == 2 and screen._status.text == "Enter a host or host:port.", "legacy address stays strict")
-	screen.layered = true
 
 
 func settle() -> void:
@@ -356,7 +351,7 @@ func check_gamepad(entry: Entry) -> void:
 	screen.mobile_controls = false
 	screen.present("")
 	await settle()
-	var first := screen._saved.get_child(2).get_child(0) as Button
+	var first := screen._saved.get_child(1).get_child(0) as Button
 	check(first.has_focus(), "opens on the first saved host: %s" % root.gui_get_focus_owner())
 	var chosen: Array[String] = []
 	var remember := func(value: String, _name: String) -> void: chosen.append(value)
@@ -366,7 +361,7 @@ func check_gamepad(entry: Entry) -> void:
 	tap(JOY_BUTTON_B)
 	check(screen.visible and first.has_focus(), "B does nothing on Hosts")
 	tap(JOY_BUTTON_DPAD_DOWN)
-	var second := screen._saved.get_child(3).get_child(0) as Button
+	var second := screen._saved.get_child(2).get_child(0) as Button
 	check(second.has_focus(), "down moves to the next host: %s" % root.gui_get_focus_owner())
 	tilt(-1.0)
 	tilt(-0.9)
@@ -380,12 +375,12 @@ func check_gamepad(entry: Entry) -> void:
 	await settle()
 	var near := screen._nearby_rows["http://192.168.1.5:13337"].get_child(0) as Button
 	var far := screen._nearby_rows["http://192.168.1.6:13337"].get_child(0) as Button
-	check(screen._saved.get_child(2).get_child(0).has_focus(), "opens on a saved host before nearby hosts")
+	check(screen._saved.get_child(1).get_child(0).has_focus(), "opens on a saved host before nearby hosts")
 	near.grab_focus()
 	screen._remove_nearby("http://192.168.1.5:13337")
 	check(far.has_focus(), "a lost host hands focus to its neighbour: %s" % root.gui_get_focus_owner())
 	screen._remove_nearby("http://192.168.1.6:13337")
-	check(screen._saved.get_child(2).get_child(0).has_focus(), "or to the default: %s" % root.gui_get_focus_owner())
+	check(screen._saved.get_child(1).get_child(0).has_focus(), "or to the default: %s" % root.gui_get_focus_owner())
 	screen.host_selected.disconnect(remember)
 	for origin: String in ["https://one.example:8443", "https://two.example:8443"]:
 		screen.saved_hosts.forget(origin)
@@ -549,7 +544,6 @@ func check_sweep(entry: Entry) -> void:
 		for window: Vector2i in [Vector2i(1080, 2400), Vector2i(1280, 720)]:
 			root.size = window
 			var fresh := HostsScene.instantiate() as Entry.HostsScreen
-			fresh.layered = true
 			fresh.mobile_controls = true
 			fresh.settings = screen.settings
 			fresh.saved_hosts = screen.saved_hosts
@@ -585,19 +579,19 @@ func run() -> void:
 			"https://host/path", "https://host#x", "https://other@host", "https://host//", "https://host?x"]:
 		check(Origin.session_origin(value).is_empty(), value)
 	check(Origin.session_origin("https://[::1]/") == "https://[::1]:443", "IPv6 default port")
-	var saved := Saved.new(true)
+	var saved := Saved.new()
 	saved.remember("https://game.example:8443", "Game")
 	saved.remember("http://legacy:1234", "Legacy")
-	check(Saved.new(true).list().size() == 1 and Saved.new().list().is_empty(), "separate host files")
+	check(Saved.new().list().size() == 1, "refused host address stays out of the saved list")
 	var local := "http://192.168.1.5:13337"
 	var secure := "https://192.168.1.5:13337"
 	saved.remember(secure, "Secure")
 	saved.remember(local, "Local")
-	var entries := Saved.new(true).list()
+	var entries := Saved.new().list()
 	check(entries.size() == 3 and entries[0].origin == local and entries[1].origin == secure,
 		"both transports persist separately")
 	saved.forget(local)
-	check(Saved.new(true).list()[0].origin == secure, "forgetting HTTP preserves HTTPS")
+	check(Saved.new().list()[0].origin == secure, "forgetting HTTP preserves HTTPS")
 	var host := Host.new("https://game.example:8443")
 	check(host.control_url() == "wss://game.example:8443/client/session/control", "secure control")
 	var base := "/render-stream/" + "a".repeat(32)
@@ -678,7 +672,6 @@ func run() -> void:
 	entry.announcements.port = 0
 	entry.get_node("HostsScreen")._discovery.targets = []
 	root.add_child(entry)
-	check(entry != null and not entry.has_node("PacksScreen"), "separate layered scene")
 	await check_hosts(entry, OS.get_cmdline_user_args()[1])
 	await check_layout(entry)
 	await check_gamepad(entry)
@@ -863,7 +856,7 @@ func check_hidden_focus(entry: Entry) -> void:
 	accept("Enter", true)
 	accept("Enter", false)
 	await settle()
-	check(Saved.new(true).list().size() == count - 1, "the next press forgets the host in view")
+	check(Saved.new().list().size() == count - 1, "the next press forgets the host in view")
 	# Every other control on the screen waits the same way.
 	acted.clear()
 	var rows := screen._saved.find_children("*", "HBoxContainer", false, false)

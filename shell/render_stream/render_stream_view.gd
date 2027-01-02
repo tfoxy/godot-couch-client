@@ -46,12 +46,8 @@ func _on_metrics_draw() -> void:
 	_report_frame.call()
 
 
-func _take_tap_echo() -> Variant:
-	return _client.take_tap_echo() if _client != null else null
-
-
 # RsConfig is process-wide. Scope defaults to calls into this view so they cannot
-# leak into another view or become developer overrides for the next pack.
+# leak into another view or become developer overrides for the next session.
 func _ready() -> void:
 	var previous_args: Dictionary[String, String] = RsConfig._args
 	RsConfig._args = _receiver_args
@@ -82,16 +78,6 @@ func _process_live() -> void:
 	RsConfig._args = _receiver_args
 	super._process_live()
 	RsConfig._args = previous_args
-
-
-func debug_state_json() -> String:
-	return "" if _applier == null else _applier.state_json()
-
-
-func _debug_replay_record_count() -> int:
-	# The bundled demo verifies the native adapter and replay framing together.
-	var core: Object = _applier.get("_core") if _applier != null else null
-	return _records.size() if core != null and core.is_class("RsCore") else -1
 
 
 func _send(message: Dictionary) -> Error:

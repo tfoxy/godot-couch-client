@@ -154,12 +154,6 @@ jobs:
             scripts/release-version.sh dev "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
           fi
 
-      # scripts/inspect-pack.mjs imports TypeScript directly.
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.x'
-
       - name: Check out the pinned Scenewire
         timeout-minutes: 5
         run: |

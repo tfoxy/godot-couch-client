@@ -1,7 +1,7 @@
-//! Pack-format settings validation. Numeric rules mirror the shell and signing
+//! Settings validation. Numeric rules mirror the shell and Python
 //! tool validators, including selectable slider ticks at very large offsets.
 //! A session profile with a negotiated minor knows a few more words and leaves
-//! out what uses a word it does not know, after checking it; packs never do.
+//! out what uses a word it does not know, after checking it. Other formats refuse unknown words.
 
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -150,7 +150,7 @@ impl Range {
         }
         // A large minimum can lose precision on subtraction. Compare against
         // the actual slider value at this tick, within the same bounded
-        // tolerance as the pack-format validators.
+        // tolerance as the settings validators.
         let magnitude = value.abs().max(self.min.abs());
         let tolerance = (magnitude * RANGE_VALUE_RELATIVE_TOLERANCE)
             .min(self.step * RANGE_VALUE_STEP_TOLERANCE);

@@ -7,7 +7,7 @@ extends RefCounted
 
 const Texts = preload("res://shell/ui/texts.gd")
 
-const Schema = preload("res://shell/packs/settings_schema.gd")
+const Schema = preload("res://shell/session/settings_schema.gd")
 
 const PLATFORM := "native"
 const UNKNOWN := ""

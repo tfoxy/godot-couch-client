@@ -6,7 +6,7 @@ import vectors from '../../docs/vectors/settings-3.json'
 import type { SettingsManifest } from '../src/core-api'
 import { WasmCoreAdapter } from '../src/wasm-core'
 import { core, live_sessions } from './test-core'
-import { fixturePack } from '../src/fixture-pack'
+import { fixtureGame } from '../src/fixture-game'
 
 interface Step {
   method: string
@@ -45,10 +45,10 @@ function start(manifest: SettingsManifest, saved?: Record<string, unknown>) {
 }
 
 describe('fixture settings session', () => {
-  it('isolates pack sessions and releases each handle exactly once', () => {
+  it('isolates sessions and releases each handle exactly once', () => {
     expect(live_sessions()).toBe(0)
-    const first = start(fixturePack.manifest)
-    const second = start(fixturePack.manifest)
+    const first = start(fixtureGame.manifest)
+    const second = start(fixtureGame.manifest)
     expect(live_sessions()).toBe(2)
     expect(first.settings_state().preset_ids).toEqual(['balanced'])
     first.apply_preset('quality')
@@ -129,7 +129,7 @@ describe('fixture settings session', () => {
   })
 
   it('rejects changes requiring host confirmation atomically', () => {
-    const api = start(fixturePack.manifest)
+    const api = start(fixtureGame.manifest)
     const previous = api.settings_state()
     const listener = vi.fn()
     api.addEventListener('settings_changed', listener)
@@ -145,7 +145,7 @@ describe('fixture settings session', () => {
   })
 
   it('leaves state unchanged for mixed valid and invalid patches and platform-only presets', () => {
-    const api = start(fixturePack.manifest)
+    const api = start(fixtureGame.manifest)
     const previous = api.settings_state()
     expect(api.change_settings({ refresh_rate: 60, effects_quality: 'invalid' })).toEqual({ ok: false, error: 'invalid_value' })
     expect(api.change_settings({ native_renderer: false })).toEqual({ ok: false, error: 'unsupported_platform' })
@@ -158,7 +158,7 @@ describe('fixture settings session', () => {
   })
 
   it('updates effective live values before signaling, promotes reconnect and clears pending reverts', () => {
-    const api = start(fixturePack.manifest)
+    const api = start(fixtureGame.manifest)
     const listener = vi.fn(() => expect(api.settings.refresh_rate).toBe(60))
     api.addEventListener('settings_changed', listener)
     expect(api.change_settings({ refresh_rate: 60, frame_pacing: 'low_delay', cache_assets: false })).toEqual({
@@ -205,7 +205,7 @@ describe('session screen wake lock', () => {
     request.mockReset()
     vi.stubGlobal('navigator', { wakeLock: { request } })
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visible ? 'visible' : 'hidden')
-    api = new WasmCoreAdapter(core, fixturePack.manifest)
+    api = new WasmCoreAdapter(core, fixtureGame.manifest)
   })
 
   afterEach(() => {

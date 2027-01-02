@@ -18,6 +18,7 @@ from session_http import before_join, lan_address, native_http, probe_offers, re
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from session_helpers import launch, player as start_player, send
+from session_fixture import host_stopped
 
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 for name in list(os.environ):
@@ -39,7 +40,7 @@ def deadline(*_):
 def check_host(folder):
     transcript = (folder / "host.log").read_text()
     assert re.findall(r"session receipt (\d+)", transcript) == ["1"], folder
-    assert "session pack requests 0" in transcript, folder
+    assert host_stopped(transcript), folder
     actions = [json.loads(line) for line in re.findall(r"^session delivered (.+)$", transcript, re.M)]
     edges = [action for action in actions if action["kind"] == "button"]
     assert [(action["button"], action["pressed"]) for action in edges] == [("left", True), ("left", False)], actions
@@ -128,9 +129,9 @@ def run(platform, size, *, http=False):
     assert (folder / "capture.log").read_text().count("MOVEMENT_PICTURE ") == 1
     check_host(folder)
     if http:
-        print(f"HTTP B {platform} {size} receipts=1 drags=1 releases=1 predictors=0 packs=0", flush=True)
+        print(f"HTTP B {platform} {size} receipts=1 drags=1 releases=1 predictors=0", flush=True)
         return
-    print(f"{platform} {size} frame={frame} receipts=1 drags=1 releases=1 packs=0", flush=True)
+    print(f"{platform} {size} frame={frame} receipts=1 drags=1 releases=1", flush=True)
 
 
 signal.signal(signal.SIGALRM, deadline)
@@ -142,4 +143,4 @@ if not prediction:
     for name in ("native", "web"):
         run(name, "1280x720", http=True)
 layer = "A" if prediction else "B"
-print(f"Layer {layer} movement: 3 native, 3 web, 6 drags, 6 releases, 0 packs")
+print(f"Layer {layer} movement: 3 native, 3 web, 6 drags, 6 releases")

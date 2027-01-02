@@ -1,9 +1,8 @@
 # Session metrics and health
 
-Packs running at [coreApi 2](core-api.md#couch-client-coreapi-2) can show a performance
-readout for the player's current session. The metrics run only while a subscribed surface
-is visible and the app is active. Keep the readout off by default. All observations are held
-in memory and discarded at the end of each run.
+The native session panel measures frames per second while visible. The web client can
+display a shared metrics snapshot while a subscribed surface is visible and the app is active.
+Measurements are off by default. Each run keeps its observations in memory.
 
 ## Snapshot
 
@@ -41,26 +40,24 @@ and 30-second limits. Once at least 3 presented samples are available, the reado
 presented pool alone. Otherwise it combines the pools by timestamp using the same limits
 and marks the basis `estimate`. Without qualifying frame observations, Input stays null.
 
-The native view activates input echo only for a visible metrics run. Until the host
-grants echo and confirms that run, `measure_tap` returns null. A verified match uses
-the first frame showing the effect. A delivery-only match uses the first frame after
-delivery. The receiver discards associations dropped during resynchronization. The
-shell ignores late samples from older runs. Closing the readout sends run 0 to the
-receiver and releases pending tags and presentation hooks.
+In the browser, input measurements require an active metrics run and receiver support.
+A verified match uses the first frame showing the effect. A delivery-only match uses
+the first frame after delivery. Only samples belonging to the active run contribute
+to the readout.
 
 ## Reporting
 
-When `metrics_changed(run)` signals a positive run ID, the pack can send a plain probe and
-a main-thread probe to its active host connection every 250 ms, with at most one outstanding
-probe of each kind. Use the same tick ID for both probes, and a fresh tick for each pair.
+The shared core supports paired plain and main-thread probes. The current session
+client marks Network and Game unavailable. A measurement source uses the same tick
+ID for both probes and a fresh tick for each pair.
 Call `track_ping` immediately before sending each probe and report its raw RTT on reply
 using `report_ping`. The shell timestamps both calls on its monotonic clock. Either reply
 can arrive first. Replies without a registered probe are ignored. Registrations expire
 after 2 seconds and each matched tick contributes once. Use the shell's monotonic client
 clock (`Time.get_ticks_usec()` in Godot) for the microsecond timestamps passed to
-`report_draw` and `measure_tap`, and use integer run and tick IDs.
+`report_draw` and `report_tap`, and use integer run and tick IDs.
 
-When the run ends (`metrics_changed(0)`), stop the probes and discard outstanding probe and
+When the run ends, stop the probes and discard outstanding probe and
 tap state. A subsequent run starts fresh.
 
 ## Health
@@ -76,7 +73,7 @@ follow the readout order (FPS, Network, Game). If none of these is degraded and 
 degraded, its delay is unexplained. With no issue the health level is `good` if any metric
 has a grade, otherwise `unknown`.
 
-`set_health_hints` lets a pack register arrays of preset IDs keyed by `fps`, `network`,
+`set_health_hints` registers arrays of preset IDs keyed by `fps`, `network`,
 `game` or `input`. The shell can offer the eligible presets as one-tap fixes for the
 identified issue. A preset must have values supported on the current platform, with at
 least one currently visible key, and applying it must change at least one effective value.

@@ -1,4 +1,4 @@
-"""Run the same pack settings vectors as the GDScript suite."""
+"""Run the shared settings vectors against the Python validator."""
 import json
 from pathlib import Path
 import sys

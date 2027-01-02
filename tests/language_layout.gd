@@ -52,7 +52,6 @@ func _run() -> void:
 		await errors()
 		entry.free()
 		await pages()
-		await packs()
 	print("Layout ", Texts.language, ": ", checks - failures, " passed, ", failures, " failed")
 	quit(1 if failures else 0)
 
@@ -366,25 +365,6 @@ func joined_texts() -> void:
 			prefix + "ports in the evidence: %s" % [Help.evidence(report)])
 	check("\n".join(Help.evidence(report, true)).contains("13338, 13340"),
 			prefix + "ports in the report: %s" % [Help.evidence(report, true)])
-
-
-func packs() -> void:
-	var list := preload("res://shell/ui/packs_screen.tscn").instantiate()
-	list.pack_index = preload("res://shell/packs/pack_index.gd").new()
-	root.add_child(list)
-	list.present()
-	await inspect(list, "packs")
-	list.free()
-	var pack := preload("res://shell/ui/pack_settings_screen.tscn").instantiate()
-	root.add_child(pack)
-	pack.present(JSON.parse_string(FileAccess.get_file_as_string("res://demo-pack-fields.json")))
-	await inspect(pack, "pack-settings")
-	pack.free()
-	var prompt := preload("res://shell/ui/approve_publisher.tscn").instantiate()
-	root.add_child(prompt)
-	prompt.show_publisher("example", "Example", "0123456789abcdef".repeat(4), ADDRESS)
-	await inspect(prompt, "approve")
-	prompt.free()
 
 
 func inspect(screen: Node, page: String) -> void:
