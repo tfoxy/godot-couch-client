@@ -1,4 +1,5 @@
 import { accessPermission } from './session-host'
+import { isAppleTouchDevice } from './install-hint'
 
 /** The optional, validated members from the session core. */
 export interface SecureWays { site?: string; address?: string; way?: string }
@@ -16,7 +17,7 @@ export function chooseSecureHint(protocol: string, browser: Browser, ways: Secur
   addressWorks: boolean | undefined): SecureHint | undefined {
   if (protocol !== 'http:') return
   const ua = browser.userAgent
-  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && browser.maxTouchPoints > 1)
+  const ios = isAppleTouchDevice(browser)
   const webkit = ios || (/AppleWebKit\//.test(ua) && !chromium.test(ua) && !/Firefox\//.test(ua))
   if (webkit) {
     if (ways.address) return addressWorks ? { kind: 'copy', value: ways.address, faster: ios } : undefined

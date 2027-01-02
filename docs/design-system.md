@@ -171,8 +171,13 @@ An unavailable setting counts for none of these, nor for whether a viewer may ap
   for **Display** and **Controls**, show **Close** and omit live readings and host controls. The help line reads
   “This device. Takes effect next session.”
 - During play, settings that fit on one page share it, under headings. Categories are for longer lists.
-- The one-page decision counts every shown row and group heading at the list's width, against the height left by the
+- The one-page decision counts every shown row, group heading and the installation card at the list's width, against the height left by the
   header, help strip, banner and, on tall screens, tabs and Resume.
+- On Apple touch devices without browser fullscreen, suggest installation at the start of **Display** when
+  the page is hosted or a secure session is running. Hide the card in standalone or fullscreen display mode.
+  The card uses `selected` with an `accent` border and a main button that wraps below the text on narrow panels.
+  Its button opens the scrollable steps dialog with numbered steps and bold browser labels. The card has no
+  setting row or help line. Close the steps with Escape or gamepad B and return focus to the card's button.
 - A group that does not fit the list gets its own page, even when it is the only group.
 - When a size change removes the tab that has focus, the current page's tab takes it.
 - Game buttons, seat and Leave are never mixed with settings.

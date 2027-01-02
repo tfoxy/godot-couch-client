@@ -19,6 +19,8 @@ import { useSettingsEdit } from './use-settings-edit'
 import { whileShown } from './while-shown'
 import type { SecureWays } from './secure-hint'
 import SecureHint from './SecureHint.vue'
+import InstallHint from './InstallHint.vue'
+import { chooseInstallHint } from './install-hint'
 
 const props = withDefaults(defineProps<{
   api?: CoreAdapter; joining?: boolean; statsPillOn: boolean; awake?: boolean; unencrypted?: boolean
@@ -37,6 +39,17 @@ const emit = defineEmits<{
 }>()
 const slots = useSlots()
 const api = props.api
+const hosted = import.meta.env.MODE === 'hosted'
+const installHint = computed(() => chooseInstallHint({
+  userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints,
+  fullscreenEnabled: document.fullscreenEnabled,
+  requestFullscreen: !!document.documentElement.requestFullscreen,
+  exitFullscreen: !!document.exitFullscreen,
+  standalone: (navigator as Navigator & { standalone?: boolean }).standalone === true,
+  displayStandalone: window.matchMedia('(display-mode: standalone)').matches,
+  displayFullscreen: window.matchMedia('(display-mode: fullscreen)').matches,
+  hosted, running: !!api, unencrypted: !!props.unencrypted,
+}))
 const manifest = api?.settings_manifest ?? { settings: [], presets: [] }
 const state = ref(api?.settings_state() ?? { saved: {}, visible_keys: [], preset_ids: [] })
 const { error, confirmation, changes, apply, confirmHost } = useSettingsEdit(api, refresh, () => props.viewOnly)
@@ -353,7 +366,10 @@ async function paginate() {
   const grid = element?.parentElement
   if (!element || !grid) return
   const keep = selected.value
-  const group = keep === PRESETS ? firstGroup.value
+  // The card can have focus on a single page while a row in another group is picked.
+  // When that page splits, keep the card and its modal on Display.
+  const atInstall = panel.value?.querySelector('.install-dialog[open]') || document.activeElement?.closest('.install-hint')
+  const group = atInstall ? 'display' : keep === PRESETS ? firstGroup.value
     : sections.value.find(section => section.settings.some(setting => setting.key === keep))?.group
   const focusedTab = panel.value?.contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset.tab : undefined
@@ -494,6 +510,7 @@ onBeforeUnmount(() => {
         <section v-for="section in sections" :key="section.group" class="setting-group" data-page="settings"
           :data-group="section.group" :class="{ off: onSession || (paged && section.group !== current.group) }">
           <h3>{{ groupInfo[section.group].name }}</h3>
+          <InstallHint v-if="section.group === 'display' && installHint" :hosted="hosted" />
           <PresetRow v-if="section.group === firstGroup && presets.length" :presets="presets" :active="state.preset_ids" :current="currentPreset?.id"
             :kind="presetsKind" :mark="presetsMark" :refused="refusedPresets" :selected="selected === PRESETS" :describedby="describedby(PRESETS)"
             @apply="applyPreset" @select="picked = PRESETS" @focused="focusedPreset = $event"

@@ -34,7 +34,7 @@ function navigate(root: HTMLElement, button: number) {
     return items[(at + (previous ? -1 : 1) + items.length) % items.length]
   }
   if (button === 1) {
-    root.querySelector<HTMLButtonElement>('.scan-cancel, .steps-cancel, .cancel-selection:not([hidden]), .panel-close, .panel-resume, .confirm-actions button')?.click()
+    root.querySelector<HTMLButtonElement>('.scan-cancel, .steps-cancel, .install-dialog[open] .install-close, .cancel-selection:not([hidden]), .panel-close, .panel-resume, .confirm-actions button')?.click()
   } else if (button === 4 || button === 5) {
     const tabs = [...root.querySelectorAll<HTMLElement>('[role=tab]')]
     const tab = next(tabs, tabs.find(item => item.ariaSelected === 'true'))
@@ -42,6 +42,8 @@ function navigate(root: HTMLElement, button: number) {
     tab?.click()
   } else if (button === 0) {
     active?.click()
+  } else if ((button === 12 || button === 13) && root.matches('.install-dialog[open]')) {
+    root.scrollBy(0, (previous ? -1 : 1) * Math.round(root.clientHeight / 2))
   } else if (button >= 12 && button <= 15) {
     if (button >= 14 && active) {
       if (active.matches('[type=checkbox], [role=switch]')) {

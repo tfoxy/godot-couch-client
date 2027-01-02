@@ -98,6 +98,8 @@ with and without the query. The worker then fetches `/offline-<language>.html`, 
 if that answers with an error, and stores the result under `/offline.html`.
 It passes through HTTP errors and leaves scripts, icons and session requests to the browser.
 On HTTP the page skips service worker registration.
+An icon added to the Home Screen opens only this host, at the address it was added from, and on iOS its
+storage is separate from the browser's.
 
 ## Browser test
 

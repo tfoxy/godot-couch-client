@@ -380,6 +380,20 @@ async function screens(page: Page, origin: string, tag: string, size: string, ca
   await inspect('pill', '#app')
   await press('.stats-pill')
   await inspect('health', '.health-card')
+  // An Apple touch device whose browser cannot enter fullscreen.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' })
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false })
+  })
+  await go('/fixture.html?session&shaders&readability', '.settings-button')
+  await press('.settings-button')
+  await page.locator('[data-tab="display"]').waitFor()
+  await press('[data-tab="display"]')
+  await page.locator('.install-hint').waitFor()
+  await inspect('install-card', '.settings-panel')
+  await press('.install-show')
+  await page.locator('.install-dialog[open]').waitFor()
+  await inspect('install-steps', '.install-dialog')
 }
 
 async function run(browser: Browser, origin: string, capture: boolean) {

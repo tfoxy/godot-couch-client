@@ -127,13 +127,30 @@ async function exercise(context, site, host, secure, engine) {
       await expect(hint).toContainText(site.address)
       await expect(hint.locator('a')).toHaveCount(0)
       await expect(hint).not.toContainText('your router blocks it')
-      await expect(hint.locator('.copy-instruction')).toHaveText('With HTTPS, the screen can stay on and you can install the client. Paste this into the address bar:')
+      await expect(hint.locator('.copy-instruction')).toHaveText('Often much faster over HTTPS. Paste this into the address bar:')
       await hint.getByRole('button', { name: 'Copy' }).click()
       assert.equal(await page.evaluate(() => getSelection()?.toString()), site.address)
       // The same probe is reused on opening Settings and throughout reconnects.
       await page.locator('.entry-gear').click()
       await expect(page.locator('#settings-panel .secure-hint')).toContainText(site.address)
       await expect(page.locator('#settings-panel .secure-hint a')).toHaveCount(0)
+      await page.getByRole('tab', { name: 'Display' }).click()
+      const viewport = page.viewportSize()
+      await page.setViewportSize({ width: 844, height: 220 })
+      await page.locator('[data-group="display"]').getByRole('button', { name: 'Show me how' }).click()
+      const steps = page.locator('.install-dialog[open]')
+      await expect(steps.locator('.install-note')).toHaveText(
+        'The icon opens this PC’s game only. You enter your name once more there. If the PC’s address changes, add it again.')
+      await page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))))
+      assert.deepEqual(await steps.evaluate(dialog => {
+        const first = dialog.querySelector('li').getBoundingClientRect()
+        const close = dialog.querySelector('.install-close').getBoundingClientRect()
+        return { scroll: dialog.scrollTop, firstVisible: first.top >= dialog.getBoundingClientRect().top && first.bottom <= close.top }
+      }), { scroll: 0, firstVisible: true })
+      await expect(steps.locator('.install-close')).toBeFocused()
+      await steps.locator('.install-close').click()
+      await page.setViewportSize(viewport)
       await page.locator('.panel-resume').click()
       assert.equal(state.probes, 1)
     }
@@ -299,7 +316,11 @@ async function verify(engine, options, secure, hub) {
   try {
     browser = await engine.launch({ proxy: site.proxy, ...options })
     if (!secure && process.env.HTTPS_HINT_SHOTS === '1') await hintScreenshots(browser, site, engine.name())
-    const context = await browser.newContext({ ignoreHTTPSErrors: true })
+    const iphone = !secure && engine === webkit
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true, ...(iphone ? { userAgent: devices['iPhone 13'].userAgent } : {}),
+    })
+    if (iphone) await context.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }))
     context.setDefaultTimeout(12000)
     await exercise(context, site, host, secure, engine.name())
     console.log('PASS', engine.name(), site.origin, 'B action, reconnect, wrong digest,',

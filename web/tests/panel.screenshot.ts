@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { devices, expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
 
 const artifacts = fileURLToPath(new URL('../../artifacts/web/', import.meta.url))
@@ -816,6 +816,144 @@ test('fullscreen is omitted when the document cannot enter it', async ({ page })
   await page.goto(origin + '/fixture.html')
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
   await expect(page.locator('.play-controls button')).toHaveCount(1)
+})
+
+test('install suggestion is on Display and the steps return focus', async ({ browser }, info) => {
+  test.skip(info.project.name === 'desktop', 'the two phone orientations cover the card')
+  const portrait = info.project.name === 'phone-portrait'
+  const viewport = portrait ? { width: 393, height: 700 } : { width: 844, height: 340 }
+  const context = await browser.newContext({ ...devices['iPhone 13'], viewport })
+  try {
+    await context.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }))
+    const page = await context.newPage()
+    await openSession(page)
+    const card = page.locator('.install-hint')
+    for (const tab of await page.getByRole('tab').all()) {
+      await tab.click()
+      await expect(card).toHaveCount(1)
+      if (await tab.getAttribute('data-tab') === 'display') await expect(card).toBeVisible()
+      else await expect(card).toBeHidden()
+    }
+    await page.getByRole('tab', { name: 'Display' }).click()
+    const show = card.getByRole('button', { name: 'Show me how' })
+    await expect(card).toBeVisible()
+    await expectTouchTargets(card)
+    expect(await layoutFaults(page)).toEqual([])
+    const summary = (await card.locator('.install-summary').boundingBox())!
+    const button = (await show.boundingBox())!
+    if (portrait) {
+      expect(button.y).toBeGreaterThanOrEqual(summary.y + summary.height)
+      expect(button.width).toBeCloseTo(summary.width, 0)
+    } else {
+      expect(button.x).toBeGreaterThanOrEqual(summary.x + summary.width)
+    }
+    const orientation = portrait ? 'portrait' : 'landscape'
+    await page.screenshot({ path: join(artifacts, `install-entry-${orientation}.png`) })
+    await show.click()
+    const dialog = page.getByRole('dialog', { name: 'Play in full screen' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('listitem')).toHaveCount(4)
+    await expect(dialog.locator('.install-note')).toHaveText('The new icon starts empty: you enter your name and the game’s address once more there.')
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    await expectTouchTargets(dialog)
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.screenshot({ path: join(artifacts, `install-steps-${orientation}.png`) })
+    if (!portrait) {
+      await page.setViewportSize({ width: viewport.width, height: 220 })
+      expect(await dialog.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+      await dialog.evaluate(element => { element.scrollTop = element.scrollHeight })
+      await expectInside(dialog.getByRole('button', { name: 'Close' }), dialog)
+      await page.setViewportSize(viewport)
+    }
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(settingsPanel(page)).toBeVisible()
+    await expect(show).toBeFocused()
+    await expect(card).toBeVisible()
+    // The fixture has no entry page, so start the same menu gamepad handler here.
+    await page.evaluate(async () => {
+      const path = '/src/menu-gamepad.ts'
+      const { menuGamepad } = await import(path)
+      const entry = document.createElement('div')
+      entry.hidden = true
+      menuGamepad(entry)
+    })
+    const pad = (index: number) => page.evaluate(async index => {
+      const buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: i === index }))
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true,
+        value: () => [{ mapping: 'standard', buttons }] })
+      window.dispatchEvent(new Event('gamepadconnected'))
+      await new Promise(requestAnimationFrame)
+      buttons[index].pressed = false
+      await new Promise(requestAnimationFrame)
+    }, index)
+    const expectPadFocus = async (button: Locator) => {
+      await expect(button).toBeFocused()
+      expect(await button.evaluate(element => {
+        const style = getComputedStyle(element)
+        return style.outlineColor !== style.backgroundColor
+      })).toBe(true)
+    }
+    if (!portrait) {
+      await page.setViewportSize({ width: viewport.width, height: 220 })
+      await settled(page)
+    }
+    await show.click()
+    const close = dialog.getByRole('button', { name: 'Close' })
+    if (!portrait) {
+      await settled(page)
+      expect(await dialog.evaluate(element => element.scrollTop)).toBe(0)
+      await expectInside(dialog.getByRole('listitem').first(), dialog)
+      await page.screenshot({ path: join(artifacts, 'install-steps-low.png') })
+      // A low window must let the pad read through the note and return to step one.
+      await pad(13)
+      await pad(13)
+      expect(await dialog.evaluate(element => element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+      const note = dialog.locator('.install-note')
+      await expectInside(note, dialog)
+      expect((await note.boundingBox())!.y + (await note.boundingBox())!.height).toBeLessThanOrEqual((await close.boundingBox())!.y)
+      await pad(12)
+      await pad(12)
+      expect(await dialog.evaluate(element => element.scrollTop)).toBe(0)
+    } else {
+      await pad(13)
+    }
+    await expectPadFocus(close)
+    await pad(1)
+    await expect(dialog).toBeHidden()
+    await expect(settingsPanel(page)).toBeVisible()
+    await expectPadFocus(show)
+    if (!portrait) await page.setViewportSize(viewport)
+    await pad(1)
+    await expect(settingsPanel(page)).toHaveCount(0)
+    await openSettings(page)
+    await expect(card).toBeVisible()
+    await expect(dialog).toBeHidden()
+    // A panel closed by its owner while the modal is open must not keep it open.
+    await show.click()
+    await page.locator('.panel-resume').evaluate((button: HTMLButtonElement) => button.click())
+    await expect(settingsPanel(page)).toHaveCount(0)
+    await openSettings(page)
+    await expect(dialog).toBeHidden()
+    if (!portrait) {
+      // When categories are on one page, its selected row may be in another group.
+      await page.setViewportSize({ width: 1600, height: 1400 })
+      await openSession(page, '&profile=short')
+      await expect(page.getByRole('tab', { name: 'Settings' })).toBeVisible()
+      await expect(card.locator('..')).toHaveAttribute('data-group', 'display')
+      const selected = await page.locator('[data-selected]').getAttribute('data-setting-key')
+      await show.click()
+      expect(await page.locator('[data-selected]').getAttribute('data-setting-key')).toBe(selected)
+      await page.setViewportSize(viewport)
+      await expect(page.locator('[data-tab="display"]')).toHaveAttribute('aria-selected', 'true')
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(show).toBeFocused()
+    }
+  } finally {
+    await context.close()
+  }
 })
 
 test('safe area keeps both controls within the visible edges', async ({ page }) => {
